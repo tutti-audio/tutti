@@ -20,7 +20,7 @@ pub(crate) mod wire;
 /// self-describing, a struct is positional and an enum is a varint over declaration
 /// order. Any change to a serialized type's shape, an appended field and an
 /// appended variant included, moves this.
-pub const PROTOCOL_VERSION: u32 = 92;
+pub const PROTOCOL_VERSION: u32 = 93;
 
 /// Largest frame body the control connection carries, either way, in bytes.
 ///
@@ -630,7 +630,10 @@ mod tests {
                 "LoadPlugin",
                 ControlReply::PluginLoaded {
                     id: PluginId::Vst3(Uid::new([0; 16])),
-                    descriptor: Box::new(PluginDescriptor::new("", PluginClass::Unknown)),
+                    descriptor: Box::new(PluginDescriptor {
+                        vendor: Some("Tutti".into()),
+                        ..PluginDescriptor::new("", PluginClass::Unknown)
+                    }),
                     loaded: Box::default(),
                     negotiated_format: FloatWidth::F32,
                     state_error: None,
@@ -750,6 +753,32 @@ mod tests {
             assert_eq!(usize::from(bytes[0]), tag, "{name}");
         }
         assert_eq!(replies.last().map(|(name, _)| *name), Some("Error"));
+    }
+
+    /// **A described plugin's vendor crosses the wire as the plugin gave it**: a vendor it
+    /// gave reads back `Some`, and one it gave none reads back `None`.
+    #[test]
+    fn a_loaded_plugin_keeps_its_vendor_or_the_lack_of_one() {
+        use tutti_plugin_types::{PluginClass, PluginDescriptor};
+        for vendor in [Some("Tutti".to_string()), None] {
+            let reply = ControlReply::PluginLoaded {
+                id: PluginId::Vst3(Uid::new([0; 16])),
+                descriptor: Box::new(PluginDescriptor {
+                    vendor: vendor.clone(),
+                    ..PluginDescriptor::new("", PluginClass::Unknown)
+                }),
+                loaded: Box::default(),
+                negotiated_format: FloatWidth::F32,
+                state_error: None,
+            };
+            let bytes = postcard::to_allocvec(&reply).expect("serialize");
+            let ControlReply::PluginLoaded { descriptor, .. } =
+                postcard::from_bytes(&bytes).expect("deserialize")
+            else {
+                panic!("a PluginLoaded reply reads back as one");
+            };
+            assert_eq!(descriptor.vendor, vendor);
+        }
     }
 
     /// **A frame that lost its last byte is refused**: no field is made up for a

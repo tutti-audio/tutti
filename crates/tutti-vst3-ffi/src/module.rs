@@ -528,8 +528,8 @@ fn factory_info(factory: &ComPtr<IPluginFactory>) -> Option<FactoryInfo> {
 /// `IPluginFactory::getFactoryInfo`.
 #[derive(Debug, Clone)]
 pub struct FactoryInfo {
-    /// Vendor / company name.
-    pub vendor: String,
+    /// Vendor / company name; `None` when the factory declares none.
+    pub vendor: Option<String>,
     /// Vendor's website.
     pub url: String,
     /// Vendor contact email.
@@ -544,7 +544,7 @@ impl FactoryInfo {
     /// Reads the plugin's `PFactoryInfo`, keeping every flag bit it sent.
     fn from_c(info: &PFactoryInfo) -> Self {
         Self {
-            vendor: read_c_chars(&info.vendor),
+            vendor: non_empty(read_c_chars(&info.vendor)),
             url: read_c_chars(&info.url),
             email: read_c_chars(&info.email),
             flags: FactoryFlags::from_bits_retain(info.flags),
@@ -658,7 +658,7 @@ mod factory_flag_tests {
 
     fn with_flags(flags: FactoryFlags) -> FactoryInfo {
         FactoryInfo {
-            vendor: String::new(),
+            vendor: None,
             url: String::new(),
             email: String::new(),
             flags,

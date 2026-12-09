@@ -599,7 +599,7 @@ fn build(
         seen,
         descriptor: PluginDescriptor {
             name: "Test Plugin".into(),
-            vendor: String::new(),
+            vendor: None,
             version: tutti_plugin_types::PluginVersion::Absent,
             class: PluginClass::Unknown,
             editor: EditorPresence::Absent,
@@ -896,7 +896,7 @@ pub fn handle_with_scripted_server(
 
     let descriptor = PluginDescriptor {
         name: "Test Plugin".into(),
-        vendor: String::new(),
+        vendor: None,
         version: tutti_plugin_types::PluginVersion::Absent,
         class: PluginClass::Clap {
             features: Vec::new(),

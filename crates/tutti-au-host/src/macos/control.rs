@@ -71,8 +71,8 @@ pub(crate) fn unit_id(key: ComponentKey) -> PluginId {
 pub(crate) fn describe(handle: &AuHandle) -> PluginDescriptor {
     let info = component_info(handle.component());
     let (vendor, version) = match &info {
-        Some(info) => (info.manufacturer.clone(), info.version.clone()),
-        None => (String::new(), PluginVersion::Absent),
+        Some(info) => (Some(info.manufacturer.clone()), info.version.clone()),
+        None => (None, PluginVersion::Absent),
     };
     PluginDescriptor {
         name: handle.get_name(),

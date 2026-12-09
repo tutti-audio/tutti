@@ -160,7 +160,6 @@ fn types::PluginInfo::description
 fn types::PluginInfo::features
 fn types::PluginInfo::new
 fn types::PluginInfo::url
-fn types::PluginInfo::vendor
 fn types::PluginInfo::version
 fn types::SurroundChannel::from_position
 fn types::SurroundChannel::position

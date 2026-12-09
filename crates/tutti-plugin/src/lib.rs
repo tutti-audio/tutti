@@ -55,7 +55,7 @@
 //!     &loadable,
 //!     SampleRate::SR_48K,
 //! )?;
-//! println!("{} by {}", plugin.descriptor().name, plugin.descriptor().vendor);
+//! println!("{} by {:?}", plugin.descriptor().name, plugin.descriptor().vendor);
 //!
 //! // Two handles, one subprocess: keep the control surface before the node goes
 //! // into the graph — the plugin dies when the last of either drops.

@@ -74,7 +74,7 @@
 //! // activation cost paid. The rate and the block length are not load
 //! // parameters: they are the activation's.
 //! let loaded = Vst3Loaded::load(main, &work, "/usr/lib/vst3/MyPlugin.vst3", LoadOptions::new())?;
-//! println!("{} by {}", loaded.plugin_info().name, loaded.plugin_info().vendor);
+//! println!("{} by {:?}", loaded.plugin_info().name, loaded.plugin_info().vendor);
 //!
 //! // Activated. `T` fixes the sample width: `f64` is refused unless the plugin
 //! // advertises 64-bit support, and a refusal hands the plugin back in the error,

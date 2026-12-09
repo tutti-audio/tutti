@@ -12,10 +12,8 @@ use crate::types::PluginInfo;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tutti_buffers::LayoutError;
-use tutti_clap_ffi::{AudioPortInfo, Bundle, DescriptorInfo, LoadError, PortKind, Stage};
-use tutti_plugin_types::{
-    BusChannels, ChannelLayout, EditorPresence, PluginDescriptor, PluginVersion, Widths,
-};
+use tutti_clap_ffi::{AudioPortInfo, Bundle, LoadError, PortKind, Stage};
+use tutti_plugin_types::{BusChannels, ChannelLayout, EditorPresence, PluginDescriptor, Widths};
 use tutti_plugin_types::{MainThreadMarker, MainWorkHandle, PluginId, PluginRef};
 
 /// What to load: which library of a bundle and which plugin of the library.
@@ -68,15 +66,6 @@ fn load_failed(bundle_path: &Path, error: LoadError) -> ClapError {
     }
 }
 
-fn info_of(d: &DescriptorInfo) -> PluginInfo {
-    PluginInfo::new(d.id.clone(), d.name.clone())
-        .vendor(d.vendor.clone())
-        .version(PluginVersion::text(d.version.clone()))
-        .url(d.url.clone())
-        .description(d.description.clone())
-        .features(d.features.clone())
-}
-
 fn open(bundle_path: &Path, library_path: Option<&Path>) -> Result<Bundle> {
     Bundle::open(bundle_path, library_path).map_err(|e| load_failed(bundle_path, e))
 }
@@ -115,7 +104,7 @@ impl ClapLoaded {
         let index = bundle
             .select(None)
             .map_err(|e| load_failed(bundle_path, e))?;
-        Ok(info_of(&bundle.descriptors()[index]))
+        Ok(PluginInfo::from(&bundle.descriptors()[index]))
     }
 
     /// Reads every plugin a bundle's factory advertises.
@@ -131,7 +120,7 @@ impl ClapLoaded {
         bundle
             .select(None)
             .map_err(|e| load_failed(bundle_path, e))?;
-        Ok(bundle.descriptors().iter().map(info_of).collect())
+        Ok(bundle.descriptors().iter().map(PluginInfo::from).collect())
     }
 
     /// Loads and instantiates a plugin, not yet activated. Rate and block
@@ -152,7 +141,7 @@ impl ClapLoaded {
         let index = bundle
             .select(options.plugin_id.as_deref())
             .map_err(|e| load_failed(bundle_path, e))?;
-        let plugin_info = info_of(&bundle.descriptors()[index]);
+        let plugin_info = PluginInfo::from(&bundle.descriptors()[index]);
         // The file opened and the plugin chosen in it, by id even when the
         // load named none, so a reopen takes the same one.
         let origin = PluginRef::new(

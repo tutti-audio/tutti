@@ -20,6 +20,22 @@ pub use tutti_plugin_types::{
     TransportInfo, WindowHandle, WireMidi,
 };
 
+/// One factory class: the handful of fields that must stay together when
+/// walking the `IPluginFactory`.
+pub(crate) struct AudioClass {
+    /// The class id, as `IPluginFactory::createInstance` takes it.
+    pub cid: [i8; 16],
+    /// Display name from `PClassInfo::name`.
+    pub name: String,
+    /// Per-class vendor, when declared. `None` falls back to the factory's.
+    pub vendor: Option<String>,
+    /// Per-class version string, when declared.
+    pub version: Option<String>,
+    /// `|`-delimited subcategories (`"Fx|Reverb"`), when declared. `None` when
+    /// the factory is v1-only, which cannot report them at all.
+    pub sub_categories: Option<String>,
+}
+
 /// A parameter's own `[min, max]`, as the plugin's controller maps the
 /// normalized endpoints. `min <= max`; a constant parameter has `min == max`.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -83,8 +99,8 @@ pub struct PluginInfo {
     pub id: tutti_plugin_types::Uid,
     /// Display name from the factory's class info.
     pub name: String,
-    /// Vendor string; empty when the factory declares none.
-    pub vendor: String,
+    /// Vendor string; `None` when neither the class nor the factory declares one.
+    pub vendor: Option<String>,
     /// The class's version string verbatim (`PClassInfo2::version`, such as `"1.0.0.512"`);
     /// [`PluginVersion::Absent`] when the class declares none.
     pub version: PluginVersion,
@@ -126,7 +142,7 @@ impl PluginInfo {
         Self {
             id,
             name: name.into(),
-            vendor: String::new(),
+            vendor: None,
             version: PluginVersion::Absent,
             num_inputs: 2,
             num_outputs: 2,
@@ -139,11 +155,30 @@ impl PluginInfo {
         }
     }
 
-    /// Sets the vendor string.
-    #[must_use]
-    pub fn vendor(mut self, vendor: impl Into<String>) -> Self {
-        self.vendor = vendor.into();
-        self
+    /// Builds the descriptor of a factory class, with the factory's vendor for a class that
+    /// declares none. The bus counts, the MIDI buses and the 64-bit answer stay at their
+    /// empty defaults: the SDK allows those queries only on an initialized component.
+    pub(crate) fn from_class(
+        id: tutti_plugin_types::Uid,
+        class: &AudioClass,
+        factory_vendor: Option<String>,
+    ) -> Self {
+        // The class's own vendor wins over the factory's: `PClassInfo2::vendor` documents the
+        // field as "overwrite vendor information from factory info". They differ on
+        // distributor-published bundles, where the factory names the distributor and the
+        // class names the maker.
+        let vendor = class.vendor.clone().or(factory_vendor);
+        // The version is kept as the plugin wrote it (such as "1.0.0.512"); a class that
+        // declares none is `Absent`.
+        let version = PluginVersion::text(class.version.clone().unwrap_or_default());
+        Self {
+            vendor,
+            version,
+            num_inputs: 0,
+            num_outputs: 0,
+            sub_categories: class.sub_categories.clone(),
+            ..Self::new(id, class.name.clone())
+        }
     }
 
     /// Sets the version.

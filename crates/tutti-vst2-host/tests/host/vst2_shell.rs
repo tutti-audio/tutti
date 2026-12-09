@@ -37,7 +37,9 @@ fn describing_a_shell_lists_each_sub_plugin_as_that_plugin() {
     assert_eq!(plugins[0].descriptor.class.role(), PluginRole::Effect);
     assert_eq!(plugins[1].descriptor.class.role(), PluginRole::Instrument);
     assert!(
-        plugins.iter().all(|p| p.descriptor.vendor == "Tutti"),
+        plugins
+            .iter()
+            .all(|p| p.descriptor.vendor.as_deref() == Some("Tutti")),
         "each is described from its own load: {plugins:?}"
     );
 }
