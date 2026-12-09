@@ -54,8 +54,11 @@ impl Shell for Served<'_> {
     }
 
     fn load_project(&mut self, bytes: &[u8]) -> tutti_plugin_types::PluginResult<()> {
-        block_on((*self.0).load_state(bytes))
-            .unwrap_or(Err(tutti_plugin_types::StateError::PluginCrashed))
+        (*self.0)
+            .load_state(bytes)
+            .and_then(|answer| {
+                block_on(answer).unwrap_or(Err(tutti_plugin_types::StateError::PluginCrashed))
+            })
             .map_err(tutti_plugin_types::PluginError::StateFailed)
     }
 
@@ -122,7 +125,11 @@ fn through_server<F: Format>(path: PathBuf) {
     let state = saved(&handle).bytes;
     let blob = patch_mode(F::extract_blob(&state), Mode::Level);
     assert_eq!(
-        block_on(handle.load_state(&F::embed_blob(&state, &blob))),
+        block_on(
+            handle
+                .load_state(&F::embed_blob(&state, &blob))
+                .expect("sent")
+        ),
         Some(Ok(())),
         "loads"
     );
@@ -154,7 +161,7 @@ fn through_server<F: Format>(path: PathBuf) {
     // A load the plugin cannot take answers the spec's variant, as in process.
     for id in spec::unlisted_ids(F::SURFACE.preset_ids) {
         assert_eq!(
-            block_on(handle.load_preset(&id)),
+            block_on(handle.load_preset(&id).expect("sent")),
             Some(Err(F::SURFACE.unlisted_preset)),
             "{}: the answer to the unlisted {id:?}, across the boundary",
             F::NAME
@@ -465,7 +472,7 @@ fn clap_requires_process_write_is_stated_pending_until_a_block_across_the_proces
         .expect("a declared, writable parameter");
     let state = check(&a, 0);
     let c = a.controller();
-    block_on(c.load_state(&state.bytes))
+    block_on(c.load_state(&state.bytes).expect("sent"))
         .expect("answered")
         .expect("loads");
     for &(id, value) in &state.pending {
@@ -1547,7 +1554,11 @@ mod lines {
         let state = saved(handle).bytes;
         let blob = patch_lines(F::extract_blob(&state), lines);
         assert_eq!(
-            block_on(handle.load_state(&F::embed_blob(&state, &blob))),
+            block_on(
+                handle
+                    .load_state(&F::embed_blob(&state, &blob))
+                    .expect("sent")
+            ),
             Some(Ok(())),
             "takes the lines"
         );

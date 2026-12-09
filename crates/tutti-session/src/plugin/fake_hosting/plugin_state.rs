@@ -14,7 +14,7 @@ use tutti_units::{SampleRate, Samples};
 use super::{Served, host, host_served, load_fake_node};
 
 use crate::plugin::PluginSignal;
-use crate::{AnyPlugin, Key, OtherPeer, PeerState, Saved, Session};
+use crate::{AnyPlugin, Key, OtherPeer, PeerState, Saved, Session, Target};
 
 /// A fake plugin loaded in process for `s`: its handle, its knobs and the node
 /// that renders it.
@@ -341,6 +341,110 @@ fn a_replayed_write_the_plugin_did_not_answer_for_is_owed_and_sent_again() {
     let _ = super::update_raw(&mut s, None);
     assert_eq!(sent(), [(id, value)]);
     assert_eq!(s.plugin_view(key).unwrap().losses().refused, 0);
+}
+
+/// A session with a served plugin at a node whose parameters are read, and
+/// that parameter.
+fn served_with_params() -> (Session, Key<AnyPlugin>, Served, tutti_units::ParamId) {
+    let mut s = session();
+    let served = Served::new();
+    let node = s.graph.add(ForkByClone(Const::mono(0.0)));
+    let key = host_served(&mut s, node, served.handle.clone(), plugin());
+    s.commit();
+    settle(&mut s);
+    let id = tutti_units::ParamId::new(tutti_plugin::testing::PARAMS[0]);
+    (s, key, served, id)
+}
+
+/// An update, the wait for the plugin's tasks, and an update that lands them.
+fn settle(s: &mut Session) {
+    let _ = super::update_raw(s, None);
+    super::await_tasks(s);
+    let _ = super::update_raw(s, None);
+}
+
+/// Writes 0.8 to `id` while the plugin gives no answer for it, which owes it,
+/// then lets the plugin answer again, runs `act` before the session's next
+/// update, and updates.
+fn owed_across(
+    s: &mut Session,
+    key: Key<AnyPlugin>,
+    served: &Served,
+    id: tutti_units::ParamId,
+    act: impl FnOnce(&mut Session),
+) {
+    served.drop_link();
+    s.set(key.param(id).to(tutti_units::Normalized::of(0.8)))
+        .unwrap();
+    served.restore_link();
+    act(s);
+    // The second settle sends again what the read after a landing owed.
+    settle(s);
+    settle(s);
+}
+
+/// **A restore ends the epoch of the writes owed at the call** (state.load#1,
+/// fund.wanted#6): a value the plugin did not answer for, written before the
+/// restore, is the old state's and is never sent.
+#[test]
+fn a_restore_forgets_the_writes_owed_before_it() {
+    let (mut s, key, served, id) = served_with_params();
+    owed_across(&mut s, key, &served, id, |s| {
+        let restoring = restore(s, key, saved_of(plugin(), vec![1])).unwrap();
+        assert_eq!(tutti_fixtures::block_on(restoring), Ok(()));
+        land(s);
+    });
+    assert_eq!(
+        served.writes_received(id),
+        0,
+        "the old epoch's write is forgotten"
+    );
+}
+
+/// **A restore the client refused leaves the writes owed owed**: it never
+/// reached the plugin, so the plugin still holds the values they were written
+/// against and the next update sends them.
+#[test]
+fn a_restore_refused_at_the_call_leaves_the_writes_owed_owed() {
+    let (mut s, key, served, id) = served_with_params();
+    owed_across(&mut s, key, &served, id, |s| {
+        let over = vec![0u8; tutti_plugin_types::MAX_STATE_BYTES + 1];
+        let restoring = restore(s, key, saved_of(plugin(), over)).unwrap();
+        assert!(matches!(
+            tutti_fixtures::block_on(restoring),
+            Err(crate::PeerError::Refused(
+                tutti_plugin_types::StateError::TooLarge { .. }
+            ))
+        ));
+        land(s);
+    });
+    assert_eq!(served.writes_received(id), 1, "sent once, after the update");
+}
+
+/// **A sent preset load ends the epoch at the call, as a sent restore does**
+/// (fund.wanted#6): a value the plugin did not answer for, written before the
+/// load, is the old preset's and is never sent; a write made after the call is
+/// of the new epoch and is sent.
+#[test]
+fn a_sent_preset_load_ends_the_epoch_of_the_writes_owed_before_it() {
+    let (mut s, key, served, id) = served_with_params();
+    owed_across(&mut s, key, &served, id, |s| {
+        let hosted = s.graph.plugins.get(&key.erase()).unwrap();
+        let loading = s.loading_preset(
+            key.erase(),
+            hosted,
+            &tutti_plugin_types::PresetId::Location("/x.preset".into()),
+        );
+        s.set(key.param(id).to(tutti_units::Normalized::of(0.3)))
+            .unwrap();
+        assert_eq!(tutti_fixtures::block_on(loading), Ok(()));
+        land(s);
+    });
+    assert_eq!(
+        served.writes_received(id),
+        1,
+        "only the write made after the call is sent"
+    );
 }
 
 /// **A restore in flight when its node is removed answers `Released`, never

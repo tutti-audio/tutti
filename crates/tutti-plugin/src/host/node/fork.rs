@@ -953,15 +953,18 @@ mod tests {
             decode_held(&state)
         );
 
-        // The hold ended with the answer: the next flush sends what it kept.
-        tutti_plugin_types::EditPasses::flush_edits(
-            &mut wired.controller,
-            tutti_fixtures::main_thread(),
-        );
+        // The hold ends with the save's and the preset load's answers: the idle
+        // tick's next flush sends what it kept.
         tutti_fixtures::wait_until(
             "the owed writes to reach the live plugin",
             Duration::from_secs(60),
-            || !flushed_writes(&wired.record).is_empty(),
+            || {
+                tutti_plugin_types::EditPasses::flush_edits(
+                    &mut wired.controller,
+                    tutti_fixtures::main_thread(),
+                );
+                !flushed_writes(&wired.record).is_empty()
+            },
         );
         assert_eq!(flushed_writes(&wired.record), [(p1, 0.5), (p2, 0.75)]);
         tutti_fixtures::wait_until(

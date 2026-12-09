@@ -203,7 +203,7 @@ fn a_chunk_plugin_forks_with_the_live_chunk_and_renders_offline() {
     let _env = ProbeEnv::new(true);
     let (client, handle) = load();
     assert_eq!(
-        block_on(handle.load_state(&chunk_state(&[7, 1, 2]))),
+        block_on(handle.load_state(&chunk_state(&[7, 1, 2])).expect("sent")),
         Some(Ok(())),
         "the probe takes a chunk"
     );
@@ -246,7 +246,10 @@ fn a_plugin_without_chunks_forks_with_its_program_and_parameters() {
         .map(|p| p.id)
         .find(|id| *id == PresetId::Number(1))
         .expect("the probe declares two programs");
-    assert_eq!(block_on(handle.load_preset(&program_1)), Some(Ok(())));
+    assert_eq!(
+        block_on(handle.load_preset(&program_1).expect("sent")),
+        Some(Ok(()))
+    );
     handle
         .send_parameter(ParamId::new(0), Normalized::of(0.75))
         .expect("a declared parameter");
@@ -361,7 +364,7 @@ fn a_plugin_handed_back_by_into_client_forks() {
     .expect("the probe opens");
     let handle = plugin.handle().clone();
     assert_eq!(
-        block_on(handle.load_state(&chunk_state(&[5]))),
+        block_on(handle.load_state(&chunk_state(&[5])).expect("sent")),
         Some(Ok(())),
         "the probe takes a chunk"
     );
@@ -523,7 +526,7 @@ fn a_live_program_out_of_the_second_instances_range_is_a_named_error() {
     let mut env = ProbeEnv::new(true);
     let (client, handle) = load();
     assert_eq!(
-        block_on(handle.load_preset(&PresetId::Number(1))),
+        block_on(handle.load_preset(&PresetId::Number(1)).expect("sent")),
         Some(Ok(()))
     );
     env.set("TUTTI_VST2_PROBE_PROGRAMS", "1");
