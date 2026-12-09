@@ -23,7 +23,6 @@
 use crate::MidiTranslation;
 use crate::midi_map::MidiTranslator;
 use crate::node_losses::LossCounts;
-use crate::param_delivery::chunk_offset;
 use std::marker::PhantomData;
 use std::sync::Arc;
 use tutti_buffers::{Float, MaxBlock};
@@ -764,7 +763,7 @@ impl<L: Loaded + 'static> ModeAnnouncer for LiveView<L> {
 }
 
 /// Moves the host's parameter writes since the last call into the block's
-/// changes, at chunk frame `at`: each is sent though the plugin has the value
+/// changes, at frame `at` of a chunk of `chunk` frames: each is sent though the plugin has the value
 /// from this node already, since the write says where it stands, and carries
 /// the epoch it was drained in. Returns the generation the drain swept (`None`
 /// when it took nothing: no port, a refused claim or a load in progress), which
@@ -774,10 +773,12 @@ pub(super) fn take_edits(
     edits: Option<&EditPort>,
     params: &mut ParamDelivery,
     at: usize,
+    chunk: Samples,
 ) -> Option<Generation> {
-    let offset = chunk_offset(at);
     edits?.drain(|id, value, epoch| {
-        params.write(id, offset, value.get(), epoch);
+        if let Some(offset) = params.chunk_offset(at, chunk) {
+            params.write(id, offset, value.get(), epoch);
+        }
     })
 }
 

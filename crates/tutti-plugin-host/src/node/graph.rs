@@ -234,13 +234,17 @@ where
                 if phase == 0 {
                     this.params.begin();
                     this.intake.new_chunk();
-                    this.segments.begin(chunk);
                 }
                 // The host's writes since the last piece, on this piece's
                 // first frame; a node with no Processor leaves them in their
                 // slots.
                 if processor.is_some()
-                    && let Some(swept) = take_edits(this.edits.as_ref(), &mut this.params, phase)
+                    && let Some(swept) = take_edits(
+                        this.edits.as_ref(),
+                        &mut this.params,
+                        phase,
+                        Samples::new(chunk),
+                    )
                 {
                     this.drained = swept;
                 }
@@ -259,13 +263,14 @@ where
                     at,
                     n,
                     phase,
+                    Samples::new(chunk),
                     cx,
                     &mut this.segments,
                     &mut this.params,
                     |e, frame, params| match e.kind {
                         EventKind::Midi(ump) => {
                             // A mapped controller is a parameter point, not MIDI.
-                            if table.take(params, frame, ump) {
+                            if table.take(params, frame, Samples::new(chunk), ump) {
                                 return;
                             }
                             // On the piece's frames; `frame` is the chunk's.
@@ -463,7 +468,8 @@ where
         this.scales.changes.clear();
         this.params.begin();
         if processor.is_some()
-            && let Some(swept) = take_edits(this.edits.as_ref(), &mut this.params, 0)
+            && let Some(swept) =
+                take_edits(this.edits.as_ref(), &mut this.params, 0, Samples::new(size))
         {
             this.drained = swept;
         }
@@ -482,13 +488,14 @@ where
             0,
             size,
             0,
+            Samples::new(size),
             cx,
             &mut this.segments,
             &mut this.params,
             |e, frame, params| match e.kind {
                 EventKind::Midi(ump) => {
                     // A mapped controller is a parameter point, not MIDI.
-                    if table.take(params, frame, ump) {
+                    if table.take(params, frame, Samples::new(size), ump) {
                         return;
                     }
                     let event = WireMidi::at(e.offset, ump);

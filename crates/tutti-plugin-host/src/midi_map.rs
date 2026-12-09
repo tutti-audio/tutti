@@ -81,9 +81,9 @@ use tutti_rt::{
     TallyWriter, generation_watch, tally,
 };
 use tutti_ump::{Address, MidiChannel, MidiGroup, U7, Ump, Voice2};
-use tutti_units::{Bipolar, Messages, Normalized, ParamId};
+use tutti_units::{Bipolar, Messages, Normalized, ParamId, Samples};
 
-use crate::param_delivery::{ParamDelivery, chunk_offset};
+use crate::param_delivery::ParamDelivery;
 
 /// The controllers a channel's row holds: Control Changes 0 to 127, channel
 /// pressure and pitch bend.
@@ -221,12 +221,19 @@ impl MidiTable {
     }
 
     /// Takes `ump` into `params` when the map names its controller: a point at
-    /// chunk frame `frame`, answered [`Mapped`](Taken::Mapped) for the caller to
+    /// chunk frame `frame` of a chunk of `chunk` frames (a frame outside it is
+    /// skipped and counted by the delivery), answered [`Mapped`](Taken::Mapped) for the caller to
     /// leave the message out of the plugin's MIDI. A message nothing maps changes
     /// nothing and is [`Unmapped`](Taken::Unmapped), or
     /// [`Untranslatable`](Taken::Untranslatable) when an entry names its kind on
     /// its channel. Allocation-free.
-    pub(crate) fn take(&self, params: &mut ParamDelivery, frame: usize, ump: Ump) -> Taken {
+    pub(crate) fn take(
+        &self,
+        params: &mut ParamDelivery,
+        frame: usize,
+        chunk: Samples,
+        ump: Ump,
+    ) -> Taken {
         if self.empty {
             return Taken::Unmapped;
         }
@@ -258,7 +265,9 @@ impl MidiTable {
         };
         // A parameter the plugin does not list refuses the point, counted by
         // the delivery; the message was mapped all the same.
-        params.point(param, chunk_offset(frame), value.get());
+        if let Some(at) = params.chunk_offset(frame, chunk) {
+            params.point(param, at, value.get());
+        }
         Taken::Mapped
     }
 }
@@ -507,8 +516,14 @@ impl Lent<'_> {
     /// [`MidiTable::take`], tallying an untranslatable message for
     /// [`finish`](Self::finish): `true` when the message is mapped and left out of
     /// the plugin's MIDI. Allocation-free.
-    pub(crate) fn take(&mut self, params: &mut ParamDelivery, frame: usize, ump: Ump) -> bool {
-        match self.table.take(params, frame, ump) {
+    pub(crate) fn take(
+        &mut self,
+        params: &mut ParamDelivery,
+        frame: usize,
+        chunk: Samples,
+        ump: Ump,
+    ) -> bool {
+        match self.table.take(params, frame, chunk, ump) {
             Taken::Mapped => true,
             Taken::Untranslatable => {
                 self.untranslatable += Messages::new(1);
@@ -558,12 +573,15 @@ mod tests {
         MidiTable::effective(declared, MidiMapApplied::Host, app, Generation::new(0))
     }
 
+    /// The chunk length the tests' delivery is prepared for.
+    const CHUNK: Samples = Samples::new(256);
+
     /// A delivery with parameters 1 and 2, closed, and its counters.
     fn delivery() -> (ParamDelivery, Arc<DeliveryCounters>) {
         let counters = Arc::new(DeliveryCounters::default());
         let mut d =
             ParamDelivery::closed([ParamId::new(1), ParamId::new(2)], Arc::clone(&counters));
-        d.prepare(256);
+        d.prepare(CHUNK.get());
         d.begin();
         (d, counters)
     }
@@ -581,7 +599,7 @@ mod tests {
 
     /// Whether `t` maps `ump`, as the node leaves it out of the plugin's MIDI.
     fn mapped(t: &MidiTable, d: &mut ParamDelivery, frame: usize, ump: Ump) -> bool {
-        t.take(d, frame, ump) == Taken::Mapped
+        t.take(d, frame, CHUNK, ump) == Taken::Mapped
     }
 
     fn ump_cc(channel: u8, controller: CCNumber, word: u32) -> Ump {
@@ -668,11 +686,11 @@ mod tests {
         let program =
             |channel| tutti_fixtures::midi::program_change(MidiChannel::of(channel), 5, None);
         let poly = |channel| tutti_fixtures::midi::poly_pressure(MidiChannel::of(channel), 60, 1);
-        assert_eq!(t.take(&mut d, 0, program(9)), Taken::Untranslatable);
-        assert_eq!(t.take(&mut d, 0, poly(2)), Taken::Untranslatable);
-        assert_eq!(t.take(&mut d, 0, poly(3)), Taken::Unmapped);
+        assert_eq!(t.take(&mut d, 0, CHUNK, program(9)), Taken::Untranslatable);
+        assert_eq!(t.take(&mut d, 0, CHUNK, poly(2)), Taken::Untranslatable);
+        assert_eq!(t.take(&mut d, 0, CHUNK, poly(3)), Taken::Unmapped);
         let cc7 = tutti_fixtures::midi::cc(MidiChannel::of(2), CCNumber::of(7), 7);
-        assert_eq!(t.take(&mut d, 0, cc7), Taken::Mapped);
+        assert_eq!(t.take(&mut d, 0, CHUNK, cc7), Taken::Mapped);
         let other_group = tutti_fixtures::midi::program_change(
             Address {
                 group: MidiGroup::of(1),
@@ -681,10 +699,13 @@ mod tests {
             5,
             None,
         );
-        assert_eq!(t.take(&mut d, 0, other_group), Taken::Unmapped);
+        assert_eq!(t.take(&mut d, 0, CHUNK, other_group), Taken::Unmapped);
 
         let only = table(&[], &[assign(None, MidiSource::ProgramChange, 1)]);
-        assert_eq!(only.take(&mut d, 0, program(0)), Taken::Untranslatable);
+        assert_eq!(
+            only.take(&mut d, 0, CHUNK, program(0)),
+            Taken::Untranslatable
+        );
     }
 
     /// **A MIDI 1.0 controller reads on the MIDI 2.0 scale of M2-115**: 0 is 0,
@@ -710,6 +731,28 @@ mod tests {
             assert_eq!(got[0].0, at_frame(17).get());
             assert!((got[0].1 - expected).abs() < 1e-12, "{value}: {got:?}");
         }
+    }
+
+    /// **A mapped controller on a frame outside the chunk is no point**: the
+    /// chunk's last frame keeps its own offset, the frame after it is skipped and
+    /// counted once, and the message is mapped all the same.
+    #[test]
+    fn a_mapped_controller_outside_the_chunk_is_skipped_and_counted_once() {
+        let t = table(&[assign(Some(0), cc(74), 1)], &[]);
+        let (mut d, _) = delivery();
+        let ump = ump_cc(0, CCNumber::BRIGHTNESS, 0x8000_0000);
+        let last = CHUNK.get() - 1;
+        assert!(mapped(&t, &mut d, last, ump));
+        assert_eq!(points(&d, 1).len(), 1);
+        assert_eq!(points(&d, 1)[0].0, last as u32);
+        assert_eq!(d.losses().outside_chunk.get(), 0);
+        assert!(mapped(&t, &mut d, CHUNK.get(), ump));
+        assert_eq!(
+            points(&d, 1).len(),
+            1,
+            "the frame past the chunk sends none"
+        );
+        assert_eq!(d.losses().outside_chunk.get(), 1);
     }
 
     /// **A MIDI 2.0 controller keeps its 32-bit word**: a word one step above the
@@ -866,21 +909,27 @@ mod tests {
         let program = tutti_fixtures::midi::program_change(MidiChannel::of(0), 5, None);
         let (mut d, _) = delivery();
         let by_unit = table_applied(&entry, MidiMapApplied::Plugin, &[]);
-        assert_eq!(by_unit.take(&mut d, 0, program), Taken::Unmapped);
+        assert_eq!(by_unit.take(&mut d, 0, CHUNK, program), Taken::Unmapped);
         let by_host = table_applied(&entry, MidiMapApplied::Host, &[]);
-        assert_eq!(by_host.take(&mut d, 0, program), Taken::Untranslatable);
+        assert_eq!(
+            by_host.take(&mut d, 0, CHUNK, program),
+            Taken::Untranslatable
+        );
         let by_app = table_applied(&[], MidiMapApplied::Plugin, &entry);
-        assert_eq!(by_app.take(&mut d, 0, program), Taken::Untranslatable);
+        assert_eq!(
+            by_app.take(&mut d, 0, CHUNK, program),
+            Taken::Untranslatable
+        );
         let on_two = [assign(Some(2), MidiSource::ProgramChange, 1)];
         let on_any = [assign(None, MidiSource::ProgramChange, 2)];
         let both = table_applied(&on_two, MidiMapApplied::Plugin, &on_any);
         let two = tutti_fixtures::midi::program_change(MidiChannel::of(2), 5, None);
         assert_eq!(
-            both.take(&mut d, 0, two),
+            both.take(&mut d, 0, CHUNK, two),
             Taken::Unmapped,
             "the unit's channel entry wins"
         );
-        assert_eq!(both.take(&mut d, 0, program), Taken::Untranslatable);
+        assert_eq!(both.take(&mut d, 0, CHUNK, program), Taken::Untranslatable);
     }
 
     /// **A write is applied once the node's published generation reaches it, and

@@ -778,3 +778,24 @@ fn a_queue_keeps_its_grid_marks_when_it_takes_a_block() {
     let stats = counters.snapshot();
     assert_eq!((stats.grid_points_dropped, stats.points_merged), (1, 0));
 }
+
+/// **A chunk frame's offset is its frame against the chunk's own length**: the
+/// last frame keeps its offset exactly, the frame at the length is refused and
+/// counted once, and a frame far past it is refused the same way (never read
+/// as the last frame).
+#[test]
+fn a_chunk_offset_is_the_frame_against_the_chunks_length() {
+    let d = ParamDelivery::new([op(1)], Arc::<DeliveryCounters>::default());
+    let len = Samples::new(100);
+    assert_eq!(d.chunk_offset(99, len).map(Offset::get), Some(99));
+    assert_eq!(d.losses().outside_chunk.get(), 0);
+    assert_eq!(d.chunk_offset(100, len), None);
+    assert_eq!(d.losses().outside_chunk.get(), 1);
+    assert_eq!(d.chunk_offset(1 << 40, len), None);
+    assert_eq!(d.losses().outside_chunk.get(), 2);
+    assert_eq!(
+        d.chunk_offset(0, Samples::new(0)),
+        None,
+        "an empty chunk has no frame"
+    );
+}

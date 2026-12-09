@@ -572,9 +572,13 @@ mod tests {
     use tutti_graph_node::ParamRamp;
     use tutti_ump::{Message, MidiChannel, NoteNumber, U7, Ump, Voice1};
 
-    /// The offset `n` frames into a block no test fills.
+    /// The block length the test offsets are in: past the largest offset any
+    /// test uses.
+    const BLOCK: Samples = Samples::new(4096);
+
+    /// The offset `n` frames into a block of [`BLOCK`] frames.
     fn at(n: u32) -> Offset {
-        Offset::clamped(n, Samples::new(u32::MAX as usize))
+        Offset::of(Samples::new(n as usize), BLOCK)
     }
 
     /// [`EventFifo::push`] of a list of events.

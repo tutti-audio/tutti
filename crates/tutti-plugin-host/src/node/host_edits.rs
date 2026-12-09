@@ -485,6 +485,35 @@ mod tests {
         );
     }
 
+    /// **A host write on a frame outside the chunk is skipped and counted once**:
+    /// the chunk's last frame keeps its own offset, the frame after it reaches no
+    /// queue, and either way the drain consumed the write.
+    #[test]
+    fn a_host_write_outside_the_chunk_is_skipped_and_counted_once() {
+        use crate::{DeliveryCounters, ParamDelivery};
+        let chunk = tutti_units::Samples::new(64);
+        let (post, port) = host_edits([id(1)]);
+        let mut params = ParamDelivery::new([id(1)], Arc::<DeliveryCounters>::default());
+        params.prepare(chunk.get());
+        params.begin();
+        post.write(id(1), Normalized::of(0.75)).unwrap();
+        super::super::client::take_edits(Some(&port), &mut params, 63, chunk);
+        let offsets = |p: &ParamDelivery| -> Vec<u32> {
+            p.chunk()
+                .queues
+                .iter()
+                .flat_map(|q| q.points.iter().map(|pt| pt.sample_offset.get()))
+                .collect()
+        };
+        assert_eq!(offsets(&params), [63]);
+        assert_eq!(params.losses().outside_chunk.get(), 0);
+        post.write(id(1), Normalized::of(0.25)).unwrap();
+        super::super::client::take_edits(Some(&port), &mut params, 64, chunk);
+        assert_eq!(offsets(&params), [63], "nothing reached the queue");
+        assert_eq!(params.losses().outside_chunk.get(), 1);
+        assert_eq!(drained(&port), [], "the write was consumed");
+    }
+
     /// **A level is latest-wins per kind, and one told at once supersedes the
     /// one waiting**: a newer mode replaces an older no job has taken, the two
     /// kinds do not touch each other, a level superseded is not owed, and one

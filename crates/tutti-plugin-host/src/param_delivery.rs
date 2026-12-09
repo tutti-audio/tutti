@@ -133,20 +133,11 @@ use crate::node_losses::{Count, LossCounts};
 use tutti_graph_node::Offset;
 #[cfg(test)]
 use tutti_plugin_types::fake::at_frame;
-use tutti_plugin_types::{MAX_CHUNK, ParameterChanges, ParameterQueue, epoch_before};
+use tutti_plugin_types::{ParameterChanges, ParameterQueue, epoch_before};
 use tutti_rt::{CappedVec, Tally};
 use tutti_units::ParamId;
 use tutti_units::Samples;
 use tutti_units::{LineRange, Normalized};
-
-/// The offset of chunk frame `frame`: a chunk is at most [`MAX_CHUNK`] frames,
-/// and a frame past it reads as the last.
-pub(crate) fn chunk_offset(frame: usize) -> Offset {
-    Offset::clamped(
-        u32::try_from(frame).unwrap_or(u32::MAX),
-        Samples::new(MAX_CHUNK),
-    )
-}
 
 /// A slot with no queue in the chunk being filled.
 const NO_QUEUE: u32 = u32::MAX;
@@ -669,6 +660,17 @@ impl ParamDelivery {
     /// (`DeliveryCounters::count_transport_dropped`). RT-safe.
     pub(crate) fn count_transport_dropped(&self, n: u64) {
         self.counters.count_transport_dropped(n);
+    }
+
+    /// The offset of chunk frame `frame` in a chunk of `len` frames. A frame
+    /// outside the chunk is no point: `None`, counted in
+    /// `LossCounts::outside_chunk`. Allocation-free.
+    pub(crate) fn chunk_offset(&self, frame: usize, len: Samples) -> Option<Offset> {
+        let offset = Offset::new(Samples::new(frame), len);
+        if offset.is_none() {
+            self.counters.losses.outside_chunk.add(1);
+        }
+        offset
     }
 
     /// What the node lost besides parameter points and MIDI input, counted by
