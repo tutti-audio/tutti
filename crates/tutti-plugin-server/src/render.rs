@@ -1731,6 +1731,8 @@ mod tests {
         /// Runs every block, refusing two inputs and three
         /// parameter writes.
         Refuse,
+        /// Counts four refused input pulls and fails.
+        RefuseThenFail,
     }
 
     /// A stand-in plugin.
@@ -1777,6 +1779,10 @@ mod tests {
                     out.count_input_pulls_refused(4);
                     out.count_params_refused(3);
                     return Ok(());
+                }
+                Mode::RefuseThenFail => {
+                    out.count_input_pulls_refused(4);
+                    true
                 }
                 Mode::Alternate => self.blocks % 2 == 1,
                 Mode::Owned(errors) => {
@@ -1953,6 +1959,21 @@ mod tests {
         assert_eq!(refusals(&mut side, 2), one_block, "cleared between blocks");
         let (_link, mut side) = link().expect("bells");
         assert_eq!(refusals(&mut side, 1), Refusals::default(), "no seat");
+    }
+
+    /// **A failed block's reply still carries the input pulls it counted**, as
+    /// the in-process node adds them for a failed block.
+    #[test]
+    fn a_failed_blocks_reply_carries_its_refused_input_pulls() {
+        let (_link, mut side, _host) = seated(Faulty::new(Mode::RefuseThenFail));
+        for seq in 1..=2 {
+            match side.handle(block(seq)).unwrap() {
+                Some(AudioReply::AudioProcessed { refusals, .. }) => {
+                    assert_eq!(refusals.input_pulls, 4, "block {seq}");
+                }
+                other => panic!("not a block's answer: {other:?}"),
+            }
+        }
     }
 
     /// **The refused input pulls of a real AU cross the wire per block**: the

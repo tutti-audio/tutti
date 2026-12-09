@@ -485,7 +485,7 @@ impl AudioPipeline {
             // Whether every output sample of the block is exactly zero: a
             // plugin's *sleep* is believed only over silence.
             let mut silent = true;
-            let mut failure = None;
+            let failure;
             self.status = BlockStatus::Continue;
             let Self {
                 scratch,
@@ -518,12 +518,8 @@ impl AudioPipeline {
                         plugin_output,
                         |plugin, io| plugin.render_f32(io),
                     );
-                    if let Err(error) = processed {
-                        failed_blocks.add(1);
-                        failure = Some(error);
-                        plugin_output.clear();
-                        all_channels_written = false;
-                    } else {
+                    failure = processed.err();
+                    if failure.is_none() {
                         // Sanitize before it leaves the subprocess: a misbehaving
                         // plugin can emit NaN/Inf that would otherwise poison the
                         // entire downstream graph. Unconditional — this is a
@@ -558,12 +554,8 @@ impl AudioPipeline {
                         plugin_output,
                         |plugin, io| plugin.render_f64(io),
                     );
-                    if let Err(error) = processed {
-                        failed_blocks.add(1);
-                        failure = Some(error);
-                        plugin_output.clear();
-                        all_channels_written = false;
-                    } else {
+                    failure = processed.err();
+                    if failure.is_none() {
                         // Sanitize NaN/Inf — see the F32 arm above.
                         let mut nonfinite = false;
                         for (ch, chan) in output.iter_mut().enumerate().take(out_n) {
@@ -578,11 +570,16 @@ impl AudioPipeline {
                 }
             }
 
+            if failure.is_some() {
+                fail_block(failed_blocks, plugin_output);
+                all_channels_written = false;
+            }
+
             // What the plugin said of itself at the end of the block, for the
             // reply. A sleep is sent only over a silent
             // block with no MIDI-out, because the host parks its node on it
             // and the executor writes silence for a parked node. A block the
-            // plugin failed said nothing (`plugin_output` was cleared).
+            // plugin failed said nothing but its refused input pulls.
             self.status = match self.plugin_output.status() {
                 BlockStatus::Sleep
                     if silent
@@ -686,6 +683,16 @@ fn render_block<S: Float>(
     let buffer = InputOutput::from_slices(Samples::new(size), &in_refs, &mut out_refs)
         .map_err(|_| BlockFault("the block's channels differ in length"))?;
     render(plugin, &mut PluginIo { buffer, ctx, out }).map_err(BlockFault::of)
+}
+
+/// Counts a failed block and empties its output but for the refused input
+/// pulls: the Processor's cursor moved when it counted them, so the reply
+/// carries them as the in-process node does.
+fn fail_block(failed_blocks: &mut TallyWriter<u64>, output: &mut ProcessOutput) {
+    failed_blocks.add(1);
+    let pulls = output.input_pulls_refused();
+    output.clear();
+    output.count_input_pulls_refused(pulls);
 }
 
 #[cfg(test)]
