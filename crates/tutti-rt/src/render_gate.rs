@@ -54,10 +54,9 @@
 //! `close` waits on the control thread until the count reads zero (`Acquire`,
 //! so every admitted render's work is ordered before what the caller does
 //! next). A render lasts at most one block, so it backs off:
-//! a spin, then yields, then sleeps of at most a millisecond, for a fixed
-//! ceiling of 10,200 backoff steps: at least ten seconds of sleeps, longer where
-//! the OS stretches a one-millisecond sleep. The ceiling counts steps and reads
-//! no clock.
+//! a spin, then yields, then sleeps of at most a millisecond, up to a fixed
+//! ceiling (see [`RenderGate::close`], "Panics"). The ceiling counts steps and
+//! reads no clock.
 //!
 //! The render's drop stays one `fetch_sub`: waking a parked waiter would need an
 //! unparker per gate, and a wait is rare and short, so polling costs the audio
@@ -84,11 +83,12 @@ const HELD: u64 = 4;
 const STATE: u64 = 0b111;
 /// One render in the count.
 const ONE: u64 = 1 << 3;
-/// The backoff steps `close` waits for the admitted renders before it panics:
-/// 10,200 here. A `Backoff` takes 64 spin steps and 128 yield steps, then
-/// sleeps of 32, 64, 128, 256 and 512 us (992 us over 5 steps), then 1 ms per
-/// step: 192 + 5 + about 9,999 one-millisecond steps reach ten seconds, and
-/// 10,200 clears it with margin (longer where the OS stretches a sleep).
+/// The backoff steps `close` waits for the admitted renders before it panics
+/// (the figure is on [`RenderGate::close`], "Panics"). A `Backoff` takes 64
+/// spin steps and 128 yield steps, then sleeps of 32, 64, 128, 256 and 512 us
+/// (992 us over 5 steps), then 1 ms per step: 192 + 5 + about 9,999
+/// one-millisecond steps reach the ten-second floor, and the ceiling clears it
+/// with margin.
 #[cfg(not(loom))]
 const MAX_SNOOZES: u32 = 10_200;
 /// Under `loom` the ceiling is 100,000 steps, each a model-thread yield; a
