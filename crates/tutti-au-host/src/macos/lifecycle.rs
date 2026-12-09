@@ -14,14 +14,14 @@ use tutti_plugin_types::{
     Activation, Loaded, MainThreadMarker, ModeAnswer, PluginError, Prepare, Refused, RestartRules,
     Stuck, Widths, sysex_assembler,
 };
-use tutti_rt::{ControlDrop, Publisher};
+use tutti_rt::Publisher;
 
 use crate::automation::{Stage, schedule_pending};
 use crate::control::plugin_error;
 use crate::controller::AuController;
 use crate::error::AuError;
 use crate::instance::AuLoaded;
-use crate::processor::{AfterUninitialize, AuProcessor, MidiOut, ProcessorParts, Rendering};
+use crate::processor::{AuProcessor, MidiOut, ProcessorParts, Rendering};
 
 /// An AUv2 unit renders 32-bit audio only: what a loaded unit and its
 /// descriptor both report.
@@ -78,6 +78,10 @@ impl Loaded for AuLoaded {
     /// Uninitialize is what stops the AU firing the input render callback, and
     /// the renderer withdraws the callback itself before freeing; the
     /// rendering's own uninitialize is then a no-op.
+    ///
+    /// # Panics
+    /// When a render is still admitted past the gate's wait ceiling
+    /// ([`RenderGate::close`](tutti_rt::RenderGate::close)).
     ///
     /// # Errors
     /// [`Stuck`] hands both halves back, as they were, for a pair from two
@@ -191,17 +195,16 @@ impl AuLoaded {
             })
             .ok()
         };
-        let mut rendering = Box::new(Rendering {
-            _control: ControlDrop::new(),
-            unit: unit.clone(),
-            notify: AfterUninitialize::new(&unit, notify),
-            renderer: AfterUninitialize::new(&unit, renderer),
-            midi_out: AfterUninitialize::new(&unit, midi_out),
+        let mut rendering = Box::new(Rendering::new(
+            unit.clone(),
+            notify,
+            renderer,
+            midi_out,
             midi_out_refusal,
-        });
+        ));
 
         if self.config().channels.input_elements > 0
-            && let Err(e) = rendering.renderer.install_input_callback()
+            && let Err(e) = rendering.renderer_mut().install_input_callback()
         {
             // The AU *is* initialized at this point, so backing out has to undo
             // that too. The reported error is always `e`, the install failure: a
