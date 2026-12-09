@@ -887,11 +887,15 @@ const STUBBORN_CID: TUID = uid(0x5453_4850, 0x5348_4152, 0x4544_5445, 0x5354_000
 /// The class that refuses `initialize`.
 const REFUSING_CID: TUID = uid(0x5453_4850, 0x5348_4152, 0x4544_5445, 0x5354_0002);
 
+/// The class whose `createInstance` answers `kResultFalse`.
+const CREATE_REFUSED_CID: TUID = uid(0x5453_4850, 0x5348_4152, 0x4544_5445, 0x5354_0004);
+
 struct Factory {
     context: HostContext,
 }
 
-/// Class `index`'s id and name: the plugin, then a copy that refuses `initialize`.
+/// Class `index`'s id and name: the plugin, a copy that refuses `initialize`, one the factory
+/// refuses to create, then one that refuses processing (the last class loads).
 fn class_at(index: i32) -> Option<(TUID, &'static str)> {
     match index {
         0 => Some((CID, "Tutti Shared Test Plugin")),
@@ -900,6 +904,10 @@ fn class_at(index: i32) -> Option<(TUID, &'static str)> {
             "Tutti Shared Test Plugin (initialize refused)",
         )),
         2 => Some((
+            CREATE_REFUSED_CID,
+            "Tutti Shared Test Plugin (create refused)",
+        )),
+        3 => Some((
             STUBBORN_CID,
             "Tutti Shared Test Plugin (processing refused)",
         )),
@@ -972,7 +980,7 @@ impl IPluginFactoryTrait for Factory {
         kResultOk
     }
     unsafe fn countClasses(&self) -> i32 {
-        3
+        4
     }
     unsafe fn getClassInfo(&self, index: i32, info: *mut PClassInfo) -> tresult {
         let Some((cid, name)) = class_at(index) else {
@@ -994,6 +1002,9 @@ impl IPluginFactoryTrait for Factory {
     ) -> tresult {
         // SAFETY, for this function's `unsafe` blocks: `cid` points at a TUID; `iid` and `obj` are `queryInterface`'s arguments.
         let wanted = unsafe { *(cid as *const TUID) };
+        if wanted == CREATE_REFUSED_CID {
+            return kResultFalse;
+        }
         if wanted != CID && wanted != REFUSING_CID && wanted != STUBBORN_CID {
             return kInvalidArgument;
         }

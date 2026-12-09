@@ -167,7 +167,6 @@ statement binds the host's mapping of that format only (`00-conventions.md` §0.
 - CLAP: a module's entry and exit are reference-counted; their exclusion of every other call is
   unverified (`load.clap#5`).
 - VST2: the answers during the entry call and `effOpen` are unverified (`load.amb#1`).
-- VST3 describe creates each component and hides one that fails.
 - The scan's probe loads every plugin of every format to read its widths
   (`PluginDescriptor.widths`), which `load.describe#2` forbids; a scan cannot show widths before a
   load. AU describe leaves out a unit the system

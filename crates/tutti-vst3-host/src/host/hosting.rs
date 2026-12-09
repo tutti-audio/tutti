@@ -37,9 +37,9 @@ impl InProcess for Vst3Loaded {
 }
 
 impl Describe for Vst3Loaded {
-    /// The factory's audio classes that can be created, read without
-    /// initializing one: an editor is a property of an instance, so each is
-    /// [`EditorPresence::Unknown`].
+    /// Every audio class the factory lists, a class that will not instantiate
+    /// included, read without creating or initializing one. An editor is a
+    /// property of an instance, so each is [`EditorPresence::Unknown`].
     fn describe(
         _main: MainThreadMarker,
         path: &Path,

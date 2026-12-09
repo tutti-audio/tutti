@@ -450,16 +450,6 @@ impl Module {
         unsafe { ComPtr::from_raw(obj as *mut I) }.ok_or(Vst3Error::InternalError)
     }
 
-    /// Creates the component of a class and releases it again, to find out
-    /// whether the class instantiates at all. Calls nothing on it.
-    ///
-    /// # Errors
-    ///
-    /// The factory's error.
-    pub fn check_instantiable(&self, cid: &[i8; 16]) -> Result<(), Vst3Error> {
-        self.create_component(cid).map(drop)
-    }
-
     /// Creates the component of a class.
     ///
     /// Crate-private because the component is a bare COM reference: it does not
