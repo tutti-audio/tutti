@@ -4,7 +4,7 @@
 //!
 //! One test per format reads the shared plugin's descriptor, and one test each
 //! reads a file of several plugins (a CLAP factory of two, a VST3 factory of
-//! three audio classes, a VST2 shell of two sub-plugins) and loads each plugin by
+//! four audio classes, a VST2 shell of two sub-plugins) and loads each plugin by
 //! the `PluginRef` its entry gives. The CLAP plugin's
 //! `init` also misbehaves by file name (`clap.rs`, `InitMode`): a probe sends
 //! no state and a plugin may be configured by no environment variable, so the
@@ -158,8 +158,9 @@ fn vst2_is_probed_through_the_binary() {
 }
 
 /// **A VST3 factory is every audio class it lists**, one entry per class id, in the
-/// factory's order (`class_at` in the shared plugin: the plugin, then a copy that
-/// refuses `initialize`, then one that refuses processing). The C++ plugin's factory
+/// factory's order (`class_at` in the shared plugin: the plugin, a copy that
+/// refuses `initialize`, one the factory refuses to create, then one that refuses
+/// processing). The C++ plugin's factory
 /// has one audio class (and a controller class, which is no plugin).
 #[test]
 fn vst3_is_probed_through_the_binary() {
@@ -172,6 +173,7 @@ fn vst3_is_probed_through_the_binary() {
         [
             "Tutti Shared Test Plugin",
             "Tutti Shared Test Plugin (initialize refused)",
+            "Tutti Shared Test Plugin (create refused)",
             "Tutti Shared Test Plugin (processing refused)",
         ]
     );
@@ -185,12 +187,12 @@ fn vst3_is_probed_through_the_binary() {
         "{classes:?}"
     );
     let ids: std::collections::HashSet<_> = classes.iter().collect();
-    assert_eq!(ids.len(), 3, "one id per class: {found:?}");
+    assert_eq!(ids.len(), 4, "one id per class: {found:?}");
 }
 
 /// A VST3 plugin's widths are its `canProcessSampleSize(kSample64)` answer; a
-/// class that refuses `initialize` never answers, so its widths are unread
-/// (`None`), never 32-bit only.
+/// class that refuses `initialize` or creation never answers, so its widths are
+/// unread (`None`), never 32-bit only.
 ///
 /// It is also the pin for "a failed widths load never costs the listing": the
 /// refusing class is still listed, and the file's other classes keep theirs. A
@@ -200,10 +202,11 @@ fn vst3_is_probed_through_the_binary() {
 fn vst3_widths_are_the_sample_size_answer_and_unread_when_the_class_will_not_load() {
     let db = probe_db(&bundle_of(&vst3_module())).expect("probes");
     let widths: Vec<_> = db.plugins().map(|p| p.descriptor.widths).collect();
-    assert_eq!(widths.len(), 3, "the refusing class is still listed");
+    assert_eq!(widths.len(), 4, "the refusing classes are still listed");
     assert_eq!(widths[0], Some(spec::WIDTHS));
     assert_eq!(widths[1], None, "initialize refused: nothing to ask");
-    assert_eq!(widths[2], Some(spec::WIDTHS), "a later class keeps its own");
+    assert_eq!(widths[2], None, "create refused: nothing to ask");
+    assert_eq!(widths[3], Some(spec::WIDTHS), "a later class keeps its own");
 }
 
 #[test]
@@ -286,12 +289,12 @@ fn a_clap_factory_of_two_plugins_is_probed_as_two() {
     }
 }
 
-/// A served load of a VST3 class's ref loads that class: the third of the shared
-/// plugin's three, which a load of the file's first would not be.
+/// A served load of a VST3 class's ref loads that class: the last of the shared
+/// plugin's four, which a load of the file's first would not be.
 #[test]
 fn a_served_vst3_load_picks_the_class_its_ref_names() {
     let db = probe_db(&bundle_of(&vst3_module())).expect("probes");
-    let entry = db.plugins().nth(2).expect("a third class");
+    let entry = db.plugins().nth(3).expect("a fourth class");
     assert_eq!(
         Some(served_id(&entry.plugin_ref())),
         entry.id.cloned(),

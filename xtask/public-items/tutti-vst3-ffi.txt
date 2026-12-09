@@ -90,7 +90,6 @@ fn module::FactoryInfo::classes_discardable
 fn module::FactoryInfo::unicode_strings
 fn module::LoadError::path
 fn module::LoadError::stage
-fn module::Module::check_instantiable
 fn module::Module::class_count
 fn module::Module::class_info
 fn module::Module::classes

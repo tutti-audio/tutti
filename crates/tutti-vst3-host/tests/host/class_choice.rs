@@ -96,3 +96,44 @@ fn an_id_of_another_format_is_refused_at_the_call() {
         "the error names the id and the loader: {msg}"
     );
 }
+
+/// **Describing a bundle lists every audio class in the factory's order and
+/// creates none** (the class whose factory refuses `createInstance` is listed,
+/// where a describe that created each component would hide it), and the refusal
+/// surfaces when that class is loaded.
+///
+/// Spec: tutti.load.describe#3, tutti.load.describe#2
+#[test]
+fn describing_a_bundle_lists_every_class_including_one_that_will_not_create() {
+    let path = tutti_fixtures::cdylib("tutti_shared_plugin", "tutti-shared-plugin");
+    let classes = audio_classes(&path);
+    assert_eq!(classes.len(), 4, "the factory lists four audio classes");
+
+    let described = Vst3Loaded::probe_all(&path).expect("describes");
+    let listed: Vec<_> = described.iter().map(|i| (i.id, i.name.clone())).collect();
+    assert_eq!(listed, classes);
+    let ids: std::collections::HashSet<_> = classes.iter().map(|c| c.0).collect();
+    assert_eq!(ids.len(), 4, "one id per class");
+
+    let (refused, _) = classes
+        .iter()
+        .find(|(_, name)| name.contains("create refused"))
+        .expect("the create-refusing class is listed");
+    let err = Vst3Loaded::load(
+        main_thread(),
+        &tutti_fixtures::detached_work(),
+        &path,
+        LoadOptions::new().class_id(*refused),
+    )
+    .expect_err("the factory refuses to create it");
+    assert!(
+        matches!(
+            err,
+            Vst3Error::PluginError {
+                stage: LoadStage::Instantiation,
+                ..
+            }
+        ),
+        "{err:?}"
+    );
+}
