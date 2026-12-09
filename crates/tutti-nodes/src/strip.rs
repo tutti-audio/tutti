@@ -130,8 +130,9 @@ pub struct BusStripNode {
     /// last emitted.
     ramp_from: Option<StripGains>,
     /// The last finite volume read: a cell a host wrote a NaN or an infinity
-    /// into reads as unchanged (see [`LastGood`]). Balance needs none: a NaN
-    /// balance already reads as unity on both sides ([`Balance::gains`]).
+    /// into reads as unchanged (see [`LastGood`]). A `Balance` cell cannot
+    /// hold a NaN, so balance needs none; a NaN balance lane reads as unity on both sides
+    /// ([`balance_gains_in`]).
     good: LastGood<f64>,
 }
 
@@ -384,7 +385,8 @@ impl BusStripNode {
     #[inline(always)]
     fn fed_gain<F: Float>(volume: Option<&[F]>, balance: Option<&[F]>, i: usize, side: Side) -> F {
         // The fed signals are already the sample width: a fed value is used as it is, and the side
-        // gains are `Balance::gains`' arithmetic in that width (a NaN balance reads as unity).
+        // gains are `balance_gains_in`'s arithmetic in that width (a fed NaN balance reads as unity; a
+        // `Balance` cell cannot hold one).
         let fader = volume.map_or(F::ONE, |v| v[i]);
         if side == Side::Mid {
             return fader;

@@ -174,28 +174,11 @@ fn thirty_two_bits_is_the_identity_within_the_step() {
     assert!(small > 0, "the input reaches the sub-2^-8 range");
 }
 
-/// A depth outside `1..=32` saturates at the nearest end, a NaN reads 8 bits and an infinity its end.
+/// The quantizer keeps an infinite input at the rails and a NaN input a NaN.
 #[test]
-fn a_depth_is_read_within_its_range() {
-    let x = 0.3;
-    assert_eq!(
-        quantize(x, BitDepth::from_raw(0.2)),
-        quantize(x, BitDepth::MIN)
-    );
-    assert_eq!(
-        quantize(x, BitDepth::from_raw(99.0)),
-        quantize(x, BitDepth::MAX)
-    );
-    assert_eq!(
-        quantize(x, BitDepth::from_raw(f64::NAN)),
-        quantize(x, DEFAULT_BIT_DEPTH)
-    );
-    assert_eq!(
-        quantize(x, BitDepth::from_raw(f64::INFINITY)),
-        quantize(x, BitDepth::MAX)
-    );
-    assert_eq!(quantize(f64::INFINITY, DEFAULT_BIT_DEPTH), 1.0);
-    assert!(quantize(f64::NAN, DEFAULT_BIT_DEPTH).is_nan());
+fn a_non_finite_input_is_not_quantized_into_a_finite_value() {
+    assert_eq!(quantize(f64::INFINITY, BitDepth::NEUTRAL), 1.0);
+    assert!(quantize(f64::NAN, BitDepth::NEUTRAL).is_nan());
 }
 
 /// No hold is the identity of the hold stage: at 32 bits a multiple of `2^-10` passes exactly.

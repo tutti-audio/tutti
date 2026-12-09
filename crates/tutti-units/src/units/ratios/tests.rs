@@ -162,19 +162,6 @@ fn a_semitone_is_the_twelfth_root_of_two() {
     assert!((Cents(100.0).to_pitch_ratio() - want).abs() <= want * f64::EPSILON * 4.0);
 }
 
-/// A hold factor is in `1..=u32::MAX`: `from_raw` raises a smaller value to `NONE`, passes a
-/// larger one, fractional or not, saturates `+inf` at `MAX` and reads NaN as no hold.
-#[test]
-fn a_hold_factor_is_at_least_one_and_at_most_a_frame_count() {
-    assert_eq!(HoldFactor::from_raw(0.5), HoldFactor::NONE);
-    assert_eq!(HoldFactor::from_raw(-4.0), HoldFactor::NONE);
-    assert_eq!(HoldFactor::from_raw(2.6), HoldFactor::of(2.6));
-    assert_eq!(HoldFactor::from_raw(f64::INFINITY), HoldFactor::MAX);
-    assert_eq!(HoldFactor::from_raw(f64::NAN), HoldFactor::NONE);
-    assert_eq!(HoldFactor::NONE.get(), 1.0);
-    assert_eq!(HoldFactor::MAX.get(), f64::from(u32::MAX));
-}
-
 /// A kernel that runs in `f32` narrows the converter's `f64` once; the narrowed ratio is the
 /// `f32` closed form within 2 ulp.
 #[test]

@@ -20,9 +20,6 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::{Float, InputOutput};
 use tutti_units::{BitDepth, HoldFactor};
 
-/// The word length a quantizer keeps by default: 8 bits, the unit's neutral.
-pub(crate) const DEFAULT_BIT_DEPTH: BitDepth = BitDepth::of(8.0);
-
 /// The frames one held sample lasts at `hold`: the factor rounded to the nearest whole
 /// number, ties to even (`2.4` is 2, `2.6` is 3, `2.5` is 2 and `3.5` is 4), and at least 1.
 /// The largest factor, [`HoldFactor::MAX`], is `u32::MAX` frames: a hold that in practice
@@ -75,7 +72,7 @@ pub struct BitCrusherControls {
 impl BitCrusherControls {
     /// 8 bits and no hold.
     pub const DEFAULT: Self = Self {
-        bits: DEFAULT_BIT_DEPTH,
+        bits: BitDepth::NEUTRAL,
         hold: HoldFactor::NONE,
     };
 }

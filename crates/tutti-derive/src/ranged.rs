@@ -405,12 +405,16 @@ pub(crate) fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
 }
 
 /// What a closed `f64` interval adds: its ends, the saturating constructor, `Unit`, order,
-/// `Display`, `Default` at the neutral, `Neg` for a symmetric range and `Interval`.
+/// `Display`, `NEUTRAL` and `Default` at it, `Neg` for a symmetric range and `Interval`.
 fn interval(ty: &Ident, min: &Bound, max: &Bound, neutral: &Bound) -> TokenStream2 {
     let units = units_crate();
     let (low, high, mid) = (&min.tokens, &max.tokens, &neutral.tokens);
     let min_doc = format!("The smallest value, {}.", min.value);
     let max_doc = format!("The largest value, {}.", max.value);
+    let neutral_doc = format!(
+        "The neutral value, {}: `Default` and the reading of a NaN.",
+        neutral.value
+    );
     let clamped_doc = format!(
         "`raw` held within `{}..={}`: a NaN is the neutral {}, an infinity its nearer end.",
         min.value, max.value, neutral.value
@@ -433,13 +437,15 @@ fn interval(ty: &Ident, min: &Bound, max: &Bound, neutral: &Bound) -> TokenStrea
             pub const MIN: Self = Self(#low);
             #[doc = #max_doc]
             pub const MAX: Self = Self(#high);
+            #[doc = #neutral_doc]
+            pub const NEUTRAL: Self = Self(#mid);
 
             #[doc = #clamped_doc]
             #[inline]
             #[must_use]
             pub const fn clamped(raw: f64) -> Self {
                 if raw.is_nan() {
-                    Self(#mid)
+                    Self::NEUTRAL
                 } else if raw < #low {
                     Self::MIN
                 } else if raw > #high {
@@ -484,7 +490,7 @@ fn interval(ty: &Ident, min: &Bound, max: &Bound, neutral: &Bound) -> TokenStrea
         impl ::core::default::Default for #ty {
             #[inline]
             fn default() -> Self {
-                Self(#mid)
+                Self::NEUTRAL
             }
         }
 

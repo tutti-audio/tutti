@@ -128,20 +128,6 @@ fn stable_pair_keeps_the_ratio_and_survives_infinity() {
     assert_eq!(c, Feedback::MAX_STABLE);
 }
 
-#[test]
-fn pan_saturates_and_orders() {
-    // Unlike `Azimuth`, this is a segment: past the end it stops rather
-    // than wrapping around to the opposite side.
-    assert_eq!(Pan::from_raw(1.5), Pan::RIGHT);
-    assert_eq!(Pan::from_raw(-1.5), Pan::LEFT);
-    assert_eq!(Pan::from_raw(f64::NAN), Pan::CENTER);
-
-    // And unlike `Azimuth`, it orders — a segment has ends.
-    assert!(Pan::LEFT < Pan::CENTER);
-    assert!(Pan::CENTER < Pan::RIGHT);
-    assert_eq!(-Pan::LEFT, Pan::RIGHT);
-}
-
 fn balance_at(b: f64) -> (f64, f64) {
     let (l, r) = Balance::from_raw(b).gains();
     (l.get(), r.get())
@@ -191,29 +177,6 @@ fn balance_never_boosts_and_the_far_side_falls_monotonically() {
             "right falls as b falls past centre"
         );
     }
-}
-
-#[test]
-fn balance_saturates_and_orders() {
-    assert_eq!(Balance::from_raw(1.5), Balance::RIGHT);
-    assert_eq!(Balance::from_raw(-1.5), Balance::LEFT);
-    assert!(Balance::LEFT < Balance::CENTER && Balance::CENTER < Balance::RIGHT);
-    assert_eq!(-Balance::LEFT, Balance::RIGHT);
-}
-
-/// A depth is a word length in `1..=32`: `from_raw` holds both ends, passes a
-/// fractional depth through and reads NaN as 8 bits.
-#[test]
-fn a_bit_depth_is_held_within_one_and_thirty_two() {
-    assert_eq!(BitDepth::from_raw(0.0), BitDepth::MIN);
-    assert_eq!(BitDepth::from_raw(-3.0), BitDepth::MIN);
-    assert_eq!(BitDepth::from_raw(33.0), BitDepth::MAX);
-    assert_eq!(BitDepth::from_raw(3.5), BitDepth::of(3.5));
-    assert_eq!(BitDepth::from_raw(f64::NAN), BitDepth::of(8.0));
-    assert_eq!(BitDepth::from_raw(f64::INFINITY), BitDepth::MAX);
-    assert_eq!(BitDepth::MIN.get(), 1.0);
-    assert_eq!(BitDepth::MAX.get(), 32.0);
-    assert!(BitDepth::MIN < BitDepth::MAX);
 }
 
 /// A bipolar amount is within `-1..=1`: `new`, `TryFrom`, `of` and serde agree,

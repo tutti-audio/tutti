@@ -5,6 +5,7 @@
 const ranged::impl::MAX
 const ranged::impl::MAX
 const ranged::impl::MIN
+const ranged::impl::NEUTRAL
 const valued_enum::impl::ALL
 fn checked_text::impl::as_str
 fn checked_text::impl::new
