@@ -6,7 +6,7 @@
 ///
 /// [`new`](Self::new) refuses NaN, the infinities, zero and anything negative, and so
 /// do `TryFrom<f64>` and serde; [`of`](Self::of) is for a literal. It is a
-/// configuration value, not a [`Unit`].
+/// configuration value, not a [`Unit`](crate::Unit).
 ///
 /// ```
 /// use tutti_units::{FrequencyRatio, Hz};
