@@ -219,8 +219,7 @@ pub(crate) struct RenderScratch {
     stride: usize,
     /// Answer slots the render's pulls have taken; returns to zero each block.
     answer_pulls: usize,
-    /// Pulls refused for being out of answer slots for a staged bus-0 pull, counted
-    /// where they happen.
+    /// Pulls refused for want of an answer slot, counted where they happen.
     refused: CounterWriter<Losses>,
     /// The reader of `refused`, which [`Renderer::refused_pulls`] hands out.
     refused_pulls: Counter<Losses>,
@@ -461,12 +460,13 @@ impl Renderer {
         self.scratch().emit_output(output);
     }
 
-    /// The count of input pulls the unit made that were refused for being out of
-    /// answer slots for a staged bus-0 pull: the unit heard an error for each. Cumulative; a reader
-    /// keeps its own cursor (`Counter::take_since`).
+    /// The count of input pulls the unit made that were refused for want of an
+    /// answer slot: the unit heard an error for each. Cumulative; a reader keeps
+    /// its own cursor (`Counter::take_since`).
     pub fn refused_pulls(&self) -> Counter<Losses> {
         // SAFETY: the pointer is a live leaked box owned by `self`; this reads
-        // a field only the construction wrote, so it races with nothing.
+        // a field only the construction wrote, on the control side before any
+        // render writes the scratch.
         unsafe { self.scratch.as_ref() }.refused_pulls.clone()
     }
 
