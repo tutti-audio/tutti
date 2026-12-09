@@ -787,11 +787,11 @@ fn a_plugin_that_answers_64_bit_only_once_initialized_loads_as_64_bit() {
         "the 64-bit answer was read before `initialize`, where the probe says no"
     );
 
-    // `probe` never initializes, so it does not ask.
-    assert!(!Vst3Loaded::probe(&path).expect("probe").supports_f64);
+    // `probe_all` never initializes, so it does not ask.
+    assert!(!Vst3Loaded::probe_all(&path).expect("probe")[0].supports_f64);
 }
 
-/// `probe` never initializes, and the SDK allows the bus queries only on an
+/// `probe_all` never initializes, and the SDK allows the bus queries only on an
 /// initialized component, so it does not ask: no buses, no MIDI, 32-bit only,
 /// where a load of the same plugin reads them.
 #[test]
@@ -809,7 +809,7 @@ fn a_probe_does_not_ask_an_uninitialized_component_for_its_buses() {
         "the load reads the buses"
     );
 
-    let probed = Vst3Loaded::probe(&path).expect("probe");
+    let probed = &Vst3Loaded::probe_all(&path).expect("probe")[0];
     assert_eq!(probed.num_inputs, 0);
     assert_eq!(probed.num_outputs, 0);
     assert!(probed.input_bus_channels.is_empty() && probed.output_bus_channels.is_empty());
