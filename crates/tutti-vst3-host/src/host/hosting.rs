@@ -5,13 +5,13 @@ use std::path::Path;
 
 use tutti_plugin_types::bundle::{ModuleKind, native_module_path};
 use tutti_plugin_types::{
-    Describe, EditorPresence, InProcess, MainThreadMarker, MainWorkHandle, OutOfProcess,
-    PluginDescriptor, PluginFormat, PluginId, PluginRef, PluginResult,
+    Describe, Described, EditorPresence, InProcess, Listing, MainThreadMarker, MainWorkHandle,
+    OutOfProcess, PluginFormat, PluginId, PluginRef, PluginResult,
 };
 
 use super::control::{descriptor_of, plugin_error};
 use super::editor_instance::Vst3Editor;
-use super::loaded::{LoadOptions, Vst3Loaded};
+use super::loaded::{LoadOptions, Vst3Loaded, read_classes};
 
 impl InProcess for Vst3Loaded {
     fn load_in_process(
@@ -39,22 +39,23 @@ impl InProcess for Vst3Loaded {
 impl Describe for Vst3Loaded {
     /// Every audio class the factory lists, a class that will not instantiate
     /// included, read without creating or initializing one. An editor is a
-    /// property of an instance, so each is [`EditorPresence::Unknown`].
-    fn describe(
-        _main: MainThreadMarker,
-        path: &Path,
-    ) -> PluginResult<Vec<(PluginId, PluginDescriptor)>> {
+    /// property of an instance, so each is [`EditorPresence::Unknown`]. The
+    /// listing is uncacheable when the factory sets `kClassesDiscardable`.
+    fn describe(_main: MainThreadMarker, path: &Path) -> PluginResult<Listing> {
         let module = native_module_path(path, ModuleKind::Vst3)?;
-        let infos = Vst3Loaded::probe_all(&module).map_err(plugin_error)?;
-        Ok(infos
-            .iter()
-            .map(|info| {
-                (
-                    PluginId::Vst3(info.id),
-                    descriptor_of(info, EditorPresence::Unknown),
-                )
-            })
-            .collect())
+        let (classes, cacheability) = read_classes(&module).map_err(plugin_error)?;
+        Ok(Listing::new(
+            classes
+                .iter()
+                .map(|info| {
+                    Described::new(
+                        PluginId::Vst3(info.id),
+                        descriptor_of(info, EditorPresence::Unknown),
+                    )
+                })
+                .collect(),
+            cacheability,
+        ))
     }
 }
 

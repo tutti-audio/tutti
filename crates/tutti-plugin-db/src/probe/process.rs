@@ -6,7 +6,6 @@
 //! [`Sleep`](tutti_platform::Sleep) the executor fires. The scan reads the [`Deadline`]
 //! against [`Instant::now`] to decide a timeout, so the sleep only wakes the race.
 
-use crate::scanner::ProbeListing;
 use futures_channel::oneshot;
 use futures_lite::future::{or, pending, yield_now};
 use std::ffi::OsStr;
@@ -17,8 +16,8 @@ use std::time::Duration;
 use tutti_platform::{Deadline, Instant, WeakExecutor, monotonic_ns, sleep_until_ns};
 use tutti_plugin_ipc_ffi::{ExitWait, HOST_PID_ENV, Reaped, Spawn, SpawnError};
 use tutti_plugin_types::{
-    Helper, Locator, PluginFormat, ProbeDeath, ProbeError, ProbeOutcome, ProbeRefusal, ResultError,
-    read_result,
+    Helper, Locator, PluginFormat, ProbeDeath, ProbeError, ProbeListing, ProbeOutcome,
+    ProbeRefusal, ResultError, read_result,
 };
 
 /// How long the exit thread waits on the OS between looks at its receiver: a
@@ -88,16 +87,10 @@ fn settle(
         (Ok(None), Waited::ShutDown) => return Err(ProbeError::ShutDown),
     };
     match outcome {
-        ProbeOutcome::Described { plugins, .. } if plugins.is_empty() => {
+        ProbeOutcome::Described(read) if read.listing.plugins().is_empty() => {
             Err(ProbeRefusal::Empty.into())
         }
-        ProbeOutcome::Described {
-            plugins,
-            unmeasured,
-        } => Ok(ProbeListing {
-            plugins,
-            unmeasured,
-        }),
+        ProbeOutcome::Described(read) => Ok(read),
         ProbeOutcome::Failed(refusal) => Err(refusal.into()),
         // `ProbeOutcome` is `#[non_exhaustive]`: an outcome from a newer probe.
         _ => Err(ResultError::UnknownOutcome.into()),
@@ -230,6 +223,7 @@ fn pause(slice: Duration) {
 mod tests {
     use super::*;
     use std::os::unix::process::ExitStatusExt;
+    use tutti_plugin_types::{Cacheability, Listing};
 
     /// **The deadline rule over constructed instants**: a running child is timed out
     /// at its deadline and after, never before; an exit is told whatever the clock
@@ -280,10 +274,9 @@ mod tests {
             PluginDescriptor::new("A", PluginClass::Unknown),
         )];
         let written = || {
-            Ok(Some(ProbeOutcome::Described {
-                plugins: plugins.clone(),
-                unmeasured: Vec::new(),
-            }))
+            Ok(Some(ProbeOutcome::Described(
+                Listing::new(plugins.clone(), Cacheability::Cacheable).into(),
+            )))
         };
         let ends = || {
             [
@@ -293,7 +286,10 @@ mod tests {
             ]
         };
         for end in ends() {
-            assert_eq!(settle(written(), end, timeout).unwrap().plugins, plugins);
+            assert_eq!(
+                settle(written(), end, timeout).unwrap().listing.plugins(),
+                plugins
+            );
         }
         assert_eq!(
             settle(Ok(None), Waited::TimedOut, timeout).unwrap_err(),

@@ -74,10 +74,7 @@ fn load(
         return Err(format!("the plugin did not probe: {failure:?}").into());
     }
     let entry = catalog.entries().next().ok_or("the file lists no plugin")?;
-    let id = entry
-        .id
-        .cloned()
-        .ok_or("the scan could not read the plugin's id")?;
+    let id = entry.id.clone();
     let plugin = entry.plugin_ref();
     let state = state.map(|bytes| Saved::new(PeerState::of_plugin(plugin, bytes)));
     let loaded = match s.load_plugin(&id, &catalog)? {

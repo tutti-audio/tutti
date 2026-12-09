@@ -14,6 +14,7 @@ use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::FloatWidth;
 use tutti_fixtures::midi;
 use tutti_graph_node::Offset;
+use tutti_plugin_types::Described;
 use tutti_plugin_types::Driven as _;
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{
@@ -284,14 +285,16 @@ fn describing_a_plugin_does_not_resume_it() {
     drop(rejoin(processor, controller));
 
     call("tutti_vst2_probe_reset_capture");
-    let plugins =
-        Vst2Loaded::describe(main_thread(), tutti_fixtures::vst2_probe()).expect("describes");
-    let [descriptor] = plugins.as_slice() else {
+    let plugins = Vst2Loaded::describe(main_thread(), tutti_fixtures::vst2_probe())
+        .expect("describes")
+        .plugins()
+        .to_vec();
+    let [Described { id, descriptor }] = plugins.as_slice() else {
         panic!("a plugin that is no shell is one plugin: {plugins:?}");
     };
-    assert_eq!(descriptor.1.name, "Tutti VST2 Probe");
+    assert_eq!(descriptor.name, "Tutti VST2 Probe");
     assert_eq!(
-        descriptor.0,
+        *id,
         tutti_plugin_types::PluginId::Vst2(tutti_vst2_test_plugin::PROBE_UNIQUE_ID as u32)
     );
     assert_eq!(

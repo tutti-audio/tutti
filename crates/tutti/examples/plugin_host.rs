@@ -114,10 +114,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     //    thread that runs the load is the main thread: make the token once. The
     //    load gives the plugin the patch takes; its handle observes the plugin.
     let main = tutti::plugin::MainThreadMarker::new().ok_or("run on the process's main thread")?;
-    let id = entry
-        .id
-        .cloned()
-        .ok_or("the scan could not read the plugin's id")?;
+    let id = entry.id.clone();
     let opened = match session.load_plugin(&id, &catalog)? {
         LoadPlugin::InProcess(load) => load.run(main)?,
         LoadPlugin::OutOfProcess(load) => block_on(load.into_future())?,
