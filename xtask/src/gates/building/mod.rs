@@ -45,8 +45,8 @@
 //!   `new(config: XConfig)`). The width is the first choice of a node; an analysis,
 //!   device or transport config is no node config and is not read, whatever its name.
 //! - `ctor-result`: no receiver, a built type wrapped in `Result`, on any owner.
-//! - `range-macro`: a `macro_rules!` outside `tutti-units` and `tutti-rt`'s `id.rs` (the homes of
-//!   `ranged!` and `id!`) whose body holds a
+//! - `range-macro`: a `macro_rules!` outside `tutti-rt`'s `id.rs` (the home of
+//!   `id!`) whose body holds a
 //!   `fn new` of one parameter returning `Option<..>`, the `new(raw) -> Option`
 //!   signature of a range-checked type.
 //! - `option-arg`: a receiver by value, a built type of `Self` or the owner (no wrapper:

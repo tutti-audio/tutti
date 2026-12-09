@@ -32,7 +32,12 @@ fn sink_limited(
         Some(frames) => options.limit_frames(frames),
         None => options,
     };
-    EncoderSink::new(options.file(path).in_place().create().expect("sink opens"))
+    EncoderSink::new(
+        options
+            .file(tutti_codec::DiskTarget::from(path).in_place())
+            .create()
+            .expect("sink opens"),
+    )
 }
 
 /// A finite in-memory [`Source`]: hands out its frames in bounded chunks,

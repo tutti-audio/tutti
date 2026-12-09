@@ -77,7 +77,7 @@ use crate::design::held_drive;
 use crate::newton::capped_newton_steps;
 use crate::{GAIN_RAMP, Lerp, Ramp, Steps};
 use tutti_buffers::{ChannelLayout, Float, InputOutput};
-use tutti_units::{Db, Normalized, SampleRate};
+use tutti_units::{Db, Normalized, Ranged, SampleRate};
 
 /// The saturation magnetization `M_s` of the set, amperes per metre.
 const SATURATION_MAGNETIZATION: f64 = 1.6e6;
@@ -122,13 +122,16 @@ const LANGEVIN_SERIES: [f64; 8] = [
     -3_617.0 / 162_820_783_125.0,
 ];
 
-tutti_units::ranged! {
-    /// The field into a [`Hysteresis`] in decibels over one `a` (the model's field scale) per
-    /// unit of signal: from [`MIN`](Self::MIN) (-24 dB) to [`MAX`](Self::MAX) (+18 dB), the
-    /// range the solver's residual is stated over.
-    HysteresisDrive(Db), HysteresisDriveError, "a drive from -24 dB to +18 dB",
-    |raw| raw.get() >= -24.0 && raw.get() <= 18.0
-}
+/// The field into a [`Hysteresis`] in decibels over one `a` (the model's field scale) per
+/// unit of signal: from [`MIN`](Self::MIN) (-24 dB) to [`MAX`](Self::MAX) (+18 dB), the
+/// range the solver's residual is stated over.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = HysteresisDriveError,
+    what = "a drive from -24 dB to +18 dB",
+    valid = |raw| raw.get() >= -24.0 && raw.get() <= 18.0
+)]
+pub struct HysteresisDrive(Db);
 
 impl HysteresisDrive {
     /// The lowest drive: -24 dB, a field of 0.063 `a` at full scale, where the loop is thin.

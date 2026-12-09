@@ -120,13 +120,10 @@ fn main() -> tutti_export::Result<()> {
     // placed voices takes the `OfflineTimeline` those voices read — the clock is
     // a required argument precisely so a silent render is not something you can
     // get by forgetting one.
-    // `replace` on every file here: a second run overwrites what the first one wrote.
+    // A file replaces what is at its path: a second run overwrites what the first one wrote.
     let target = FileTarget::new(
-        ToFile::new(
-            dir.join("tone.flac"),
-            Encoding::new(flac).channels(ChannelSet::default_for(ChannelLayout::STEREO)),
-        )
-        .replace(),
+        ToFile::new(dir.join("tone.flac"))
+            .encoding(Encoding::new(flac).channels(ChannelSet::default_for(ChannelLayout::STEREO))),
     );
     let written = one_file(&mut tone(), &job, target)?;
     println!("wrote {} ({} bytes)", written.path.display(), written.bytes);
@@ -144,11 +141,9 @@ fn main() -> tutti_export::Result<()> {
     .into_iter()
     .map(|(format, ext)| {
         outputs.file(Output::main_output(FileTarget::new(
-            ToFile::new(
-                dir.join(format!("tone.{ext}")),
+            ToFile::new(dir.join(format!("tone.{ext}"))).encoding(
                 Encoding::new(format).channels(ChannelSet::default_for(ChannelLayout::STEREO)),
-            )
-            .replace(),
+            ),
         )))
     })
     .collect();
@@ -197,11 +192,8 @@ fn main() -> tutti_export::Result<()> {
     //
     // −14 LUFS with a −1 dBTP ceiling — the usual streaming target.
     let normalized = FileTarget::new(
-        ToFile::new(
-            dir.join("tone-normalized.flac"),
-            Encoding::new(flac).channels(ChannelSet::default_for(ChannelLayout::STEREO)),
-        )
-        .replace(),
+        ToFile::new(dir.join("tone-normalized.flac"))
+            .encoding(Encoding::new(flac).channels(ChannelSet::default_for(ChannelLayout::STEREO))),
     )
     .normalize(Gain::Own(Normalize::lufs(Db::new(-14.0))));
     let written = one_file(&mut tone(), &job, normalized)?;

@@ -187,7 +187,7 @@ pub use tutti_codec::{Encoding, ToFile};
 ///
 /// ```
 /// use tutti::dsp::{LinearPhaseDesign, MatchedBell, Tilt};
-/// use tutti::nodes::{ConvolverNode, FirConvolverConfig};
+/// use tutti::nodes::{ConvolverConfig, ConvolverNode, ConvolverPaths};
 /// use tutti::{ChannelTopology, Db, Hz, Q, SampleRate};
 ///
 /// let rate = SampleRate::SR_48K;
@@ -197,9 +197,9 @@ pub use tutti_codec::{Encoding, ToFile};
 /// ];
 /// let fir = LinearPhaseDesign::new(Hz::new(100.0)).design(rate, &bands).unwrap();
 /// let latency = 512 + (fir.len().get() - 1) / 2;
-/// let node = ConvolverNode::<f32>::from(
-///     FirConvolverConfig::new(ChannelTopology::STEREO, std::sync::Arc::new(fir)).unwrap(),
-/// );
+/// let node = ConvolverNode::<f32>::from(ConvolverConfig::new(
+///     ConvolverPaths::fir(ChannelTopology::STEREO, std::sync::Arc::new(fir)).unwrap(),
+/// ));
 /// assert_eq!(node.latency_samples().get(), latency);
 /// ```
 pub mod nodes {
@@ -216,15 +216,15 @@ pub mod nodes {
         BusStripConfig, BusStripNode, ChannelOutOfRange, ChannelTimes, ChannelTimesError,
         ClickConfig, ClickLevel, ClickLevelError, ClickNode, ClickNodeConfig, ClickSettings,
         ClickState, CombFilterConfig, CombFilterNode, CompressorConfig, CompressorNode,
-        ConvolverConfig, ConvolverError, ConvolverNode, CrossoverConfig, CrossoverError,
-        CrossoverNode, CutAlignment, CutFilterConfig, CutFilterNode, DcBlockerConfig,
-        DcBlockerNode, Decoding, DecorrelatorConfig, DecorrelatorNode, DelayConfig, DelayLayout,
-        DelayLayoutBuilder, DelayLayoutError, DelayNode, DiodeClipperConfig, DiodeClipperNode,
-        DistanceConfig, DistanceNode, DistortionConfig, DistortionNode, DynamicEqConfig,
-        DynamicEqNode, DynamicMode, EarlyReflectionsConfig, EarlyReflectionsNode,
-        EnvelopeFilterConfig, EnvelopeFilterNode, EnvelopeFollowerConfig, EnvelopeFollowerNode,
-        EqBandConfig, EqBandNode, FdnConfig, FdnLayout, FdnNode, FeedbackRouting,
-        FeedbackRoutingBuilder, FeedbackRoutingError, FirConvolverConfig, FmConfig, FmNode,
+        ConvolverConfig, ConvolverError, ConvolverNode, ConvolverPaths, CrossoverConfig,
+        CrossoverError, CrossoverNode, CutAlignment, CutFilterConfig, CutFilterNode,
+        DcBlockerConfig, DcBlockerNode, Decoding, DecorrelatorConfig, DecorrelatorNode,
+        DelayConfig, DelayLayout, DelayLayoutBuilder, DelayLayoutError, DelayNode,
+        DiodeClipperConfig, DiodeClipperNode, DistanceConfig, DistanceNode, DistortionConfig,
+        DistortionNode, DynamicEqConfig, DynamicEqNode, DynamicMode, EarlyReflectionsConfig,
+        EarlyReflectionsNode, EnvelopeFilterConfig, EnvelopeFilterNode, EnvelopeFollowerConfig,
+        EnvelopeFollowerNode, EqBandConfig, EqBandNode, FdnConfig, FdnLayout, FdnNode,
+        FeedbackRouting, FeedbackRoutingBuilder, FeedbackRoutingError, FmConfig, FmNode,
         FreeverbConfig, FreeverbNode, FrequencyShifterConfig, FrequencyShifterNode, GateConfig,
         GateNode, GranularConfig, GranularError, GranularNode, GranularSource, GraphicBands,
         GraphicEqConfig, GraphicEqNode, HrtfBinauralConfig, HrtfBinauralNode, HysteresisConfig,
@@ -368,8 +368,8 @@ pub mod types {
     };
     pub use tutti_music::{CONTROL_GRID, PlayGrid};
     pub use tutti_platform::{
-        Asset, FileStamp, Identity, Instant, Open, Panicked, PriorityRequest, ReadSeek, Staged,
-        StagedCommitError, StagedFile, StagedKeep, WriteTarget,
+        Asset, FileStamp, Identity, InPlace, Instant, Open, Panicked, PriorityRequest, ReadSeek,
+        Staged, StagedCommitError, StagedFile, StagedKeep, WriteTarget,
     };
     pub use tutti_rt::PushError;
     pub use tutti_rt::{
@@ -600,7 +600,7 @@ pub mod session {
     #[cfg(feature = "device")]
     pub use tutti_session::{
         Backoff, DeviceLatency, DevicePolicy, DeviceRestart, DeviceRestarted, DeviceWatch, Follow,
-        FollowEvent, RestartError, RestartOutcome,
+        FollowEvent, Rerate, RestartError, RestartOutcome,
     };
     #[cfg(feature = "export")]
     pub use tutti_session::{
@@ -615,9 +615,9 @@ pub mod session {
     pub use tutti_session::{Device, DeviceEvent};
     #[cfg(feature = "plugin")]
     pub use tutti_session::{
-        Editor, EditorCallError, GiveUp, HangPolicy, PluginCause, PluginParam, PluginPorts,
-        PortsRefusal, Recovery, RecoveryAction, RecoveryEvent, RecoveryFailure, RecoveryPolicy,
-        ReloadCause, StateRestore, StateView,
+        Editor, EditorCallError, GiveUp, GoodState, HangPolicy, PluginCause, PluginParam,
+        PluginPorts, PortsRefusal, Recovery, RecoveryAction, RecoveryEvent, RecoveryFailure,
+        RecoveryPolicy, ReloadCause, StateRestore, StateView,
     };
     #[cfg(feature = "record")]
     pub use tutti_session::{FinalizeError, PumpLoop, PumpLoopError, PumpPass};

@@ -22,16 +22,18 @@
 //! cure it.
 
 use tutti_buffers::{Float, Sample};
-use tutti_units::Hz;
+use tutti_units::{Hz, Ranged};
 
 use crate::{BinCount, BinIndex};
 
-tutti_units::ranged! {
-    /// How many bands a [`MelFilterbank`] has, `1..=512`.
-    #[derive(Eq, Hash, PartialOrd, Ord)]
-    MelBandCount(u16), MelBandCountError, "a band count within 1..=512",
-    |raw| raw >= 1 && raw <= 512
-}
+/// How many bands a [`MelFilterbank`] has, `1..=512`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
+#[ranged(
+    error = MelBandCountError,
+    what = "a band count within 1..=512",
+    valid = |raw| raw >= 1 && raw <= 512
+)]
+pub struct MelBandCount(u16);
 
 impl MelBandCount {
     /// The count as an index bound.

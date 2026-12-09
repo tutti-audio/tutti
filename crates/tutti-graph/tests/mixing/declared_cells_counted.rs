@@ -1,17 +1,21 @@
 //! A counted param whose length is a required config field (`#[param(Kind, count = ..)]`
 //! on a `Vec`): its rows, initials, driven reads, fork and the caps `new` refuses.
 
-use tutti_buffers::ChannelLayout;
+use std::fmt::Debug;
+use std::marker::PhantomData;
+use std::sync::Arc;
+
+use tutti_buffers::{ChannelLayout, Float};
 use tutti_graph::testing::param_in;
 use tutti_graph::{
     Editor, EventOutputPort, Executor, OutputPort, PortSource, testing as common,
     testing::WireDeclared,
 };
 use tutti_graph_node::{
-    Cx, Io, MAX_PARAM_PORTS, Node, NodeConfig, NodeKey, ParamInput, ParamNode, Params, Prepare,
-    Shape, Status,
+    Cx, Io, MAX_PARAM_PORTS, Node, NodeConfig, NodeControls, NodeKey, ParamInput, ParamNode,
+    ParamSet, Params, Prepare, SetError, Shape, Status,
 };
-use tutti_units::{Db, Hz, Mix, UnitAddr, UnitParam};
+use tutti_units::{Amplitude, Db, Hz, Mix, UnitAddr, UnitParam};
 
 use crate::steps::Steps;
 use common::prepare;
@@ -267,4 +271,221 @@ fn a_set_only_row_past_the_index_bound_is_refused_at_new() {
 #[should_panic(expected = "`bands` is 0, but `mixes` takes 1 to 256 indices")]
 fn a_count_of_zero_is_refused_at_new() {
     let _ = SetConfig::new(0_u16);
+}
+
+/// A node over the float `F`, made from a config over some other type `S`: the cells are no
+/// generic of either.
+#[derive(Clone)]
+pub struct Tagged<F: Float> {
+    cells: TaggedCells,
+    float: PhantomData<fn() -> F>,
+}
+
+#[derive(Clone, Debug, Params)]
+#[params(node = Tagged<F>, cells = TaggedCells, node_generics(F: Float))]
+pub struct TaggedConfig<S: Copy + Debug + Send + Sync + 'static> {
+    #[option(default = PhantomData)]
+    tag: PhantomData<S>,
+    #[param(Volume, default = Amplitude::UNITY)]
+    gain: Amplitude,
+}
+
+impl<F: Float, S: Copy + Debug + Send + Sync + 'static> From<TaggedConfig<S>> for Tagged<F> {
+    fn from(config: TaggedConfig<S>) -> Self {
+        Self {
+            cells: TaggedCells::from_config::<S>(&config),
+            float: PhantomData,
+        }
+    }
+}
+
+impl<F: Float> Node<F> for Tagged<F> {
+    fn shape(&self) -> Shape {
+        Shape::through_unassigned(ChannelLayout::MONO).param_ports(self.declared_ports())
+    }
+    fn prepare(&mut self, _: &Prepare) {}
+    fn process(&mut self, _: &Cx<'_>, _: Io<'_, F>) -> Status {
+        Status::Modified
+    }
+    fn reset(&mut self) {}
+    fn param_base(&self, port: usize) -> Option<f64> {
+        self.declared_base(port)
+    }
+}
+
+/// A config over a generic its node lacks builds a node at either float from one non-generic
+/// cells struct, its param at its default or the chained value.
+#[test]
+fn a_config_over_a_generic_the_node_lacks_builds_at_both_floats() {
+    let cells: TaggedCells = TaggedCells::from_config::<u8>(&TaggedConfig::<u8>::new());
+    assert_eq!(cells.gain.load(), Amplitude::UNITY);
+
+    let narrow = Tagged::<f32>::from(TaggedConfig::<u8>::new());
+    assert_eq!(narrow.param_set().get(UnitParam::Volume), Some(1.0));
+    let wide = Tagged::<f64>::from(TaggedConfig::<char>::new().gain(Amplitude::new(0.5)));
+    assert_eq!(wide.param_set().get(UnitParam::Volume), Some(0.5));
+    assert!(NodeConfig::<f64>::same_structure(
+        &TaggedConfig::<char>::new(),
+        &TaggedConfig::<char>::new().gain(Amplitude::new(0.25)),
+    ));
+}
+
+/// A node with a bypass per band: counted stepped rows, no port.
+#[derive(Clone)]
+pub struct Switches {
+    cells: SwitchCells,
+}
+
+fn off(_: usize, _: usize) -> bool {
+    false
+}
+
+#[derive(Clone, Debug, Params)]
+#[params(node = Switches, cells = SwitchCells)]
+pub struct SwitchConfig {
+    #[required]
+    bands: u8,
+    #[param(Bypass, stepped, count = bands, default = off)]
+    bypass: Vec<bool>,
+}
+
+impl From<SwitchConfig> for Switches {
+    fn from(config: SwitchConfig) -> Self {
+        Self {
+            cells: SwitchCells::from_config(&config),
+        }
+    }
+}
+
+impl Node for Switches {
+    fn shape(&self) -> Shape {
+        Shape::through_unassigned(ChannelLayout::MONO).param_ports(self.declared_ports())
+    }
+    fn prepare(&mut self, _: &Prepare) {}
+    fn process(&mut self, _: &Cx<'_>, _: Io<'_>) -> Status {
+        Status::Modified
+    }
+    fn reset(&mut self) {}
+}
+
+fn bypass_at(i: u8) -> UnitAddr {
+    UnitAddr::new(UnitParam::Bypass, i)
+}
+
+/// A counted stepped row has a cell at `(kind, i)` for each index, no port, and each cell
+/// lands a whole step only: a fraction is refused by name and writes nothing.
+#[test]
+fn a_counted_stepped_row_writes_a_whole_step_at_each_index() {
+    let node = Switches::from(SwitchConfig::new(3_u8));
+    assert!(node.declared_ports().as_slice().is_empty());
+    let set = node.param_set();
+    assert_eq!(set.params().count(), 3);
+    assert_eq!(set.set(bypass_at(1), 1.0), Ok(()));
+    assert!(node.cells.bypass[1].get());
+    assert!(!node.cells.bypass[0].get() && !node.cells.bypass[2].get());
+    assert_eq!(
+        set.set(bypass_at(2), 0.7),
+        Err(SetError::Refused {
+            param: bypass_at(2),
+            value: 0.7
+        })
+    );
+    assert!(!node.cells.bypass[2].get());
+    assert_eq!(
+        SwitchConfig::new(2_u8).initials().params().to_vec(),
+        [(bypass_at(0), 0.0), (bypass_at(1), 0.0)]
+    );
+    let fork = ParamNode::<f32>::fork_fresh(&node);
+    node.cells.bypass[1].set(false);
+    assert!(fork.cells.bypass[1].get(), "a fork's writers are its own");
+}
+
+/// A count is a row's own expression over the required fields: `bands - 1` crossovers.
+#[derive(Clone)]
+pub struct Cut {
+    cells: CutCells,
+}
+
+#[derive(Clone, Debug, Params)]
+#[params(node = Cut, cells = CutCells)]
+pub struct CutConfig {
+    #[required]
+    bands: u8,
+    #[param(Cutoff, count = usize::from(bands) - 1, default = crossover)]
+    cuts: Vec<Hz>,
+}
+
+#[test]
+fn a_count_expression_gives_one_row_less_than_its_field() {
+    let cells = CutCells::from_config(&CutConfig::new(4_u8));
+    assert_eq!(cells.cuts.len(), 3);
+    assert_eq!(cells.cuts[2].load(), Hz::new(1_000.0));
+}
+
+#[test]
+#[should_panic(expected = "`usize::from(bands) - 1` is 0, but `cuts` takes 1 to 32 indices")]
+fn a_count_expression_of_zero_is_refused_at_new() {
+    let _ = CutConfig::new(1_u8);
+}
+
+#[test]
+#[should_panic(expected = "`usize::from(bands) - 1` is 39, but `cuts` takes 1 to 32 indices")]
+fn a_count_expression_past_the_port_cap_is_refused_at_new() {
+    let _ = CutConfig::new(40_u8);
+}
+
+/// The controls a node hands out beside its `ParamSet`.
+#[derive(Clone)]
+pub struct Metered {
+    cells: MeteredCells,
+    seen: Arc<()>,
+}
+
+#[derive(Clone, Debug, Params)]
+#[params(node = Metered, cells = MeteredCells, controls = MeterView)]
+pub struct MeteredConfig {
+    #[param(Volume, default = Amplitude::UNITY)]
+    gain: Amplitude,
+}
+
+pub struct MeterView {
+    params: ParamSet,
+    seen: Arc<()>,
+}
+
+impl NodeControls<Metered> for MeterView {
+    fn from_node(params: ParamSet, node: &Metered) -> Self {
+        Self {
+            params,
+            seen: Arc::clone(&node.seen),
+        }
+    }
+}
+
+impl Node for Metered {
+    fn shape(&self) -> Shape {
+        Shape::through_unassigned(ChannelLayout::MONO).param_ports(self.declared_ports())
+    }
+    fn prepare(&mut self, _: &Prepare) {}
+    fn process(&mut self, _: &Cx<'_>, _: Io<'_>) -> Status {
+        Status::Modified
+    }
+    fn reset(&mut self) {}
+}
+
+/// An insertion returns the controls type the config names, built from the node's own handle
+/// and its params.
+#[test]
+fn insertion_returns_the_controls_built_from_the_node() {
+    let seen = Arc::new(());
+    let node = Metered {
+        cells: MeteredCells::from_config(&MeteredConfig::new()),
+        seen: Arc::clone(&seen),
+    };
+    let (mut ed, _exec): (Editor, Executor) = Editor::new(prepare(64));
+    let inserted = ed.insert(NODE, "metered", node);
+    let controls: MeterView = inserted.controls;
+    assert!(Arc::ptr_eq(&controls.seen, &seen), "the node's own handle");
+    assert_eq!(controls.params.get(UnitParam::Volume), Some(1.0));
+    assert_eq!(controls.params.set(UnitParam::Volume, 0.5), Ok(()));
 }

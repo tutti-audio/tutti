@@ -4,14 +4,18 @@
 
 use tutti_midi_protocol::{MtcRate, MtcTimeCode};
 use tutti_music::{SmpteTimecode, TimecodeHours, TimecodeMinutes, TimecodeSeconds};
+use tutti_units::Ranged;
 
-tutti_units::ranged! {
-    /// Microseconds per quarter note as a Set Tempo holds it: 24 bits,
-    /// `0..=0xFF_FFFF` (SMF 1.0 section 3.3, `FF 51 03 tttttt`). Zero is no
-    /// valid tempo and is kept so a file writes back as it was read.
-    #[derive(Eq, Hash, PartialOrd, Ord)]
-    MicrosPerQuarter(u32), MicrosPerQuarterOutOfRange, "within 0..=16777215", |raw| raw <= 0xFF_FFFF
-}
+/// Microseconds per quarter note as a Set Tempo holds it: 24 bits,
+/// `0..=0xFF_FFFF` (SMF 1.0 section 3.3, `FF 51 03 tttttt`). Zero is no
+/// valid tempo and is kept so a file writes back as it was read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
+#[ranged(
+    error = MicrosPerQuarterOutOfRange,
+    what = "within 0..=16777215",
+    valid = |raw| raw <= 0xFF_FFFF
+)]
+pub struct MicrosPerQuarter(u32);
 
 impl MicrosPerQuarter {
     /// The value of a Set Tempo's three data bytes, most significant first.
@@ -26,12 +30,11 @@ impl MicrosPerQuarter {
     }
 }
 
-tutti_units::ranged! {
-    /// The fractional frames of an SMPTE Offset, `0..=99`: the `ff` field is in
-    /// 100ths of a frame (SMF 1.0 section 3.3, `FF 54 05 hr mn se fr ff`).
-    #[derive(Eq, Hash, PartialOrd, Ord)]
-    SmpteFractionalFrames(u8), SmpteFractionalFramesOutOfRange, "within 0..=99", |raw| raw <= 99
-}
+/// The fractional frames of an SMPTE Offset, `0..=99`: the `ff` field is in
+/// 100ths of a frame (SMF 1.0 section 3.3, `FF 54 05 hr mn se fr ff`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
+#[ranged(error = SmpteFractionalFramesOutOfRange, what = "within 0..=99", valid = |raw| raw <= 99)]
+pub struct SmpteFractionalFrames(u8);
 
 /// The SMPTE time a track starts at: the five data bytes of `FF 54 05 hr mn se
 /// fr ff` (SMF 1.0 section 3.3).
@@ -110,15 +113,18 @@ const fn is_typed(kind: u8) -> bool {
     )
 }
 
-tutti_units::ranged! {
-    /// The type byte of a [`Meta::Other`](crate::Meta::Other): any of `0..=127`
-    /// that [`Meta`](crate::Meta) has no variant for. A typed kind (`00` to `09`,
-    /// `20`, `2F`, `51`, `54`, `58`, `59`, `7F`) is refused, so an `Other` is
-    /// never read back as the variant of its kind, and a type byte has no top
-    /// bit (SMF 1.0 section 3.3).
-    #[derive(Eq, Hash, PartialOrd, Ord)]
-    OtherMetaKind(u8), OtherMetaKindOutOfRange, "a meta type byte below 128 that has no Meta variant", |raw| raw < 0x80 && !is_typed(raw)
-}
+/// The type byte of a [`Meta::Other`](crate::Meta::Other): any of `0..=127`
+/// that [`Meta`](crate::Meta) has no variant for. A typed kind (`00` to `09`,
+/// `20`, `2F`, `51`, `54`, `58`, `59`, `7F`) is refused, so an `Other` is
+/// never read back as the variant of its kind, and a type byte has no top
+/// bit (SMF 1.0 section 3.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
+#[ranged(
+    error = OtherMetaKindOutOfRange,
+    what = "a meta type byte below 128 that has no Meta variant",
+    valid = |raw| raw < 0x80 && !is_typed(raw)
+)]
+pub struct OtherMetaKind(u8);
 
 /// A meta event whose type the model types but whose data is not what the type
 /// defines: a Set Tempo, Time Signature or Key Signature shorter than its

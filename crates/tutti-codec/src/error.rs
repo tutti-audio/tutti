@@ -67,8 +67,8 @@ pub enum EncodeError {
         limit_frames: u64,
     },
 
-    /// Something is already at the path and the encoder was not made with
-    /// [`replace`](crate::FileOptions::replace); nothing was written.
+    /// Something is already at the path and the target is
+    /// [`create_new`](crate::DiskTarget::create_new); nothing was written.
     #[error("{} already exists", path.display())]
     Exists {
         /// The path.

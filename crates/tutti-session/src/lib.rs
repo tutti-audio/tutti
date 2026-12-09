@@ -226,8 +226,8 @@ pub use clock::{
 pub use destination::{ToMemory, ToSink};
 #[cfg(feature = "device")]
 pub use device::{
-    Device, DeviceEvent, DeviceLatency, DeviceRestart, DeviceRestarted, LiveSession, RestartError,
-    RestartOutcome,
+    Device, DeviceEvent, DeviceLatency, DeviceRestart, DeviceRestarted, LiveSession, Rerate,
+    RestartError, RestartOutcome,
 };
 #[cfg(feature = "plugin")]
 pub use editor::{Editor, EditorCallError, Opened};
@@ -318,7 +318,7 @@ pub use peer::{Peer, PeerError, PeerEvent, PeerResourceId, Presence, Resource, R
 pub use peer_state::{OtherPeer, PeerState, SavedPeer};
 #[cfg(feature = "plugin")]
 pub use plugin::{
-    AnyPlugin, IntoPeerError, LoadInProcess, LoadOutOfProcess, LoadPlugin, LoadedPlugin,
+    AnyPlugin, GoodState, IntoPeerError, LoadInProcess, LoadOutOfProcess, LoadPlugin, LoadedPlugin,
     LoadingPlugin, Plugin, PluginCall, PluginCause, PluginChange, PluginEvent, PluginHealth,
     PluginInfo, PluginInstance, PluginPorts, PortsRefusal, PresetStartError, SaveState, Saved,
     StateRestore, StateStartError, StateView, SwapPluginError,

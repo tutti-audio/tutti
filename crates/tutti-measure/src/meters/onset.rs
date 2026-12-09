@@ -29,42 +29,51 @@ use tutti_dsp::StftGeometry;
 use tutti_dsp::{
     bin_magnitude, high_frequency_content, spectral_distance, spectral_energy, spectral_flux,
 };
-use tutti_units::ranged;
+use tutti_units::Ranged;
 
-ranged! {
-    /// The multiplier on the adaptive threshold: finite and not negative.
-    /// Higher rejects more.
-    #[cfg_attr(
-        feature = "serde",
-        derive(serde::Serialize, serde::Deserialize),
-        serde(try_from = "Amplitude", into = "Amplitude")
-    )]
-    OnsetThreshold(Amplitude), OnsetThresholdError, "an onset threshold of zero or more",
-    |raw| raw.get() >= 0.0 && raw.get().is_finite()
-}
+/// The multiplier on the adaptive threshold: finite and not negative.
+/// Higher rejects more.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "Amplitude", into = "Amplitude")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = OnsetThresholdError,
+    what = "an onset threshold of zero or more",
+    valid = |raw| raw.get() >= 0.0 && raw.get().is_finite()
+)]
+pub struct OnsetThreshold(Amplitude);
 
-ranged! {
-    /// The gain applied to the detection function before thresholding: finite and above zero,
-    /// since a gain of zero detects nothing.
-    #[cfg_attr(
-        feature = "serde",
-        derive(serde::Serialize, serde::Deserialize),
-        serde(try_from = "Amplitude", into = "Amplitude")
-    )]
-    OnsetSensitivity(Amplitude), OnsetSensitivityError, "an onset sensitivity above zero",
-    |raw| raw.get() > 0.0 && raw.get().is_finite()
-}
+/// The gain applied to the detection function before thresholding: finite and above zero,
+/// since a gain of zero detects nothing.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "Amplitude", into = "Amplitude")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = OnsetSensitivityError,
+    what = "an onset sensitivity above zero",
+    valid = |raw| raw.get() > 0.0 && raw.get().is_finite()
+)]
+pub struct OnsetSensitivity(Amplitude);
 
-ranged! {
-    /// The shortest spacing between accepted onsets: within `0..=60` seconds.
-    #[cfg_attr(
-        feature = "serde",
-        derive(serde::Serialize, serde::Deserialize),
-        serde(try_from = "Seconds", into = "Seconds")
-    )]
-    OnsetGap(Seconds), OnsetGapError, "an onset gap within 0..=60 s",
-    |raw| raw.get() >= 0.0 && raw.get() <= 60.0
-}
+/// The shortest spacing between accepted onsets: within `0..=60` seconds.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "Seconds", into = "Seconds")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = OnsetGapError,
+    what = "an onset gap within 0..=60 s",
+    valid = |raw| raw.get() >= 0.0 && raw.get() <= 60.0
+)]
+pub struct OnsetGap(Seconds);
 
 /// How novelty is measured frame to frame.
 ///

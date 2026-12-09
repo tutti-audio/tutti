@@ -161,6 +161,7 @@ struct file::LeadTrack
 struct file::MetricalSequence
 struct file::MetricalSequences
 struct file::MetricalView
+struct file::OtherSmfFormat
 struct file::PairedNote
 struct file::Pattern
 struct file::RefusedTimeSignature
@@ -172,8 +173,13 @@ struct file::StandardMidiFile
 struct file::Tick
 struct file::Track
 struct file::meta_kind::MalformedMeta
+struct file::meta_kind::MicrosPerQuarter
+struct file::meta_kind::OtherMetaKind
+struct file::meta_kind::SmpteFractionalFrames
 struct file::meta_kind::SmpteOffset
 struct file::to_clip::Altered
 struct file::to_clip::Converted
 struct file::to_clip::Dropped
 struct file::to_clip::Moved
+struct smf::SmfTicksPerFrame
+struct smf::SmfTicksPerQuarter

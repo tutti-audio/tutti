@@ -391,10 +391,8 @@ touched.
   agreeing with `new`, serde through `try_from`, and named `clamped`/`masked` only where a
   hot path or the wire needs them. No public field, no infallible `From<Raw>`. Test it with
   `tutti_fixtures::check_range_contract`.
-- Write a new range-checked type with `#[derive(Ranged)]` (`tutti_units::Ranged`), never by
-  hand or with a crate-local macro; a hand-written one moves to it when its file is touched.
-  `tutti_units::ranged!` is the macro the crates not yet on the derive write their types
-  with; a new type does not use it.
+- A range-checked type is written with `#[derive(Ranged)]` (`tutti_units::Ranged`), never by
+  hand or with a crate-local macro.
 - The `Ranged` raw for a continuous range is `f64`; an integer range stays its integer raw
   (MIDI words, counts).
 - A value type that is not `Ranged` (a range, an arc, a curve parameter) also refuses

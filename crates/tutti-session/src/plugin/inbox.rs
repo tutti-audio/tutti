@@ -22,12 +22,11 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Duration;
 
 use tutti_graph_node::NodeKey;
-use tutti_platform::Instant;
 use tutti_plugin_types::StateError;
 use tutti_units::{Normalized, ParamId};
 
-use super::{Gate, ParamValues, PluginLoaded};
-use crate::{PeerState, RecoveryFailure};
+use super::{Ask, Gate, ParamValues, PluginLoaded};
+use crate::{PeerState, RecoveryFailure, Saved};
 
 /// What a loop's task ended with.
 pub(crate) enum Arrival {
@@ -61,12 +60,22 @@ pub(crate) enum Arrival {
         /// after the load.
         pending: Vec<(ParamId, Normalized)>,
         mirror: Option<Box<PeerState>>,
+        /// The load's ask: its place in the order of the plugin's asks.
+        ask: Ask,
+    },
+    /// An app's project save the plugin answered.
+    Saved {
+        node: NodeKey,
+        /// The plugin instance the save was asked of.
+        gate: Gate,
+        saved: Box<Saved>,
+        ask: Ask,
     },
     /// A state snapshot ended with its state.
     Snapshot {
         node: NodeKey,
         token: Arc<()>,
-        asked: Instant,
+        ask: Ask,
         state: Result<tutti_plugin_types::PluginState, StateError>,
     },
 }
@@ -120,14 +129,24 @@ impl Post {
         &self,
         node: NodeKey,
         token: Arc<()>,
-        asked: Instant,
+        ask: Ask,
         state: Result<tutti_plugin_types::PluginState, StateError>,
     ) {
         let _ = self.0.send(Arrival::Snapshot {
             node,
             token,
-            asked,
+            ask,
             state,
+        });
+    }
+
+    /// An app's project save the plugin answered.
+    pub(crate) fn saved(&self, node: NodeKey, gate: Gate, saved: Saved, ask: Ask) {
+        let _ = self.0.send(Arrival::Saved {
+            node,
+            gate,
+            saved: Box::new(saved),
+            ask,
         });
     }
 
@@ -138,12 +157,14 @@ impl Post {
         gate: Gate,
         pending: Vec<(ParamId, Normalized)>,
         mirror: Option<Box<PeerState>>,
+        ask: Ask,
     ) {
         let _ = self.0.send(Arrival::Landed {
             node,
             gate,
             pending,
             mirror,
+            ask,
         });
     }
 

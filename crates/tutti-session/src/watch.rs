@@ -149,18 +149,14 @@ pub struct Follow {
 }
 
 impl Follow {
-    /// A stream that is open on `running_on` (`None`: unknown) for the
-    /// selector `want`.
+    /// A stream that is open for the selector `want`, on a device not known
+    /// ([`running_on`](Self::running_on) states it).
     #[must_use]
-    pub fn running(
-        policy: DevicePolicy,
-        want: DeviceSelector,
-        running_on: Option<DeviceId>,
-    ) -> Self {
+    pub fn running(policy: DevicePolicy, want: DeviceSelector) -> Self {
         Self {
             policy,
             want,
-            running_on,
+            running_on: None,
             started: true,
             broken: false,
             held: false,
@@ -169,13 +165,20 @@ impl Follow {
         }
     }
 
+    /// This stream open on the device `id`.
+    #[must_use]
+    pub fn running_on(mut self, id: DeviceId) -> Self {
+        self.running_on = Some(id);
+        self
+    }
+
     /// No stream yet: a start that failed, to retry.
     #[must_use]
     pub fn not_started(policy: DevicePolicy, want: DeviceSelector) -> Self {
         Self {
             started: false,
             broken: true,
-            ..Self::running(policy, want, None)
+            ..Self::running(policy, want)
         }
     }
 
@@ -291,19 +294,26 @@ impl std::fmt::Debug for DeviceWatch {
 }
 
 impl DeviceWatch {
-    /// Watches for a stream open on `running_on` for the selector `want`.
+    /// Watches for a stream open for the selector `want`, on a device not
+    /// known ([`running_on`](Self::running_on) states it).
     pub fn new(
         source: impl SnapshotSource + Send + 'static,
         policy: DevicePolicy,
         want: DeviceSelector,
-        running_on: Option<DeviceId>,
     ) -> Self {
         Self {
             source: Box::new(source),
             roster: DeviceRoster::new(),
-            follow: Follow::running(policy, want, running_on),
+            follow: Follow::running(policy, want),
             looked: false,
         }
+    }
+
+    /// This watch's stream open on the device `id`.
+    #[must_use]
+    pub fn running_on(mut self, id: DeviceId) -> Self {
+        self.follow = self.follow.running_on(id);
+        self
     }
 
     /// Watches for a stream that never started: [`retry_start`](Self::retry_start)

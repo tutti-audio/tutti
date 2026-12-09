@@ -244,7 +244,7 @@
 //!
 //! - Filters: [`SvfFilterNode`] ([`SvfType`]), [`LadderFilterNode`]
 //!   ([`LadderType`]), [`EqBandNode`], [`CutFilterNode`] ([`CutResponse`]), [`BellFilterNode`],
-//!   [`TiltFilterNode`], [`GraphicEqNode`] ([`GraphicBands`]), [`EnvelopeFilterNode`], [`FirConvolverConfig`] (a
+//!   [`TiltFilterNode`], [`GraphicEqNode`] ([`GraphicBands`]), [`EnvelopeFilterNode`], [`ConvolverPaths::fir`] (a
 //!   linear-phase equalizer: a [`tutti_dsp::Fir`] through the convolver); the coefficient solvers
 //!   [`SvfControls::design`](tutti_dsp::SvfControls::design) and
 //!   [`LadderDesign::new`](tutti_dsp::LadderDesign::new); a node runs in the float of the
@@ -576,7 +576,7 @@ pub use signal::{
 
 mod convolution;
 pub use convolution::{
-    ConvolverConfig, ConvolverError, ConvolverNode, FirConvolverConfig, ImpulseResponses, IrLayout,
+    ConvolverConfig, ConvolverError, ConvolverNode, ConvolverPaths, ImpulseResponses, IrLayout,
     MatrixLayout,
 };
 

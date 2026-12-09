@@ -3,19 +3,22 @@
 
 use core::f64::consts::PI;
 
-use tutti_units::{Db, Hz, Q, SampleRate};
+use tutti_units::{Db, Hz, Q, Ranged, SampleRate};
 
 use super::Sos;
 use super::analog::{Poles, Stage, push_stage, start_cut};
 use crate::Complex64;
 
-tutti_units::ranged! {
-    /// The order of a Butterworth, Chebyshev or elliptic filter, `1..=16`: `6 * order` dB per
-    /// octave of asymptotic slope, up to 96. A [`LinkwitzRiley`] filter of this order halves
-    /// has twice it.
-    ButterworthOrder(u8), ButterworthOrderError, "an order within 1..=16",
-    |raw| raw >= 1 && raw <= 16
-}
+/// The order of a Butterworth, Chebyshev or elliptic filter, `1..=16`: `6 * order` dB per
+/// octave of asymptotic slope, up to 96. A [`LinkwitzRiley`] filter of this order halves
+/// has twice it.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = ButterworthOrderError,
+    what = "an order within 1..=16",
+    valid = |raw| raw >= 1 && raw <= 16
+)]
+pub struct ButterworthOrder(u8);
 
 /// What a [`Butterworth`], [`ChebyshevI`](super::ChebyshevI), [`ChebyshevII`](super::ChebyshevII),
 /// [`Elliptic`](super::Elliptic) or [`LinkwitzRiley`]

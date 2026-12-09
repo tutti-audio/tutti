@@ -12,15 +12,18 @@
 //! `pi / 2` while `P >= 2 (2 + step)`, which keeps `|eta| < 1`: the all-pass is stable. A
 //! caller holds its frequency to `fs / ` [`min_period`] and no higher.
 
-use tutti_units::{Feedback, Hz, SampleRate, SampleSpan, Samples, Seconds};
+use tutti_units::{Feedback, Hz, Ranged, SampleRate, SampleSpan, Samples, Seconds};
 
-tutti_units::ranged! {
-    /// The lowest pitch a string model plays: finite and at least 1 Hz. It sizes the string's
-    /// delay line (`rate / lowest` frames), so zero, a negative or a non-finite pitch cannot
-    /// size one, and a sub-hertz pitch would size a line a second long or more.
-    LowestPitch(Hz), LowestPitchError, "a lowest pitch, finite and at least 1 Hz",
-    |raw| raw.get().is_finite() && raw.get() >= 1.0
-}
+/// The lowest pitch a string model plays: finite and at least 1 Hz. It sizes the string's
+/// delay line (`rate / lowest` frames), so zero, a negative or a non-finite pitch cannot
+/// size one, and a sub-hertz pitch would size a line a second long or more.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = LowestPitchError,
+    what = "a lowest pitch, finite and at least 1 Hz",
+    valid = |raw| raw.get().is_finite() && raw.get() >= 1.0
+)]
+pub struct LowestPitch(Hz);
 
 impl LowestPitch {
     /// 20 Hz: the bottom of hearing, and the lowest the string nodes start at.

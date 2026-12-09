@@ -102,10 +102,9 @@ fn bounce() -> Bounce {
 }
 
 fn file_request(path: &Path, normalize: Option<Normalize>) -> Bounce<NodeKey, ToFile> {
-    let bounce = bounce().main_output(tutti_codec::ToFile::new(
-        path,
-        Encoding::new(FORMAT).width(ChannelLayout::STEREO),
-    ));
+    let bounce = bounce().main_output(
+        tutti_codec::ToFile::new(path).encoding(Encoding::new(FORMAT).width(ChannelLayout::STEREO)),
+    );
     match normalize {
         Some(n) => bounce.normalize(n),
         None => bounce,
@@ -236,16 +235,13 @@ fn with_stem(r: &Rig, dir: &Path, normalize: bool) -> Bounce<NodeKey, ToFile> {
         tutti_session::StemGain::None
     };
     let bounce = bounce()
-        .main_output(tutti_codec::ToFile::new(
-            dir.join("main_output.wav"),
-            Encoding::new(FORMAT).width(ChannelLayout::STEREO),
-        ))
+        .main_output(
+            tutti_codec::ToFile::new(dir.join("main_output.wav"))
+                .encoding(Encoding::new(FORMAT).width(ChannelLayout::STEREO)),
+        )
         .stem_with(
             tutti_session::Stem::new(r.node)
-                .to(tutti_codec::ToFile::new(
-                    dir.join("stem.wav"),
-                    Encoding::new(FORMAT),
-                ))
+                .to(tutti_codec::ToFile::new(dir.join("stem.wav")).encoding(Encoding::new(FORMAT)))
                 .gain(gain),
         );
     if normalize {

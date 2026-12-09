@@ -59,7 +59,7 @@
 use tutti_music::PitchClass;
 use tutti_units::Samples;
 
-use tutti_units::ranged;
+use tutti_units::Ranged;
 
 use tutti_buffers::{Mono, Sample};
 use tutti_units::SampleRate;
@@ -120,32 +120,37 @@ pub struct ChordSpan {
     pub span: Region,
 }
 
-ranged! {
-    /// The probability of staying in a chord from one frame to the next: finite
-    /// and in `(0, 1)`. 1/25 is the even share, which leaves each frame to its
-    /// own best state.
-    #[cfg_attr(
-        feature = "serde",
-        derive(serde::Serialize, serde::Deserialize),
-        serde(try_from = "f64", into = "f64")
-    )]
-    SelfTransition(f64), SelfTransitionError,
-    "a self-transition probability within (0, 1)",
-    |raw| raw > 0.0 && raw < 1.0
-}
+/// The probability of staying in a chord from one frame to the next: finite
+/// and in `(0, 1)`. 1/25 is the even share, which leaves each frame to its
+/// own best state.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "f64", into = "f64")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = SelfTransitionError,
+    what = "a self-transition probability within (0, 1)",
+    valid = |raw| raw > 0.0 && raw < 1.0
+)]
+pub struct SelfTransition(f64);
 
-ranged! {
-    /// How strongly a frame's similarity weighs against the transition prior:
-    /// finite and in `(0, 100]`. The Viterbi scores are summed over every frame,
-    /// so the upper bound keeps their sum within what `f64` resolves.
-    #[cfg_attr(
-        feature = "serde",
-        derive(serde::Serialize, serde::Deserialize),
-        serde(try_from = "f64", into = "f64")
-    )]
-    Sharpness(f64), SharpnessError, "a sharpness within (0, 100]",
-    |raw| raw > 0.0 && raw <= 100.0
-}
+/// How strongly a frame's similarity weighs against the transition prior:
+/// finite and in `(0, 100]`. The Viterbi scores are summed over every frame,
+/// so the upper bound keeps their sum within what `f64` resolves.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "f64", into = "f64")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = SharpnessError,
+    what = "a sharpness within (0, 100]",
+    valid = |raw| raw > 0.0 && raw <= 100.0
+)]
+pub struct Sharpness(f64);
 
 /// What [`detect_chords`] smooths with, and the chroma a [`ChordMeter`] reads the
 /// chords from. Immutable once built. The framing the spans are placed on is

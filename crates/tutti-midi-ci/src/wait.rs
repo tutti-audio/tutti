@@ -2,6 +2,7 @@
 //! transaction's deadline takes it.
 
 use std::time::Duration;
+use tutti_units::Ranged;
 
 use super::{AckStatus, StatusMessage};
 use tutti_platform::Deadline;
@@ -17,13 +18,15 @@ use tutti_platform::Deadline;
 /// and [`PE_TIMEOUT`](crate::PE_TIMEOUT) (M2-103 §12.2, under 3 seconds).
 pub const PEER_REPLY_TIMEOUT: Duration = Duration::from_secs(3);
 
-tutti_units::ranged! {
-    /// How long a Timeout Wait asks to keep a transaction open: 0 to 127 tenths of
-    /// a second, 0 to 12.7 s (M2-101 Table 14, M2-103 §12.2.1).
-    #[derive(Eq, Hash)]
-    TimeoutWait(u8), NotATimeoutWait, "a timeout wait (0 to 127 tenths of a second)",
-    |raw| raw <= 127
-}
+/// How long a Timeout Wait asks to keep a transaction open: 0 to 127 tenths of
+/// a second, 0 to 12.7 s (M2-101 Table 14, M2-103 §12.2.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
+#[ranged(
+    error = NotATimeoutWait,
+    what = "a timeout wait (0 to 127 tenths of a second)",
+    valid = |raw| raw <= 127
+)]
+pub struct TimeoutWait(u8);
 
 impl TimeoutWait {
     /// The wait in tenths of a second.

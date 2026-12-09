@@ -41,29 +41,30 @@ fn zero_latency_convolver_process_is_allocation_free() {
     use tutti_buffers::{ChannelLayout, ChannelTopology};
     use tutti_dsp::MatrixResponses;
     use tutti_fixtures::signal::decay_ir;
-    use tutti_nodes::{ConvolverConfig, ImpulseResponses, IrLayout, MatrixLayout};
+    use tutti_nodes::{ConvolverConfig, ConvolverPaths, ImpulseResponses, IrLayout, MatrixLayout};
 
     let ir = decay_ir(8192, Seconds::new(0.3), SampleRate::SR_48K);
     let irs = [Mono::new(&ir); 4];
     for stereo in [false, true] {
-        let config = if stereo {
+        let paths = if stereo {
             let set =
                 MatrixResponses::new(ChannelLayout::STEREO, ChannelLayout::STEREO, &irs).unwrap();
-            ConvolverConfig::matrix(
+            ConvolverPaths::matrix(
                 ChannelTopology::STEREO,
                 MatrixLayout::TrueStereo,
                 Arc::new(set),
             )
         } else {
-            ConvolverConfig::new(
+            ConvolverPaths::new(
                 ChannelTopology::MONO,
                 IrLayout::PerChannel,
                 Arc::new(ImpulseResponses::new(&irs[..1])),
             )
         }
-        .unwrap()
-        .block_size(Samples::new(128))
-        .zero_latency();
+        .unwrap();
+        let config = ConvolverConfig::new(paths)
+            .block_size(Samples::new(128))
+            .zero_latency(true);
         gate_at(ConvolverNode::<f32>::from(config), 100);
     }
 }
@@ -93,7 +94,7 @@ fn zero_latency_convolver_ragged_calls_are_allocation_free() {
 #[test]
 fn fir_convolver_process_is_allocation_free() {
     use tutti_dsp::{LinearPhaseDesign, MatchedBell};
-    use tutti_nodes::FirConvolverConfig;
+    use tutti_nodes::{ConvolverConfig, ConvolverPaths};
     use tutti_units::{Db, Hz, Q};
 
     let bell = MatchedBell::new(Q::new(1.0), Db::new(6.0))
@@ -103,11 +104,13 @@ fn fir_convolver_process_is_allocation_free() {
         .design(SampleRate::SR_48K, &[bell])
         .unwrap();
     gate(ConvolverNode::<f32>::from(
-        FirConvolverConfig::new(
-            tutti_buffers::ChannelTopology::STEREO,
-            std::sync::Arc::new(fir.clone()),
+        ConvolverConfig::new(
+            ConvolverPaths::fir(
+                tutti_buffers::ChannelTopology::STEREO,
+                std::sync::Arc::new(fir.clone()),
+            )
+            .unwrap(),
         )
-        .unwrap()
         .block_size(Samples::new(64)),
     ));
 }
@@ -369,11 +372,13 @@ fn mono_node<F: tutti_dsp::FftFloat + tutti_dsp::Lerp, S: tutti_buffers::Sample>
 ) -> tutti_nodes::ConvolverNode<F> {
     tutti_nodes::ConvolverNode::from(
         tutti_nodes::ConvolverConfig::new(
-            tutti_buffers::ChannelTopology::MONO,
-            tutti_nodes::IrLayout::PerChannel,
-            std::sync::Arc::new(tutti_nodes::ImpulseResponses::new(&[ir])),
+            tutti_nodes::ConvolverPaths::new(
+                tutti_buffers::ChannelTopology::MONO,
+                tutti_nodes::IrLayout::PerChannel,
+                std::sync::Arc::new(tutti_nodes::ImpulseResponses::new(&[ir])),
+            )
+            .expect("one response on a mono bus"),
         )
-        .expect("one response on a mono bus")
         .block_size(block_size),
     )
 }
@@ -384,12 +389,16 @@ fn per_channel_node<F: tutti_dsp::FftFloat + tutti_dsp::Lerp, S: tutti_buffers::
     block_size: tutti_units::Samples,
 ) -> Result<tutti_nodes::ConvolverNode<F>, tutti_nodes::ConvolverError> {
     let width = tutti_buffers::ChannelLayout::try_from(irs.len()).expect("a test width fits");
-    tutti_nodes::ConvolverConfig::new(
+    tutti_nodes::ConvolverPaths::new(
         unassigned_bus(width),
         tutti_nodes::IrLayout::PerChannel,
         std::sync::Arc::new(tutti_nodes::ImpulseResponses::new(irs)),
     )
-    .map(|config| tutti_nodes::ConvolverNode::from(config.block_size(block_size)))
+    .map(|paths| {
+        tutti_nodes::ConvolverNode::from(
+            tutti_nodes::ConvolverConfig::new(paths).block_size(block_size),
+        )
+    })
 }
 
 /// Every input folded to mono, then one response per output, at the engine's placement of
@@ -400,10 +409,14 @@ fn folded_node<F: tutti_dsp::FftFloat + tutti_dsp::Lerp, S: tutti_buffers::Sampl
 ) -> Result<tutti_nodes::ConvolverNode<F>, tutti_nodes::ConvolverError> {
     let width = tutti_buffers::ChannelLayout::try_from(irs.len()).expect("a test width fits");
     let bus = tutti_buffers::ChannelTopology::default_for(width).expect("a test width fits a bus");
-    tutti_nodes::ConvolverConfig::new(
+    tutti_nodes::ConvolverPaths::new(
         bus,
         tutti_nodes::IrLayout::Folded,
         std::sync::Arc::new(tutti_nodes::ImpulseResponses::new(irs)),
     )
-    .map(|config| tutti_nodes::ConvolverNode::from(config.block_size(block_size)))
+    .map(|paths| {
+        tutti_nodes::ConvolverNode::from(
+            tutti_nodes::ConvolverConfig::new(paths).block_size(block_size),
+        )
+    })
 }

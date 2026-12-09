@@ -7,18 +7,22 @@
 //! `Session::update`.
 
 use std::time::Duration;
+use tutti_units::Ranged;
 
 use crate::audio_host::AudioHost;
 use crate::error::Result;
 use crate::host::DeviceHost;
 use crate::roster::Snapshot;
 
-tutti_units::ranged! {
-    /// The time between two looks at a host: at least [`MIN`](PollInterval::MIN),
-    /// since enumeration can open every device.
-    PollInterval(Duration), PollIntervalTooShort, "at least 250 ms",
-    |raw| raw.as_millis() >= 250
-}
+/// The time between two looks at a host: at least [`MIN`](PollInterval::MIN),
+/// since enumeration can open every device.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = PollIntervalTooShort,
+    what = "at least 250 ms",
+    valid = |raw| raw.as_millis() >= 250
+)]
+pub struct PollInterval(Duration);
 
 impl PollInterval {
     /// The shortest interval, 250 ms.

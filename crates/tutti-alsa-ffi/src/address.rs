@@ -11,7 +11,7 @@ const CLIENTS: u8 = 192;
 /// 254 and 255 name "the subscribers" and "everyone".
 const PORTS: u8 = 254;
 
-// `ClientId`, `PortId` and `Address` are written by hand, not with `tutti_units::ranged!`:
+// `ClientId`, `PortId` and `Address` are written by hand, not with `tutti_units::Ranged`:
 // this crate is layer 0 and cannot name `tutti-units`, and `Address` is a pair.
 
 /// A client's number in the sequencer: `0..=191`.

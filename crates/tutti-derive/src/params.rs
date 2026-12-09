@@ -23,6 +23,49 @@ struct Node {
     /// The node's generic parameters: the config's own unless the struct says otherwise.
     generics: Vec<GenericParam>,
     cells: Ident,
+    /// The type the node's insertion returns, built by `NodeControls`; `ParamSet` when none.
+    controls: Option<Type>,
+}
+
+impl Node {
+    /// Whether the node has the type parameter `ident`.
+    fn has(&self, ident: &Ident) -> bool {
+        self.generics
+            .iter()
+            .any(|g| matches!(g, GenericParam::Type(t) if t.ident == *ident))
+    }
+}
+
+/// The length of a sized row: the expression `new` evaluates over the required fields.
+struct Count {
+    expr: Box<Expr>,
+    /// The required field the expression names alone, which `new` converts with `Into`.
+    field: Option<Ident>,
+}
+
+impl Count {
+    fn of(expr: Expr) -> Self {
+        let field = match &expr {
+            Expr::Path(path) if path.qself.is_none() => path.path.get_ident().cloned(),
+            _ => None,
+        };
+        Self {
+            expr: Box::new(expr),
+            field,
+        }
+    }
+
+    /// The expression as the messages quote it.
+    fn text(&self) -> String {
+        self.expr
+            .to_token_stream()
+            .to_string()
+            .replace(" :: ", "::")
+            .replace(" . ", ".")
+            .replace(" (", "(")
+            .replace("( ", "(")
+            .replace(" )", ")")
+    }
 }
 
 /// How a `#[param]` field's value maps to rows.
@@ -34,7 +77,7 @@ enum Shape<'a> {
     /// `len` rows at indices `0..len`, each of the unit.
     Counted(&'a Type, &'a Expr),
     /// As many rows as the required field `count` holds, each of the unit.
-    Sized(&'a Type, Ident),
+    Sized(&'a Type, Count),
 }
 
 struct Row<'a> {
@@ -74,19 +117,21 @@ fn node_of(input: &DeriveInput) -> syn::Result<Node> {
     let cfg = &input.ident;
     let mut found = None;
     for attr in input.attrs.iter().filter(|a| a.path().is_ident("params")) {
-        let (mut ty, mut cells, mut generics) = (None, None, None);
+        let (mut ty, mut cells, mut generics, mut controls) = (None, None, None, None);
         attr.parse_nested_meta(|meta| {
             if meta.path.is_ident("node") {
                 ty = Some(meta.value()?.parse::<Type>()?);
             } else if meta.path.is_ident("cells") {
                 cells = Some(meta.value()?.parse::<Ident>()?);
+            } else if meta.path.is_ident("controls") {
+                controls = Some(meta.value()?.parse::<Type>()?);
             } else if meta.path.is_ident("node_generics") {
                 let content;
                 syn::parenthesized!(content in meta.input);
                 let params = Punctuated::<GenericParam, Token![,]>::parse_terminated(&content)?;
                 generics = Some(params.into_iter().collect());
             } else {
-                return Err(meta.error("expected `node`, `cells` or `node_generics`"));
+                return Err(meta.error("expected `node`, `cells`, `controls` or `node_generics`"));
             }
             Ok(())
         })?;
@@ -102,6 +147,7 @@ fn node_of(input: &DeriveInput) -> syn::Result<Node> {
             ty,
             generics,
             cells,
+            controls,
         });
     }
     found.ok_or_else(|| refusal(cfg, cfg, "it needs `#[params(node = Node, cells = Cells)]`"))
@@ -174,7 +220,7 @@ fn entry_of<'a>(cfg: &Ident, field: &'a Field) -> syn::Result<(Entry<'a>, bool)>
                 if meta.path.is_ident("default") {
                     default = Some(default_expr(meta.value()?)?);
                 } else if meta.path.is_ident("count") {
-                    count = Some(meta.value()?.parse::<Ident>()?);
+                    count = Some(Count::of(meta.value()?.parse::<Expr>()?));
                 } else if meta.path.is_ident("set") {
                     set = true;
                 } else if meta.path.is_ident("whole") {
@@ -198,7 +244,9 @@ fn entry_of<'a>(cfg: &Ident, field: &'a Field) -> syn::Result<(Entry<'a>, bool)>
                     return Err(refusal(
                         attr,
                         cfg,
-                        &format!("param `{name}` is a `Vec` and needs `count = <required field>`"),
+                        &format!(
+                            "param `{name}` is a `Vec` and needs `count = <expression over required fields>`"
+                        ),
                     ));
                 }
                 (None, Some(_)) => {
@@ -210,12 +258,12 @@ fn entry_of<'a>(cfg: &Ident, field: &'a Field) -> syn::Result<(Entry<'a>, bool)>
                 }
                 (None, None) => shape_of(&field.ty),
             };
-            if stepped && (set || whole || !matches!(shape, Shape::One(_))) {
+            if stepped && (set || whole || !matches!(shape, Shape::One(_) | Shape::Sized(..))) {
                 return Err(refusal(
                     attr,
                     cfg,
                     &format!(
-                        "stepped param `{name}` is one value that is set by address and lands whole"
+                        "stepped param `{name}` is a value, or a `Vec` of them, that is set by address and lands whole"
                     ),
                 ));
             }
@@ -289,7 +337,13 @@ pub(crate) fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
         Entry::Param(row) => Some((item, row)),
         _ => None,
     }) {
-        let Shape::Sized(_, count) = &row.shape else {
+        let Shape::Sized(
+            _,
+            Count {
+                field: Some(count), ..
+            },
+        ) = &row.shape
+        else {
             continue;
         };
         let target = items.iter().find(|other| other.name == count);
@@ -310,6 +364,23 @@ pub(crate) fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
                     count,
                     cfg,
                     &format!("`count = {count}` of param `{}` names no field", item.name),
+                ));
+            }
+        }
+    }
+    for generic in input.generics.type_params().filter(|p| !node.has(&p.ident)) {
+        for (item, _) in items.iter().filter_map(|item| match &item.entry {
+            Entry::Param(row) => Some((item, row)),
+            _ => None,
+        }) {
+            if mentions(item.ty.to_token_stream(), &generic.ident) {
+                return Err(refusal(
+                    item.ty,
+                    cfg,
+                    &format!(
+                        "param `{}` names `{}`, a generic the node lacks, so its row cannot be a cell of the node",
+                        item.name, generic.ident
+                    ),
                 ));
             }
         }
@@ -348,16 +419,61 @@ impl<'a> Written<'a> {
         quote! { #cells #config #node #traits #has }
     }
 
+    /// Whether the config has the type parameter `ident`.
+    fn has_generic(&self, ident: &Ident) -> bool {
+        self.generics.type_params().any(|p| p.ident == *ident)
+    }
+
+    /// The config's generics split by the node's: those the node has too (the cells struct's),
+    /// and the rest (the type parameters of `from_config` and of the config's `NodeConfig`),
+    /// each where predicate going with the rest when it names one of them.
+    fn split_generics(&self) -> (Generics, Generics) {
+        let (mut kept, mut extra) = (Generics::default(), Generics::default());
+        for param in &self.generics.params {
+            match param {
+                GenericParam::Type(t) if !self.node.has(&t.ident) => {
+                    extra.params.push(param.clone())
+                }
+                _ => kept.params.push(param.clone()),
+            }
+        }
+        for predicate in self
+            .generics
+            .where_clause
+            .iter()
+            .flat_map(|w| &w.predicates)
+        {
+            let tokens = predicate.to_token_stream();
+            let names_extra = extra
+                .type_params()
+                .any(|p| mentions(tokens.clone(), &p.ident));
+            let side = if names_extra { &mut extra } else { &mut kept };
+            side.make_where_clause().predicates.push(predicate.clone());
+        }
+        (kept, extra)
+    }
+
     /// The cells struct and its constructors.
     fn cells(&self) -> TokenStream2 {
         let (graph, cfg, cells) = (graph_crate(), self.cfg, &self.node.cells);
-        let generics = self.generics;
+        let (kept, extra) = self.split_generics();
+        let generics = &kept;
         let (ig, tg, wc) = generics.split_for_impl();
+        let (_, config_tg, _) = self.generics.split_for_impl();
+        let extra_params = extra.params.iter().collect::<Vec<_>>();
+        let extra_generics = if extra_params.is_empty() {
+            quote!()
+        } else {
+            quote!(<#(#extra_params),*>)
+        };
+        let extra_where = &extra.where_clause;
         let names: Vec<_> = self.rows().map(|(item, _)| item.name).collect();
         let types = self.rows().map(|(item, row)| {
             let ty = item.ty;
             if let (true, Shape::One(unit)) = (row.stepped, &row.shape) {
                 quote!(#graph::LiveWriter<#unit>)
+            } else if let (true, Shape::Sized(unit, _)) = (row.stepped, &row.shape) {
+                quote!(::std::boxed::Box<[#graph::LiveWriter<#unit>]>)
             } else if let Shape::Sized(unit, _) = &row.shape {
                 quote!(::std::boxed::Box<[<#unit as #graph::__private::ParamEntry>::Cell]>)
             } else {
@@ -366,7 +482,9 @@ impl<'a> Written<'a> {
         });
         let built = self.rows().map(|(item, row)| {
             let name = item.name;
-            if row.stepped {
+            if row.stepped && matches!(row.shape, Shape::Sized(..)) {
+                quote!(#name: config.#name.iter().copied().map(#graph::LiveWriter::new).collect())
+            } else if row.stepped {
                 quote!(#name: #graph::LiveWriter::new(config.#name))
             } else if matches!(row.shape, Shape::Sized(..)) {
                 quote!(#name: #graph::__private::OwnedCell::from_value(config.#name.clone()))
@@ -376,7 +494,9 @@ impl<'a> Written<'a> {
         });
         let detached = self.rows().map(|(item, row)| {
             let name = item.name;
-            if row.stepped {
+            if row.stepped && matches!(row.shape, Shape::Sized(..)) {
+                quote!(#name: self.#name.iter().map(#graph::LiveWriter::detached).collect())
+            } else if row.stepped {
                 quote!(#name: self.#name.detached())
             } else {
                 quote!(#name: #graph::__private::OwnedCell::detached(&self.#name))
@@ -406,7 +526,9 @@ impl<'a> Written<'a> {
             impl #ig #cells #tg #wc {
                 /// The cells at the values `config` holds.
                 #[must_use]
-                pub fn from_config(config: &#cfg #tg) -> Self {
+                pub fn from_config #extra_generics (config: &#cfg #config_tg) -> Self
+                #extra_where
+                {
                     // A config with no params reads nothing from it.
                     let _ = config;
                     Self { #(#built,)* #marker_init }
@@ -532,21 +654,26 @@ impl<'a> Written<'a> {
                 Shape::Sized(_, count) => {
                     sized = true;
                     let n = sized_len(name);
+                    let text = count.text();
+                    let len = match &count.field {
+                        Some(field) => quote!(::core::convert::Into::<usize>::into(#field)),
+                        None => count.expr.to_token_stream(),
+                    };
                     let cap = if row.port {
                         max.clone()
                     } else {
                         quote!(256usize)
                     };
                     let bound = if row.port { "MAX_PARAM_PORTS" } else { "256" };
+                    // The text is a `format!` string's: a brace of the expression is escaped.
+                    let shown = text.replace('{', "{{").replace('}', "}}");
                     let why =
-                        format!("`{cfg}`: `{count}` is {{}}, but `{name}` takes 1 to {{}} indices");
+                        format!("`{cfg}`: `{shown}` is {{}}, but `{name}` takes 1 to {{}} indices");
                     checks.push(quote! {
-                        let #n: usize = ::core::convert::Into::<usize>::into(#count);
+                        let #n: usize = #len;
                         assert!((1..=#cap).contains(&#n), #why, #n, #cap);
                     });
-                    panics.push(format!(
-                        "If `{count}` is 0 or more than {bound} (`{name}`)."
-                    ));
+                    panics.push(format!("If `{text}` is 0 or more than {bound} (`{name}`)."));
                     if row.port {
                         terms.push(quote!(#n));
                     }
@@ -690,12 +817,17 @@ impl<'a> Written<'a> {
         let private = quote!(#graph::__private);
         let (_, tg, _) = self.generics.split_for_impl();
         let cfg_params = &self.generics.params;
+        // The node's first generic is the lane float when the config does not have it too.
         let float_param = match params.first() {
-            Some(GenericParam::Type(first)) if cfg_params.is_empty() => Some(first.ident.clone()),
+            Some(GenericParam::Type(first)) if !self.has_generic(&first.ident) => {
+                Some(first.ident.clone())
+            }
             _ => None,
         };
+        let (_, extra) = self.split_generics();
+        let extra_params = extra.params.iter();
         let (float, impl_generics) = match &float_param {
-            Some(float) => (quote!(#float), quote!(#(#params),*)),
+            Some(float) => (quote!(#float), quote!(#(#params,)* #(#extra_params),*)),
             None => (
                 quote!(__LaneF),
                 quote!(__LaneF: #private::Float, #cfg_params),
@@ -720,7 +852,7 @@ impl<'a> Written<'a> {
         });
         let initials = self.rows().map(|(item, row)| {
             let (name, kind) = (item.name, &row.kind);
-            if row.stepped {
+            if row.stepped && !matches!(row.shape, Shape::Sized(..)) {
                 quote! {
                     let initials = initials.param(
                         #private::UnitAddr::first(#private::UnitParam::#kind),
@@ -742,6 +874,43 @@ impl<'a> Written<'a> {
                 }
             }
         });
+        let (controls, controls_bound, into_parts) = match &node.controls {
+            Some(controls) => (
+                quote!(#controls),
+                quote!(#controls: #graph::NodeControls<#ty>,),
+                quote! {
+                    let controls = <#controls as #graph::NodeControls<#ty>>::from_node(
+                        #graph::ParamNode::<__LaneF>::param_set(&self),
+                        &self,
+                    );
+                    let #graph::NodeParts {
+                        node,
+                        fork,
+                        params,
+                        cells,
+                        reclaimer,
+                        published,
+                        adopted,
+                        ..
+                    } = #graph::param_parts(self);
+                    #graph::NodeParts {
+                        node,
+                        controls,
+                        fork,
+                        params,
+                        cells,
+                        reclaimer,
+                        published,
+                        adopted,
+                    }
+                },
+            ),
+            None => (
+                quote!(#graph::ParamSet),
+                quote!(),
+                quote!(#graph::param_parts(self)),
+            ),
+        };
         quote! {
             impl<__LaneF: #private::Float, #(#params),*> #graph::ParamNode<__LaneF> for #ty
             where
@@ -762,11 +931,12 @@ impl<'a> Written<'a> {
             impl<__LaneF: #private::Float, #(#params),*> #graph::IntoNode<__LaneF> for #ty
             where
                 #ty: #graph::ParamNode<__LaneF> + Clone,
+                #controls_bound
             {
-                type Controls = #graph::ParamSet;
+                type Controls = #controls;
 
-                fn into_parts(self) -> #graph::NodeParts<#graph::ParamSet, __LaneF> {
-                    #graph::param_parts(self)
+                fn into_parts(self) -> #graph::NodeParts<#controls, __LaneF> {
+                    #into_parts
                 }
             }
 
@@ -830,6 +1000,15 @@ impl<'a> Written<'a> {
         });
         quote!(#(#impls)*)
     }
+}
+
+/// Whether `ident` is a token of `tokens`, at any depth.
+fn mentions(tokens: TokenStream2, ident: &Ident) -> bool {
+    tokens.into_iter().any(|tree| match tree {
+        proc_macro2::TokenTree::Ident(i) => i == *ident,
+        proc_macro2::TokenTree::Group(g) => mentions(g.stream(), ident),
+        _ => false,
+    })
 }
 
 /// The local `new` holds a sized row's converted count under this name.

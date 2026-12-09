@@ -5,7 +5,7 @@
 use core::fmt;
 
 use tutti_dsp::{LadderSaturation, SvfControls};
-use tutti_units::{Bipolar, Hz, Normalized, Q, Resonance};
+use tutti_units::{Bipolar, Hz, Normalized, Q, Ranged, Resonance};
 
 /// The waveform every sub-voice of every voice generates.
 ///
@@ -43,12 +43,15 @@ pub enum OscillatorType {
     Noise,
 }
 
-tutti_units::ranged! {
-    /// The [`Q`] of a synth's state-variable filter: from [`SvfControls::MIN_Q`]
-    /// to [`SvfControls::MAX_Q`], the range its poles are solved and stable in.
-    SvfQ(Q), SvfQOutOfRange, "a Q from 0.01 to 1000",
-    |raw| raw.get() >= SvfControls::MIN_Q && raw.get() <= SvfControls::MAX_Q
-}
+/// The [`Q`] of a synth's state-variable filter: from [`SvfControls::MIN_Q`]
+/// to [`SvfControls::MAX_Q`], the range its poles are solved and stable in.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = SvfQOutOfRange,
+    what = "a Q from 0.01 to 1000",
+    valid = |raw| raw.get() >= SvfControls::MIN_Q && raw.get() <= SvfControls::MAX_Q
+)]
+pub struct SvfQ(Q);
 
 impl SvfQ {
     /// The maximally flat response, `1/sqrt(2)`.

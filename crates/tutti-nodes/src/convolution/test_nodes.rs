@@ -7,7 +7,8 @@ use tutti_units::Samples;
 use tutti_graph_node::Shared;
 
 use super::{
-    ConvolverConfig, ConvolverError, ConvolverNode, ImpulseResponses, IrLayout, MatrixLayout,
+    ConvolverConfig, ConvolverError, ConvolverNode, ConvolverPaths, ImpulseResponses, IrLayout,
+    MatrixLayout,
 };
 
 /// A config of `layout` over `irs` at `output`, for `block_size`.
@@ -17,8 +18,8 @@ fn config<S: Sample>(
     irs: &[Mono<'_, S>],
     block_size: Samples,
 ) -> Result<ConvolverConfig<S>, ConvolverError> {
-    ConvolverConfig::new(output, layout, Shared::new(ImpulseResponses::new(irs)))
-        .map(|config| config.block_size(block_size))
+    ConvolverPaths::new(output, layout, Shared::new(ImpulseResponses::new(irs)))
+        .map(|paths| ConvolverConfig::new(paths).block_size(block_size))
 }
 
 /// A matrix config of `layout` over `irs` at `output`, for `block_size`.
@@ -29,8 +30,8 @@ fn matrix_config<S: Sample>(
     block_size: Samples,
 ) -> Result<ConvolverConfig<S>, ConvolverError> {
     let responses = MatrixResponses::new(layout.input(output).width(), output.width(), irs)?;
-    ConvolverConfig::matrix(output, layout, Shared::new(responses))
-        .map(|config| config.block_size(block_size))
+    ConvolverPaths::matrix(output, layout, Shared::new(responses))
+        .map(|paths| ConvolverConfig::new(paths).block_size(block_size))
 }
 
 /// `width` channels that feed no speaker, as a bus.

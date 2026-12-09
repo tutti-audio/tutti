@@ -6,6 +6,7 @@
 //! to the Inquiry holds the same two fields as the Inquiry.
 
 use std::fmt;
+use tutti_units::Ranged;
 
 use tutti_ump::U7;
 
@@ -20,17 +21,19 @@ pub const SUB_ID2_PE_CAPABILITIES_REPLY: u8 = 0x31;
 /// still read (M2-103 §12).
 pub const SUB_ID2_PE_NOTIFY: u8 = 0x3F;
 
-tutti_units::ranged! {
-    /// The Number of Simultaneous Property Exchange Requests Supported: 1 to 127.
-    ///
-    /// The field is one 7-bit byte, so the count stops at 127 although there are 128
-    /// Request IDs (M2-101 Tables 30 and 32, M2-103 §5.3); a device that supports one
-    /// request, the default (§8.4), reports 1. A device uses no more requests than
-    /// the other reports (M2-103 §5.3).
-    #[derive(Eq, Hash, PartialOrd, Ord)]
-    SimultaneousRequests(u8), NotASimultaneousRequests, "a simultaneous request count (1 to 127)",
-    |raw| raw >= 1 && raw <= 127
-}
+/// The Number of Simultaneous Property Exchange Requests Supported: 1 to 127.
+///
+/// The field is one 7-bit byte, so the count stops at 127 although there are 128
+/// Request IDs (M2-101 Tables 30 and 32, M2-103 §5.3); a device that supports one
+/// request, the default (§8.4), reports 1. A device uses no more requests than
+/// the other reports (M2-103 §5.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
+#[ranged(
+    error = NotASimultaneousRequests,
+    what = "a simultaneous request count (1 to 127)",
+    valid = |raw| raw >= 1 && raw <= 127
+)]
+pub struct SimultaneousRequests(u8);
 
 impl SimultaneousRequests {
     /// The fewest, 1.

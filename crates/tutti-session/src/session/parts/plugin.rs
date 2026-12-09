@@ -13,14 +13,14 @@ use tutti_plugin_types::{MainThreadMarker, MainWork, MainWorkHandle, Timeouts};
 use tutti_rt::{Condvar, Mutex};
 
 use crate::graph::Graph;
-use crate::plugin::{Inbox, RenderModeState, SNAPSHOT_INTERVAL};
+use crate::plugin::{Inbox, RenderModeState};
 use crate::{HangPolicy, RecoveryPolicy};
 
 /// The plugin policies a builder sets.
 #[derive(Debug)]
 pub(crate) struct PluginOptions {
-    /// How often a healthy plugin's state is captured.
-    pub(crate) snapshot_interval: Duration,
+    /// How often a healthy plugin's state is captured; `None`: never.
+    pub(crate) snapshot_interval: Option<Duration>,
     /// What a hosted plugin's death or hang does.
     pub(crate) recovery: Option<RecoveryPolicy>,
     /// When a hosted plugin's unanswered blocks are a hang.
@@ -30,7 +30,7 @@ pub(crate) struct PluginOptions {
 impl Default for PluginOptions {
     fn default() -> Self {
         Self {
-            snapshot_interval: SNAPSHOT_INTERVAL,
+            snapshot_interval: None,
             recovery: Some(RecoveryPolicy::default()),
             hang: HangPolicy::default(),
         }
@@ -204,8 +204,8 @@ impl Drop for TaskGuard {
 /// Plugin hosting: what runs a hosted plugin's phases and what its closes hand over.
 #[derive(Debug)]
 pub(crate) struct PluginPart {
-    /// How often a healthy plugin's state is captured.
-    pub(crate) snapshot_interval: Duration,
+    /// How often a healthy plugin's state is captured; `None`: never.
+    pub(crate) snapshot_interval: Option<Duration>,
     /// What a hosted plugin's death or hang does; `None`: the
     /// node stays silent at its key.
     pub(crate) recovery: Option<RecoveryPolicy>,

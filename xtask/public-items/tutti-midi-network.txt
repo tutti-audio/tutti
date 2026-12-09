@@ -146,7 +146,9 @@ struct command::RetransmitRequest
 struct command::UmpData
 struct command::UserAuthChallenge
 struct command::UserAuthentication
+struct config::IdleInterval
 struct config::SessionConfig
+struct config::Timer
 struct datagram::Commands
 struct datagram::DatagramBuilder
 struct datagram::Refused

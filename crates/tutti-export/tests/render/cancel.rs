@@ -135,7 +135,7 @@ fn run_many(
                     Some(resample) => encoding.resample(resample),
                     None => encoding,
                 };
-                FileTarget::new(ToFile::new(path, encoding).replace())
+                FileTarget::new(ToFile::new(path).encoding(encoding))
             };
             let gain = normalize.map(|n| match &first {
                 None => Gain::Own(n),

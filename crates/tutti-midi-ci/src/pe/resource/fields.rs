@@ -4,6 +4,7 @@
 
 use std::fmt;
 use std::num::TryFromIntError;
+use tutti_units::Ranged;
 
 use tutti_ump::{Bank, ManufacturerBytesError, MidiChannelOutOfRange, U7};
 
@@ -16,35 +17,37 @@ use super::entry::EntryError;
 use super::kind::PeResource;
 use super::state::NotUnixSeconds;
 
-tutti_units::ranged! {
-    /// A MIDI Channel of a Function Block: 1 to 256, counted from the first
-    /// Channel of the first Group of the block and on across its Groups
-    /// (M2-105 Table 10, M2-117 Table 5).
-    #[derive(Eq, Hash, PartialOrd, Ord)]
-    PeChannel(u16), NotAPeChannel, "a channel of a function block (1 to 256)",
-    |raw| raw >= 1 && raw <= 256
-}
+/// A MIDI Channel of a Function Block: 1 to 256, counted from the first
+/// Channel of the first Group of the block and on across its Groups
+/// (M2-105 Table 10, M2-117 Table 5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
+#[ranged(
+    error = NotAPeChannel,
+    what = "a channel of a function block (1 to 256)",
+    valid = |raw| raw >= 1 && raw <= 256
+)]
+pub struct PeChannel(u16);
 
-tutti_units::ranged! {
-    /// The priority of a controller: 1, the most important, to 5, hidden
-    /// (M2-117 §2.1.1.1).
-    #[derive(Eq, Hash, PartialOrd, Ord)]
-    Priority(u8), NotAPriority, "a priority (1 to 5)", |raw| raw >= 1 && raw <= 5
-}
+/// The priority of a controller: 1, the most important, to 5, hidden
+/// (M2-117 §2.1.1.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
+#[ranged(error = NotAPriority, what = "a priority (1 to 5)", valid = |raw| raw >= 1 && raw <= 5)]
+pub struct Priority(u8);
 
-tutti_units::ranged! {
-    /// The significant bits of a 32-bit controller value: 1 to 32 (M2-117
-    /// Table 5).
-    #[derive(Eq, Hash, PartialOrd, Ord)]
-    SignificantBits(u8), NotSignificantBits, "a count of significant bits (1 to 32)",
-    |raw| raw >= 1 && raw <= 32
-}
+/// The significant bits of a 32-bit controller value: 1 to 32 (M2-117
+/// Table 5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
+#[ranged(
+    error = NotSignificantBits,
+    what = "a count of significant bits (1 to 32)",
+    valid = |raw| raw >= 1 && raw <= 32
+)]
+pub struct SignificantBits(u8);
 
-tutti_units::ranged! {
-    /// The number of steps of a stepped controller (M2-117 Table 5): at least 1.
-    #[derive(Eq, Hash, PartialOrd, Ord)]
-    StepCount(u32), NotAStepCount, "a step count (at least 1)", |raw| raw >= 1
-}
+/// The number of steps of a stepped controller (M2-117 Table 5): at least 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
+#[ranged(error = NotAStepCount, what = "a step count (at least 1)", valid = |raw| raw >= 1)]
+pub struct StepCount(u32);
 
 // Owned: the type has no bound, or counts characters, which no byte-bounded
 // `Text` expresses.

@@ -5,7 +5,7 @@ use tutti_derive::WireEnum;
 use tutti_ump::{U4, U7, first_non_seven_bit};
 
 use super::MmcBytes;
-use tutti_units::TimecodeFrames;
+use tutti_units::{Ranged, TimecodeFrames};
 
 use crate::smpte::MtcRate;
 use crate::universal::MtcTimeCode;
@@ -33,11 +33,10 @@ pub enum MmcSign {
     Negative,
 }
 
-tutti_units::ranged! {
-    /// A fraction of a frame in hundredths, `0` to `99` (RP-013 p.8).
-    #[derive(Eq, Hash)]
-    MmcSubframes(u8), NotMmcSubframes, "a subframe count (0 to 99)", |raw| raw < 100
-}
+/// A fraction of a frame in hundredths, `0` to `99` (RP-013 p.8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
+#[ranged(error = NotMmcSubframes, what = "a subframe count (0 to 99)", valid = |raw| raw < 100)]
+pub struct MmcSubframes(u8);
 
 /// The hours, minutes, seconds and frames of a time code with the flags that
 /// ride in their spare bits (RP-013 p.8).
@@ -347,17 +346,15 @@ impl MmcShortTimeCode {
     }
 }
 
-tutti_units::ranged! {
-    /// The shift left count of a speed, `0` to `7`: three bits (RP-013 p.11).
-    #[derive(Eq, Hash)]
-    MmcShift(u8), NotMmcShift, bits 3
-}
+/// The shift left count of a speed, `0` to `7`: three bits (RP-013 p.11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
+#[ranged(error = NotMmcShift, bits = 3)]
+pub struct MmcShift(u8);
 
-tutti_units::ranged! {
-    /// The mantissa of a speed: 17 bits, `0` to `0x1_FFFF` (RP-013 p.11).
-    #[derive(Eq, Hash)]
-    MmcMantissa(u32), NotMmcMantissa, bits 17
-}
+/// The mantissa of a speed: 17 bits, `0` to `0x1_FFFF` (RP-013 p.11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
+#[ranged(error = NotMmcMantissa, bits = 17)]
+pub struct MmcMantissa(u32);
 
 /// A speed and direction in the standard three bytes (RP-013 p.11): a 17 bit
 /// mantissa with its binary point `3 + shift` bits from the top, so its value
@@ -432,11 +429,10 @@ impl MmcSpeed {
     }
 }
 
-tutti_units::ranged! {
-    /// A count of step lengths, `0` to `63`: six bits (RP-013 p.30).
-    #[derive(Eq, Hash)]
-    MmcStepCount(u8), NotMmcStepCount, bits 6
-}
+/// A count of step lengths, `0` to `63`: six bits (RP-013 p.30).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
+#[ranged(error = NotMmcStepCount, bits = 6)]
+pub struct MmcStepCount(u8);
 
 /// A signed count of step lengths for STEP (RP-013 p.30).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -479,13 +475,15 @@ impl MmcStep {
     }
 }
 
-tutti_units::ranged! {
-    /// An audio track of the track bitmap, counted from 1: `1` to `317`
-    /// (RP-013 p.11).
-    #[derive(Eq, Hash)]
-    MmcAudioTrack(u16), NotMmcAudioTrack, "an audio track (1 to 317)",
-    |raw| raw >= 1 && raw <= 317
-}
+/// An audio track of the track bitmap, counted from 1: `1` to `317`
+/// (RP-013 p.11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
+#[ranged(
+    error = NotMmcAudioTrack,
+    what = "an audio track (1 to 317)",
+    valid = |raw| raw >= 1 && raw <= 317
+)]
+pub struct MmcAudioTrack(u16);
 
 /// One track of the standard track bitmap (RP-013 p.11).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -666,15 +664,17 @@ impl MmcName {
     }
 }
 
-tutti_units::ranged! {
-    /// A procedure or event name: `00` to `7E` (`7F` is reserved,
-    /// RP-013 pp.34 to 38).
-    #[derive(Eq, Hash)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
-    MmcSlot(u8), NotMmcSlot, "a procedure or event name (00 to 7E, 7F is reserved)",
-    |raw| raw <= 0x7E
-}
+/// A procedure or event name: `00` to `7E` (`7F` is reserved,
+/// RP-013 pp.34 to 38).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
+#[ranged(
+    error = NotMmcSlot,
+    what = "a procedure or event name (00 to 7E, 7F is reserved)",
+    valid = |raw| raw <= 0x7E
+)]
+pub struct MmcSlot(u8);
 
 /// One slot or all of them: `7F` selects every procedure, event or group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

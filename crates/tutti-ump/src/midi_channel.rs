@@ -6,19 +6,20 @@
 //! [`MidiGroup`](crate::MidiGroup): both are 4 bits, and a transposed
 //! `(group, channel)` pair does not compile.
 
-tutti_units::ranged! {
-    /// One of the 16 channels within a MIDI group.
-    ///
-    /// Always in `0..=MAX`: [`new`](Self::new) refuses a larger number, and
-    /// [`masked`](Self::masked) is the one constructor that masks. Serialized
-    /// as the bare number, read back through `TryFrom<u8>`, so a document
-    /// cannot carry a value the type refuses.
-    #[repr(transparent)]
-    #[derive(Default, Eq, PartialOrd, Ord, Hash)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
-    MidiChannel(u8), MidiChannelOutOfRange, bits 4
-}
+use tutti_units::Ranged;
+
+/// One of the 16 channels within a MIDI group.
+///
+/// Always in `0..=MAX`: [`new`](Self::new) refuses a larger number, and
+/// [`masked`](Self::masked) is the one constructor that masks. Serialized
+/// as the bare number, read back through `TryFrom<u8>`, so a document
+/// cannot carry a value the type refuses.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Default, Eq, PartialOrd, Ord, Hash, Ranged)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
+#[ranged(error = MidiChannelOutOfRange, bits = 4)]
+pub struct MidiChannel(u8);
 
 impl MidiChannel {
     /// The first channel — and the one a single-timbral instrument uses.

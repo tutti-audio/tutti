@@ -34,6 +34,7 @@
 #![forbid(unsafe_code)]
 
 use std::vec::Vec;
+use tutti_units::Ranged;
 
 use tutti_ump::{
     CiVersion, MidiChannel, MidiGroup, ProductInstanceId, Sysex7Packets, SysexError, U7, U14, U28,
@@ -294,19 +295,21 @@ impl From<CiDeviceId> for u8 {
     }
 }
 
-tutti_units::ranged! {
-    /// A 28-bit **MIDI Unique Identifier** (M2-101 §3.3): the random address a CI
-    /// device gives itself. Four 7-bit bytes, least significant first, on the wire.
-    ///
-    /// It holds a MUID a device can *own*: the reserved range `0x0FFF_FF00` to
-    /// `0x0FFF_FFFE` and the broadcast
-    /// value `0x0FFF_FFFF` are refused. The broadcast
-    /// address is a [`Destination`], not a `Muid`. A MUID is drawn from an OS random
-    /// source by whoever owns the device; this type only checks one.
-    #[derive(Eq, Hash, PartialOrd, Ord)]
-    Muid(u32), NotAMuid, "a MUID (past 28 bits, reserved, or broadcast)",
-    |raw| raw < 0x0FFF_FF00
-}
+/// A 28-bit **MIDI Unique Identifier** (M2-101 §3.3): the random address a CI
+/// device gives itself. Four 7-bit bytes, least significant first, on the wire.
+///
+/// It holds a MUID a device can *own*: the reserved range `0x0FFF_FF00` to
+/// `0x0FFF_FFFE` and the broadcast
+/// value `0x0FFF_FFFF` are refused. The broadcast
+/// address is a [`Destination`], not a `Muid`. A MUID is drawn from an OS random
+/// source by whoever owns the device; this type only checks one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
+#[ranged(
+    error = NotAMuid,
+    what = "a MUID (past 28 bits, reserved, or broadcast)",
+    valid = |raw| raw < 0x0FFF_FF00
+)]
+pub struct Muid(u32);
 
 impl Muid {
     /// The broadcast value, `0x0FFF_FFFF` (M2-101 §3.3.3).

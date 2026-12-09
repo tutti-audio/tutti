@@ -9,11 +9,6 @@ fn a_str_is_a_path_as_it_is_for_an_asset() {
         panic!("a &str is a path");
     };
     assert_eq!(staged.target(), Path::new("out.wav"));
-    assert_eq!(
-        staged.temp().parent(),
-        Some(Path::new("")),
-        "staged beside the target"
-    );
 }
 
 #[test]

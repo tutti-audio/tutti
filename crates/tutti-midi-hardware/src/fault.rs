@@ -2,19 +2,23 @@
 
 use core::num::NonZeroU32;
 use tutti_rt::Cause;
+use tutti_units::Ranged;
 
 /// The largest OS error number an [`Errno`] holds: 24 bits.
 pub(crate) const ERRNO_MAX: i32 = 0x00FF_FFFF;
 
-tutti_units::ranged! {
-    /// An OS error number as an input fault carries it: `1..=0xFF_FFFF`, the
-    /// 24 bits a fault's payload has. "No error number known" is the absence of
-    /// one (`Option<Errno>`), never `0`.
-    #[derive(Eq, Hash)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "i32", into = "i32"))]
-    Errno(i32), ErrnoOutOfRange, "within 1..=0xFF_FFFF", |raw| raw >= 1 && raw <= ERRNO_MAX
-}
+/// An OS error number as an input fault carries it: `1..=0xFF_FFFF`, the
+/// 24 bits a fault's payload has. "No error number known" is the absence of
+/// one (`Option<Errno>`), never `0`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "i32", into = "i32"))]
+#[ranged(
+    error = ErrnoOutOfRange,
+    what = "within 1..=0xFF_FFFF",
+    valid = |raw| raw >= 1 && raw <= ERRNO_MAX
+)]
+pub struct Errno(i32);
 
 /// Why an open input stopped delivering, read through
 /// [`MidiSession::input_fault`](crate::MidiSession::input_fault). It is what an
