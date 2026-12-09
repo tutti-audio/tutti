@@ -713,6 +713,89 @@ fn a_ranged_bits_form_adds_max_masked_and_the_width_assert() {
     );
 }
 
+/// The literal interval form writes each ability, derives its predicate and words from the
+/// literals, and writes no `Quantity` beside the `Unit` impl.
+#[test]
+fn a_ranged_interval_writes_every_ability_and_no_quantity() {
+    let out = ranged_out(quote! {
+        #[ranged(error = E, min = -1.0, max = 1.0, neutral = 0.0)]
+        struct S(f64);
+    });
+    for ability in [
+        "const MIN : Self = Self (- 1.0)",
+        "const MAX : Self = Self (1.0)",
+        "const fn clamped (raw : f64) -> Self",
+        "if raw . is_nan () { Self (0.0) }",
+        "Unit for S",
+        "fn from_raw (raw : f64) -> Self { Self :: clamped (raw) }",
+        "Interval for S",
+        "PartialOrd for S",
+        "Display for S",
+        "Default for S",
+        "Neg for S",
+        "if raw >= - 1.0 && raw <= 1.0 {",
+    ] {
+        assert!(out.contains(ability), "missing `{ability}` in {out}");
+    }
+    assert!(out.contains("within -1..=1"), "{out}");
+    assert!(!out.contains("Quantity"), "{out}");
+}
+
+/// `Neg` is written exactly for a range whose `min` is the negated `max`.
+#[test]
+fn a_ranged_interval_negates_only_when_symmetric() {
+    let neg = |min: proc_macro2::TokenStream, max: proc_macro2::TokenStream| {
+        ranged_out(quote! {
+            #[ranged(error = E, min = #min, max = #max, neutral = 0.5)]
+            struct S(f64);
+        })
+        .contains("Neg for S")
+    };
+    assert!(neg(quote!(-1.0), quote!(1.0)));
+    assert!(!neg(quote!(0.0), quote!(1.0)));
+    assert!(!neg(quote!(-1.0), quote!(2.0)));
+}
+
+/// The interval keys come together, take an `f64` raw, hold the neutral inside the range and
+/// exclude `no_quantity` and the other range keys.
+#[test]
+fn a_ranged_interval_refuses_a_partial_or_inconsistent_range() {
+    for (attr, raw, want) in [
+        (quote!(min = 0.0, max = 1.0), quote!(f64), "together"),
+        (
+            quote!(min = 0.0, max = 1.0, neutral = 2.0),
+            quote!(f64),
+            "within",
+        ),
+        (
+            quote!(min = 0.0, max = 1.0, neutral = 0.5),
+            quote!(f32),
+            "`f64` raw",
+        ),
+        (
+            quote!(min = 0.0, max = 1.0, neutral = 0.5, no_quantity),
+            quote!(f64),
+            "no_quantity",
+        ),
+        (
+            quote!(min = 0.0, max = 1.0, neutral = 0.5, bits = 3),
+            quote!(f64),
+            "together",
+        ),
+        (
+            quote!(min = 0.0, max = 1.0, neutral = 0.5, what = "w"),
+            quote!(f64),
+            "together",
+        ),
+    ] {
+        let msg = ranged_refusal(quote! {
+            #[ranged(error = E, #attr)]
+            struct S(#raw);
+        });
+        assert!(msg.contains("`S`") && msg.contains(want), "{msg}");
+    }
+}
+
 /// The closure's binding names the predicate's parameter and the body is kept whole.
 #[test]
 fn a_ranged_predicate_keeps_its_binding_and_body() {

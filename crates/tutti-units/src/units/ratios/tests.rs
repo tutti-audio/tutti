@@ -13,7 +13,7 @@ use super::*;
 ///   meant).
 /// - `HoldFactor + HoldFactor`, `HoldFactor * f64` — a hold is a count of frames
 ///   read after rounding; a sum or a scaled factor can fall below 1. Build the
-///   new factor from the raw number with `HoldFactor::new_clamped`.
+///   new factor from the raw number with `HoldFactor::new` (refusing) or `HoldFactor::clamped`.
 /// - `From<raw> for Unit`, `From<Unit> for raw`, so `.into()` between a unit and
 ///   its bare number — a bare float must not become a unit unnamed at the call
 ///   site, and a unit must not leave as a float by an `.into()` that hides which
@@ -86,7 +86,7 @@ fn fr(raw: f64) -> FrequencyRatio {
 fn the_ratios_hold_full_f64_figures() {
     let fine = 1.0 + f64::EPSILON;
     assert_eq!(CompressionRatio::new_clamped(fine).get(), fine);
-    assert_eq!(HoldFactor::new_clamped(fine).get(), fine);
+    assert_eq!(HoldFactor::new(fine).map(HoldFactor::get), Some(fine));
     assert_eq!(Q::new_clamped(fine).get(), fine);
     assert_eq!(
         Resonance::new_clamped(1.0 - f64::EPSILON).get(),
@@ -162,16 +162,17 @@ fn a_semitone_is_the_twelfth_root_of_two() {
     assert!((Cents(100.0).to_pitch_ratio() - want).abs() <= want * f64::EPSILON * 4.0);
 }
 
-/// A hold factor is at least 1: `new_clamped` raises a smaller value to `NONE`,
-/// passes a larger one, fractional or not, and leaves NaN to the reader.
+/// A hold factor is in `1..=u32::MAX`: `from_raw` raises a smaller value to `NONE`, passes a
+/// larger one, fractional or not, saturates `+inf` at `MAX` and reads NaN as no hold.
 #[test]
-fn a_hold_factor_is_at_least_one() {
-    assert_eq!(HoldFactor::new_clamped(0.5), HoldFactor::NONE);
-    assert_eq!(HoldFactor::new_clamped(-4.0), HoldFactor::NONE);
-    assert_eq!(HoldFactor::new_clamped(2.6), HoldFactor::new(2.6));
-    assert_eq!(HoldFactor::new_clamped(f64::INFINITY).get(), f64::INFINITY);
-    assert!(HoldFactor::new_clamped(f64::NAN).get().is_nan());
+fn a_hold_factor_is_at_least_one_and_at_most_a_frame_count() {
+    assert_eq!(HoldFactor::from_raw(0.5), HoldFactor::NONE);
+    assert_eq!(HoldFactor::from_raw(-4.0), HoldFactor::NONE);
+    assert_eq!(HoldFactor::from_raw(2.6), HoldFactor::of(2.6));
+    assert_eq!(HoldFactor::from_raw(f64::INFINITY), HoldFactor::MAX);
+    assert_eq!(HoldFactor::from_raw(f64::NAN), HoldFactor::NONE);
     assert_eq!(HoldFactor::NONE.get(), 1.0);
+    assert_eq!(HoldFactor::MAX.get(), f64::from(u32::MAX));
 }
 
 /// A kernel that runs in `f32` narrows the converter's `f64` once; the narrowed ratio is the

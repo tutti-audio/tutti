@@ -116,7 +116,7 @@ fn a_synth_config_lists_its_params_and_compares_its_structure() {
             unison
                 .clone()
                 .detune(CentsSpan::of(12.0))
-                .spread(Spread::new(0.5)),
+                .spread(Spread::of(0.5)),
         ),
         &[
             stacked

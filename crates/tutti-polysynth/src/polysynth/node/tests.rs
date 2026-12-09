@@ -32,7 +32,7 @@ fn the_shape_declares_volume_and_the_unison_params() {
         SynthConfig::new().unison(
             stacked
                 .detune(tutti_units::CentsSpan::of(12.0))
-                .spread(tutti_units::Spread::new_clamped(0.25))
+                .spread(tutti_units::Spread::clamped(0.25))
                 .phase_randomize(false),
         ),
     );

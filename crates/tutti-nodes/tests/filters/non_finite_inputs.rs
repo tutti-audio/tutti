@@ -99,7 +99,8 @@ fn a_delay_with_a_nan_initial_time_starts_at_zero() {
 /// The strip's volume and balance cells hold a bad write off: the output stays
 /// finite while it is there and after a finite write.
 ///
-/// The balance case pins that a NaN or infinite balance is already finite without a guard.
+/// The balance case pins that a NaN or infinite balance reaches the strip as the centre or an end,
+/// both finite, without a guard.
 #[test]
 fn the_strip_holds_off_non_finite_volume_and_balance() {
     type Write = fn(&BusStripNode, f32);
@@ -110,7 +111,7 @@ fn the_strip_holds_off_non_finite_volume_and_balance() {
         ("balance", |n, v| {
             n.balance()
                 .expect("a stereo strip balances")
-                .store(Balance::new(f64::from(v)));
+                .store(Balance::clamped(f64::from(v)));
         }),
     ];
     for (name, write) in cells {

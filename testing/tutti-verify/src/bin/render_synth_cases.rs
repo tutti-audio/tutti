@@ -186,7 +186,7 @@ fn main() {
             UnisonConfig::new()
                 .voice_count(UnisonVoices::new(voices).expect("a unison count"))
                 .detune(CentsSpan::new(detune).expect("a non-negative detune"))
-                .spread(Spread::new(0.8)),
+                .spread(Spread::of(0.8)),
         );
         let (l, r) = render(cfg, &[57]);
         write_wav(

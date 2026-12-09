@@ -247,7 +247,7 @@ impl<F: Float + SimdLanes> Voice<F> {
             dynamic_cutoff: false,
             mod_lfo_to_volume: Db::UNITY,
             dynamic_volume: false,
-            instrument_pan: Pan::new(0.0),
+            instrument_pan: Pan::CENTER,
             instrument_reverb: Amplitude::SILENT,
             instrument_chorus: Amplitude::SILENT,
             smoothed_cutoff: Hz::new(0.0),
@@ -307,8 +307,8 @@ impl<F: Float + SimdLanes> Voice<F> {
         // A sample of a stereo pair sounds on its own side (section 7.10); any
         // other takes the zone's pan.
         self.instrument_pan = match region.instrument.sample_side() {
-            Some(Side::Left) => Pan::new(-1.0),
-            Some(Side::Right) => Pan::new(1.0),
+            Some(Side::Left) => Pan::LEFT,
+            Some(Side::Right) => Pan::RIGHT,
             None => region.pan(),
         };
         // Tenths of a percent to a fraction of full level (section 8.1.2,
@@ -459,7 +459,7 @@ impl<F: Float + SimdLanes> Voice<F> {
         // RP-036's pan: the channel's or the note's, plus the zone's.
         let pan = self.note.pan.unwrap_or_else(|| state.pan());
         let (left, right) = pan_gains(
-            Pan::new(pan.get() + self.instrument_pan.get()),
+            Pan::clamped(pan.get() + self.instrument_pan.get()),
             PanLaw::Rp036,
         );
         self.current_mix_gain_left = F::from_unit(mix_gain * left.get());
@@ -547,7 +547,7 @@ impl<F: Float + SimdLanes> NoteVoice for Voice<F> {
                 self.note.volume = Amplitude::new(value.normalized().get());
             }
             NoteControl::Registered(RegisteredPerNoteController::Pan, value) => {
-                self.note.pan = Some(Pan::new(2.0 * value.normalized().get() - 1.0));
+                self.note.pan = Some(Pan::clamped(2.0 * value.normalized().get() - 1.0));
             }
             NoteControl::Pressure(_)
             | NoteControl::Registered(..)

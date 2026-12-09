@@ -8,19 +8,22 @@
 //!
 //! [`SampleRate`] is defined here too, the one type a rate is spelled with.
 //!
-//! # Units are labels
+//! # Some units are labels, some are checked
 //!
-//! A unit is a name on a float, not a validated value: `Pan::new(5.0)` and
-//! `Mix::new(-3.0)` both build. The range a type documents is what its
-//! named constructors and methods produce (`new_clamped`, `wrapped`,
-//! `wrap`), not what a value built with `new` holds.
-//! The exceptions are range-checked (`new` returns an `Option`): [`Bpm`]
-//! and [`Bipolar`], which no hand-built value leaves.
+//! A `unit!` type is a name on a float, not a validated value: `Mix::new(-3.0)`
+//! builds. The range such a type documents is what its named constructors and
+//! methods produce (`new_clamped`, `wrapped`, `wrap`), not what a value built
+//! with `new` holds. The range-checked units (`new` returns an `Option`) are
+//! [`Bpm`], [`Bipolar`], [`Pan`], [`Balance`], [`Spread`], [`BitDepth`] and
+//! [`HoldFactor`], which no hand-built value leaves. Those with a declared
+//! neutral also saturate through [`Unit::from_raw`], a NaN reading the neutral
+//! and an infinity the nearer bound.
 //!
 //! # Non-finite input
 //!
-//! One rule for every `new_clamped`: a NaN comes out as NaN, and an infinity
-//! saturates at the bound on its side (an unbounded side stays infinite). A
+//! One rule for every `new_clamped` (the units not yet range-checked): a NaN comes
+//! out as NaN, and an infinity saturates at the bound on its side (an unbounded
+//! side stays infinite). A
 //! constructor never invents a finite value for a NaN, so a caller that guards
 //! non-finite values downstream, by holding the last good one, still sees the
 //! NaN and can do so. Where no finite value must reach a cell, the caller
@@ -79,7 +82,8 @@ mod transport;
 use crate::samples::Samples;
 
 pub use amounts::{
-    Balance, Bipolar, BipolarOutOfRange, BitDepth, Drive, Feedback, Mix, Pan, Spread, StereoWidth,
+    Balance, BalanceOutOfRange, Bipolar, BipolarOutOfRange, BitDepth, BitDepthOutOfRange, Drive,
+    Feedback, Mix, Pan, PanOutOfRange, Spread, SpreadOutOfRange, StereoWidth,
 };
 pub use angles::{
     ArcDegrees, Azimuth, Direction, Elevation, Phase, PhaseIncrement, PhaseStep, Radians,
@@ -94,7 +98,8 @@ pub use modulation::{
     FrequencyRatio, FrequencyRatioOutOfRange, ModulationIndex, ModulationIndexOutOfRange,
 };
 pub use ratios::{
-    Cents, CentsSpan, CentsSpanOutOfRange, CompressionRatio, HoldFactor, Q, Resonance, Semitones,
+    Cents, CentsSpan, CentsSpanOutOfRange, CompressionRatio, HoldFactor, HoldFactorOutOfRange, Q,
+    Resonance, Semitones,
 };
 pub use time::{
     CountInSeconds, CountInSecondsOutOfRange, Hz, SampleRate, SampleRateOutOfRange, Seconds,
@@ -120,6 +125,44 @@ pub trait Unit: Copy + Clone + core::fmt::Debug + PartialEq {
     fn from_raw(v: Self::Raw) -> Self;
     /// Unwraps to the raw float, discarding the unit.
     fn to_raw(self) -> Self::Raw;
+}
+
+/// A unit's ordered min, max and clamp, in the unit's own type.
+///
+/// `#[derive(Ranged)]` over a literal `min`, `max` and `neutral` writes the empty impl. A unit
+/// holds no NaN, so the order is total over its values.
+pub trait Interval: Copy + PartialOrd {
+    /// The smaller of the two.
+    #[inline]
+    #[must_use]
+    fn min(self, other: Self) -> Self {
+        if other < self { other } else { self }
+    }
+
+    /// The larger of the two.
+    #[inline]
+    #[must_use]
+    fn max(self, other: Self) -> Self {
+        if other > self { other } else { self }
+    }
+
+    /// `self` held within `lo..=hi`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `lo > hi`, matching `f64::clamp`.
+    #[inline]
+    #[must_use]
+    fn clamp(self, lo: Self, hi: Self) -> Self {
+        assert!(lo <= hi, "clamp: the lower end is above the upper end");
+        if self < lo {
+            lo
+        } else if self > hi {
+            hi
+        } else {
+            self
+        }
+    }
 }
 
 /// A checked value read as an `f64`: what crosses into data with

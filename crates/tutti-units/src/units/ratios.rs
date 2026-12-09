@@ -9,7 +9,7 @@ use super::*;
 //   Q                 (0, inf)  filter sharpness; 0.707 is flat, high is a
 //                               narrow peak
 //   Resonance         [0, 1]    ladder feedback; 1.0 self-oscillates
-//   HoldFactor        [1, inf)  frames per held sample; read rounded
+//   HoldFactor        [1, u32::MAX]  frames per held sample; read rounded
 //
 // `Q` and `Resonance` are the sharp case: both describe "how resonant", but a
 // ladder at 1.0 self-oscillates while a Q of 1.0 is a mild bell. Passing one
@@ -41,21 +41,26 @@ impl CompressionRatio {
     }
 }
 
-unit! {
-    /// A sample-and-hold factor: the frames each held sample lasts, `>= 1`.
-    ///
-    /// A `1` holds nothing (every frame is its own sample) and `4` holds each
-    /// sample for four frames. It is a real number so that it can be automated
-    /// like any control; where it counts frames it is read **rounded to the
-    /// nearest whole number, ties to even** by the hold stage, so `2.4`
-    /// holds for 2 frames and `2.6` for 3. A factor too large for a count of frames, and
-    /// `+inf`, hold for the longest count; NaN is no hold.
-    ///
-    /// Not a [`CompressionRatio`] despite the matching range (a unitless
-    /// input:output ratio of level changes), and not a `Samples` count: a count is whole and this
-    /// moves continuously.
-    pub struct HoldFactor(f64): Unit, Ordered, Bounded;
-}
+/// A sample-and-hold factor: the frames each held sample lasts, `1..=`[`MAX`](Self::MAX).
+///
+/// A `1` holds nothing (every frame is its own sample) and `4` holds each
+/// sample for four frames. It is a real number so that it can be automated
+/// like any control; where it counts frames it is read **rounded to the
+/// nearest whole number, ties to even** by the hold stage, so `2.4`
+/// holds for 2 frames and `2.6` for 3. The ceiling is `u32::MAX`, the longest
+/// count of frames the hold stage converts without loss on every target: `new`
+/// refuses `+inf` and a larger factor, and `Unit::from_raw` saturates them at
+/// it. A NaN is the neutral `1`, no hold.
+///
+/// Not a [`CompressionRatio`] despite the matching range (a unitless
+/// input:output ratio of level changes), and not a `Samples` count: a count is whole and this
+/// moves continuously.
+#[repr(transparent)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = HoldFactorOutOfRange, min = 1.0, max = 4294967295.0, neutral = 1.0)]
+pub struct HoldFactor(f64);
 // NOT `Additive`: two holds do not sum into a third.
 // NOT `Scalable`: a scaled factor falls below 1 or between whole frames, and
 // "twice the hold" is a statement about frames, made on the rounded count.
@@ -63,13 +68,6 @@ unit! {
 impl HoldFactor {
     /// No hold: every frame is a new sample.
     pub const NONE: HoldFactor = HoldFactor(1.0);
-
-    /// Constrain to at least 1. NaN stays NaN.
-    #[inline]
-    #[must_use]
-    pub fn new_clamped(v: f64) -> HoldFactor {
-        HoldFactor(if v < 1.0 { 1.0 } else { v })
-    }
 }
 
 unit! {

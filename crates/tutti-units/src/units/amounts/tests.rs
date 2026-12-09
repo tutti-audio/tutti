@@ -26,7 +26,7 @@ use super::*;
 /// - `BitDepth + BitDepth`, `BitDepth * f64` — a word length is chosen, not
 ///   accumulated, and twice the bits is not twice anything audible (about 6 dB of
 ///   signal-to-noise ratio per bit). A depth from a number is
-///   `BitDepth::new_clamped`.
+///   `BitDepth::new` (refusing) or `BitDepth::clamped` (saturating).
 /// - `From<raw> for Unit`, `From<Unit> for raw`, so `.into()` between a unit and
 ///   its bare number — a bare float must not become a unit unnamed at the call
 ///   site, and a unit must not leave as a float by an `.into()` that hides which
@@ -132,8 +132,9 @@ fn stable_pair_keeps_the_ratio_and_survives_infinity() {
 fn pan_saturates_and_orders() {
     // Unlike `Azimuth`, this is a segment: past the end it stops rather
     // than wrapping around to the opposite side.
-    assert_eq!(Pan::new_clamped(1.5), Pan::RIGHT);
-    assert_eq!(Pan::new_clamped(-1.5), Pan::LEFT);
+    assert_eq!(Pan::from_raw(1.5), Pan::RIGHT);
+    assert_eq!(Pan::from_raw(-1.5), Pan::LEFT);
+    assert_eq!(Pan::from_raw(f64::NAN), Pan::CENTER);
 
     // And unlike `Azimuth`, it orders — a segment has ends.
     assert!(Pan::LEFT < Pan::CENTER);
@@ -142,7 +143,7 @@ fn pan_saturates_and_orders() {
 }
 
 fn balance_at(b: f64) -> (f64, f64) {
-    let (l, r) = Balance(b).gains();
+    let (l, r) = Balance::from_raw(b).gains();
     (l.get(), r.get())
 }
 
@@ -161,7 +162,7 @@ fn balance_attenuates_the_far_side_linearly_and_keeps_centre_at_unity() {
 }
 
 #[test]
-fn balance_outside_its_range_holds_the_end_and_nan_reads_unity() {
+fn balance_outside_its_range_holds_the_end_and_nan_reads_centre() {
     assert_eq!(balance_at(3.0), (0.0, 1.0));
     assert_eq!(balance_at(-3.0), (1.0, 0.0));
     assert_eq!(balance_at(f64::INFINITY), (0.0, 1.0));
@@ -194,20 +195,22 @@ fn balance_never_boosts_and_the_far_side_falls_monotonically() {
 
 #[test]
 fn balance_saturates_and_orders() {
-    assert_eq!(Balance::new_clamped(1.5), Balance::RIGHT);
-    assert_eq!(Balance::new_clamped(-1.5), Balance::LEFT);
+    assert_eq!(Balance::from_raw(1.5), Balance::RIGHT);
+    assert_eq!(Balance::from_raw(-1.5), Balance::LEFT);
     assert!(Balance::LEFT < Balance::CENTER && Balance::CENTER < Balance::RIGHT);
     assert_eq!(-Balance::LEFT, Balance::RIGHT);
 }
 
-/// A depth is a word length in `1..=32`: `new_clamped` holds both ends, passes a
-/// fractional depth through and leaves NaN to the reader.
+/// A depth is a word length in `1..=32`: `from_raw` holds both ends, passes a
+/// fractional depth through and reads NaN as 8 bits.
 #[test]
 fn a_bit_depth_is_held_within_one_and_thirty_two() {
-    assert_eq!(BitDepth::new_clamped(0.0), BitDepth::MIN);
-    assert_eq!(BitDepth::new_clamped(-3.0), BitDepth::MIN);
-    assert_eq!(BitDepth::new_clamped(33.0), BitDepth::MAX);
-    assert_eq!(BitDepth::new_clamped(3.5), BitDepth::new(3.5));
+    assert_eq!(BitDepth::from_raw(0.0), BitDepth::MIN);
+    assert_eq!(BitDepth::from_raw(-3.0), BitDepth::MIN);
+    assert_eq!(BitDepth::from_raw(33.0), BitDepth::MAX);
+    assert_eq!(BitDepth::from_raw(3.5), BitDepth::of(3.5));
+    assert_eq!(BitDepth::from_raw(f64::NAN), BitDepth::of(8.0));
+    assert_eq!(BitDepth::from_raw(f64::INFINITY), BitDepth::MAX);
     assert_eq!(BitDepth::MIN.get(), 1.0);
     assert_eq!(BitDepth::MAX.get(), 32.0);
     assert!(BitDepth::MIN < BitDepth::MAX);

@@ -868,7 +868,7 @@ fn a_bus_strips_volume_and_balance_take_lanes() {
     )]);
     d.extend([RangeDecl::new(
         strip.ends().balance(),
-        LineRange::new(Balance::new(-1.0), Balance::new(1.0)).unwrap(),
+        LineRange::new(Balance::of(-1.0), Balance::of(1.0)).unwrap(),
     )]);
     d.extend([offset.modulate(strip.ends().volume(), Bipolar::of(0.5))]);
     d.extend([offset.modulate(strip.ends().balance(), Bipolar::of(0.5))]);

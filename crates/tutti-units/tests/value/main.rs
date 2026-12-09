@@ -17,3 +17,4 @@ mod param_range;
 mod playback_rate_range;
 mod ranged_derive;
 mod sample_rate_range;
+mod saturating;

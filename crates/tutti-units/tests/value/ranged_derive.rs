@@ -2,7 +2,7 @@
 //! constant.
 
 use tutti_fixtures::{RangeContract, check_range_contract};
-use tutti_units::{Quantity, Ranged};
+use tutti_units::{Interval, Quantity, Ranged, Unit};
 
 /// A finite value in `0..=2`.
 #[derive(Clone, Copy, Debug, PartialEq, Ranged)]
@@ -13,6 +13,16 @@ struct Closed(f64);
 #[derive(Clone, Copy, Debug, PartialEq, Ranged)]
 #[ranged(error = CountOutOfRange, what = "within 1..=8", valid = |k| k >= 1 && k <= 8)]
 struct Count(u8);
+
+/// A tilt in `-1..=1`, neutral `0`.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = TiltOutOfRange, min = -1.0, max = 1.0, neutral = 0.0)]
+struct Tilt(f64);
+
+/// A level in `0..=4`, neutral `1`.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = LevelOutOfRange, min = 0.0, max = 4.0, neutral = 1.0)]
+struct Level(f64);
 
 const TWO: Closed = Closed::of(2.0);
 
@@ -73,4 +83,70 @@ fn quantity_is_written_for_a_non_unit_and_a_no_quantity_type_is_a_unit() {
     fn unit<U: tutti_units::Unit>(_: U) {}
     quantity(tutti_units::FramesPerBeat::new(24_000.0).expect("in range"));
     unit(tutti_units::Normalized::new(0.5).expect("in range"));
+}
+
+/// The interval form refuses outside its literals and writes its words from them.
+#[test]
+fn an_interval_is_checked_against_its_literals() {
+    check_range_contract(&RangeContract {
+        new: Level::new,
+        get: Level::get,
+        of: Some(Level::of),
+        valid: &[0.0, 1.0, 4.0],
+        invalid: &[-0.1, 4.1, f64::NAN, f64::INFINITY, f64::NEG_INFINITY],
+    });
+    assert_eq!(LevelOutOfRange(5.0).to_string(), "5.0 is not within 0..=4");
+}
+
+/// `from_raw` holds the interval: past an end it lands on the end, an infinity on its nearer
+/// end, a NaN on the neutral, and a value inside passes untouched.
+#[test]
+fn an_interval_saturates_through_from_raw() {
+    assert_eq!(Level::from_raw(9.0), Level::MAX);
+    assert_eq!(Level::from_raw(-9.0), Level::MIN);
+    assert_eq!(Level::from_raw(f64::INFINITY), Level::MAX);
+    assert_eq!(Level::from_raw(f64::NEG_INFINITY), Level::MIN);
+    assert_eq!(Level::from_raw(f64::NAN).get(), 1.0);
+    assert_eq!(Level::from_raw(2.5).get(), 2.5);
+    assert_eq!(Level::clamped(f64::NAN), Level::default());
+    assert_eq!(Level::of(3.0).to_raw(), 3.0);
+}
+
+/// A unit with a declared interval is a `Quantity` through the blanket impl, orders, prints
+/// its raw and has the interval's `min`, `max` and `clamp`.
+#[test]
+fn an_interval_orders_prints_and_clamps() {
+    assert_eq!(Level::of(2.5).value(), 2.5);
+    assert!(Level::MIN < Level::MAX);
+    assert_eq!(Level::of(2.5).to_string(), "2.5");
+    assert_eq!(Level::of(1.0).max(Level::of(3.0)), Level::of(3.0));
+    assert_eq!(Level::of(1.0).min(Level::of(3.0)), Level::of(1.0));
+    assert_eq!(
+        Level::of(3.5).clamp(Level::of(1.0), Level::of(2.0)),
+        Level::of(2.0)
+    );
+    assert_eq!(
+        Level::of(0.5).clamp(Level::of(1.0), Level::of(2.0)),
+        Level::of(1.0)
+    );
+    assert_eq!(
+        Level::of(1.5).clamp(Level::of(1.0), Level::of(2.0)),
+        Level::of(1.5)
+    );
+}
+
+/// `clamp` refuses an inverted pair, as `f64::clamp` does.
+#[test]
+#[should_panic(expected = "lower end")]
+fn clamp_panics_when_the_ends_are_inverted() {
+    let _ = Level::of(1.0).clamp(Level::of(2.0), Level::of(1.0));
+}
+
+/// A symmetric interval negates inside itself and defaults to its neutral.
+#[test]
+fn a_symmetric_interval_negates() {
+    assert_eq!(-Tilt::MAX, Tilt::MIN);
+    assert_eq!(-Tilt::of(0.25), Tilt::of(-0.25));
+    assert_eq!(Tilt::default().get(), 0.0);
+    assert_eq!(Level::default().get(), 1.0);
 }

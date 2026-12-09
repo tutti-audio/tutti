@@ -965,7 +965,7 @@ mod tests {
     #[test]
     fn a_stereo_strip_is_input_times_balance_law_times_volume() {
         for balance in [-1.0f64, -0.5, 0.0, 0.5, 1.0] {
-            let (gl, gr) = Balance::new(balance).gains();
+            let (gl, gr) = Balance::of(balance).gains();
             let volume = 0.5f64;
             let mut s = strip(ChannelTopology::STEREO);
             s.volume().store(Amplitude::new(volume));

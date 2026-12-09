@@ -92,7 +92,7 @@ impl<F: SynthFloat> Node<F> for PolySynth<F> {
         let spread = self
             .declared_param::<{ UnitParam::StereoSpread as u16 }, _>(&io)
             .last_frame()
-            .map(Spread::new_clamped)
+            .map(Spread::clamped)
             .or_else(|| self.cells.stereo_spread.as_ref().map(Param::load));
         if let Some(unison) = &mut self.unison {
             unison.sync(detune, spread);

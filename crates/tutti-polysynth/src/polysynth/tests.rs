@@ -373,7 +373,7 @@ fn unison_gives_each_voice_its_sub_voices() {
                 UnisonConfig::new()
                     .voice_count(UnisonVoices::of(3))
                     .detune(tutti_units::CentsSpan::of(15.0))
-                    .spread(Spread::new(0.5))
+                    .spread(Spread::of(0.5))
                     .phase_randomize(false),
             ),
     );
@@ -426,7 +426,7 @@ fn detune_is_addressable_with_unison_absent_without() {
             UnisonConfig::new()
                 .voice_count(UnisonVoices::of(3))
                 .detune(tutti_units::CentsSpan::of(10.0))
-                .spread(Spread::new(0.5))
+                .spread(Spread::of(0.5))
                 .phase_randomize(false),
         ),
     );
@@ -454,7 +454,7 @@ fn a_detune_write_recomputes_unison_on_process() {
                 UnisonConfig::new()
                     .voice_count(UnisonVoices::of(3))
                     .detune(tutti_units::CentsSpan::of(0.0))
-                    .spread(Spread::new(0.0))
+                    .spread(Spread::of(0.0))
                     .phase_randomize(false),
             ),
     );
@@ -503,7 +503,7 @@ fn a_full_spread_unison_carries_both_channels() {
                     .voice_count(UnisonVoices::of(3))
                     .detune(tutti_units::CentsSpan::of(15.0))
                     // Full stereo spread
-                    .spread(Spread::new(1.0))
+                    .spread(Spread::of(1.0))
                     .phase_randomize(false),
             ),
     );
@@ -2120,7 +2120,7 @@ fn a_chord_gets_a_distinct_phase_stack_per_voice() {
                 UnisonConfig::new()
                     .voice_count(UnisonVoices::of(3))
                     .detune(tutti_units::CentsSpan::of(0.0))
-                    .spread(Spread::new(0.0))
+                    .spread(Spread::of(0.0))
                     .phase_randomize(true),
             ),
     );
@@ -2284,7 +2284,7 @@ fn a_fork_renders_the_volume_and_unison_it_was_taken_with() {
                     UnisonConfig::new()
                         .voice_count(UnisonVoices::of(3))
                         .detune(tutti_units::CentsSpan::of(15.0))
-                        .spread(Spread::new(0.5))
+                        .spread(Spread::of(0.5))
                         .phase_randomize(false),
                 )
                 .volume(tutti_units::Amplitude::new(0.5)),

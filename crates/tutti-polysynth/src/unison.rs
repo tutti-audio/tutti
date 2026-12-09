@@ -252,7 +252,7 @@ impl UnisonEngine {
             // voice's position stays in the unit, and the exponent conversion
             // happens once at the end.
             let freq_ratio = (detune_semitones * position).to_pitch_ratio();
-            let pan = Pan::new(position * self.spread.get());
+            let pan = Pan::clamped(position * self.spread.get());
 
             // The phase offset is kept: it is the last `randomize_phases`
             // draw, not a function of detune or spread, and a detune moving

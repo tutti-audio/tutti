@@ -1,6 +1,7 @@
 use super::*;
 use tutti_buffers::InputOutput;
 use tutti_buffers::{Planes, PlanesMut};
+use tutti_units::Unit;
 
 fn run(crusher: &mut BitCrusher<f64>, input: &[Vec<f64>]) -> Vec<Vec<f64>> {
     let mut out = vec![vec![0.0; input[0].len()]; input.len()];
@@ -33,8 +34,8 @@ fn crusher(bits: f64, hold: f64) -> BitCrusher<f64> {
     BitCrusher::<f64>::new(
         ChannelLayout::MONO,
         BitCrusherControls {
-            bits: BitDepth::new(bits),
-            hold: HoldFactor::new(hold),
+            bits: BitDepth::from_raw(bits),
+            hold: HoldFactor::from_raw(hold),
         },
     )
 }
@@ -173,19 +174,25 @@ fn thirty_two_bits_is_the_identity_within_the_step() {
     assert!(small > 0, "the input reaches the sub-2^-8 range");
 }
 
-/// A depth outside `1..=32` reads at the nearest end and one that is not finite as 8 bits.
+/// A depth outside `1..=32` saturates at the nearest end, a NaN reads 8 bits and an infinity its end.
 #[test]
 fn a_depth_is_read_within_its_range() {
     let x = 0.3;
-    assert_eq!(quantize(x, BitDepth::new(0.2)), quantize(x, BitDepth::MIN));
-    assert_eq!(quantize(x, BitDepth::new(99.0)), quantize(x, BitDepth::MAX));
     assert_eq!(
-        quantize(x, BitDepth::new(f64::NAN)),
+        quantize(x, BitDepth::from_raw(0.2)),
+        quantize(x, BitDepth::MIN)
+    );
+    assert_eq!(
+        quantize(x, BitDepth::from_raw(99.0)),
+        quantize(x, BitDepth::MAX)
+    );
+    assert_eq!(
+        quantize(x, BitDepth::from_raw(f64::NAN)),
         quantize(x, DEFAULT_BIT_DEPTH)
     );
     assert_eq!(
-        quantize(x, BitDepth::new(f64::INFINITY)),
-        quantize(x, DEFAULT_BIT_DEPTH)
+        quantize(x, BitDepth::from_raw(f64::INFINITY)),
+        quantize(x, BitDepth::MAX)
     );
     assert_eq!(quantize(f64::INFINITY, DEFAULT_BIT_DEPTH), 1.0);
     assert!(quantize(f64::NAN, DEFAULT_BIT_DEPTH).is_nan());
@@ -240,7 +247,7 @@ fn every_channel_holds_on_the_same_frames() {
         ChannelLayout::STEREO,
         BitCrusherControls {
             bits: BitDepth::MAX,
-            hold: HoldFactor::new(6.0),
+            hold: HoldFactor::of(6.0),
         },
     );
     let out = run_blocks(&mut c, &[left.clone(), right.clone()], 7);
@@ -265,10 +272,14 @@ fn the_hold_factor_is_read_rounded() {
         (64.0, 64),
         (0.2, 1),
         (f64::NAN, 1),
-        (f64::INFINITY, usize::MAX),
-        (f64::MAX, f64::MAX as usize),
+        (f64::INFINITY, u32::MAX as usize),
+        (f64::MAX, u32::MAX as usize),
     ] {
-        assert_eq!(hold_frames(HoldFactor::new(factor)), frames, "{factor}");
+        assert_eq!(
+            hold_frames(HoldFactor::from_raw(factor)),
+            frames,
+            "{factor}"
+        );
     }
     let x = exact_input(60);
     for (factor, n) in [(2.4f64, 2usize), (2.6, 3)] {
@@ -288,7 +299,7 @@ fn the_held_input_is_quantized_after_the_hold() {
     assert_eq!(first[0], [0.25, 0.25]);
     c.retarget(&BitCrusherControls {
         bits: BitDepth::MIN,
-        hold: HoldFactor::new(4.0),
+        hold: HoldFactor::of(4.0),
     });
     let second = run(&mut c, &[vec![0.9, 0.9, 0.9]]);
     assert_eq!(
@@ -309,7 +320,7 @@ fn a_longer_hold_waits_for_the_new_count() {
     assert_eq!(out, [0.0, 0.0, 2.0 / 16.0]);
     c.retarget(&BitCrusherControls {
         bits: BitDepth::MAX,
-        hold: HoldFactor::new(6.0),
+        hold: HoldFactor::of(6.0),
     });
     out.extend(run(&mut c, &[x[3..].to_vec()]).remove(0));
     for (k, &y) in out.iter().enumerate().skip(2).take(4) {
@@ -330,7 +341,7 @@ fn a_shorter_hold_and_a_reset_capture_at_once() {
     assert_eq!(run(&mut c, &[vec![0.5, 0.25, 0.125, 0.0625]])[0], [0.5; 4]);
     c.retarget(&BitCrusherControls {
         bits: BitDepth::MAX,
-        hold: HoldFactor::new(2.0),
+        hold: HoldFactor::of(2.0),
     });
     assert_eq!(
         run(&mut c, &[vec![0.125, 0.25, 0.375]])[0],
