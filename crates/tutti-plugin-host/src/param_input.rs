@@ -21,8 +21,8 @@ use super::segment_points::SegmentPoints;
 /// The events of `events` and the param events of `params_in` (each sorted by
 /// frame) on block frames `from..from + n`, placed on chunk frames from `at`
 /// on in a chunk of `chunk` frames (a point past it is skipped and counted by
-/// the delivery). On one frame a param event comes before an event: a note sounds with
-/// the value its frame sets.
+/// the delivery). On one frame a param event comes before an event: a note
+/// sounds with the value its frame sets.
 ///
 /// - A ramp moves from where its parameter stood at the end of the frame
 ///   before its own (the segment in flight there, else the value the node

@@ -763,9 +763,10 @@ impl<L: Loaded + 'static> ModeAnnouncer for LiveView<L> {
 }
 
 /// Moves the host's parameter writes since the last call into the block's
-/// changes, at frame `at` of a chunk of `chunk` frames: each is sent though the plugin has the value
-/// from this node already, since the write says where it stands, and carries
-/// the epoch it was drained in. Returns the generation the drain swept (`None`
+/// changes, at frame `at` of a chunk of `chunk` frames (a frame outside it is
+/// skipped and counted per write by the delivery): each is sent though the
+/// plugin has the value from this node already, since the write says where it
+/// stands, and carries the epoch it was drained in. Returns the generation the drain swept (`None`
 /// when it took nothing: no port, a refused claim or a load in progress), which
 /// is what [`EditPort::publish_applied`] takes once the plugin's call returns.
 /// Allocation-free, and takes no lock.

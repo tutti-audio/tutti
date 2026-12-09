@@ -222,9 +222,9 @@ impl MidiTable {
 
     /// Takes `ump` into `params` when the map names its controller: a point at
     /// chunk frame `frame` of a chunk of `chunk` frames (a frame outside it is
-    /// skipped and counted by the delivery), answered [`Mapped`](Taken::Mapped) for the caller to
-    /// leave the message out of the plugin's MIDI. A message nothing maps changes
-    /// nothing and is [`Unmapped`](Taken::Unmapped), or
+    /// skipped and counted by the delivery), answered [`Mapped`](Taken::Mapped)
+    /// for the caller to leave the message out of the plugin's MIDI. A message
+    /// nothing maps changes nothing and is [`Unmapped`](Taken::Unmapped), or
     /// [`Untranslatable`](Taken::Untranslatable) when an entry names its kind on
     /// its channel. Allocation-free.
     pub(crate) fn take(
