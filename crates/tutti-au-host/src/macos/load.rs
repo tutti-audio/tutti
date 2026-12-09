@@ -9,8 +9,8 @@ use std::path::Path;
 
 use tutti_au_ffi::declared_components;
 use tutti_plugin_types::{
-    EditorPresence, LoadStage, MainThreadMarker, MainWorkHandle, PluginClass, PluginDescriptor,
-    PluginError, PluginFormat, PluginId, PluginRef, PluginResult, SampleRate,
+    Described, EditorPresence, LoadStage, MainThreadMarker, MainWorkHandle, PluginClass,
+    PluginDescriptor, PluginError, PluginFormat, PluginId, PluginRef, PluginResult, SampleRate,
 };
 
 use crate::component::component_info;
