@@ -289,7 +289,7 @@ impl<K: crate::AppKey, F: SessionFloat> Session<K, DeviceClock<F>> {
     ) {
         let want = self.device().chosen.clone();
         let watch = DeviceWatch::new(source, policy, want.clone());
-        self.start_watch(match self.device().opened_id(&want) {
+        self.running.watch = Some(match self.device().opened_id(&want) {
             Some(id) => watch.running_on(id),
             None => watch,
         });
@@ -475,18 +475,12 @@ impl<K: crate::AppKey, F: SessionFloat> Session<K, DeviceClock<F>> {
         }
     }
 
-    /// Starts the watch: [`Session::watch_devices`]'s, `watch` holding the
-    /// selector and the device it opened.
-    fn start_watch(&mut self, watch: DeviceWatch) {
-        self.running.watch = Some(watch);
-    }
-
     /// [`Session::watch_devices`] over a session on its own, `watch` holding
     /// the selector the stream was started with and the device it opened: for
     /// a test that holds the pair apart.
     #[cfg(feature = "testing")]
     pub fn watch_devices_on(&mut self, watch: DeviceWatch) {
-        self.start_watch(watch);
+        self.running.watch = Some(watch);
     }
 }
 
