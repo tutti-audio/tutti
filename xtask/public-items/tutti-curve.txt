@@ -33,6 +33,8 @@ fn trajectory::Trajectory::simplify
 fn trajectory::Trajectory::value_at
 fn trajectory::Trajectory::with_range
 struct frame_progress::FrameProgress
+struct parameter::Curvature
+struct parameter::Exponent
 struct piece::Piece
 struct trajectory::Breakpoint
 struct trajectory::Trajectory

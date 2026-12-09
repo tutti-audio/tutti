@@ -8,7 +8,7 @@
 //! `new` returning `Option`; a wider integer converts through a refusing
 //! `TryFrom`.
 
-use tutti_units::Samples;
+use tutti_units::{Ranged, Samples};
 
 /// The most channels one bus, the main output, a sampler voice or a speaker layout holds: sixteen,
 /// which is a 7.1.4 bed with room to spare and a third-order ambisonic signal exactly.
@@ -16,16 +16,18 @@ use tutti_units::Samples;
 /// A width past it is refused where it is stated, never truncated.
 pub const MAX_CHANNELS: usize = 16;
 
-tutti_units::ranged! {
-    /// The index of one channel of a layout, `0..u16::MAX`: any channel a [`ChannelLayout`]
-    /// can have, the widest holding `u16::MAX` channels. The range is static; whether a
-    /// channel is in a given layout is the layout's check, [`ChannelLayout::index`]. A bus is
-    /// narrower ([`MAX_CHANNELS`]), and bus-limited code refuses a width past it where the
-    /// width is stated, not through this type.
-    #[derive(Eq, Hash, PartialOrd, Ord)]
-    ChannelIndex(usize), ChannelIndexOutOfRange, "a channel index below u16::MAX",
-    |raw| raw < u16::MAX as usize
-}
+/// The index of one channel of a layout, `0..u16::MAX`: any channel a [`ChannelLayout`]
+/// can have, the widest holding `u16::MAX` channels. The range is static; whether a
+/// channel is in a given layout is the layout's check, [`ChannelLayout::index`]. A bus is
+/// narrower ([`MAX_CHANNELS`]), and bus-limited code refuses a width past it where the
+/// width is stated, not through this type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
+#[ranged(
+    error = ChannelIndexOutOfRange,
+    what = "a channel index below u16::MAX",
+    valid = |raw| raw < u16::MAX as usize
+)]
+pub struct ChannelIndex(usize);
 
 /// How many audio channels a signal, node port, bus, wave, or device carries.
 ///

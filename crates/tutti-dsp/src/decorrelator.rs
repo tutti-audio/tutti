@@ -19,16 +19,19 @@ use crate::BlockMismatch;
 use crate::block::expect_widths;
 use tutti_buffers::{ChannelLayout, Float, InputOutput};
 use tutti_rt::SplitMix64;
-use tutti_units::{Db, Gain, Hz, SampleRate, SampleSpan, Samples, Seconds};
+use tutti_units::{Db, Gain, Hz, Ranged, SampleRate, SampleSpan, Samples, Seconds};
 
 use crate::delay::DelayRing;
 
-tutti_units::ranged! {
-    /// The impulses a second of velvet noise holds: `1..=20000`. Above the sample rate a
-    /// sequence has one impulse a frame.
-    VelvetDensity(Hz), VelvetDensityError, "a density from 1 to 20000 impulses a second",
-    |raw| raw.get() >= 1.0 && raw.get() <= 20_000.0
-}
+/// The impulses a second of velvet noise holds: `1..=20000`. Above the sample rate a
+/// sequence has one impulse a frame.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = VelvetDensityError,
+    what = "a density from 1 to 20000 impulses a second",
+    valid = |raw| raw.get() >= 1.0 && raw.get() <= 20_000.0
+)]
+pub struct VelvetDensity(Hz);
 
 impl VelvetDensity {
     /// This density, lowered to `rate` when it is past it: a sequence has at most one impulse
@@ -51,11 +54,14 @@ impl Default for VelvetDensity {
     }
 }
 
-tutti_units::ranged! {
-    /// How long a velvet sequence is: above zero and at most one second.
-    VelvetLength(Seconds), VelvetLengthError, "a length above 0 and at most 1 second",
-    |raw| raw.get() > 0.0 && raw.get() <= 1.0
-}
+/// How long a velvet sequence is: above zero and at most one second.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = VelvetLengthError,
+    what = "a length above 0 and at most 1 second",
+    valid = |raw| raw.get() > 0.0 && raw.get() <= 1.0
+)]
+pub struct VelvetLength(Seconds);
 
 impl VelvetLength {
     /// 50 ms: 100 impulses at the default density.

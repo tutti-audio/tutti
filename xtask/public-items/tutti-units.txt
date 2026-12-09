@@ -331,7 +331,6 @@ fn units::transport::SamplePosition::to_samples_ceil
 fn units::transport::SamplePosition::to_samples_floor
 fn units::transport::SrcRatio::for_rates
 fn units::transport::StretchFactor::new_clamped
-macro ranged::ranged
 struct bars::BarCount
 struct bars::BarNumber
 struct counts::Blocks

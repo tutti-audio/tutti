@@ -799,11 +799,12 @@ impl<C: Clock> SessionBuilder<C> {
     /// How often a healthy hosted plugin's state is captured, measured on
     /// [`PhaseCx::now`](crate::PhaseCx::now)
     /// (a task on tutti's own thread).
-    /// Default 8 s.
+    /// Default: off, so a plugin's last good state is the app's own
+    /// [`StateUse::Project`](tutti_plugin_types::StateUse::Project) saves.
     #[cfg(feature = "plugin")]
     #[must_use]
     pub fn snapshot_interval(mut self, every: std::time::Duration) -> Self {
-        self.opts.plugins.snapshot_interval = every;
+        self.opts.plugins.snapshot_interval = Some(every);
         self
     }
 

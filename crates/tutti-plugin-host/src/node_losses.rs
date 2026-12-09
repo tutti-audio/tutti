@@ -46,6 +46,7 @@ impl Count {
 #[derive(Debug, Default)]
 pub(crate) struct LossCounts {
     pub(crate) unlent: Count,
+    pub(crate) restart_silent: Count,
     pub(crate) failed: Count,
     pub(crate) nonfinite: Count,
     pub(crate) entries_refused: Count,
@@ -62,6 +63,7 @@ impl LossCounts {
     pub(crate) fn blocks(&self) -> BlockLosses {
         BlockLosses {
             unlent: Blocks::new(self.unlent.get()),
+            restart_silent: Blocks::new(self.restart_silent.get()),
             failed: Blocks::new(self.failed.get()),
             nonfinite: Blocks::new(self.nonfinite.get()),
             entries_refused: Blocks::new(self.entries_refused.get()),
@@ -84,8 +86,18 @@ impl LossCounts {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BlockLosses {
     /// Blocks rendered silent because the realtime end held no Processor
-    /// (recalled for a rate change, or the plugin refused its rate).
+    /// (recalled for a rate, block-size or format change or a rebind, or not
+    /// yet arrived), apart from the plugin's own restart's
+    /// ([`restart_silent`](Self::restart_silent)).
     pub unlent: Blocks,
+    /// Blocks rendered silent because the realtime end held no Processor while
+    /// the plugin restarted: from the plugin's own restart request (ports,
+    /// latency, reload, rescan) or a render mode only an activation gives, until
+    /// the Processor is lent again. The same activation is deactivated and
+    /// activated again; a change of rate, block size or format is a new
+    /// activation and counts in [`unlent`](Self::unlent). A block is in one
+    /// count.
+    pub restart_silent: Blocks,
     /// Blocks rendered silent because the Processor failed or declined them
     /// (the logged cause says which).
     pub failed: Blocks,
@@ -110,6 +122,7 @@ impl std::ops::Add for BlockLosses {
     fn add(self, rhs: Self) -> Self {
         Self {
             unlent: self.unlent + rhs.unlent,
+            restart_silent: self.restart_silent + rhs.restart_silent,
             failed: self.failed + rhs.failed,
             nonfinite: self.nonfinite + rhs.nonfinite,
             entries_refused: self.entries_refused + rhs.entries_refused,
@@ -122,5 +135,29 @@ impl std::ops::Add for BlockLosses {
 impl std::ops::AddAssign for BlockLosses {
     fn add_assign(&mut self, rhs: Self) {
         *self = *self + rhs;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **Blocks sum field by field, restart-silent apart from unlent**: a swap
+    /// of the plugin banks the outgoing count beside the incoming's.
+    #[test]
+    fn block_losses_sum_each_count_apart() {
+        let a = BlockLosses {
+            unlent: Blocks::new(1),
+            restart_silent: Blocks::new(2),
+            ..BlockLosses::default()
+        };
+        let b = BlockLosses {
+            unlent: Blocks::new(10),
+            restart_silent: Blocks::new(20),
+            ..BlockLosses::default()
+        };
+        let sum = a + b;
+        assert_eq!(sum.unlent, Blocks::new(11));
+        assert_eq!(sum.restart_silent, Blocks::new(22));
     }
 }

@@ -9,13 +9,16 @@ use crate::guard::ctx_mut;
 use clap_sys::stream::{clap_istream, clap_ostream};
 use std::ffi::c_void;
 use std::ptr;
-use tutti_plugin_types::MAX_STATE_BYTES;
+use tutti_plugin_types::check_state_len;
 use tutti_rt::PanicTally;
 
 /// A writable stream the plugin appends bytes to during state save.
 #[derive(Debug)]
 pub struct OutputStream {
     buffer: Vec<u8>,
+    /// The size the state would have had when a write was refused for passing
+    /// the cap: the plugin may ignore the `-1` and still answer `true`.
+    refused_at: Option<usize>,
     panics: PanicTally,
 }
 
@@ -25,8 +28,15 @@ impl OutputStream {
     pub fn new(panics: PanicTally) -> Self {
         Self {
             buffer: Vec::new(),
+            refused_at: None,
             panics,
         }
+    }
+
+    /// The largest size the state would have reached, when a write was refused for passing
+    /// [`MAX_STATE_BYTES`](tutti_plugin_types::MAX_STATE_BYTES); `None` while every write fit.
+    pub(crate) fn refused_at(&self) -> Option<usize> {
+        self.refused_at
     }
 
     /// The bytes written so far.
@@ -80,24 +90,28 @@ extern "C" fn ostream_write(stream: *const clap_ostream, buffer: *const c_void, 
     let out = unsafe { ctx_mut::<OutputStream>((*stream).ctx) };
     let OutputStream {
         buffer: sink,
+        refused_at,
         panics,
     } = out;
     panics.run(-1, || {
-        // A size no slice can have is refused before it is made one, and a
-        // state that would pass the cap is refused whole: a plugin that writes
-        // without end gets `-1`, not the host's memory.
+        // A state that would pass the cap is refused whole, whatever the size's
+        // width: a plugin that writes without end gets `-1`, not the host's memory.
+        let reach = (sink.len() as u64).saturating_add(size);
+        let reach = usize::try_from(reach).unwrap_or(usize::MAX);
+        if check_state_len(reach).is_err() {
+            *refused_at = Some(refused_at.map_or(reach, |earlier| earlier.max(reach)));
+            return -1;
+        }
+        // The cap bounds `size`, so it is a length no slice refuses.
         let Ok(len) = usize::try_from(size) else {
             return -1;
         };
-        if len > isize::MAX as usize
-            || len > MAX_STATE_BYTES - sink.len().min(MAX_STATE_BYTES)
-            || sink.try_reserve(len).is_err()
-        {
+        if sink.try_reserve(len).is_err() {
             return -1;
         }
         // SAFETY: the plugin guarantees `buffer` addresses `size` readable bytes
         // for the duration of the call (`stream.h`); `len` is that size, and
-        // is at most `isize::MAX` (checked above).
+        // is at most `MAX_STATE_BYTES` (checked above).
         let data = unsafe { std::slice::from_raw_parts(buffer.cast::<u8>(), len) };
         sink.extend_from_slice(data);
         size as i64
@@ -195,6 +209,7 @@ extern "C" fn istream_read(stream: *const clap_istream, buffer: *mut c_void, siz
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tutti_plugin_types::MAX_STATE_BYTES;
 
     /// A panic inside a real stream callback answers CLAP's `-1` (error)
     /// instead of aborting, and the stream's guard counts it once. A position
@@ -270,5 +285,58 @@ mod tests {
             }
         });
         assert_eq!(stream.data(), [7]);
+    }
+
+    /// A write past the cap leaves the size it would have reached, and the bytes at the edge;
+    /// a write that fits leaves nothing.
+    ///
+    /// Spec: tutti.state.model#4
+    #[test]
+    fn a_write_crossing_the_cap_records_the_size_it_would_reach() {
+        let mut stream = OutputStream::new(tutti_fixtures::panic_tally());
+        let dangling = std::ptr::NonNull::<u8>::dangling()
+            .as_ptr()
+            .cast::<c_void>();
+        stream.with_raw(|raw| {
+            // SAFETY: `raw` is the live stream `with_raw` built; the dangling buffer is
+            // never read, the write is refused first.
+            unsafe {
+                let write = (*raw).write.unwrap();
+                let one = [7u8];
+                assert_eq!(write(raw, one.as_ptr().cast(), 1), 1);
+                assert_eq!(write(raw, dangling, MAX_STATE_BYTES as u64), -1);
+            }
+        });
+        assert_eq!(stream.data(), [7]);
+        assert_eq!(stream.refused_at, Some(MAX_STATE_BYTES + 1));
+        for (size, reach) in [(1u64 << 63, (1usize << 63) + 1), (u64::MAX, usize::MAX)] {
+            stream.with_raw(|raw| {
+                // SAFETY: as above; the over-cap write never reads its buffer.
+                assert_eq!(unsafe { ((*raw).write.unwrap())(raw, dangling, size) }, -1);
+            });
+            assert_eq!(stream.refused_at, Some(reach), "size {size}");
+        }
+        let mut later = OutputStream::new(tutti_fixtures::panic_tally());
+        later.with_raw(|raw| {
+            // SAFETY: as above; the over-cap writes never read their buffer.
+            unsafe {
+                let write = (*raw).write.unwrap();
+                assert_eq!(write(raw, dangling, MAX_STATE_BYTES as u64 + 2), -1);
+                assert_eq!(write(raw, dangling, MAX_STATE_BYTES as u64 + 1), -1);
+            }
+        });
+        assert_eq!(
+            later.refused_at,
+            Some(MAX_STATE_BYTES + 2),
+            "a smaller later refusal keeps the largest reach"
+        );
+        let mut fits = OutputStream::new(tutti_fixtures::panic_tally());
+        fits.with_raw(|raw| {
+            let one = [7u8];
+            // SAFETY: `raw` is the live stream; `one` is readable.
+            let written = unsafe { ((*raw).write.unwrap())(raw, one.as_ptr().cast(), 1) };
+            assert_eq!(written, 1);
+        });
+        assert_eq!(fits.refused_at, None);
     }
 }

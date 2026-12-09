@@ -6,19 +6,21 @@
 //! band-limited by construction: no partial folds back.
 
 use tutti_buffers::{Float, MonoMut};
-use tutti_units::{Amplitude, FrequencyRatio, Hz, SampleRate};
+use tutti_units::{Amplitude, FrequencyRatio, Hz, Ranged, SampleRate};
 
 use crate::{Oscillator, OscillatorStep, OscillatorWave};
 
 /// The most partials a bank has.
 pub const MAX_PARTIALS: usize = 256;
 
-tutti_units::ranged! {
-    /// How many partials a bank has: `1..=256`.
-    #[derive(Eq, Hash, PartialOrd, Ord)]
-    PartialCount(u16), PartialCountError, "a partial count within 1..=256",
-    |raw| raw >= 1 && raw as usize <= MAX_PARTIALS
-}
+/// How many partials a bank has: `1..=256`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
+#[ranged(
+    error = PartialCountError,
+    what = "a partial count within 1..=256",
+    valid = |raw| raw >= 1 && raw as usize <= MAX_PARTIALS
+)]
+pub struct PartialCount(u16);
 
 /// One partial: a multiple of the played frequency at an amplitude.
 #[derive(Clone, Copy, Debug, PartialEq)]

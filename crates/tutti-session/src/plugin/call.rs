@@ -93,7 +93,8 @@ pub(crate) struct Race {
 
 impl Race {
     /// The race of a call made at `asked` on the plugin `hosted`, which a
-    /// plugin in this process loses at `limit` after it.
+    /// plugin in this process loses at `limit` after it. `asked` is the call's
+    /// real instant, read at the call site, never the ask's phase date.
     pub(crate) fn of(
         hosted: &HostedPlugin,
         timer: &Timer,

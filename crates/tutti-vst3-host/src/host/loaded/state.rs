@@ -1,6 +1,6 @@
 //! Programs and units, the compatibility JSON, and the state container.
 
-use tutti_plugin_types::{BareFrame, MainThreadMarker, Opened, StateFrameError};
+use tutti_plugin_types::{BareFrame, MainThreadMarker, Opened, StateFrameError, check_state_len};
 
 use super::*;
 
@@ -137,7 +137,8 @@ impl Vst3Loaded {
     /// # Errors
     ///
     /// Returns [`Vst3Error::StateError`] if the
-    /// host-side `IBStream` wrapper cannot be created, or
+    /// host-side `IBStream` wrapper cannot be created,
+    /// [`Vst3Error::StateTooLarge`] if a stream or the packed state passes the size limit, or
     /// [`Vst3Error::PluginError`] if the plugin
     /// fails `getState`. A parameter dump is **not** substituted: a plugin's
     /// state covers more than parameters (active preset, internal DSP state,
@@ -150,8 +151,10 @@ impl Vst3Loaded {
     /// empty and the component half is still returned.
     pub(in crate::host) fn read_state(&self, main: MainThreadMarker) -> Result<Vec<u8>> {
         let component = self.read_component_state(main)?;
-        let controller = self.read_controller_state(main);
-        Ok(pack_state(&component, &controller)?)
+        let controller = self.read_controller_state(main)?;
+        let packed = pack_state(&component, &controller)?;
+        check_state_len(packed.len()).map_err(|bytes| Vst3Error::StateTooLarge { bytes })?;
+        Ok(packed)
     }
 
     /// Reads the controller's own `getState` stream, or `None` when there is no
@@ -159,9 +162,10 @@ impl Vst3Loaded {
     ///
     /// Failure is folded into `None` rather than surfaced: see
     /// [`save_state`](tutti_plugin_types::Control::save_state) for why a controller's UI state is best-effort
-    /// while the component's is not.
-    pub(super) fn read_controller_state(&self, main: MainThreadMarker) -> Option<Vec<u8>> {
-        self.plugin.controller_state(main)
+    /// while the component's is not. A stream the host's size limit refused is no failure of the
+    /// controller's: it is [`Vst3Error::StateTooLarge`].
+    pub(super) fn read_controller_state(&self, main: MainThreadMarker) -> Result<Option<Vec<u8>>> {
+        self.plugin.controller_state(main).map_err(state_error)
     }
 
     /// Writes the component's `getState` blob into a fresh `IBStream` and return
@@ -171,12 +175,7 @@ impl Vst3Loaded {
     /// A `kResultFalse` return (plugin has no state) yields an empty blob;
     /// only a genuine error tresult is surfaced as [`Vst3Error::PluginError`].
     pub(super) fn read_component_state(&self, main: MainThreadMarker) -> Result<Vec<u8>> {
-        self.plugin
-            .component_state(main)
-            .map_err(|e| Vst3Error::PluginError {
-                stage: LoadStage::Initialization,
-                source: e,
-            })
+        self.plugin.component_state(main).map_err(state_error)
     }
 
     /// Feed a component-state blob to the edit controller via
@@ -252,6 +251,18 @@ impl Vst3Loaded {
     /// perfectly.
     pub(super) fn push_controller_own_state(&self, main: MainThreadMarker, data: &[u8]) {
         self.plugin.set_controller_state(main, data);
+    }
+}
+
+/// A failure of a state save as this crate's error: the host's limit is its own variant, any
+/// other refusal is the plugin's.
+fn state_error(error: tutti_vst3_ffi::Vst3Error) -> Vst3Error {
+    match error {
+        tutti_vst3_ffi::Vst3Error::StateTooLarge { bytes } => Vst3Error::StateTooLarge { bytes },
+        source => Vst3Error::PluginError {
+            stage: LoadStage::Initialization,
+            source,
+        },
     }
 }
 

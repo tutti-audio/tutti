@@ -117,7 +117,11 @@ pub fn derive_stepped(input: TokenStream) -> TokenStream {
 /// It is written on the node's config struct, whose fields are the config's values.
 /// `#[params(node = Node, cells = Cells)]` names the node it builds and the cells struct it
 /// writes; `node_generics(F: Float)` gives the node's own generics when they are not the
-/// config's. Each field takes one attribute:
+/// config's. A config generic the node lacks (`Config<S>` over `Node<F>`) is no generic of the
+/// cells struct: `from_config::<S>(&Config<S>)` takes it, and no row's type may name it.
+/// `controls = Controls` makes insertion return `Controls` instead of the `ParamSet`, built by
+/// its `tutti_graph_node::NodeControls` impl from the `ParamSet` and the node. Each field
+/// takes one attribute:
 ///
 /// - `#[param(Kind, default = ..)]`: a param addressed by the `UnitParam` `Kind`, whose value
 ///   the field's type is: a unit, an `Option<unit>` (a param the node has only when the config
@@ -125,13 +129,15 @@ pub fn derive_stepped(input: TokenStream) -> TokenStream {
 ///   a port the graph may modulate; `set` makes it reachable by address only, and `whole`
 ///   keeps the graph from smoothing its base.
 /// - `#[param(Kind, count = len, default = ..)]` on a `Vec<unit>`: as many indices as the
-///   `#[required]` field `len` holds (any `Copy + Into<usize>`), each at `default`, a fn
-///   `(index, count) -> unit`. The cells are a boxed slice and `new` panics, named, for a
+///   `#[required]` field `len` holds (any `Copy + Into<usize>`), or the `usize` an expression
+///   over the required fields gives (`count = usize::from(bands.get()) - 1`, evaluated in `new`),
+///   each at `default`, a fn `(index, count) -> unit`. The cells are a boxed slice and `new` panics, named, for a
 ///   count of 0 or one past the row's cap (32 for a port, 256 for a `set` row) and for a node
 ///   whose port rows together pass 32. The config has no chained option for the field. Rows
 ///   are field-major.
 /// - `#[param(Kind, stepped, default = ..)]`: a `tutti_graph_node::Stepped` value held as its step
-///   index, reached by address and no port.
+///   index, reached by address and no port; on a `Vec` with `count`, one per index, set whole
+///   (a fraction is refused by name).
 /// - `#[required]`: a constructor argument, structure of the config.
 /// - `#[option(default = ..)]`: a plain value with a default, structure of the config, no
 ///   cell.

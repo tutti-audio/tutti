@@ -12,21 +12,87 @@ impl Drop for Counted {
 // `Counted` holds an `Rc`, which is not `Send`; these tests stay on one thread
 // and reach the ends' methods, which ask nothing of `T`.
 fn pair<T>() -> (Handoff<T>, Rt<T>) {
-    let shared = Arc::new(Shared {
-        state: AtomicU32::new(EMPTY),
-        slot: UnsafeCell::new(MaybeUninit::uninit()),
-        orphan: UnsafeCell::new(MaybeUninit::uninit()),
-    });
-    (
-        Handoff {
-            shared: Arc::clone(&shared),
-        },
-        Rt {
-            _control: ControlDrop::new(),
-            shared,
-            held: None,
-        },
-    )
+    ends()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, tutti_derive::AtomicWord)]
+enum Why {
+    Rate,
+    Restart,
+}
+
+/// **A recall's reason is read while the audio end holds nothing, from the
+/// recall until the next lend.** None before any recall; the reason of a
+/// recall of a held value (once returned) and of one that withdraws an
+/// unlent offer; a lend clears it; a later recall replaces it.
+#[test]
+fn away_reads_the_last_recalls_reason_until_the_next_lend() {
+    let (mut hand, mut rt) = ends::<u32, Why>();
+    assert_eq!(rt.away(), None, "no recall yet");
+
+    hand.lend(1).unwrap();
+    assert_eq!(rt.away(), None, "a lend says nothing");
+    assert_eq!(hand.recall(Why::Restart), Some(1), "withdrawn unlent");
+    assert_eq!(rt.away(), Some(Why::Restart), "an unlent offer's recall");
+
+    hand.lend(2).unwrap();
+    assert_eq!(rt.away(), None, "the lend cleared it");
+    assert_eq!(rt.poll(|_| {}).copied(), Some(2));
+    assert_eq!(hand.recall(Why::Rate), None);
+    assert_eq!(rt.away(), None, "the audio end still holds the value");
+    assert_eq!(rt.poll(|_| {}), None, "returned");
+    assert_eq!(rt.away(), Some(Why::Rate));
+    assert_eq!(hand.take(), Some(Handback::Recalled(2)));
+    assert_eq!(rt.away(), Some(Why::Rate), "owed until the next lend");
+    assert_eq!(hand.recall(Why::Restart), None);
+    assert_eq!(rt.away(), Some(Why::Restart), "the latest recall's");
+}
+
+/// **A relabel replaces the reason of a recall while the value is away, wherever
+/// the value is, and does nothing otherwise**: not before any recall, not after
+/// the lend that cleared the reason; it lends and recalls nothing.
+#[test]
+fn a_relabel_replaces_a_reason_only_while_the_value_is_away() {
+    let (mut hand, mut rt) = ends::<u32, Why>();
+    hand.relabel(Why::Restart);
+    assert_eq!(rt.away(), None, "no recall to relabel");
+
+    hand.lend(1).unwrap();
+    assert_eq!(rt.poll(|_| {}).copied(), Some(1));
+    assert_eq!(hand.recall(Why::Restart), None, "held by the audio end");
+    hand.relabel(Why::Rate);
+    assert_eq!(rt.poll(|_| {}), None, "returned, still recalled");
+    assert_eq!(rt.away(), Some(Why::Rate), "relabelled while in flight");
+    assert_eq!(hand.take(), Some(Handback::Recalled(1)));
+    hand.relabel(Why::Restart);
+    assert_eq!(rt.away(), Some(Why::Restart), "relabelled while held here");
+
+    hand.lend(2).unwrap();
+    assert_eq!(rt.away(), None, "the lend cleared it");
+    hand.relabel(Why::Rate);
+    assert_eq!(
+        rt.away(),
+        None,
+        "a relabel never sets the mark after a lend"
+    );
+    assert_eq!(
+        rt.poll(|_| unreachable!()).copied(),
+        Some(2),
+        "still on offer"
+    );
+}
+
+/// **A stale recall cleared at a poll leaves its reason owed**: the
+/// recall bit goes, the away bit stays until a lend.
+#[test]
+fn a_stale_recall_cleared_at_a_poll_leaves_its_reason_owed() {
+    let (mut hand, mut rt) = ends::<u32, Why>();
+    assert_eq!(hand.recall(Why::Restart), None);
+    assert_eq!(rt.poll(|_| unreachable!()), None, "the stale recall clears");
+    assert_eq!(rt.away(), Some(Why::Restart));
+    hand.lend(4).unwrap();
+    assert_eq!(rt.away(), None);
+    assert_eq!(rt.poll(|_| unreachable!()).copied(), Some(4));
 }
 
 /// A lend reaches the audio end at its poll, and a recall brings it back
@@ -37,7 +103,7 @@ fn a_lent_value_comes_back_after_a_recall() {
     hand.lend(7).unwrap();
     assert_eq!(rt.poll(|_| unreachable!()).copied(), Some(7), "taken");
     assert_eq!(hand.take(), None, "nothing returned yet");
-    assert_eq!(hand.recall(), None, "held by the audio end");
+    assert_eq!(hand.recall(()), None, "held by the audio end");
     let mut stops = 0;
     assert_eq!(
         rt.poll(|v| {
@@ -62,7 +128,7 @@ fn a_lent_value_comes_back_after_a_recall() {
 fn a_recall_withdraws_an_offer_not_yet_taken() {
     let (mut hand, mut rt) = handoff::<u32>();
     hand.lend(3).unwrap();
-    assert_eq!(hand.recall(), Some(3));
+    assert_eq!(hand.recall(()), Some(3));
     assert_eq!(rt.poll(|_| unreachable!()), None);
     assert_eq!(hand.take(), None);
 }
@@ -75,7 +141,7 @@ fn a_lend_into_a_full_slot_is_refused() {
     hand.lend(1).unwrap();
     assert_eq!(hand.lend(2), Err(2), "an offer is waiting");
     rt.poll(|_| {});
-    assert_eq!(hand.recall(), None);
+    assert_eq!(hand.recall(()), None);
     rt.poll(|_| {});
     assert_eq!(hand.lend(3), Err(3), "a return is waiting");
     assert_eq!(hand.take(), Some(Handback::Recalled(1)));
@@ -92,7 +158,7 @@ fn a_lend_is_refused_while_a_recall_is_raised() {
     let (mut hand, mut rt) = handoff::<u32>();
     hand.lend(1).unwrap();
     assert_eq!(rt.poll(|_| unreachable!()).copied(), Some(1));
-    assert_eq!(hand.recall(), None);
+    assert_eq!(hand.recall(()), None);
     assert_eq!(hand.lend(2), Err(2), "the recall is pending");
     assert_eq!(rt.poll(|_| {}), None, "returned");
     assert_eq!(hand.take(), Some(Handback::Recalled(1)));
@@ -105,7 +171,7 @@ fn a_lend_is_refused_while_a_recall_is_raised() {
 #[test]
 fn the_audio_end_clears_a_stale_recall() {
     let (mut hand, mut rt) = handoff::<u32>();
-    assert_eq!(hand.recall(), None);
+    assert_eq!(hand.recall(()), None);
     assert_eq!(hand.lend(5), Err(5), "refused until the audio end polls");
     assert_eq!(rt.poll(|_| unreachable!()), None);
     hand.lend(5).unwrap();
@@ -169,7 +235,7 @@ fn a_lend_is_refused_once_the_audio_end_is_gone() {
     assert!(hand.lend(1).is_ok());
     drop(rt);
     assert_eq!(hand.take(), None, "it held nothing");
-    assert_eq!(hand.recall(), Some(1), "the offer nobody took");
+    assert_eq!(hand.recall(()), Some(1), "the offer nobody took");
     assert_eq!(hand.lend(2), Err(2));
 }
 

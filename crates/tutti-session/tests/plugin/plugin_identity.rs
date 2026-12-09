@@ -4,7 +4,7 @@
 //! `plugin-server`.
 
 use crate::loading::Perform as _;
-use crate::loading::{Hosted, LoadPlugin, OpenPlugin as _, Spec, catalog_of};
+use crate::loading::{Block as _, Hosted, LoadPlugin, OpenPlugin as _, Spec, catalog_of};
 use crate::support::clap_probe;
 use tutti_buffers::MaxBlock;
 use tutti_plugin_db::PluginEntry;
@@ -12,7 +12,7 @@ use tutti_plugin_types::PluginFormat;
 use tutti_plugin_types::{PluginClass, PluginDescriptor, StateUse};
 use tutti_plugin_types::{PluginId, PluginRef};
 use tutti_session::{
-    Declarations, Graph, PeerState, PluginDecl, SavedPeer, Session, StateStartError,
+    Declarations, Graph, LoadError, PeerState, PluginDecl, SavedPeer, Session, StateStartError,
 };
 use tutti_units::Samples;
 
@@ -130,14 +130,16 @@ fn a_state_is_refused_by_another_plugin() {
         .perform()
         .expect("saves");
 
-    // The load's initial state: the load is built and its state checked, and
-    // never run.
+    // The load's initial state: the load is awaited and refuses another peer's.
     let (catalog, _id, _dir) = catalog_of(&PluginRef::file(&path));
     let id_of = |id: &str| PluginId::Clap(id.into());
-    let refused = s
+    let Err(LoadError::OtherPeer(refused)) = s
         .load_out_of_process(&id_of(second_id()), &catalog)
         .initial_state(tutti_session::Saved::new(from_first.clone()))
-        .expect_err("the first plugin's state is not the second's");
+        .block()
+    else {
+        panic!("the first plugin's state is not the second's");
+    };
     let SavedPeer::Plugin(expected) = refused.expected() else {
         panic!("a plugin: {:?}", refused.expected());
     };
@@ -147,12 +149,11 @@ fn a_state_is_refused_by_another_plugin() {
         refused.to_string().contains(first_id()) && refused.to_string().contains(second_id()),
         "the text names both: {refused}"
     );
-    assert!(
-        s.load_out_of_process(&id_of(first_id()), &catalog)
-            .initial_state(tutti_session::Saved::new(from_first.clone()))
-            .is_ok(),
-        "its own state is accepted"
-    );
+    let _own = s
+        .load_out_of_process(&id_of(first_id()), &catalog)
+        .initial_state(tutti_session::Saved::new(from_first.clone()))
+        .block()
+        .expect("its own state is accepted");
 
     // The hosted plugin.
     let refused = s

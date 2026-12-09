@@ -26,7 +26,9 @@
 use crate::BlockMismatch;
 use crate::block::expect_widths;
 use tutti_buffers::{ChannelLayout, Float, InputOutput};
-use tutti_units::{Amplitude, Hz, Metres, ReadPosition, SampleRate, SampleSpan, Samples, Speed};
+use tutti_units::{
+    Amplitude, Hz, Metres, Ranged, ReadPosition, SampleRate, SampleSpan, Samples, Speed,
+};
 
 use crate::onepole::{cutoff_complement, cutoff_pole, ring_frames};
 use crate::{DELAY_SLEW, DelayLine, InterpolationMode, Ramp, TAIL_FLOOR};
@@ -35,12 +37,15 @@ use crate::{DELAY_SLEW, DelayLine, InterpolationMode, Ramp, TAIL_FLOOR};
 /// many frames, so a distance sent once a block or less is a straight line between them.
 pub const DISTANCE_GLIDE: Samples = Samples::new(64);
 
-tutti_units::ranged! {
-    /// The distance at which a [`Distance`]'s level is 1: at least 1 mm, since the level is
-    /// the reference over the distance.
-    ReferenceDistance(Metres), ReferenceDistanceError, "a distance of at least 1 mm",
-    |raw| raw.get() >= 0.001
-}
+/// The distance at which a [`Distance`]'s level is 1: at least 1 mm, since the level is
+/// the reference over the distance.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = ReferenceDistanceError,
+    what = "a distance of at least 1 mm",
+    valid = |raw| raw.get() >= 0.001
+)]
+pub struct ReferenceDistance(Metres);
 
 impl ReferenceDistance {
     /// 1 m, the default reference.

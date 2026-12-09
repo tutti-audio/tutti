@@ -1,10 +1,11 @@
 //! IBStream COM implementation backed by an in-memory `Cursor<Vec<u8>>`.
 
+use crate::Vst3Error;
 use crate::guard::Out;
 use std::ffi::c_void;
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
 use tutti_derive::OpaqueDebug;
-use tutti_plugin_types::MAX_STATE_BYTES;
+use tutti_plugin_types::{MAX_STATE_BYTES, check_state_len};
 use tutti_rt::PanicTally;
 
 use tutti_rt::Mutex;
@@ -30,6 +31,10 @@ const MAX_STREAM_BYTES: u64 = MAX_STATE_BYTES as u64;
 #[derive(OpaqueDebug)]
 pub(crate) struct BStream {
     cursor: Mutex<Cursor<Vec<u8>>>,
+    /// The size a write would have reached when it was refused for passing the cap: the plugin
+    /// may ignore the refusal and still answer `kResultOk` from `getState`. `write` takes
+    /// `cursor` then this; no thread holds this while taking `cursor`.
+    refused_at: Mutex<Option<usize>>,
     /// Contains a panic in a method the plugin calls.
     panics: PanicTally,
 }
@@ -43,6 +48,7 @@ impl BStream {
     pub(crate) fn new(panics: PanicTally) -> ComWrapper<Self> {
         ComWrapper::new(Self {
             cursor: Mutex::new(Cursor::new(Vec::new())),
+            refused_at: Mutex::new(None),
             panics,
         })
     }
@@ -51,8 +57,19 @@ impl BStream {
     pub(crate) fn from_data(data: Vec<u8>, panics: PanicTally) -> ComWrapper<Self> {
         ComWrapper::new(Self {
             cursor: Mutex::new(Cursor::new(data)),
+            refused_at: Mutex::new(None),
             panics,
         })
+    }
+
+    /// What a state save through this stream came to: the plugin's `answered` result, unless a
+    /// write passed the cap, which is [`Vst3Error::StateTooLarge`] whatever the plugin answered.
+    pub(crate) fn saved(&self, answered: Result<(), Vst3Error>) -> Result<Vec<u8>, Vst3Error> {
+        let refused = *self.refused_at.lock();
+        match refused {
+            Some(bytes) => Err(Vst3Error::StateTooLarge { bytes }),
+            None => answered.map(|()| self.data()),
+        }
     }
 
     /// A copy of everything in the stream, whatever the position.
@@ -117,7 +134,11 @@ impl IBStreamTrait for BStream {
             let mut cursor = self.cursor.lock();
             // `Cursor<Vec<u8>>` zero-fills up to a seek position on write, so an
             // unbounded position is an unbounded allocation.
-            if cursor.position().saturating_add(len as u64) > MAX_STREAM_BYTES {
+            let reach = cursor.position().saturating_add(len as u64);
+            let reach = usize::try_from(reach).unwrap_or(usize::MAX);
+            if check_state_len(reach).is_err() {
+                let mut refused = self.refused_at.lock();
+                *refused = Some(refused.map_or(reach, |earlier| earlier.max(reach)));
                 return kInvalidArgument;
             }
             // SAFETY: `buffer` is non-null and `len` positive (both checked
@@ -402,5 +423,130 @@ mod tests {
             }
         });
         assert!(stream.data().len() < 1 << 20, "nothing was allocated");
+    }
+
+    /// A write crossing the cap records the size it would have reached, and the save then
+    /// answers `StateTooLarge` whatever the plugin answered; a save whose writes fit answers
+    /// the plugin's own result.
+    ///
+    /// Spec: tutti.state.model#4
+    #[test]
+    fn a_write_past_the_cap_makes_the_save_too_large_whatever_the_plugin_answered() {
+        let stream = BStream::new(tutti_fixtures::panic_tally());
+        assert_eq!(stream.saved(Ok(())), Ok(Vec::new()));
+        assert_eq!(
+            stream.saved(Err(Vst3Error::False)),
+            Err(Vst3Error::False),
+            "a plugin's own failure stays the plugin's"
+        );
+        with_ptr(&stream, |ptr| {
+            let mut at = 0i64;
+            // SAFETY: COM methods on a live object the test owns, with valid arguments; the
+            // refused write never reads its buffer.
+            unsafe {
+                assert_eq!(
+                    ptr.seek(MAX_STREAM_BYTES as i64, sdk_enum_i32(kIBSeekSet), &mut at),
+                    kResultOk
+                );
+                let mut written = 0i32;
+                assert_eq!(
+                    ptr.write(b"xy".as_ptr() as *mut c_void, 2, &mut written),
+                    kInvalidArgument
+                );
+            }
+        });
+        let too_large = Err(Vst3Error::StateTooLarge {
+            bytes: MAX_STATE_BYTES + 2,
+        });
+        assert_eq!(stream.saved(Ok(())), too_large);
+        assert_eq!(stream.saved(Err(Vst3Error::InvalidArgument)), too_large);
+    }
+
+    /// A refusal keeps the largest size any refused write reached, so the save's `bytes` never
+    /// under-reports.
+    ///
+    /// Spec: tutti.state.model#4
+    #[test]
+    fn a_smaller_later_refusal_keeps_the_largest_reach() {
+        let stream = BStream::new(tutti_fixtures::panic_tally());
+        with_ptr(&stream, |ptr| {
+            let mut at = 0i64;
+            // SAFETY: COM methods on a live object the test owns; refused writes never read
+            // their buffer.
+            unsafe {
+                assert_eq!(
+                    ptr.seek(MAX_STREAM_BYTES as i64, sdk_enum_i32(kIBSeekSet), &mut at),
+                    kResultOk
+                );
+                let mut written = 0i32;
+                for len in [2, 1] {
+                    assert_eq!(
+                        ptr.write(b"xy".as_ptr() as *mut c_void, len, &mut written),
+                        kInvalidArgument
+                    );
+                }
+            }
+        });
+        assert_eq!(
+            stream.saved(Ok(())),
+            Err(Vst3Error::StateTooLarge {
+                bytes: MAX_STATE_BYTES + 2
+            })
+        );
+    }
+
+    /// A save racing an over-cap write answers the plugin's result or the refusal; once it
+    /// answers `StateTooLarge` every later answer is the same refusal (refusal is monotonic),
+    /// and after the writer is done the save is `StateTooLarge`. The save's reads of `cursor`
+    /// and `refused_at` are never held together, so no lock-order inversion is reachable from
+    /// `saved` and `write`; a save that loses the race still completes.
+    ///
+    /// Spec: tutti.state.model#4
+    #[test]
+    fn a_save_racing_an_over_cap_write_refuses_monotonically_and_completes() {
+        let stream = BStream::new(tutti_fixtures::panic_tally());
+        let stream: &BStream = &stream;
+        let too_large = Vst3Error::StateTooLarge {
+            bytes: MAX_STATE_BYTES + 2,
+        };
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                let mut at = 0i64;
+                let mut written = 0i32;
+                // SAFETY: COM methods on a live object, the buffer valid for 2 bytes; the
+                // write is refused without reading it.
+                unsafe {
+                    assert_eq!(
+                        stream.seek(MAX_STREAM_BYTES as i64, sdk_enum_i32(kIBSeekSet), &mut at),
+                        kResultOk
+                    );
+                    assert_eq!(
+                        stream.write(b"xy".as_ptr() as *mut c_void, 2, &mut written),
+                        kInvalidArgument
+                    );
+                }
+                let _ = done.send(());
+            });
+            scope.spawn(move || {
+                // The loop ends: once the writer has returned, its refusal is recorded, so the
+                // next save is refused or the test fails.
+                loop {
+                    let writer_done = finished.try_recv().is_ok();
+                    match stream.saved(Ok(())) {
+                        Err(error) => {
+                            assert_eq!(error, too_large);
+                            break;
+                        }
+                        Ok(_) => assert!(!writer_done, "the writer returned and the save kept"),
+                    }
+                }
+                for _ in 0..100 {
+                    assert_eq!(stream.saved(Ok(())), Err(too_large));
+                }
+            });
+        });
+        assert_eq!(stream.saved(Ok(())), Err(too_large));
+        assert!(stream.data().is_empty());
     }
 }

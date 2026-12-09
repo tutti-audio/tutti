@@ -655,11 +655,7 @@ impl Control for AuLoaded {
         _main: MainThreadMarker,
         state_use: StateUse,
     ) -> PluginResult<Vec<u8>> {
-        let saved = match state_use {
-            StateUse::Project => self.document_class_info(),
-            StateUse::Duplicate => self.class_info(),
-        };
-        saved.map_err(|e| PluginError::State(e.to_string()))
+        self.saved_class_info(state_use)
     }
 
     /// The AU's factory presets. `AuPreset::number` is a **unit-assigned

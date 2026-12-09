@@ -17,6 +17,7 @@
 //! (M2-118 §3.2.1), which is the device's side.
 
 use tutti_ump::{GroupSpan, MidiChannel};
+use tutti_units::Ranged;
 
 use super::{CiDeviceId, ProfileId, ProfileState, ProfileTable};
 
@@ -30,13 +31,15 @@ pub enum Gm2Role {
     Rhythm,
 }
 
-tutti_units::ranged! {
-    /// How many Channels a Function Block gives the Profile: a multiple of 16
-    /// from 16 to 256, one set of 16 per Group (M2-118 §3.3).
-    #[derive(Eq, Hash)]
-    Gm2ChannelCount(u16), NotAGm2ChannelCount, "a Channel count (a multiple of 16, 16 to 256)",
-    |raw| raw >= 16 && raw <= 256 && raw.is_multiple_of(16)
-}
+/// How many Channels a Function Block gives the Profile: a multiple of 16
+/// from 16 to 256, one set of 16 per Group (M2-118 §3.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
+#[ranged(
+    error = NotAGm2ChannelCount,
+    what = "a Channel count (a multiple of 16, 16 to 256)",
+    valid = |raw| raw >= 16 && raw <= 256 && raw.is_multiple_of(16)
+)]
+pub struct Gm2ChannelCount(u16);
 
 impl Gm2ChannelCount {
     /// The Groups the Channels span: one for each set of 16.

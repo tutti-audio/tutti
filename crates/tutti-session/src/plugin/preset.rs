@@ -12,6 +12,7 @@
 use std::path::PathBuf;
 
 use tutti_graph_node::NodeKey;
+use tutti_platform::Instant;
 use tutti_plugin_types::{MainThreadMarker, PresetError, PresetId, PresetSupport};
 
 use super::{AnyPlugin, HostedPlugin, PluginCall, Race};
@@ -117,11 +118,17 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
         hosted: &HostedPlugin,
         id: &PresetId,
     ) -> PluginCall<(), PresetError> {
-        let asked = tutti_platform::Instant::now();
-        let race = Race::of(hosted, &self.plugins.timer, asked, hosted.timeouts().state);
+        let ask = hosted.ask(self.plugins.now);
+        let race = Race::of(
+            hosted,
+            &self.plugins.timer,
+            Instant::now(),
+            hosted.timeouts().state,
+        );
         let answer = self.followed(
             node,
             hosted,
+            ask,
             hosted.handle.load_preset(id),
             Vec::new(),
             None,

@@ -396,11 +396,10 @@ fn a_result_constructor_on_an_owner_that_is_not_a_building_one_is_a_violation() 
 }
 
 #[test]
-fn a_macro_writing_a_range_type_is_a_violation_outside_its_homes_only() {
+fn a_macro_writing_a_range_type_is_a_violation_outside_its_home_only() {
     let src = "macro_rules! ranged { ($n:ident) => { impl $n { pub fn new(raw: u8) -> Option<Self> { todo!() } } }; }\n\
                macro_rules! plain { ($n:ident) => { impl $n { pub fn new(a: u8, b: u8) -> Option<Self> { todo!() } } }; }";
     assert_eq!(rules(src), one("ranged", "range-macro"));
-    assert!(scan("crates/tutti-units/src/lib.rs", src).is_empty());
     assert!(scan("crates/tutti-rt/src/id.rs", src).is_empty());
 }
 

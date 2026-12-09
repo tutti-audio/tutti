@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use tutti_buffers::ChannelLayout;
 use tutti_graph_node::{ForkCause, HostValues, Initials, NodeConfig, PublishedKind, RenderMode};
-use tutti_units::{Cents, StretchFactor};
+use tutti_units::{Cents, Ranged, StretchFactor};
 
 use super::command::MAX_RESIDENT_VOICES;
 use super::memory_source::VoiceWindow;
@@ -18,15 +18,12 @@ use crate::{PlaceError, SamplerFloat, voice_width};
 
 const _: () = assert!(MAX_RESIDENT_VOICES <= u16::MAX as usize);
 
-tutti_units::ranged! {
-    /// How many voices a pool holds at most: at least one. Not a render budget: the
-    /// slot vector and the rings are sized from it, and each voice costs what its
-    /// source costs, so there is no upper bound beyond the type's.
-    VoiceCount(u16), VoiceCountOutOfRange, "at least one voice", |raw| raw >= 1
-}
-
-// `ranged!` derives `Eq` on the error only, so the count's is written here.
-impl Eq for VoiceCount {}
+/// How many voices a pool holds at most: at least one. Not a render budget: the
+/// slot vector and the rings are sized from it, and each voice costs what its
+/// source costs, so there is no upper bound beyond the type's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Ranged)]
+#[ranged(error = VoiceCountOutOfRange, what = "at least one voice", valid = |raw| raw >= 1)]
+pub struct VoiceCount(u16);
 
 impl VoiceCount {
     /// The voices a pool holds when [`VoicePoolConfig::voices`] is not called.

@@ -329,7 +329,7 @@ pub use track_info::{TrackInfo, TrackKind};
 pub use version::{EmptyVersionText, PluginVersion, VersionText};
 // Exported as `PluginResult` only: the bare name `Result` shadows std's under a
 // glob import.
-pub use error::{PluginError, PresetError, Result as PluginResult, StateError};
+pub use error::{PluginError, PresetError, Result as PluginResult, StateError, check_state_len};
 pub use features::{FeatureReport, Features, HostGates};
 pub use harmony::{
     Changes, ChordValue, HARMONY_CAPACITY, NoteExpressionIntValue, NoteExpressionTextValue,
@@ -337,8 +337,8 @@ pub use harmony::{
 };
 pub use lifecycle::{
     Behind, EFFECT_CAPACITY, Effect, Event, FDS_PER_TICK, HostOp, MAX_STEP_EFFECTS, Notice,
-    Prepare, Recovery, Reply, Request, RescanScope, RestartRules, Stage, State, TIMERS_PER_TICK,
-    TimerId, Told, standing, step,
+    Prepare, Recall, Recovery, Reply, Request, RescanScope, RestartRules, Stage, State,
+    TIMERS_PER_TICK, TimerId, Told, standing, step,
 };
 pub use load_stage::LoadStage;
 pub use main_thread::{MainThreadMarker, MainWork, MainWorkHandle};

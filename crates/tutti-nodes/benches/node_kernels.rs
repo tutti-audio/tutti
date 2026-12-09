@@ -645,11 +645,13 @@ fn mono_node<F: tutti_dsp::FftFloat + tutti_dsp::Lerp, S: tutti_buffers::Sample>
 ) -> tutti_nodes::ConvolverNode<F> {
     tutti_nodes::ConvolverNode::from(
         tutti_nodes::ConvolverConfig::new(
-            tutti_buffers::ChannelTopology::MONO,
-            tutti_nodes::IrLayout::PerChannel,
-            std::sync::Arc::new(tutti_nodes::ImpulseResponses::new(&[ir])),
+            tutti_nodes::ConvolverPaths::new(
+                tutti_buffers::ChannelTopology::MONO,
+                tutti_nodes::IrLayout::PerChannel,
+                std::sync::Arc::new(tutti_nodes::ImpulseResponses::new(&[ir])),
+            )
+            .expect("one response on a mono bus"),
         )
-        .expect("one response on a mono bus")
         .block_size(block_size),
     )
 }

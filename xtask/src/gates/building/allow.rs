@@ -104,7 +104,7 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
     ),
     ty(
         "crates/tutti-nodes/src/convolution/node.rs",
-        "ConvolverConfig::matrix",
+        "ConvolverPaths::matrix",
         CTOR,
         "a matrix layout, the bus and the caller's checked responses must agree (a pair for true stereo, the shape of the paths): validity of the arguments together, which neither type can carry",
     ),
@@ -206,13 +206,13 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
     ),
     ty(
         "crates/tutti-nodes/src/convolution/node.rs",
-        "ConvolverConfig::new",
+        "ConvolverPaths::new",
         CTOR,
         "the responses, the layout and the bus are valid together (how many responses a layout takes follows from its bus, a true-stereo layout needs a pair, a folded one a fold to mono): no single value's type holds it",
     ),
     ty(
         "crates/tutti-nodes/src/convolution/node.rs",
-        "FirConvolverConfig::new",
+        "ConvolverPaths::fir",
         CTOR,
         "a bus of no channels: a `ChannelTopology` holds an empty bus, which a node cannot have",
     ),

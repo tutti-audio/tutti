@@ -19,7 +19,7 @@ use std::thread::ThreadId;
 use std::{fmt, ptr, slice};
 
 use tutti_plugin_types::{
-    MAX_STATE_BYTES, MainThreadMarker, MainWorkHandle, WindowHandle, c_str_prefix, read_c_str,
+    MainThreadMarker, MainWorkHandle, WindowHandle, c_str_prefix, check_state_len, read_c_str,
 };
 
 use crate::{
@@ -1646,7 +1646,7 @@ impl Core {
     ///   and then a `Vec` allocation of 16 exbibytes (or a wild read).
     /// * a positive length with a null pointer, from a plugin that computed a
     ///   size but failed to hand back the buffer.
-    /// * a length past [`MAX_STATE_BYTES`], which no state holds.
+    /// * a length past [`MAX_STATE_BYTES`](tutti_plugin_types::MAX_STATE_BYTES), which no state holds.
     fn get_chunk(&self, index: i32) -> Result<Vec<u8>, GetChunkError> {
         // Create a pointer that can be updated from the plugin.
         let mut ptr: *mut u8 = ptr::null_mut();
@@ -1674,7 +1674,7 @@ impl Core {
 ///
 /// `len == 0` is `Ok(empty)` — a normal state for an untouched chunk-capable
 /// plugin. The failure shapes (a negative length, a length past
-/// [`MAX_STATE_BYTES`], a null buffer) get an `Err`, so a caller cannot read a failed
+/// [`MAX_STATE_BYTES`](tutti_plugin_types::MAX_STATE_BYTES), a null buffer) get an `Err`, so a caller cannot read a failed
 /// save as "nothing saved".
 ///
 /// # Safety
@@ -1689,7 +1689,7 @@ unsafe fn copy_chunk(ptr: *mut u8, len: isize) -> Result<Vec<u8>, GetChunkError>
         // Genuinely nothing saved — not an error.
         return Ok(Vec::new());
     }
-    if len as usize > MAX_STATE_BYTES {
+    if check_state_len(len as usize).is_err() {
         warn!("plugin reported {len} bytes of chunk data, past the state cap");
         return Err(GetChunkError::TooLarge(len));
     }

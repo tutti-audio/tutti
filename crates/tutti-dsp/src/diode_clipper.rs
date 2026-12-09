@@ -91,7 +91,7 @@ use crate::onepole::ring_frames;
 use crate::wright_omega::wright_omega;
 use crate::{GAIN_RAMP, Lerp, Ramp, Steps, TAIL_FLOOR};
 use tutti_buffers::{ChannelLayout, Float, InputOutput};
-use tutti_units::{Db, Hz, SampleRate, Samples};
+use tutti_units::{Db, Hz, Ranged, SampleRate, Samples};
 
 /// The frames a coefficient set (the prewarped `g` and what follows from it) holds for: a
 /// control grid of the oversampled stream, counted from the last reset, so the render does
@@ -116,13 +116,16 @@ const BETA: f64 = 2.0 * RESISTANCE * SATURATION_CURRENT / SLOPE_VOLTAGE;
 /// `u` per unit of signal at 0 dB drive: `FULL_SCALE / (n V_T)`.
 const SCALE: f64 = FULL_SCALE / SLOPE_VOLTAGE;
 
-tutti_units::ranged! {
-    /// The gain into a [`DiodeClipper`], in decibels over 1 V per unit of signal: from
-    /// [`MIN`](Self::MIN) (-60 dB) to [`MAX`](Self::MAX) (+60 dB), the range the solver's
-    /// residual is stated over.
-    ClipperDrive(Db), ClipperDriveError, "a drive from -60 dB to +60 dB",
-    |raw| raw.get() >= -60.0 && raw.get() <= 60.0
-}
+/// The gain into a [`DiodeClipper`], in decibels over 1 V per unit of signal: from
+/// [`MIN`](Self::MIN) (-60 dB) to [`MAX`](Self::MAX) (+60 dB), the range the solver's
+/// residual is stated over.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = ClipperDriveError,
+    what = "a drive from -60 dB to +60 dB",
+    valid = |raw| raw.get() >= -60.0 && raw.get() <= 60.0
+)]
+pub struct ClipperDrive(Db);
 
 impl ClipperDrive {
     /// The lowest drive: -60 dB.

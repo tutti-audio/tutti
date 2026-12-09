@@ -6,17 +6,20 @@ use std::sync::Arc;
 use tutti_buffers::{Float, PlanesMut, Wave};
 use tutti_rt::SplitMix64;
 use tutti_units::{
-    Bipolar, Cents, Hz, Normalized, PlaybackRate, ReadPosition, ReadRate, SampleRate, SampleSpan,
-    Samples, Seconds, SrcRatio,
+    Bipolar, Cents, Hz, Normalized, PlaybackRate, Ranged, ReadPosition, ReadRate, SampleRate,
+    SampleSpan, Samples, Seconds, SrcRatio,
 };
 
 use crate::cubic_hermite;
 
-tutti_units::ranged! {
-    /// The most grains a [`Granular`] sounds at once: `1..=1024`.
-    MaxGrains(usize), MaxGrainsError, "a grain count from 1 to 1024",
-    |raw| raw >= 1 && raw <= 1024
-}
+/// The most grains a [`Granular`] sounds at once: `1..=1024`.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = MaxGrainsError,
+    what = "a grain count from 1 to 1024",
+    valid = |raw| raw >= 1 && raw <= 1024
+)]
+pub struct MaxGrains(usize);
 
 /// How a cloud of grains is made: density, length, source position, pitch and jitter.
 ///

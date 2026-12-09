@@ -28,7 +28,7 @@ use crate::BlockMismatch;
 use crate::block::expect_widths;
 use tutti_buffers::{ChannelLayout, ChannelTopology};
 use tutti_buffers::{Float, InputOutput, Mono, Planes, PlanesMut};
-use tutti_units::{Db, Hz, SampleRate, Samples};
+use tutti_units::{Db, Hz, Ranged, SampleRate, Samples};
 
 use super::compressor::{CompressorBank, CompressorControls, CompressorSignals};
 use super::gain_pass::{CHUNK, GAIN_RAMP};
@@ -170,13 +170,15 @@ impl BandReductions {
     }
 }
 
-tutti_units::ranged! {
-    /// How many bands a [`MultibandBank`] splits into, `2..=4`: a band count the crossover
-    /// design holds.
-    #[derive(Eq, Hash, PartialOrd, Ord)]
-    MultibandBands(u8), MultibandBandsError, "a band count within 2..=4",
-    |raw| raw as usize >= BankShape::MIN_BANDS && raw as usize <= BankShape::MAX_BANDS
-}
+/// How many bands a [`MultibandBank`] splits into, `2..=4`: a band count the crossover
+/// design holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
+#[ranged(
+    error = MultibandBandsError,
+    what = "a band count within 2..=4",
+    valid = |raw| raw as usize >= BankShape::MIN_BANDS && raw as usize <= BankShape::MAX_BANDS
+)]
+pub struct MultibandBands(u8);
 
 /// The width and band count of a [`MultibandBank`]: each band has the channels of the input
 /// bus. A bus holds at most [`MAX_CHANNELS`](tutti_buffers::MAX_CHANNELS) channels, so

@@ -93,6 +93,7 @@ enum lifecycle::Effect
 enum lifecycle::Event
 enum lifecycle::HostOp
 enum lifecycle::Notice
+enum lifecycle::Recall
 enum lifecycle::Recovery
 enum lifecycle::Reply
 enum lifecycle::Request
@@ -282,6 +283,8 @@ fn editor::WindowHandle::embeds_across_processes
 fn editor::WindowHandle::from_remote
 fn editor::WindowHandle::from_u64
 fn editor::WindowHandle::from_window
+fn error::StateError::too_large
+fn error::check_state_len
 fn ext::clap::transport_control::TransportCells::is_empty
 fn ext::clap::transport_control::TransportCells::new
 fn ext::clap::transport_control::TransportCells::pop
@@ -721,6 +724,7 @@ struct editor::AspectRatio
 struct editor::ContentScale
 struct editor::EditorCapabilities
 struct editor::EditorOpened
+struct editor::EditorSize
 struct editor::InvalidContentScale
 struct editor::KeyEvent
 struct editor::ResizeHints

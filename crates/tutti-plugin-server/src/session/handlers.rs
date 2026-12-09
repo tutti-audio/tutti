@@ -18,7 +18,7 @@ use tutti_plugin_ipc::{
     StateStaged, Stop, Working,
 };
 use tutti_plugin_types::{
-    MAX_STATE_BYTES, MainThreadMarker, PluginRef, PresetError, ServerError, StateError,
+    MainThreadMarker, PluginRef, PresetError, ServerError, StateError, check_state_len,
 };
 
 impl Handle<LoadPlugin> for Session {
@@ -140,12 +140,7 @@ impl Handle<SaveState> for Session {
         let (bytes, pending) = saved.map_err(StateError::from)?;
         // Refuse an over-limit state here rather than sending a gigabyte the
         // host is only going to reject.
-        if bytes.len() > MAX_STATE_BYTES {
-            return Err(StateError::TooLarge {
-                bytes: bytes.len(),
-                limit: MAX_STATE_BYTES,
-            });
-        }
+        check_state_len(bytes.len()).map_err(StateError::too_large)?;
         Ok(SavedState { bytes, pending })
     }
 }

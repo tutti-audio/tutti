@@ -156,7 +156,7 @@ fn a_recall_is_answered_by_a_parked_node_without_allocating() {
     assert!(r.hand.lend(7).is_ok());
     render(&mut r.exec);
     park(&mut r);
-    assert!(r.hand.recall().is_none(), "the node holds it");
+    assert!(r.hand.recall(()).is_none(), "the node holds it");
     assert_eq!(count(&r.returned), 0);
     render(&mut r.exec);
     assert_eq!(count(&r.returned), 1, "stopped once on its way back");

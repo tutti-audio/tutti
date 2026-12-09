@@ -108,6 +108,15 @@ pub enum Vst3Error {
     #[error("State error: {0}")]
     StateError(String),
 
+    /// A saved state passed the host's size limit
+    /// ([`MAX_STATE_BYTES`](tutti_plugin_types::MAX_STATE_BYTES)): a stream write, or the two
+    /// streams packed. The host refused it; the plugin rejected nothing.
+    #[error("State of {bytes} bytes is over the limit")]
+    StateTooLarge {
+        /// The size that passed the limit.
+        bytes: usize,
+    },
+
     /// A saved state carries this host's container magic and the container is malformed.
     /// Which way, is the [`StateFrameError`] variant.
     #[error("State error: {0}")]

@@ -2,6 +2,7 @@
 
 use std::num::{NonZeroU8, NonZeroUsize};
 use std::time::Duration;
+use tutti_units::Ranged;
 
 /// The shortest a timer is set: no interval or timeout is zero, so no endpoint
 /// asks its driver for the clock in a loop.
@@ -14,24 +15,30 @@ pub(crate) const TIMER_MAX: Duration = Duration::from_secs(60 * 60);
 /// UMP Data Command that carried data (M2-124 section 7.2.1).
 const IDLE_INTERVAL_MAX: Duration = Duration::from_millis(300);
 
-tutti_units::ranged! {
-    /// A session timer: a wait, an interval or a timeout, from 1 ms to 1 h.
-    ///
-    /// The bounds are this crate's, not the specification's (M2-124 section 6.13 and the
-    /// other timers give no bound): no timer is zero, so no endpoint asks its driver
-    /// for the clock in a loop, and none is past an hour, so an `Instant` plus
-    /// a timer never overflows.
-    Timer(Duration), TimerOutOfRange, "within 1 ms..=1 h",
-    |raw| raw.as_nanos() >= TIMER_MIN.as_nanos() && raw.as_nanos() <= TIMER_MAX.as_nanos()
-}
+/// A session timer: a wait, an interval or a timeout, from 1 ms to 1 h.
+///
+/// The bounds are this crate's, not the specification's (M2-124 section 6.13 and the
+/// other timers give no bound): no timer is zero, so no endpoint asks its driver
+/// for the clock in a loop, and none is past an hour, so an `Instant` plus
+/// a timer never overflows.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = TimerOutOfRange,
+    what = "within 1 ms..=1 h",
+    valid = |raw| raw.as_nanos() >= TIMER_MIN.as_nanos() && raw.as_nanos() <= TIMER_MAX.as_nanos()
+)]
+pub struct Timer(Duration);
 
-tutti_units::ranged! {
-    /// The interval of the Zero Length UMP Data Commands that declare an idle
-    /// period, from 1 ms to the 300 ms M2-124 section 7.2.1 requires of the
-    /// first.
-    IdleInterval(Duration), IdleIntervalOutOfRange, "within 1 ms..=300 ms",
-    |raw| raw.as_nanos() >= TIMER_MIN.as_nanos() && raw.as_nanos() <= IDLE_INTERVAL_MAX.as_nanos()
-}
+/// The interval of the Zero Length UMP Data Commands that declare an idle
+/// period, from 1 ms to the 300 ms M2-124 section 7.2.1 requires of the
+/// first.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = IdleIntervalOutOfRange,
+    what = "within 1 ms..=300 ms",
+    valid = |raw| raw.as_nanos() >= TIMER_MIN.as_nanos() && raw.as_nanos() <= IDLE_INTERVAL_MAX.as_nanos()
+)]
+pub struct IdleInterval(Duration);
 
 const BUFFER_DEFAULT: NonZeroUsize = NonZeroUsize::new(256).unwrap();
 const REQUESTS_DEFAULT: NonZeroU8 = NonZeroU8::new(5).unwrap();

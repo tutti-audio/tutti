@@ -12,11 +12,12 @@ impl ClapLoaded {
     /// Serializes the plugin's state to bytes via `CLAP_EXT_STATE`.
     ///
     /// The state is capped at 1 GiB: a plugin whose state is larger fails to
-    /// save, which is a `StateError`.
+    /// save with [`ClapError::StateTooLarge`].
     ///
     /// # Errors
     /// [`ClapError::StateError`] if the plugin does not implement state or
-    /// its `save` callback returns failure (the cap included).
+    /// its `save` callback returns failure, or [`ClapError::StateTooLarge`] when a write passed
+    /// the cap.
     pub(crate) fn read_state(&self, main: MainThreadMarker) -> Result<Vec<u8>> {
         let mut stream = OutputStream::new(self.host_state.panics());
         match self.plugin.state_save(main, &mut stream) {
@@ -27,6 +28,7 @@ impl ClapLoaded {
             Err(CallError::NoFunction) => {
                 Err(ClapError::StateError("No save function".to_string()))
             }
+            Err(CallError::StateTooLarge { bytes }) => Err(ClapError::StateTooLarge { bytes }),
             Err(CallError::Failed | CallError::WrongState | CallError::InvalidPath) => {
                 Err(ClapError::StateError("Save failed".to_string()))
             }
@@ -52,9 +54,12 @@ impl ClapLoaded {
             Err(CallError::NoFunction) => {
                 Err(ClapError::StateError("No load function".to_string()))
             }
-            Err(CallError::Failed | CallError::WrongState | CallError::InvalidPath) => {
-                Err(ClapError::StateError("Load failed".to_string()))
-            }
+            Err(
+                CallError::Failed
+                | CallError::WrongState
+                | CallError::InvalidPath
+                | CallError::StateTooLarge { .. },
+            ) => Err(ClapError::StateError("Load failed".to_string())),
         }
     }
 
@@ -69,7 +74,7 @@ impl ClapLoaded {
     /// # Errors
     /// [`ClapError::StateError`] if the plugin implements the extension and its
     /// context-aware `save` fails, or — via the fallback — if the plain
-    /// `CLAP_EXT_STATE` save fails.
+    /// `CLAP_EXT_STATE` save fails. [`ClapError::StateTooLarge`] when a write passed the cap.
     ///
     /// `save` has no third "I don't handle this context" value — a plugin
     /// declines contexts by not exposing the extension — so `false` is a hard
@@ -88,6 +93,7 @@ impl ClapLoaded {
             .state_save_with_context(main, &mut stream, context)
         {
             Ok(()) => Ok(stream.into_data()),
+            Err(CallError::StateTooLarge { bytes }) => Err(ClapError::StateTooLarge { bytes }),
             Err(CallError::Failed | CallError::WrongState | CallError::InvalidPath) => Err(
                 ClapError::StateError(format!("Context-aware save failed for {context:?}")),
             ),
@@ -127,9 +133,14 @@ impl ClapLoaded {
             .state_load_with_context(main, &mut stream, context)
         {
             Ok(()) => Ok(()),
-            Err(CallError::Failed | CallError::WrongState | CallError::InvalidPath) => Err(
-                ClapError::StateError(format!("Context-aware load failed for {context:?}")),
-            ),
+            Err(
+                CallError::Failed
+                | CallError::WrongState
+                | CallError::InvalidPath
+                | CallError::StateTooLarge { .. },
+            ) => Err(ClapError::StateError(format!(
+                "Context-aware load failed for {context:?}"
+            ))),
             Err(CallError::NoExtension | CallError::NoFunction) => self.write_state(main, data),
         }
     }
@@ -170,7 +181,9 @@ impl ClapLoaded {
                 CallError::NoExtension | CallError::NoFunction | CallError::InvalidPath => {
                     PresetError::Unsupported
                 }
-                CallError::Failed | CallError::WrongState => PresetError::Refused,
+                CallError::Failed | CallError::WrongState | CallError::StateTooLarge { .. } => {
+                    PresetError::Refused
+                }
             })
     }
 }

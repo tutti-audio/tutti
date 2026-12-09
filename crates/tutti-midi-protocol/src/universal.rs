@@ -56,30 +56,31 @@ use tutti_ump::{
     DeviceIdentity, Message, MidiGroup, Sysex7Packet, SysexAssembler, SysexMessage, SysexStatus,
     SysexStep, U4, U7, U14, UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME, Ump,
 };
-use tutti_units::Losses;
+use tutti_units::{Losses, Ranged};
 
-tutti_units::ranged! {
-    /// A device's own Universal System Exclusive id: `00` to `7E`. `7F` is the
-    /// all-call (M1 p.40), which every device answers and none has as its own, so
-    /// [`new`](Self::new) refuses it; a message's header is a [`Recipient`].
-    #[derive(Eq, Hash)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
-    SysexDeviceId(u8), NotSysexDeviceId, "a device's own id (00 to 7E, not the all-call 7F)",
-    |raw| raw <= 0x7E
-}
+/// A device's own Universal System Exclusive id: `00` to `7E`. `7F` is the
+/// all-call (M1 p.40), which every device answers and none has as its own, so
+/// [`new`](Self::new) refuses it; a message's header is a [`Recipient`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
+#[ranged(
+    error = NotSysexDeviceId,
+    what = "a device's own id (00 to 7E, not the all-call 7F)",
+    valid = |raw| raw <= 0x7E
+)]
+pub struct SysexDeviceId(u8);
 
 impl SysexDeviceId {
     /// The id a device that has none set takes: `00`.
     pub const DEFAULT: Self = Self::of(0);
 }
 
-tutti_units::ranged! {
-    /// Which of the eight pieces of an MTC cycle a Quarter Frame carries: `0` to
-    /// `7`, the three bits above its nibble (M1 p.53).
-    #[derive(Eq, Hash)]
-    QuarterFramePiece(u8), NotQuarterFramePiece, bits 3
-}
+/// Which of the eight pieces of an MTC cycle a Quarter Frame carries: `0` to
+/// `7`, the three bits above its nibble (M1 p.53).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
+#[ranged(error = NotQuarterFramePiece, bits = 3)]
+pub struct QuarterFramePiece(u8);
 
 /// One MTC Quarter Frame (System Common `F1`, data byte `0nnn dddd`): the piece
 /// of the cycle it is and the nibble of the time code it carries (M1 p.53). Eight

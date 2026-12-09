@@ -232,10 +232,21 @@ pub(super) fn client_sharing(
     controls: &PluginControls,
     gates: tutti_plugin_types::HostGates,
 ) -> tutti_plugin_host::InProcessClient<tutti_plugin_types::fake::FakeLoaded, f32> {
+    client_over_fake(controls, gates).0
+}
+
+/// [`client_sharing`], with the fake plugin's knobs.
+fn client_over_fake(
+    controls: &PluginControls,
+    gates: tutti_plugin_types::HostGates,
+) -> (
+    tutti_plugin_host::InProcessClient<tutti_plugin_types::fake::FakeLoaded, f32>,
+    FakePlugin,
+) {
     use tutti_plugin_types::fake::FakeLoaded;
     use tutti_plugin_types::{Control, Driven, Loaded, MaxBlock, Prepare};
 
-    let (_plugin, loaded) = FakePlugin::new();
+    let (plugin, loaded) = FakePlugin::new();
     let main = tutti_fixtures::main_thread();
     let mut wiring = loaded.wiring(main);
     wiring.gates = gates;
@@ -247,7 +258,7 @@ pub(super) fn client_sharing(
     let Ok(activation) = loaded.activate(main, prepare) else {
         panic!("the fake activates");
     };
-    tutti_plugin_host::client_over::<FakeLoaded, f32>(
+    let client = tutti_plugin_host::client_over::<FakeLoaded, f32>(
         activation,
         prepare,
         descriptor,
@@ -256,7 +267,56 @@ pub(super) fn client_sharing(
         0,
         Some(controls.clone()),
     )
-    .expect("the fake is narrow")
+    .expect("the fake is narrow");
+    (client, plugin)
+}
+
+/// `blocks` blocks a node over the fake plugin rendered silent because the
+/// plugin restarted, counted in `controls`: the node took its Processor, the
+/// plugin announced a latency (a restart of the same activation), the main
+/// thread's tick recalled the Processor, and no tick has lent it again.
+fn leave_restarting(controls: &PluginControls, blocks: usize) {
+    use tutti_node_contract::Direct;
+    use tutti_plugin_types::Request;
+
+    let (client, fake) = client_over_fake(controls, tutti_plugin_types::HostGates::default());
+    let rebinder = client.rebinder(tutti_fixtures::tempo());
+    let mut unit = Direct::new(client.bind(tutti_fixtures::tempo()), SampleRate::SR_48K, 64);
+    unit.block();
+    fake.set_latency(Samples::new(128));
+    Request::LatencyChanged.raise(fake.request_flags());
+    rebinder.tick(tutti_fixtures::main_thread());
+    for _ in 0..blocks {
+        unit.block();
+    }
+}
+
+/// `blocks` blocks a node over the fake plugin rendered silent because the main thread
+/// recalled its Processor for a new activation, counted in `controls`: the node took its
+/// Processor, a node built for the plugin asked for a larger block ceiling (an activation
+/// the plugin runs at another setting, not the same one again), the main thread's tick
+/// recalled the Processor for it, and no tick has lent one again. A new rate would silence
+/// the node as not yet prepared, and count nothing, until the activation ends.
+fn leave_rate_changed(controls: &PluginControls, blocks: usize) {
+    use tutti_buffers::MaxBlock;
+    use tutti_graph_node::{Node as _, Prepare};
+    use tutti_node_contract::Direct;
+
+    let (client, _fake) = client_over_fake(controls, tutti_plugin_types::HostGates::default());
+    let rebinder = client.rebinder(tutti_fixtures::tempo());
+    let mut unit = Direct::new(client.bind(tutti_fixtures::tempo()), SampleRate::SR_48K, 64);
+    unit.block();
+    let (mut successor, _pending) = rebinder.prepare().expect("a successor");
+    // The node's prepare records what it was asked for (off the main thread it
+    // can do no more), and the main thread's tick recalls the Processor for it.
+    successor.prepare(&Prepare::new(
+        SampleRate::SR_48K,
+        MaxBlock::of(Samples::new(128)),
+    ));
+    rebinder.tick(tutti_fixtures::main_thread());
+    for _ in 0..blocks {
+        unit.block();
+    }
 }
 
 /// `blocks` blocks a node over the fake plugin did not render, counted in
@@ -280,6 +340,60 @@ fn block_losses(s: &Session, node: NodeKey) -> tutti_plugin_host::BlockLosses {
         .block_losses()
 }
 
+/// **A plugin's own restart counts the blocks it silences as `restart_silent`
+/// and never as `unlent`, in a served node's counters as in a node's own.** The
+/// plugin requests a restart, the main thread recalls the Processor with the
+/// restart's reason, and 5 blocks render before the lend. A node built for a
+/// rebind that has not yet been given the Processor counts `unlent` instead
+/// (the Processor was never recalled).
+///
+/// Spec: tutti.life.restart#2, tutti.life.counter#1, tutti.fund.rt#4, tutti.fund.counter#5, tutti.ports.change#3, tutti.timing.latency#1
+#[test]
+fn a_plugins_own_restart_counts_restart_silent_blocks_and_never_unlent_ones() {
+    use tutti_units::Blocks;
+    let (s, node, counters, _fake) = hosted_as(true);
+    leave_restarting(&counters.controls, 5);
+    let counted = block_losses(&s, node);
+    assert_eq!(counted.restart_silent, Blocks::new(5));
+    assert_eq!(counted.unlent, Blocks::ZERO, "a restart is no unlent block");
+
+    leave_unlent(&counters.controls, 2);
+    let counted = block_losses(&s, node);
+    assert_eq!(counted.unlent, Blocks::new(2), "a rebind's first blocks");
+    assert_eq!(
+        counted.restart_silent,
+        Blocks::new(5),
+        "still the restart's"
+    );
+}
+
+/// **A recall for a new activation counts the blocks it silences as `unlent` and
+/// never as `restart_silent`, in a served node's counters as in a node's own**:
+/// a change of rate, block ceiling or format is a new activation, not the same
+/// one activated again. 3
+/// blocks render before the lend, beside the 5 a restart silenced, which stay
+/// the restart's.
+///
+/// Spec: tutti.life.restart#1, tutti.life.counter#1, tutti.fund.rt#4, tutti.fund.counter#5
+#[test]
+fn a_rate_change_recall_counts_unlent_blocks_and_never_restart_silent_ones() {
+    use tutti_units::Blocks;
+    let (s, node, counters, _fake) = hosted_as(true);
+    leave_rate_changed(&counters.controls, 3);
+    let counted = block_losses(&s, node);
+    assert_eq!(counted.unlent, Blocks::new(3));
+    assert_eq!(
+        counted.restart_silent,
+        Blocks::ZERO,
+        "a rate change is no restart"
+    );
+
+    leave_restarting(&counters.controls, 5);
+    let counted = block_losses(&s, node);
+    assert_eq!(counted.restart_silent, Blocks::new(5));
+    assert_eq!(counted.unlent, Blocks::new(3), "still the rate change's");
+}
+
 /// **The blocks a node did not render are counted over the life of the plugin
 /// at the node**, as `losses()` are: a rebuilt node starts its own count at
 /// zero and a swapped-in plugin brings its own, and what the ones before
@@ -290,9 +404,20 @@ fn block_losses_keep_what_a_rebuilt_node_and_a_swapped_plugin_did_not_render() {
     assert_eq!(block_losses(&s, node).unlent, tutti_units::Blocks::ZERO);
     leave_unlent(&counters.controls, 3);
     assert_eq!(
+        block_losses(&s, node).restart_silent,
+        tutti_units::Blocks::ZERO,
+        "a node's first blocks are no restart's"
+    );
+    leave_restarting(&counters.controls, 4);
+    assert_eq!(
         block_losses(&s, node).unlent,
         tutti_units::Blocks::new(3),
         "the node's own"
+    );
+    assert_eq!(
+        block_losses(&s, node).restart_silent,
+        tutti_units::Blocks::new(4),
+        "the node's own restart's"
     );
 
     let rebuilt = Counters::new();
@@ -306,8 +431,18 @@ fn block_losses_keep_what_a_rebuilt_node_and_a_swapped_plugin_did_not_render() {
         tutti_units::Blocks::new(3),
         "the rebuild lost nothing"
     );
+    assert_eq!(
+        block_losses(&s, node).restart_silent,
+        tutti_units::Blocks::new(4),
+        "the rebuild kept the restart's"
+    );
     leave_unlent(&rebuilt.controls, 2);
+    leave_restarting(&rebuilt.controls, 2);
     assert_eq!(block_losses(&s, node).unlent, tutti_units::Blocks::new(5));
+    assert_eq!(
+        block_losses(&s, node).restart_silent,
+        tutti_units::Blocks::new(6)
+    );
 
     let (incoming, _incoming_fake) = handle(&s);
     let swapped = Counters::new();
@@ -323,11 +458,22 @@ fn block_losses_keep_what_a_rebuilt_node_and_a_swapped_plugin_did_not_render() {
         tutti_units::Blocks::new(5),
         "the swap lost nothing"
     );
+    assert_eq!(
+        block_losses(&s, node).restart_silent,
+        tutti_units::Blocks::new(6),
+        "the swap kept the restart's"
+    );
     leave_unlent(&swapped.controls, 1);
+    leave_restarting(&swapped.controls, 1);
     assert_eq!(
         block_losses(&s, node).unlent,
         tutti_units::Blocks::new(6),
         "the incoming plugin's add to the outgoing's"
+    );
+    assert_eq!(
+        block_losses(&s, node).restart_silent,
+        tutti_units::Blocks::new(7),
+        "the incoming plugin's restarts add to the outgoing's"
     );
 }
 

@@ -23,11 +23,12 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use tutti_graph_node::NodeKey;
+use tutti_platform::Instant;
 use tutti_plugin_types::{Answer, PluginRef, PluginState, StateError, StateUse};
 use tutti_units::{Normalized, ParamId};
 
 use super::inbox::Post;
-use super::{AnyPlugin, Gate, HostedPlugin, PluginCall, Race};
+use super::{AnyPlugin, Ask, Gate, HostedPlugin, PluginCall, Race};
 use crate::session::parts::Loop;
 use crate::{
     AppKey, Clock, Key, KeyError, NoSuchNode, OtherPeer, PeerError, PeerState, SavedPeer, Session,
@@ -121,6 +122,9 @@ pub enum StateStartError<K> {
 pub struct SaveState {
     pub(super) call: PluginCall<PluginState, StateError>,
     plugin: Option<PluginRef>,
+    /// Where a [`StateUse::Project`] save's answer goes as the plugin's last
+    /// good state.
+    feeds: Option<SaveFeed>,
 }
 
 impl Future for SaveState {
@@ -133,9 +137,26 @@ impl Future for SaveState {
                 .plugin
                 .take()
                 .expect("a future is not polled once ready");
-            Saved::with_pending(PeerState::of_plugin(plugin, state.bytes), state.pending)
+            let saved =
+                Saved::with_pending(PeerState::of_plugin(plugin, state.bytes), state.pending);
+            if let Some(feed) = this.feeds.take() {
+                feed.post
+                    .saved(feed.node, feed.gate, saved.clone(), feed.ask);
+            }
+            saved
         })
     }
+}
+
+/// Where a [`StateUse::Project`] save's answer is posted: the plugin it was
+/// asked of and the ask.
+#[derive(Debug)]
+struct SaveFeed {
+    post: Post,
+    node: NodeKey,
+    /// The plugin instance the save was asked of.
+    gate: Gate,
+    ask: Ask,
 }
 
 /// Where a plugin took a state or a preset: the note it leaves in the plugin
@@ -167,7 +188,7 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
         let hosted = self
             .hosted_at(&node)
             .map_err(|_| KeyError::Gone(key.clone()))?;
-        Ok(self.saving(hosted, state_use))
+        Ok(self.saving(node.erase(), hosted, state_use))
     }
 
     /// Puts `saved` back into the plugin declared under `key`: its state, then
@@ -207,12 +228,29 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
     }
 
     /// The save of the plugin `hosted`, asked now.
-    pub(super) fn saving(&self, hosted: &HostedPlugin, state_use: StateUse) -> SaveState {
-        let asked = tutti_platform::Instant::now();
-        let race = Race::of(hosted, &self.plugins.timer, asked, hosted.timeouts().state);
+    pub(super) fn saving(
+        &self,
+        node: NodeKey,
+        hosted: &HostedPlugin,
+        state_use: StateUse,
+    ) -> SaveState {
+        let ask = hosted.ask(self.plugins.now);
+        let race = Race::of(
+            hosted,
+            &self.plugins.timer,
+            Instant::now(),
+            hosted.timeouts().state,
+        );
+        let feeds = (state_use == StateUse::Project).then(|| SaveFeed {
+            post: self.plugins.inbox.post(),
+            node,
+            gate: hosted.gate.clone(),
+            ask,
+        });
         SaveState {
             call: PluginCall::new(hosted.handle.save_state(state_use), race),
             plugin: Some(hosted.plugin.clone()),
+            feeds,
         }
     }
 
@@ -230,11 +268,16 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
         saved
             .state()
             .check_for(&SavedPeer::Plugin(hosted.plugin.clone()))?;
-        let asked = tutti_platform::Instant::now();
-        let race = Race::of(hosted, &self.plugins.timer, asked, hosted.timeouts().state);
+        let ask = hosted.ask(self.plugins.now);
+        let race = Race::of(
+            hosted,
+            &self.plugins.timer,
+            Instant::now(),
+            hosted.timeouts().state,
+        );
         let answer = hosted.handle.load_state(saved.state().bytes());
         let (pending, state) = (saved.pending().to_vec(), saved.into_state());
-        let answer = self.followed(node, hosted, answer, pending, Some(state));
+        let answer = self.followed(node, hosted, ask, answer, pending, Some(state));
         Ok(PluginCall::new(answer, race))
     }
 
@@ -244,12 +287,14 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
     /// plugin's answer and, when it took the call, leaves the note
     /// ([`Arrival::Landed`](super::inbox::Arrival)) that has `Phase::Plugins` send
     /// the `pending` writes, read the parameters again and load `mirror` into
-    /// the editor-only instance. The task ends the future's answer with the
+    /// the editor-only instance. The note carries `ask`, the load's place in the
+    /// order of the plugin's asks. The task ends the future's answer with the
     /// plugin's.
     pub(super) fn followed<E: Send + 'static>(
         &self,
         node: NodeKey,
         hosted: &HostedPlugin,
+        ask: Ask,
         answer: Answer<Result<(), E>>,
         pending: Vec<(ParamId, Normalized)>,
         mirror: Option<PeerState>,
@@ -276,7 +321,13 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
                         gate,
                         served,
                     } = landing;
-                    post.landed(node, gate, pending, mirror.filter(|_| served).map(Box::new));
+                    post.landed(
+                        node,
+                        gate,
+                        pending,
+                        mirror.filter(|_| served).map(Box::new),
+                        ask,
+                    );
                 }
                 // The future was dropped: nobody to tell.
                 drop(tx.send(result));

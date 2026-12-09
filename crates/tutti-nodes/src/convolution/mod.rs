@@ -22,5 +22,5 @@ mod fir_convolver_tests;
 mod test_nodes;
 
 pub use layout::{IrLayout, MatrixLayout};
-pub use node::{ConvolverConfig, ConvolverError, ConvolverNode, FirConvolverConfig};
+pub use node::{ConvolverConfig, ConvolverError, ConvolverNode, ConvolverPaths};
 pub use responses::ImpulseResponses;

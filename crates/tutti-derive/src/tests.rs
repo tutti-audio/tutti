@@ -216,11 +216,11 @@ fn a_params_derive_refuses_what_it_cannot_declare() {
         ),
         (
             quote! { #[params(node = N, cells = C)] struct Pair { #[param(Mode, stepped, set, default = 0)] a: u8 } },
-            "`Pair` cannot derive Params: stepped param `a` is one value that is set by address and lands whole",
+            "`Pair` cannot derive Params: stepped param `a` is a value, or a `Vec` of them, that is set by address and lands whole",
         ),
         (
             quote! { #[params(node = N, cells = C)] struct Pair { #[param(Mode, stepped, default = 0)] a: [u8; 2] } },
-            "`Pair` cannot derive Params: stepped param `a` is one value that is set by address and lands whole",
+            "`Pair` cannot derive Params: stepped param `a` is a value, or a `Vec` of them, that is set by address and lands whole",
         ),
         (
             quote! { #[params(node = N)] struct Pair { #[option(default = 0)] a: u8 } },
@@ -423,17 +423,141 @@ fn a_sized_param_refuses_what_it_cannot_declare() {
         ),
         (
             cfg(quote! { #[param(Gain, default = flat)] a: Vec<Db> }),
-            "`Cfg` cannot derive Params: param `a` is a `Vec` and needs `count = <required field>`",
+            "`Cfg` cannot derive Params: param `a` is a `Vec` and needs `count = <expression over required fields>`",
         ),
         (
             cfg(
-                quote! { #[required] n: u8, #[param(Gain, stepped, count = n, default = flat_step)] a: Vec<u8> },
+                quote! { #[required] n: u8, #[param(Gain, stepped, set, count = n, default = flat_step)] a: Vec<u8> },
             ),
-            "`Cfg` cannot derive Params: stepped param `a` is one value that is set by address and lands whole",
+            "`Cfg` cannot derive Params: stepped param `a` is a value, or a `Vec` of them, that is set by address and lands whole",
+        ),
+        (
+            cfg(quote! { #[param(Gain, stepped, default = off)] a: [bool; 2] }),
+            "`Cfg` cannot derive Params: stepped param `a` is a value, or a `Vec` of them, that is set by address and lands whole",
         ),
     ] {
         assert_eq!(params_refusal(input), expected);
     }
+}
+
+/// A counted stepped row is a boxed slice of writers, one per index at `(kind, index)`, with no
+/// port, no chained option and no term in `same_structure`.
+#[test]
+fn a_counted_stepped_param_writes_one_writer_per_index_and_no_port() {
+    let out = params::expand(quote! {
+        #[params(node = N, cells = C)]
+        struct Cfg {
+            #[required] bands: u8,
+            #[param(Bypass, stepped, count = bands, default = off)] bypass: Vec<bool>,
+        }
+    })
+    .expect("expands")
+    .to_string();
+    assert!(
+        out.contains("Box < [:: tutti_graph_node :: LiveWriter < bool >] >"),
+        "{out}"
+    );
+    assert!(
+        out.contains(". map (:: tutti_graph_node :: LiveWriter :: new)"),
+        "{out}"
+    );
+    assert!(
+        out.contains(". map (:: tutti_graph_node :: LiveWriter :: detached)"),
+        "{out}"
+    );
+    assert!(
+        out.contains("(1 ..= 256usize) . contains (& __len_bypass)"),
+        "{out}"
+    );
+    assert!(!out.contains("__ports"), "no port: {out}");
+    assert!(!out.contains("pub fn bypass"), "{out}");
+    assert!(out.contains("self . bypass . as_slice ()"), "{out}");
+}
+
+/// A count that is an expression is evaluated in `new` as written and quoted in its panic.
+#[test]
+fn a_count_expression_is_evaluated_in_new_and_quoted_in_its_panic() {
+    let out = params::expand(quote! {
+        #[params(node = N, cells = C)]
+        struct Cfg {
+            #[required] bands: Bands,
+            #[param(Cutoff, count = usize::from(bands.get()) - 1, default = split)] cutoffs: Vec<Hz>,
+        }
+    })
+    .expect("expands")
+    .to_string();
+    assert!(
+        out.contains("let __len_cutoffs : usize = usize :: from (bands . get ()) - 1 ;"),
+        "{out}"
+    );
+    assert!(
+        out.contains("`usize::from(bands.get()) - 1` is {}, but `cutoffs` takes 1 to {} indices"),
+        "{out}"
+    );
+    assert!(
+        out.contains("If `usize::from(bands.get()) - 1` is 0 or more than MAX_PARAM_PORTS"),
+        "{out}"
+    );
+}
+
+/// A config generic the node lacks is the cells' no more: `from_config` takes it, and a row
+/// that names it is refused.
+#[test]
+fn a_config_generic_the_node_lacks_goes_to_from_config() {
+    let out = params::expand(quote! {
+        #[params(node = N<F>, cells = C, node_generics(F: Float))]
+        struct Cfg<S: Sample> {
+            #[required] paths: Paths<S>,
+            #[param(Volume, default = Amplitude::UNITY)] gain: Amplitude,
+        }
+    })
+    .expect("expands")
+    .to_string();
+    assert!(out.contains("pub struct C {"), "{out}");
+    assert!(
+        out.contains("pub fn from_config < S : Sample > (config : & Cfg < S >)"),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "impl < F : Float , S : Sample > :: tutti_graph_node :: NodeConfig < F > for Cfg < S >"
+        ),
+        "{out}"
+    );
+    let msg = params_refusal(quote! {
+        #[params(node = N<F>, cells = C, node_generics(F: Float))]
+        struct Cfg<S: Sample> {
+            #[param(Volume, default = x)] gain: Gain<S>,
+        }
+    });
+    assert!(msg.contains("`S`, a generic the node lacks"), "{msg}");
+}
+
+/// `controls = T` makes insertion build `T` from the node's own handles before it is boxed.
+#[test]
+fn a_controls_type_is_built_from_the_param_set_and_the_node() {
+    let with = params::expand(quote! {
+        #[params(node = N, cells = C, controls = Meters)]
+        struct Cfg { #[param(Volume, default = x)] gain: Amplitude }
+    })
+    .expect("expands")
+    .to_string();
+    assert!(with.contains("type Controls = Meters ;"), "{with}");
+    assert!(
+        with.contains("< Meters as :: tutti_graph_node :: NodeControls < N >> :: from_node"),
+        "{with}"
+    );
+    let without = params::expand(quote! {
+        #[params(node = N, cells = C)]
+        struct Cfg { #[param(Volume, default = x)] gain: Amplitude }
+    })
+    .expect("expands")
+    .to_string();
+    assert!(
+        without.contains("type Controls = :: tutti_graph_node :: ParamSet ;"),
+        "{without}"
+    );
+    assert!(!without.contains("NodeControls"), "{without}");
 }
 
 /// The opaque impl keeps the type's generics, lifetime, `?Sized` bound and where clause as

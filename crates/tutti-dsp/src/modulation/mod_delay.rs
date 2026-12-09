@@ -37,7 +37,8 @@ use crate::block::expect_widths;
 use tutti_buffers::{ChannelTopology, MAX_CHANNELS};
 use tutti_buffers::{Float, InputOutput};
 use tutti_units::{
-    Bipolar, Feedback, Hz, PhaseIncrement, ReadPosition, SampleRate, SampleSpan, Samples, Seconds,
+    Bipolar, Feedback, Hz, PhaseIncrement, Ranged, ReadPosition, SampleRate, SampleSpan, Samples,
+    Seconds,
 };
 
 use super::sweep::{Stagger, StaggerError, Sweep};
@@ -47,11 +48,14 @@ use crate::{DelayLine, InterpolationMode, Lerp, MaxDelay, Ramp, delay_step};
 /// (or negative) reads as it.
 pub const MIN_RATE: Hz = Hz::new(0.01);
 
-tutti_units::ranged! {
-    /// An LFO rate a sweep is built at: finite and at least [`MIN_RATE`].
-    ModulationRate(Hz), ModulationRateError, "a finite rate of at least 0.01 Hz",
-    |raw| raw.get().is_finite() && raw.get() >= MIN_RATE.get()
-}
+/// An LFO rate a sweep is built at: finite and at least [`MIN_RATE`].
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = ModulationRateError,
+    what = "a finite rate of at least 0.01 Hz",
+    valid = |raw| raw.get().is_finite() && raw.get() >= MIN_RATE.get()
+)]
+pub struct ModulationRate(Hz);
 
 /// The most channels a swept delay has: a bus's.
 pub const MAX_MOD_DELAY_CHANNELS: usize = MAX_CHANNELS;

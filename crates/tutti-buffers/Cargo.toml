@@ -19,7 +19,7 @@ workspace = true
 serde = ["dep:serde", "tutti-units/serde"]
 
 [dependencies]
-# `Samples`, the frame count every view speaks, and `ranged!`, the range-checked widths.
+# `Samples`, the frame count every view speaks, and `Ranged`, the range-checked widths.
 tutti-units = { version = "0.0.1", path = "../tutti-units", default-features = false }
 # Pure-Rust `rint`, `sqrt`, `exp` and kin, so a conversion or a `Float`'s math does
 # not depend on the platform's C math library.

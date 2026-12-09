@@ -367,18 +367,18 @@ impl<K: tutti_session::AppKey, C: tutti_session::Clock<Float = f32>> OpenFrom fo
             }
         };
         match load? {
-            Load::InProcess(mut load) => {
-                if let Some(state) = state {
-                    load.initial_state(Saved::new(state))
-                        .expect("a state of the plugin");
-                }
+            Load::InProcess(load) => {
+                let load = match state {
+                    Some(state) => load.initial_state(Saved::new(state)),
+                    None => load,
+                };
                 load.run(main)
             }
-            Load::OutOfProcess(mut load) => {
-                if let Some(state) = state {
-                    load.initial_state(Saved::new(state))
-                        .expect("a state of the plugin");
-                }
+            Load::OutOfProcess(load) => {
+                let load = match state {
+                    Some(state) => load.initial_state(Saved::new(state)),
+                    None => load,
+                };
                 load.block()
             }
         }

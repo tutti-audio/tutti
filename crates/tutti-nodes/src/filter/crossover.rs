@@ -6,71 +6,14 @@ use tutti_buffers::Float;
 use tutti_buffers::{ChannelTopology, InputOutput, MaxBlock};
 use tutti_dsp::{
     BlockMismatch, CrossoverBands, CrossoverBank, CrossoverBlend, CrossoverControls,
-    CrossoverError, CrossoverModel, MAX_SPLITS, Ramp, SimdLanes, fit_to_rate,
+    CrossoverError, CrossoverModel, MAX_SPLITS, Ramp, SimdLanes,
 };
 use tutti_graph_node::{Bus, BusRole, Buses, Cost, Shape};
-use tutti_rt::Param;
 use tutti_units::{Hz, SampleRate, Tail};
 #[cfg(test)]
 use tutti_units::{UnitAddr, UnitParam};
 
 use crate::kernel::{ControlSignals, Kernel, KernelNode};
-use crate::last_good::LastGood;
-
-/// The crossover frequency cells of a node, and the last finite value each
-/// held. Used by the multiband compressor.
-#[derive(Clone, Debug)]
-pub(crate) struct Splits {
-    cells: Vec<Param<Hz>>,
-    good: Vec<LastGood<f64>>,
-}
-
-impl Splits {
-    pub(crate) fn new(frequencies: &[Hz]) -> Self {
-        Self {
-            cells: frequencies.iter().map(|&f| Param::new(f)).collect(),
-            good: frequencies
-                .iter()
-                .map(|f| LastGood::new(f.get(), 0.0))
-                .collect(),
-        }
-    }
-
-    /// The address of crossover `i`: a cutoff, indexed.
-    #[cfg(test)]
-    pub(crate) const fn addr(i: usize) -> UnitAddr {
-        UnitAddr::new(UnitParam::Cutoff, i as u8)
-    }
-
-    /// Crossover `i`'s cell, for the node's declared params.
-    pub(crate) fn param(&self, i: usize) -> &Param<Hz> {
-        &self.cells[i]
-    }
-
-    /// Stops sharing every cell, keeping the values.
-    pub(crate) fn detach(&mut self) {
-        for c in &mut self.cells {
-            c.detach();
-        }
-    }
-
-    /// Every frequency once: the block's driven value where `driven(i)` has
-    /// one, else the cell's. Held to the last finite value and fitted to
-    /// `rate`.
-    pub(crate) fn read(
-        &mut self,
-        rate: SampleRate,
-        driven: impl Fn(usize) -> Option<f64>,
-    ) -> [Hz; MAX_SPLITS] {
-        let mut targets = [Hz::ZERO; MAX_SPLITS];
-        let n = self.cells.len();
-        for (i, (t, good)) in targets.iter_mut().zip(&mut self.good).enumerate() {
-            *t = Hz::new(good.read(driven(i).unwrap_or_else(|| self.cells[i].load().get())));
-        }
-        fit_to_rate(&mut targets[..n], rate);
-        targets
-    }
-}
 
 /// A graph node splitting its input into bands with a Linkwitz-Riley crossover per
 /// channel: a [`KernelNode`] over [`CrossoverKernel`].
@@ -357,7 +300,10 @@ mod tests {
         );
         let set = node.param_set();
         let mut node = prepared(node);
-        assert_eq!(set.set(Splits::addr(0), 2_000.0), Ok(()));
+        assert_eq!(
+            set.set(UnitAddr::new(UnitParam::Cutoff, 0), 2_000.0),
+            Ok(())
+        );
         let x = sine(2_000.0, RATE, SETTLE + WINDOW);
         let out = render(&mut node, &[x]);
         let low = amplitude_at(&out[0][SETTLE..], Hz::new(2_000.0), SampleRate::of(RATE));
@@ -483,7 +429,7 @@ mod tests {
         let set = node.param_set();
         let rate = 22_050.0;
         let mut node = tutti_node_contract::prepared(node, SampleRate::of(rate), 1024);
-        assert_eq!(set.set(Splits::addr(0), 300.0), Ok(()));
+        assert_eq!(set.set(UnitAddr::new(UnitParam::Cutoff, 0), 300.0), Ok(()));
         // 9 555 frames are 130 whole periods of 300 Hz at 22.05 kHz.
         let len = 9_555 + 12_000;
         let out = render(&mut node, &[sine(300.0, rate, len)]);
@@ -517,7 +463,11 @@ mod tests {
             )
             .unwrap(),
         );
-        assert_eq!(node.param_set().set(Splits::addr(0), 2_000.0), Ok(()));
+        assert_eq!(
+            node.param_set()
+                .set(UnitAddr::new(UnitParam::Cutoff, 0), 2_000.0),
+            Ok(())
+        );
         let mut node = prepared(node);
         let out = render(&mut node, &[sine(200.0, RATE, 480)]);
         let low = amplitude_at(&out[0], Hz::new(200.0), SampleRate::of(RATE));

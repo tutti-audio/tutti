@@ -214,6 +214,7 @@ struct voice::node_controls::VoiceNodeControls
 struct voice::pool::PoolDrops
 struct voice::pool::VoicePool
 struct voice::table::Row
+struct voice::table::VoiceCount
 struct voice::table::VoicePoolConfig
 struct voice::table::VoiceTable
 struct voice::types::Playback

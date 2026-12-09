@@ -52,7 +52,7 @@ use tutti_plugin_ipc::{
 };
 use tutti_plugin_types::{
     BlockStatus, HostGates, IpcError, IpcResult, MidiEventVec, PluginIo, PluginResult,
-    ProcessOutput, Processor,
+    ProcessOutput, Processor, Recall,
 };
 use tutti_plugin_types::{EditWriter, ParameterChanges};
 use tutti_plugin_types::{Flushed, Samples};
@@ -147,12 +147,12 @@ pub(crate) trait RenderEnd: Render + Send {
 
 /// [`RenderEnd`] over the format's Processor, in a handoff.
 pub(crate) struct End<P: Processor> {
-    rt: Rt<P>,
+    rt: Rt<P, Recall>,
     gates: HostGates,
 }
 
 impl<P: Processor> End<P> {
-    pub(crate) fn new(rt: Rt<P>, gates: HostGates) -> Self {
+    pub(crate) fn new(rt: Rt<P, Recall>, gates: HostGates) -> Self {
         Self { rt, gates }
     }
 }

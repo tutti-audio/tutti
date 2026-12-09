@@ -4,9 +4,10 @@
 
 use crate::harness::unassigned_bus;
 use tutti_buffers::{AmbisonicFormat, AmbisonicOrder, Bed, ChannelTopology, MAX_CHANNELS, Mono};
+use tutti_graph_node::ParamNode;
 use tutti_node_contract::Direct;
-use tutti_nodes::ConvolverNode;
-use tutti_units::{Amplitude, SampleRate, Samples};
+use tutti_nodes::{ConvolverNode, testing::write_cell};
+use tutti_units::{SampleRate, Samples, UnitParam};
 
 /// The largest host block the rig is prepared for.
 const MAX_BLOCK: usize = 128;
@@ -112,7 +113,7 @@ fn signal() -> Vec<f32> {
 /// `node` over every block length at each gain.
 fn sweep(name: &str, node: ConvolverNode<f32>, gains: &[Option<f32>], driven: bool) {
     let width = usize::from(node.outputs().count());
-    let cell = node.gain();
+    let params = ParamNode::<f32>::param_set(&node);
     let mut rig = Direct::new(node, SampleRate::SR_48K, MAX_BLOCK);
     for (c, x) in rig.inputs_mut().iter_mut().enumerate() {
         let x = x.into_samples_mut();
@@ -125,7 +126,7 @@ fn sweep(name: &str, node: ConvolverNode<f32>, gains: &[Option<f32>], driven: bo
     }
     for &gain in gains {
         if let Some(g) = gain {
-            cell.store(Amplitude::new(f64::from(g)));
+            write_cell(&params, UnitParam::Volume, f64::from(g));
         }
         // Past the first partitions, so the blocks take the hot path.
         for _ in 0..12 {
@@ -172,12 +173,16 @@ fn per_channel_node<F: tutti_dsp::FftFloat + tutti_dsp::Lerp, S: tutti_buffers::
     block_size: tutti_units::Samples,
 ) -> Result<tutti_nodes::ConvolverNode<F>, tutti_nodes::ConvolverError> {
     let width = tutti_buffers::ChannelLayout::try_from(irs.len()).expect("a test width fits");
-    tutti_nodes::ConvolverConfig::new(
+    tutti_nodes::ConvolverPaths::new(
         unassigned_bus(width),
         tutti_nodes::IrLayout::PerChannel,
         std::sync::Arc::new(tutti_nodes::ImpulseResponses::new(irs)),
     )
-    .map(|config| tutti_nodes::ConvolverNode::from(config.block_size(block_size)))
+    .map(|paths| {
+        tutti_nodes::ConvolverNode::from(
+            tutti_nodes::ConvolverConfig::new(paths).block_size(block_size),
+        )
+    })
 }
 
 /// True stereo from `[LL, LR, RL, RR]`.
@@ -189,19 +194,21 @@ fn true_stereo_node<F: tutti_dsp::FftFloat + tutti_dsp::Lerp, S: tutti_buffers::
     block_size: tutti_units::Samples,
 ) -> tutti_nodes::ConvolverNode<F> {
     tutti_nodes::ConvolverNode::from(
-        tutti_nodes::ConvolverConfig::matrix(
-            tutti_buffers::ChannelTopology::STEREO,
-            tutti_nodes::MatrixLayout::TrueStereo,
-            std::sync::Arc::new(
-                tutti_dsp::MatrixResponses::new(
-                    tutti_buffers::ChannelLayout::STEREO,
-                    tutti_buffers::ChannelLayout::STEREO,
-                    &[ll, lr, rl, rr],
-                )
-                .expect("four responses"),
-            ),
+        tutti_nodes::ConvolverConfig::new(
+            tutti_nodes::ConvolverPaths::matrix(
+                tutti_buffers::ChannelTopology::STEREO,
+                tutti_nodes::MatrixLayout::TrueStereo,
+                std::sync::Arc::new(
+                    tutti_dsp::MatrixResponses::new(
+                        tutti_buffers::ChannelLayout::STEREO,
+                        tutti_buffers::ChannelLayout::STEREO,
+                        &[ll, lr, rl, rr],
+                    )
+                    .expect("four responses"),
+                ),
+            )
+            .expect("four responses on a stereo pair"),
         )
-        .expect("four responses on a stereo pair")
         .block_size(block_size),
     )
 }
@@ -216,6 +223,11 @@ fn ambisonic_node<F: tutti_dsp::FftFloat + tutti_dsp::Lerp, S: tutti_buffers::Sa
     let layout = tutti_nodes::MatrixLayout::Ambisonic(input);
     let responses =
         tutti_dsp::MatrixResponses::new(layout.input(output).width(), output.width(), irs)?;
-    tutti_nodes::ConvolverConfig::matrix(output, layout, std::sync::Arc::new(responses))
-        .map(|config| tutti_nodes::ConvolverNode::from(config.block_size(block_size)))
+    tutti_nodes::ConvolverPaths::matrix(output, layout, std::sync::Arc::new(responses)).map(
+        |paths| {
+            tutti_nodes::ConvolverNode::from(
+                tutti_nodes::ConvolverConfig::new(paths).block_size(block_size),
+            )
+        },
+    )
 }
