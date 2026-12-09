@@ -204,6 +204,59 @@ fn helpers_run_every_task_once_before_the_request_returns() {
     assert!(cap.max_threads <= 4);
 }
 
+/// Helpers that answer `true` having run nothing.
+struct RunsNothing;
+
+impl Helpers for RunsNothing {
+    fn participants(&self) -> usize {
+        2
+    }
+    fn try_run(&self, _wake: usize, _job: &(dyn Fn(usize) + Sync)) -> bool {
+        true
+    }
+}
+
+/// Helpers that run the job on a second thread and the caller at once, then
+/// answer `true`.
+struct Overlapping;
+
+impl Helpers for Overlapping {
+    fn participants(&self) -> usize {
+        2
+    }
+    fn try_run(&self, _wake: usize, job: &(dyn Fn(usize) + Sync)) -> bool {
+        std::thread::scope(|s| {
+            s.spawn(|| job(1));
+            job(0);
+        });
+        true
+    }
+}
+
+/// The caller drains what the helpers left: helpers that answer `true` having
+/// run nothing still have every index run exactly once, and so do helpers
+/// whose participants overlap.
+/// Spec: clap.ext.thread_pool.exec, tutti.ext-clap-thread-pool.model#2
+#[test]
+#[cfg_attr(miri, ignore = "threads and a dlopen'd plugin")]
+fn an_early_true_still_runs_every_index_exactly_once() {
+    let _l = PROBE_LOCK.lock();
+    let mut inst = load(8, 0, false);
+    for _ in 0..4 {
+        block(&mut inst, Some(&RunsNothing));
+    }
+    let cap = capture();
+    assert_eq!((cap.requests, cap.accepted), (4, 4), "{cap:?}");
+    assert_eq!(cap.accepted_incomplete, 0, "{cap:?}");
+    assert_eq!(cap.max_threads, 1, "the caller ran them all: {cap:?}");
+    for _ in 0..4 {
+        block(&mut inst, Some(&Overlapping));
+    }
+    let cap = capture();
+    assert_eq!((cap.requests, cap.accepted), (8, 8), "{cap:?}");
+    assert_eq!(cap.accepted_incomplete, 0, "{cap:?}");
+}
+
 /// A request from inside a task — on a helper, or on the caller while its
 /// request runs — is refused: the header says it "can't be called ... from
 /// the thread pool".

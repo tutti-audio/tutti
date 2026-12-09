@@ -18,6 +18,9 @@ use tutti_platform::with_no_denormals;
 /// number of participants, one included. On the audio thread it does not
 /// allocate or lock.
 ///
+/// An implementation that erases `job`'s lifetime to hand it to a thread owes
+/// that no call of `job` is running once `try_run` returns.
+///
 /// A job runs on helper threads outside any realtime scope (the caller's
 /// thread is the one already inside), and it must not unwind.
 ///
