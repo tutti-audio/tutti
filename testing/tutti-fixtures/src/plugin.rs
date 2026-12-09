@@ -348,16 +348,13 @@ pub fn vst3_module() -> PathBuf {
 /// `<name>.vst3/Contents/<arch>/<module>`, the layout the VST3 host walks.
 ///
 /// The bundle is `<profile>/vst3-bundles/<key>/`, keyed by the library's
-/// modified time, length and file name. It is built in a directory of this
-/// process's own for that library and published by renaming that directory to
-/// `<key>`, which fails where one is already there: the first process to
-/// publish wins, and no process changes a bundle once it is visible, so no
-/// process loads a path another is making. The module is a hard link (a copy
-/// where linking fails), so a rebuild that replaces the library leaves a
-/// published bundle as it was.
-///
-/// Two threads of one process staging the same library race on that directory:
-/// a caller stages a library once and keeps the path, as [`vst3_module`] does.
+/// modified time, length and file name. It is built in a directory of the
+/// calling thread's own and published by renaming that directory to `<key>`,
+/// which fails where one is already there: the first thread or process to
+/// publish wins, and none changes a bundle once it is visible, so none loads a
+/// path another is making. The module is a hard link (a copy where linking
+/// fails), so a rebuild that replaces the library leaves a published bundle as
+/// it was.
 ///
 /// # Panics
 ///
@@ -378,23 +375,29 @@ fn stage_vst3_bundle(real: &Path) -> PathBuf {
         .map_or(0, |d| d.as_nanos());
     let root = profile_dir().join("vst3-bundles");
     let name = real.file_name().expect("file name");
-    let inside = Path::new(&format!("{nanos}-{}", meta.len()))
-        .join(Path::new(name).with_extension("vst3"))
-        .join("Contents")
-        .join(tutti_plugin_types::bundle::native_arch_subdirs()[0])
-        .join(name);
+    let inside = Path::new(&format!(
+        "{nanos}-{}-{}",
+        meta.len(),
+        name.to_string_lossy()
+    ))
+    .join(Path::new(name).with_extension("vst3"))
+    .join("Contents")
+    .join(tutti_plugin_types::bundle::native_arch_subdirs()[0])
+    .join(name);
     let published = root.join(&inside);
     if published.exists() {
         return published;
     }
     let key = inside.components().next().expect("a key").as_os_str();
     let tmp = root.join(format!(
-        ".tmp-{}-{}",
+        ".tmp-{}-{:?}-{}",
         std::process::id(),
+        std::thread::current().id(),
         name.to_string_lossy()
     ));
     let module = tmp.join(inside.components().skip(1).collect::<PathBuf>());
-    // A directory of an earlier process of this id is not in use.
+    // A directory of an earlier process of this id is not in use, and no other
+    // thread of this process stages into it.
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(module.parent().expect("module directory")).expect("bundle directory");
     if std::fs::hard_link(real, &module).is_err() {
