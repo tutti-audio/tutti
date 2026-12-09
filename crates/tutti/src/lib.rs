@@ -871,8 +871,10 @@ pub mod plugin {
         FrameTooLarge, ResultError, SampleWidthMismatch, SlabAccessError, SlabError,
         SlabLayoutError,
     };
-    // What a `ProbeFailure` holds.
-    pub use tutti_plugin_types::{MeasureFailure, ProbeDeath, ProbeError, ProbeExit, ProbeRefusal};
+    // What a `ProbeFailure` and a `ProbeListing` hold.
+    pub use tutti_plugin_types::{
+        MeasureFailure, ProbeDeath, ProbeError, ProbeExit, ProbeRefusal, Unmeasured,
+    };
     pub use tutti_plugin_types::{Timeouts, ZeroTimeout};
 
     pub use tutti_plugin_db::Hosting;
