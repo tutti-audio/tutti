@@ -7,7 +7,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_graph_node::{
     ForkCause, HasParam, HasParams, HostValues, Initials, NodeConfig, RenderMode, Shared,
 };
-use tutti_rt::{AtomicCell, Mutex};
+use tutti_rt::{AtomicCell, Mutex, Publisher};
 use tutti_units::{Amplitude, Cents, PlaybackRate, StretchFactor, UnitAddr, UnitParam};
 
 use super::command::GainError;
@@ -18,8 +18,7 @@ use super::loop_span::Loop;
 use super::memory_source::MemorySource;
 use super::memory_source::{MemorySourceConfig, VoiceWindow};
 use super::node::{
-    DirectionKind, LoopingKind, SpeedKind, SteeringKind, VoiceNode, VoiceNodeError, WindowKind,
-    apply_loop, apply_speed,
+    DirectionKind, LoopingKind, SpeedKind, VoiceNode, VoiceNodeError, apply_loop, apply_speed,
 };
 use super::node_controls::{Steering, StreamHold};
 use super::slot::stretch_wanted;
@@ -27,13 +26,18 @@ use super::types::{PlayDirection, Playback, Voice, VoiceSource};
 use crate::SamplerFloat;
 use crate::streamer::StreamHandle;
 
-mod sealed {
-    pub trait VoiceDrive {}
-}
-
 /// How a [`VoiceNodeConfig`] drives its voice, fixed by the type: [`Free`],
 /// [`Placed`] or [`Streamed`].
-pub trait VoiceDrive: sealed::VoiceDrive + Send + Sync + 'static {}
+pub trait VoiceDrive: super::node::sealed::VoiceDrive {}
+impl<D: super::node::sealed::VoiceDrive> VoiceDrive for D {}
+
+/// A drive that places the voice on the transport at a window: [`Placed`] or
+/// [`Streamed`].
+pub trait Windowed:
+    super::node::sealed::Windowed + VoiceDrive<Head = Publisher<VoiceWindow>>
+{
+}
+impl<D: super::node::sealed::Windowed> Windowed for D {}
 
 /// A voice on its own cursor, played and stopped through its steering.
 #[derive(Clone, Copy, Debug)]
@@ -45,12 +49,8 @@ pub struct Placed;
 #[derive(Clone, Copy, Debug)]
 pub struct Streamed;
 
-impl sealed::VoiceDrive for Free {}
-impl sealed::VoiceDrive for Placed {}
-impl sealed::VoiceDrive for Streamed {}
-impl VoiceDrive for Free {}
-impl VoiceDrive for Placed {}
-impl VoiceDrive for Streamed {}
+impl super::node::sealed::Windowed for Placed {}
+impl super::node::sealed::Windowed for Streamed {}
 
 /// What the voice reads.
 #[derive(Clone)]
@@ -65,6 +65,18 @@ pub(crate) enum Form<F: SamplerFloat> {
         home: Shared<Mutex<Home<F>>>,
         stream: Shared<Mutex<StreamHandle<F>>>,
     },
+}
+
+impl<F: SamplerFloat> Form<F> {
+    /// The window of a placed or streamed form: a placed source has one
+    /// (`placed` refuses one without). A free form has none, and a free drive
+    /// never reads the default.
+    fn window(&self) -> VoiceWindow {
+        match self {
+            Self::Memory(source) => source.window_value().unwrap_or_default(),
+            Self::Streamed { home, .. } => home.lock().window,
+        }
+    }
 }
 
 /// What a [`VoiceNode`] is built from: a voice. Its gain, speed and loop are its
@@ -349,9 +361,9 @@ impl<F: SamplerFloat, D: VoiceDrive> PartialEq for VoiceNodeConfig<F, D> {
 }
 
 impl<F: SamplerFloat, D: VoiceDrive> NodeConfig<F> for VoiceNodeConfig<F, D> {
-    type Node = VoiceNode<F>;
+    type Node = VoiceNode<F, D>;
 
-    fn build(&self, _: &HostValues) -> VoiceNode<F> {
+    fn build(&self, _: &HostValues) -> VoiceNode<F, D> {
         VoiceNode::from(self.clone())
     }
 
@@ -371,19 +383,12 @@ impl<F: SamplerFloat, D: VoiceDrive> NodeConfig<F> for VoiceNodeConfig<F, D> {
     }
 
     fn initials(&self) -> Initials {
-        let window = match &self.form {
-            Form::Memory(source) => source.window_value(),
-            Form::Streamed { home, .. } => Some(home.lock().window),
-        };
         let initials = Initials::new()
             .param(UnitAddr::first(UnitParam::Volume), self.play.gain.get())
             .published::<LoopingKind>(self.play.loop_)
             .published::<DirectionKind>(self.play.direction)
             .published::<SpeedKind>(self.play.speed);
-        match window {
-            Some(window) => initials.published::<WindowKind>(window),
-            None => initials.published::<SteeringKind>(self.steering),
-        }
+        D::initial(self.steering, self.form.window(), initials)
     }
 }
 
@@ -391,13 +396,13 @@ impl<F: SamplerFloat, D: VoiceDrive> NodeConfig<F> for VoiceNodeConfig<F, D> {
 /// declaration, which names no float.
 impl<F: SamplerFloat, D: VoiceDrive, const P: u16> HasParam<P> for VoiceNodeConfig<F, D>
 where
-    VoiceNode<F>: HasParam<P>,
+    VoiceNode<F, D>: HasParam<P>,
 {
-    type Unit = <VoiceNode<F> as HasParam<P>>::Unit;
+    type Unit = <VoiceNode<F, D> as HasParam<P>>::Unit;
 }
 
 impl<F: SamplerFloat, D: VoiceDrive, const P: u16> HasParams<P> for VoiceNodeConfig<F, D> where
-    VoiceNode<F>: HasParams<P>
+    VoiceNode<F, D>: HasParams<P>
 {
 }
 
@@ -512,7 +517,7 @@ fn memory_voice_at<F: SamplerFloat>(source: MemorySourceConfig<F>, play: Playbac
 
 /// The node a config describes: its voice, at the config's values. A streamed config's
 /// stream moves into the node's controls.
-impl<F: SamplerFloat, D: VoiceDrive> From<VoiceNodeConfig<F, D>> for VoiceNode<F> {
+impl<F: SamplerFloat, D: VoiceDrive> From<VoiceNodeConfig<F, D>> for VoiceNode<F, D> {
     fn from(config: VoiceNodeConfig<F, D>) -> Self {
         let Built {
             voice,

@@ -15,7 +15,7 @@ use tutti_buffers::Interleaved;
 use tutti_buffers::Planes;
 use tutti_sampler::VoiceWindow;
 
-use tutti_sampler::testing::{loop_frames, placed_config, voice_node};
+use tutti_sampler::testing::{loop_frames, placed_config, placed_voice_node};
 
 use std::cell::Cell;
 use std::sync::Arc;
@@ -779,7 +779,7 @@ fn a_fork_matches_the_memory_tier_bit_for_bit() {
         let clock = clock_at(SR);
         let config = placed_config(Arc::new(wave), VoiceWindow::from(Beat::new(1.0)));
         let mut memory: Box<dyn Node> = if case.reverse {
-            Box::new(voice_node(
+            Box::new(placed_voice_node(
                 config,
                 Playback {
                     speed: tutti_units::PlaybackRate::of(case.speed),

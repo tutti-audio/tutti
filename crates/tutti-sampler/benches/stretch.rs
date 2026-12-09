@@ -18,9 +18,9 @@ use std::sync::Arc;
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use tutti_buffers::{ChannelLayout, Wave};
 use tutti_node_contract::Direct;
-use tutti_sampler::testing::{MockTransport, placed_config, voice_node};
+use tutti_sampler::testing::{MockTransport, placed_config, placed_voice_node};
 use tutti_sampler::{
-    Playback, SlotId, VoiceCount, VoiceNode, VoiceNodeConfig, VoicePool, VoicePoolConfig,
+    Placed, Playback, SlotId, VoiceCount, VoiceNode, VoiceNodeConfig, VoicePool, VoicePoolConfig,
     VoiceWindow,
 };
 use tutti_units::{Beat, Bpm, Cents, SampleRate, Seconds, StretchFactor};
@@ -44,7 +44,7 @@ fn stretch(c: &mut Criterion) {
         pitch: Cents::new(200.0),
         ..Playback::default()
     };
-    let node: VoiceNode<f32> = voice_node(source, play);
+    let node: VoiceNode<f32, Placed> = placed_voice_node(source, play);
     let mut direct = Direct::new(node, RATE, BLOCK);
     let transport = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let mut blocks = 0usize;

@@ -14,13 +14,13 @@ use tutti_fixtures::render_blocks;
 
 use tutti_buffers::Wave;
 use tutti_sampler::testing::{
-    MockTransport, controlled, controlled_pool, free_config, loop_frames, placed_config,
-    placed_source, source_config, voice_node, wait_for_open,
+    MockTransport, controlled, controlled_pool, free_config, free_voice_node, loop_frames,
+    placed_config, placed_source, placed_voice_node, source_config, wait_for_open,
 };
 use tutti_sampler::{
-    DiskStreamer, DiskStreamerConfig, DiskVoice, Loop, LoopError, Manual, MemorySourceConfig,
-    PlayDirection, Playback, SlotId, StreamHandle, StreamStart, VoiceNode, VoiceNodeConfig,
-    VoiceNodeControls, VoicePool, VoicePoolConfig, VoiceWindow,
+    DiskStreamer, DiskStreamerConfig, DiskVoice, Free, Loop, LoopError, Manual, MemorySourceConfig,
+    Placed, PlayDirection, Playback, SlotId, StreamHandle, StreamStart, VoiceDrive, VoiceNode,
+    VoiceNodeConfig, VoiceNodeControls, VoicePool, VoicePoolConfig, VoiceWindow,
 };
 use tutti_units::{Amplitude, Beat, Bpm, Cents, PlaybackRate, SampleRate, Samples, StretchFactor};
 
@@ -89,9 +89,9 @@ fn window() -> VoiceWindow {
 }
 
 /// A memory voice node over the ramp, and its handle.
-fn memory_node() -> (VoiceNode<f32>, VoiceNodeControls<f32>) {
+fn memory_node() -> (VoiceNode<f32, Placed>, VoiceNodeControls<f32, Placed>) {
     let source = source_config(ramp(), ChannelLayout::MONO, Some(window()));
-    controlled(voice_node(source, Playback::default()))
+    controlled(placed_voice_node(source, Playback::default()))
 }
 
 fn assert_frames(what: &str, got: &[f32], want: impl Fn(usize) -> usize) {
@@ -284,7 +284,7 @@ fn a_waiter_dropped_after_it_was_lent_the_reader_passes_it_on() {
 }
 
 /// `frames` of `node`, prepared, from beat 0.
-fn render_with(node: &mut VoiceNode<f32>, frames: usize) -> Vec<f32> {
+fn render_with<D: VoiceDrive>(node: &mut VoiceNode<f32, D>, frames: usize) -> Vec<f32> {
     use tutti_graph_node::Node;
     node.prepare(&tutti_graph_node::Prepare::new(
         RATE,
@@ -364,16 +364,12 @@ fn a_nodes_controls_set_speed_and_stop_and_resume_a_free_running_voice() {
     handle.speed_cell().publish(PlaybackRate::of(2.0));
     let got = render_with(&mut node, 400);
     assert_frames("speed 2", &got, |n| 2 * n);
-    assert!(
-        handle.steering().is_none(),
-        "a placed voice has no steering"
-    );
 
     let source = source_config(ramp(), ChannelLayout::MONO, None);
-    let (mut node, handle) = controlled(voice_node(source, Playback::default()));
+    let (mut node, handle) = controlled(free_voice_node(source, Playback::default()));
     node = tutti_node_contract::prepared(node, RATE, BLOCK);
     let t = rolling();
-    let steering = handle.steering().expect("a free-running voice");
+    let steering = handle.steering();
     let mut heard = Vec::new();
     for block in 0..6 {
         match block {
@@ -399,8 +395,8 @@ fn a_nodes_controls_set_speed_and_stop_and_resume_a_free_running_voice() {
 
 /// A free-running (unplaced) memory voice node over the ramp, built as `play`
 /// says.
-fn free_node(play: Playback) -> VoiceNode<f32> {
-    voice_node(source_config(ramp(), ChannelLayout::MONO, None), play)
+fn free_node(play: Playback) -> VoiceNode<f32, Free> {
+    free_voice_node(source_config(ramp(), ChannelLayout::MONO, None), play)
 }
 
 /// **A reversed free-running voice plays the ramp backwards from its last
@@ -442,7 +438,7 @@ fn play_restarts_a_free_running_voice_after_a_reset() {
     let (node, handle) = controlled(free_node(Playback::default()));
     let mut node = tutti_node_contract::prepared(node, RATE, BLOCK);
     let t = rolling();
-    let block = |node: &mut VoiceNode<f32>| {
+    let block = |node: &mut VoiceNode<f32, Free>| {
         tutti_fixtures::render_block(node, &t.next_block(BLOCK, RATE)).swap_remove(0)
     };
     assert_frames("before the reset", &block(&mut node), |n| n);
@@ -451,7 +447,7 @@ fn play_restarts_a_free_running_voice_after_a_reset() {
         block(&mut node).iter().all(|&g| g == 0.0),
         "stopped by the reset"
     );
-    handle.steering().expect("a free-running voice").play();
+    handle.steering().play();
     assert_frames("after play", &block(&mut node), |n| n);
 }
 

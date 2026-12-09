@@ -14,7 +14,7 @@ use tutti_buffers::Wave;
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_graph::Renderer;
 use tutti_graph_node::{Prepare, TransportPosition};
-use tutti_sampler::testing::{free_source, voice_node, wait_for_open};
+use tutti_sampler::testing::{free_source, placed_voice_node, wait_for_open};
 use tutti_sampler::{
     DiskStreamer, DiskVoice, Manual, MemorySourceConfig, PlayDirection, Playback, SlotId,
     StreamStart, VoiceNode, VoiceNodeConfig, VoicePool, VoicePoolConfig, VoiceWindow,
@@ -140,7 +140,7 @@ fn a_memory_source_in_an_f64_graph_plays_the_files_values_exactly() {
 #[test]
 fn a_placed_memory_voice_in_an_f64_graph_plays_forward() {
     let dir = tempfile::tempdir().expect("a temp dir");
-    let node = voice_node(memory_config(&write_file(dir.path())), Playback::default());
+    let node = placed_voice_node(memory_config(&write_file(dir.path())), Playback::default());
     let (mut solo, ..) = Renderer::<f64>::alone(node, prepare());
     roll(&mut solo);
     assert_plays(&solo.render(RENDERED), 0, |i| i, "forward");
@@ -151,7 +151,7 @@ fn a_placed_memory_voice_in_an_f64_graph_plays_forward() {
 #[test]
 fn a_reversed_memory_voice_in_an_f64_graph_reads_the_mirrored_frames() {
     let dir = tempfile::tempdir().expect("a temp dir");
-    let node = voice_node(
+    let node = placed_voice_node(
         memory_config(&write_file(dir.path())),
         Playback {
             direction: PlayDirection::Reverse,

@@ -309,7 +309,7 @@ pub(crate) fn scale<F: Float>(lane: &mut [F], gain: F) {
 mod tests {
     use super::*;
     use crate::VoiceWindow;
-    use crate::testing::{placed_config, voice_node};
+    use crate::testing::{placed_config, placed_voice_node};
     use tutti_buffers::ChannelLayout;
     use tutti_buffers::Interleaved;
     use tutti_buffers::MaxBlock;
@@ -424,7 +424,7 @@ mod tests {
         );
         let mut pool =
             VoicePool::from(VoicePoolConfig::<f32>::new(ChannelLayout::STEREO).expect("stereo"));
-        let mut node = voice_node(source.clone(), Default::default());
+        let mut node = placed_voice_node(source.clone(), Default::default());
         let mut memory = MemorySource::from(source);
         assert_eq!(pool.scratch_size(), (UNPREPARED_FRAMES, 2));
         assert_eq!(node.scratch_size(), (UNPREPARED_FRAMES, 2));

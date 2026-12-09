@@ -12,7 +12,7 @@ use tutti_buffers::{ChannelLayout, Float, I24, Interleaved, ReadsAs, Sample, Wav
 use tutti_graph_node::Node;
 use tutti_node_contract::Direct;
 use tutti_sampler::testing::{
-    MockTransport, loop_frames, placed_config, placed_source, voice_node,
+    MockTransport, loop_frames, placed_config, placed_source, placed_voice_node,
 };
 use tutti_sampler::{
     MemorySource, MemorySourceConfig, PlayDirection, Playback, SamplerFloat, VoiceWindow,
@@ -171,7 +171,7 @@ fn a_reversed_integer_wave_plays_from_its_last_frame() {
         direction: PlayDirection::Reverse,
         ..Playback::default()
     };
-    let node = voice_node(placed_config::<f64, _>(wave, window()), play);
+    let node = placed_voice_node(placed_config::<f64, _>(wave, window()), play);
     let out = render::<f64, _>(node, 2);
     for (c, lane) in out.iter().enumerate() {
         for (p, &got) in lane.iter().enumerate() {

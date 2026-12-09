@@ -42,7 +42,7 @@ pub(crate) fn declared<D: VoiceDrive>(
     config: VoiceNodeConfig<f32, D>,
     wires: &[(usize, usize)],
     unfaded: bool,
-) -> Key<VoiceNode<f32>> {
+) -> Key<VoiceNode<f32, D>> {
     let mut d = Declarations::<&'static str, Graph>::default();
     d.extend([NodeDecl::new("voice", config)]);
     for &(output, channel) in wires {
@@ -58,7 +58,7 @@ pub(crate) fn declared<D: VoiceDrive>(
 
 /// The controls of the voice [`declared`] made, cloned: the cells and verbs a
 /// test reads beside the key's targets.
-pub(crate) fn controls<D: VoiceDrive>(s: &Session) -> VoiceNodeControls<f32> {
+pub(crate) fn controls<D: VoiceDrive>(s: &Session) -> VoiceNodeControls<f32, D> {
     s.handle::<VoiceNodeConfig<f32, D>>(&"voice")
         .expect("declared and in the graph")
         .clone()

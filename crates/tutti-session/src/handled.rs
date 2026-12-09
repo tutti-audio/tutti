@@ -7,7 +7,7 @@ use tutti_graph_node::IntoNode;
 
 /// The sampler nodes whose controls are a handle with commands:
 /// `Session::handle` reaches it by key. Sealed to the
-/// two nodes (`VoiceNode` and `DiskVoice`) whose commands are not yet targets.
+/// two nodes (`VoiceNode`, whatever its drive, and `DiskVoice`) whose commands are not yet targets.
 /// A `VoicePool` is not one: its table is a target, and its readings are
 /// `Session::stream_hold`,
 /// `Session::pool_drops` and
@@ -21,14 +21,17 @@ pub trait Handled<F: Float = f32>:
 
 #[cfg(feature = "sampler")]
 mod sealed {
-    use tutti_sampler::{DiskVoice, SamplerFloat, VoiceNode};
+    use tutti_sampler::{DiskVoice, SamplerFloat, VoiceDrive, VoiceNode};
 
     pub trait Sealed {}
-    impl<F: SamplerFloat> Sealed for VoiceNode<F> {}
+    impl<F: SamplerFloat, D: VoiceDrive> Sealed for VoiceNode<F, D> {}
     impl<F: SamplerFloat> Sealed for DiskVoice<F> {}
 }
 
 #[cfg(feature = "sampler")]
-impl<F: tutti_sampler::SamplerFloat> Handled<F> for tutti_sampler::VoiceNode<F> {}
+impl<F: tutti_sampler::SamplerFloat, D: tutti_sampler::VoiceDrive> Handled<F>
+    for tutti_sampler::VoiceNode<F, D>
+{
+}
 #[cfg(feature = "sampler")]
 impl<F: tutti_sampler::SamplerFloat> Handled<F> for tutti_sampler::DiskVoice<F> {}

@@ -27,7 +27,7 @@
 
 use tutti_buffers::Mono;
 use tutti_sampler::VoiceWindow;
-use tutti_sampler::testing::{source_config, voice_node};
+use tutti_sampler::testing::{placed_voice_node, source_config};
 
 use std::sync::Arc;
 use tutti_buffers::MaxBlock;
@@ -41,7 +41,7 @@ use tutti_graph::{EventOutputPort, ForkTarget, ParamIn, Renderer};
 use tutti_graph_node::{NodeKey, Prepare, TransportPosition};
 use tutti_modulation::{Amount, ControlProgramBuilder, Law, Layer, LayerClock, LayerId, Polarity};
 use tutti_nodes::automation::{ControlLaneNode, UnitLaneConfig};
-use tutti_sampler::{MemorySource, MemorySourceConfig, Playback, VoiceNodeControls};
+use tutti_sampler::{MemorySource, MemorySourceConfig, Placed, Playback, VoiceNodeControls};
 use tutti_units::{
     Amplitude, Beat, BeatsPerCycle, Bipolar, Bpm, Frame, PhaseIncrement, SampleRate, Samples,
     UnitParam,
@@ -79,14 +79,14 @@ fn rolling(frame: Frame) -> TransportPosition {
 /// transport renders silence, and every gain comparison in this file would
 /// compare 0.0 against 0.0. A setup without a rolling clock fails on the
 /// guard below, which is what it is for.
-fn solo_voice() -> (Renderer, NodeKey, VoiceNodeControls<f32>) {
+fn solo_voice() -> (Renderer, NodeKey, VoiceNodeControls<f32, Placed>) {
     let source = source_config(
         flat_wave(48_000),
         ChannelLayout::MONO,
         Some(VoiceWindow::from(Beat::new(0.0))),
     );
     let (mut solo, key, handle) = Renderer::alone(
-        voice_node(source, Playback::default()),
+        placed_voice_node(source, Playback::default()),
         Prepare::new(RATE, MaxBlock::of(Samples::new(BLOCK))),
     );
     solo.set_transport_fn(rolling);
@@ -330,7 +330,7 @@ fn a_voices_gain_port_reads_its_cell_as_its_base() {
         gain: Amplitude::new(0.25),
         ..Playback::default()
     };
-    let node = voice_node(source, play);
+    let node = placed_voice_node(source, play);
     assert_eq!(
         node.shape().params.as_slice(),
         &[tutti_units::UnitParam::Volume][..]

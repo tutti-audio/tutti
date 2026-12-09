@@ -8,7 +8,7 @@
 //! a cut shows as a step of the tone's amplitude.
 
 use crate::VoiceWindow;
-use crate::testing::{controlled_pool, free_source, placed_config, voice_node};
+use crate::testing::{controlled_pool, free_source, placed_config, placed_voice_node};
 use tutti_buffers::Interleaved;
 use tutti_graph_node::{
     Env, Node, Offset, Prepare, Published, TransportChanges, TransportPosition, declick_frames,
@@ -25,7 +25,7 @@ use tutti_units::{Beat, BeatDuration, Bpm, Frame, SampleRate, Samples};
 use super::command::VoicePoolControls;
 use super::memory_source::MemorySource;
 use super::node::VoiceNode;
-use super::node_config::VoiceNodeConfig;
+use super::node_config::{Placed, VoiceNodeConfig};
 use super::pool::VoicePool;
 use super::table::{Row, VoicePoolConfig};
 use super::types::{Playback, SlotId};
@@ -75,7 +75,7 @@ enum Host {
 enum Hosted {
     Pool(Box<VoicePool<f32>>, VoicePoolControls<f32>),
     Node(Box<MemorySource<f32>>),
-    Voice(Option<Box<VoiceNode<f32>>>),
+    Voice(Option<Box<VoiceNode<f32, Placed>>>),
 }
 
 /// Runs a test on each [`Host`], as `name::pool` and `name::node`.
@@ -173,7 +173,7 @@ impl Rig {
                 controls.replace(&table);
             }
             Hosted::Voice(slot) => {
-                let mut node = voice_node(config, play);
+                let mut node = placed_voice_node(config, play);
                 node.prepare(&Prepare::new(
                     SampleRate::of(SR),
                     MaxBlock::of(Samples::new(self.max_block)),
