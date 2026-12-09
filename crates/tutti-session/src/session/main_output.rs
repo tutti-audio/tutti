@@ -145,7 +145,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// into them, and whether that was
     /// [`Stated`](tutti_buffers::Placement::Stated)
     /// ([`SessionBuilder::device_topology`](crate::SessionBuilder::device_topology),
-    /// `DeviceRestart::topology`) or
+    /// `Rerate::topology`) or
     /// [`Default`](tutti_buffers::Placement::Default) from the device's width
     /// alone ([`ChannelTopology::default_for`]). `None` when the engine holds
     /// no placement for the device's width.

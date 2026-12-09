@@ -43,7 +43,7 @@ use tutti_graph_node::NodeKey;
 use tutti_units::SampleRate;
 
 use crate::clock::SystemEngine;
-use crate::device::DeviceHandle;
+use crate::device::{DeviceHandle, Rerate};
 use crate::{
     Device, DeviceClock, Error, LiveSession, RestartError, Result, Session, SessionEvent,
     SystemClock, SystemSession,
@@ -134,7 +134,7 @@ impl<K: crate::AppKey, C: crate::Clock> Session<K, C> {
     /// re-prepare.
     fn check_switch(&self, channels: ChannelLayout) -> Result<()> {
         self.check_device(&tutti_buffers::ChannelSet::default_for(channels))?;
-        self.check_restart(None)
+        self.check_restart(&Rerate::new())
     }
 }
 
@@ -183,7 +183,7 @@ impl<K: crate::AppKey, F: crate::SessionFloat> Session<K, SystemClock<F>> {
         self.switch_to_device(channels, device, move |host, session| {
             engine
                 .start_resolved(host, resolved, |spec, stopped| {
-                    session.rerate(spec, stopped, None, None)
+                    session.rerate(spec, stopped, &Rerate::new())
                 })
                 .map_err(Box::new)
         })
@@ -209,7 +209,7 @@ impl<K: crate::AppKey, F: crate::SessionFloat> Session<K, SystemClock<F>> {
         self.switch_to_device(channels, DeviceSelector::Default, move |host, session| {
             AudioEngine::from_spec(spec.clone())
                 .start_resolved(host, Resolved::supplied(spec, driver), |spec, stopped| {
-                    session.rerate(spec, stopped, None, None)
+                    session.rerate(spec, stopped, &Rerate::new())
                 })
                 .map_err(Box::new)
         })
@@ -260,7 +260,7 @@ impl<K: crate::AppKey, F: crate::SessionFloat> Session<K, SystemClock<F>> {
         let mut host = self.running.take_host();
         let restored = host.restart_with(
             || Ok::<_, Error>((old, timer)),
-            |spec, stopped| self.rerate(spec, stopped, None, None),
+            |spec, stopped| self.rerate(spec, stopped, &Rerate::new()),
         );
         if restored.is_err() {
             let synced = host.sync_to_graph(&self.graph.prepared());
@@ -328,7 +328,7 @@ impl<K: crate::AppKey, F: crate::SessionFloat> Session<K, DeviceClock<F>> {
         self.into_timer(timer, |session, device, _| {
             let chosen = device.chosen.clone();
             device.driver.restart_with(chosen, |spec, stopped| {
-                session.rerate(spec, stopped, None, None)
+                session.rerate(spec, stopped, &Rerate::new())
             })
         })
     }
@@ -352,7 +352,7 @@ impl<K: crate::AppKey, F: crate::SessionFloat> Session<K, DeviceClock<F>> {
     {
         self.into_timer(timer, |session, device, old| {
             device.driver.switch(old, back, |spec, stopped| {
-                session.rerate(spec, stopped, None, None)
+                session.rerate(spec, stopped, &Rerate::new())
             })
         })
     }
@@ -384,7 +384,7 @@ impl<K: crate::AppKey, F: crate::SessionFloat> Session<K, DeviceClock<F>> {
         self.fault_poll(&mut events);
         let moved = self.with_device(|session, device| {
             device.driver.move_to(spec, timer, |spec, stopped| {
-                session.rerate(spec, stopped, None, None)
+                session.rerate(spec, stopped, &Rerate::new())
             })
         });
         if let Err(switch) = moved {
