@@ -1713,6 +1713,16 @@ mod tests {
         );
     }
 
+    /// A blob cut inside the pull log is a decode error, never an empty log.
+    #[test]
+    #[should_panic(expected = "the blob is complete")]
+    fn a_blob_cut_inside_the_pull_log_does_not_parse() {
+        let core = Core::new();
+        core.note_pull(0, 0, 8, 0, 8);
+        let saved = core.save();
+        let _ = crate::transcript::Transcript::parse(&saved[..saved.len() - 2]);
+    }
+
     #[test]
     fn the_document_entry_follows_the_last_restore() {
         let core = Core::new();

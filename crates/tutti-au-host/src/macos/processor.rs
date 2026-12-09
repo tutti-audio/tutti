@@ -225,6 +225,10 @@ pub struct AuProcessor {
     receives_midi: bool,
     /// The refused MIDI-output install has been counted in `midi_dropped`.
     refusal_counted: bool,
+    /// The renderer's count of input pulls it refused, read once a block.
+    refused_pulls: Counter<Losses>,
+    /// What `refused_pulls` held when a block last took it.
+    refused_pulls_seen: Losses,
     /// How `send_midi` delivers: UMP through `MusicDeviceMIDIEventList` for a
     /// unit that takes MIDI 2.0, legacy bytes for every other.
     midi: MidiDelivery,
@@ -393,6 +397,8 @@ impl AuProcessor {
             stage,
         } = parts;
         Self {
+            refused_pulls: rendering.renderer.refused_pulls(),
+            refused_pulls_seen: Losses::NONE,
             rendering,
             unit,
             sysex,
@@ -989,8 +995,8 @@ impl AuProcessor {
             midi_out.take_into(out);
         }
         // The input pulls the unit made that the renderer refused.
-        let pulls = self.rendering.renderer.take_refused_pulls().dropped();
-        out.count_entries_refused(usize::try_from(pulls).unwrap_or(usize::MAX));
+        let pulls = self.refused_pulls.take_since(&mut self.refused_pulls_seen);
+        out.count_input_pulls_refused(usize::try_from(pulls.dropped()).unwrap_or(usize::MAX));
         if self.rendering.midi_out_refusal.is_some() && !self.refusal_counted {
             // A load-time fact with no event to carry it: counted once.
             out.count_midi_dropped(1);

@@ -221,10 +221,8 @@ pub(crate) struct RenderScratch {
     answer_pulls: usize,
     /// Pulls refused for want of an answer slot, counted where they happen.
     refused: CounterWriter<Losses>,
-    /// The reader of `refused`.
+    /// The reader of `refused`, which [`Renderer::refused_pulls`] hands out.
     refused_pulls: Counter<Losses>,
-    /// What `refused_pulls` held when it was last taken.
-    refused_seen: Losses,
     /// Advances by one block per render and returns to zero on
     /// [`reset_position`](Self::reset_position); see that method for why a
     /// discontinuity restarts it rather than seeking it.
@@ -268,17 +266,11 @@ impl RenderScratch {
             answer_pulls: 0,
             refused,
             refused_pulls,
-            refused_seen: Losses::NONE,
             sample_position: 0.0,
             block_start: 0.0,
             staged: false,
             panics,
         }
-    }
-
-    /// The pulls refused for want of an answer slot since the last call.
-    pub(crate) fn take_refused_pulls(&mut self) -> Losses {
-        self.refused_pulls.take_since(&mut self.refused_seen)
     }
 
     pub(crate) fn bind_output(&mut self, frames: u32) -> *mut AudioBufferList {
@@ -458,10 +450,13 @@ impl Renderer {
         self.scratch().emit_output(output);
     }
 
-    /// The input pulls the unit made that were refused for want of an answer
-    /// slot since the last call: the unit heard an error for each.
-    pub fn take_refused_pulls(&mut self) -> Losses {
-        self.scratch().take_refused_pulls()
+    /// The count of input pulls the unit made that were refused for want of an
+    /// answer slot: the unit heard an error for each. Cumulative; a reader
+    /// keeps its own cursor (`Counter::take_since`).
+    pub fn refused_pulls(&self) -> Counter<Losses> {
+        // SAFETY: the pointer is a live leaked box owned by `self`; this reads
+        // a field only the construction wrote, so it races with nothing.
+        unsafe { self.scratch.as_ref() }.refused_pulls.clone()
     }
 
     /// Sends the render cursor back to zero (see `reset` on the unit).
@@ -693,7 +688,11 @@ unsafe fn fill_input(
                             answered(out, staged, requested, lead)
                         })
                 }
-                None => scratch.silence.get_mut(ch),
+                None => scratch.silence.get_mut(ch).map(|c| {
+                    // A unit may process a null-pointer pull's buffers in place.
+                    c.fill(f32::SILENCE);
+                    c
+                }),
             };
             match supplied {
                 Some(src) if planar => {
@@ -1387,6 +1386,61 @@ mod tests {
         (status, silent, answers)
     }
 
+    /// **A pull outside the staged block is answered with zeros, whatever an
+    /// earlier answer was overwritten with**: a unit may process a null-pointer
+    /// pull's buffers in place, so the channel it was pointed at is zeroed
+    /// before each pull. Bus 1, and bus 0 before any block is staged, are such
+    /// pulls.
+    #[test]
+    fn a_pull_outside_the_staged_block_reads_zeros_after_a_unit_wrote_over_the_last() {
+        /// A null-pointer pull of `bus`: the channels the callback pointed at.
+        fn null_bus_pull(scratch: &mut RenderScratch, bus: u32) -> Vec<&'static mut [f32]> {
+            let mut list = RenderBufferList::new(ChannelLayout::STEREO);
+            let mut spare = AlignedChannels::new(2, 64);
+            let abl = list.bind(&mut spare, 64);
+            // SAFETY: `abl` is the live, bound list `bind` returned.
+            for buf in unsafe { iter_buffers_mut(abl) } {
+                buf.mData = std::ptr::null_mut();
+                buf.mDataByteSize = 256;
+            }
+            let ts = timestamp_at(0.0);
+            // SAFETY: `abl` is valid and the scratch is this test's own.
+            let status = unsafe {
+                au_input_render_callback(
+                    (scratch as *mut RenderScratch).cast::<c_void>(),
+                    &mut 0,
+                    &ts,
+                    bus,
+                    64,
+                    abl,
+                )
+            };
+            assert_eq!(status, 0);
+            // SAFETY: as above.
+            unsafe { iter_buffers_mut(abl) }
+                .map(|b| {
+                    assert!(!b.mData.is_null(), "bus {bus} is pointed at silence");
+                    // SAFETY: the pointer names a scratch channel of 64 frames,
+                    // which outlives the slices (the test's `scratch`).
+                    unsafe { std::slice::from_raw_parts_mut(b.mData.cast::<f32>(), 64) }
+                })
+                .collect()
+        }
+
+        let mut scratch = stereo_scratch(64);
+        // Bus 0 before any block is staged, then bus 1: each is answered with
+        // silence, and the unit then writes over what it was handed.
+        for bus in [0, 1, 0] {
+            for channel in null_bus_pull(&mut scratch, bus) {
+                assert!(
+                    channel.iter().all(|&v| v == f32::SILENCE),
+                    "bus {bus} reads silence"
+                );
+                channel.fill(0.5);
+            }
+        }
+    }
+
     /// A null-`mData` pull starting before the block leads with zeros then the
     /// staged frames, flagged real; one from an odd frame is answered at a
     /// 16-byte aligned pointer (`process.au#5`).
@@ -1403,10 +1457,10 @@ mod tests {
                 assert_eq!(bytes, frames * 4);
                 // SAFETY: `ptr` points at the scratch's answer channel, `frames` long.
                 let got = unsafe { std::slice::from_raw_parts(ptr, frames) };
-                assert!(got[..lead].iter().all(|&v| v == 0.0));
+                assert!(got[..lead].iter().all(|&v| v == f32::SILENCE));
                 let n = (frames - lead).min(128 - skip);
                 assert_eq!(got[lead..lead + n], ramp[skip..skip + n]);
-                assert!(got[lead + n..].iter().all(|&v| v == 0.0));
+                assert!(got[lead + n..].iter().all(|&v| v == f32::SILENCE));
             }
         }
     }
@@ -1428,17 +1482,19 @@ mod tests {
             let got = unsafe { std::slice::from_raw_parts(ptr, 64) };
             let lead = (-offset).max(0.0) as usize;
             let skip = offset.max(0.0) as usize;
-            assert!(got[..lead].iter().all(|&v| v == 0.0));
+            assert!(got[..lead].iter().all(|&v| v == f32::SILENCE));
             assert_eq!(got[lead..], ramp[skip..skip + 64 - lead]);
         }
+        let refused = scratch.refused_pulls.clone();
+        let mut seen = Losses::NONE;
         assert_eq!(
-            scratch.take_refused_pulls(),
+            refused.take_since(&mut seen),
             Losses::NONE,
             "eight pulls fit"
         );
         assert_eq!(null_pull(&mut scratch, 0.0, 64).0, -1);
         assert_eq!(
-            scratch.take_refused_pulls(),
+            refused.take_since(&mut seen),
             Losses::refused(1),
             "the ninth is counted"
         );
@@ -1489,7 +1545,7 @@ mod tests {
             .get(scratch.stride)
             .expect("slot 1, channel 0");
         assert!(
-            next_slot.iter().all(|&v| v == 0.0),
+            next_slot.iter().all(|&v| v == f32::SILENCE),
             "the pull took slot 0 and wrote nothing into slot 1"
         );
     }
@@ -2014,11 +2070,11 @@ mod tests {
 
         let (past_end, flags) = pull(&mut scratch, 0, 12.0, 8, 1);
         assert_eq!(past_end[0][..4], ramp[12..]);
-        assert!(past_end[0][4..].iter().all(|&v| v == 0.0));
+        assert!(past_end[0][4..].iter().all(|&v| v == f32::SILENCE));
         assert_eq!(flags, 0);
 
         let (before, _) = pull(&mut scratch, 0, -3.0, 8, 1);
-        assert!(before[0][..3].iter().all(|&v| v == 0.0));
+        assert!(before[0][..3].iter().all(|&v| v == f32::SILENCE));
         assert_eq!(before[0][3..], ramp[..5]);
 
         for time in [
@@ -2030,7 +2086,7 @@ mod tests {
             f64::NEG_INFINITY,
         ] {
             let (outside, flags) = pull(&mut scratch, 0, time, 8, 1);
-            assert!(outside[0].iter().all(|&v| v == 0.0), "time {time}");
+            assert!(outside[0].iter().all(|&v| v == f32::SILENCE), "time {time}");
             assert_eq!(
                 flags & coreaudio_sys::kAudioUnitRenderAction_OutputIsSilence,
                 coreaudio_sys::kAudioUnitRenderAction_OutputIsSilence,
@@ -2050,7 +2106,11 @@ mod tests {
         assert_eq!(after[1], [4.0, 5.0, 6.0, 7.0]);
         assert_eq!(flags, 0);
         let (before, flags) = pull(&mut scratch, 0, 996.0, 6, 2);
-        assert_eq!(before[0], [0.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+        let silence = f32::SILENCE;
+        assert_eq!(
+            before[0],
+            [silence, silence, silence, silence, silence, 1.0]
+        );
         assert_eq!(flags, 0);
     }
 
@@ -2063,12 +2123,12 @@ mod tests {
 
         let (mut scratch, _) = ramp_scratch(16, 0.0);
         let (other_bus, flags) = pull(&mut scratch, 1, 0.0, 16, 2);
-        assert!(other_bus.iter().flatten().all(|&v| v == 0.0));
+        assert!(other_bus.iter().flatten().all(|&v| v == f32::SILENCE));
         assert_eq!(flags & silent, silent);
 
         let mut unstaged = stereo_scratch(16);
         let (answer, flags) = pull(&mut unstaged, 0, 0.0, 16, 2);
-        assert!(answer.iter().flatten().all(|&v| v == 0.0));
+        assert!(answer.iter().flatten().all(|&v| v == f32::SILENCE));
         assert_eq!(flags & silent, silent);
     }
 
@@ -2130,7 +2190,7 @@ mod tests {
                 .expect("channel")
                 .iter()
                 .chain(storage.get(2).expect("channel").iter())
-                .all(|&v| v == 0.0)
+                .all(|&v| v == f32::SILENCE)
         );
         assert!(storage.get(1).expect("channel").iter().all(|&v| v == 1.0));
     }

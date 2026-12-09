@@ -323,7 +323,11 @@ impl Transcript {
             constant_mask: c.u64(),
             aliased: c.u64(),
         });
-        let pulls = if ports.is_some() {
+        // A shell that records no pulls ends its blob before the log; one that does
+        // writes the count, and a blob cut inside the log fails `take`.
+        let pulls = if c.0.is_empty() {
+            Vec::new()
+        } else {
             (0..c.u32())
                 .map(|_| Pulled {
                     bus: c.u32(),
@@ -333,8 +337,6 @@ impl Transcript {
                     nonzero: c.u32(),
                 })
                 .collect()
-        } else {
-            Vec::new()
         };
         Self {
             mode,

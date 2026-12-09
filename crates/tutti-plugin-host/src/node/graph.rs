@@ -354,6 +354,9 @@ where
                         .entries_refused
                         .add(this.out.entries_refused() as u64);
                     losses.inputs_refused.add(this.out.input_refused() as u64);
+                    losses
+                        .input_pulls_refused
+                        .add(this.out.input_pulls_refused() as u64);
                     // The chords and scales the chunk's list had no room for.
                     harmony_dropped += this.out.harmony_lost() as u64;
                     // What the Processor shipped in this call, and lost.
@@ -561,6 +564,9 @@ where
                 .entries_refused
                 .add(this.out.entries_refused() as u64);
             losses.inputs_refused.add(this.out.input_refused() as u64);
+            losses
+                .input_pulls_refused
+                .add(this.out.input_pulls_refused() as u64);
             // What a Processor says it lost (none that is not chunked does).
             let reported = this.out.midi_lost() as u64;
             if reported > 0 {

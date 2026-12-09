@@ -203,4 +203,4 @@ statement binds the host's mapping of that format only (`00-conventions.md` §0.
   (`process.block#9`).
 - CLAP: the steady time restarts at zero at a stop (`process.amb#2`).
 - AU: the sample time does not advance across a skipped block and restarts at 0 at every reset (`process.au#6`).
-- AU: Missing (work to do, follow-up row `au-input-elements`): the host stages input element 0 only, so a pull on another element is answered with flagged silence (`process.au#1`, `#3`).
+- AU: Missing (work to do): the host stages input element 0 only, so a pull on another element is answered with flagged silence (`process.au#1`, `#3`).

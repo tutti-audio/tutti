@@ -38,7 +38,7 @@ use tutti_timeline::TempoReader;
 use tutti_ump::{Message, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, U7, Voice2};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
-use tutti_units::{Beat, Bpm, Frame, Losses, SampleRate};
+use tutti_units::{Beat, Blocks, Bpm, Frame, Losses, SampleRate};
 
 const SR: SampleRate = SampleRate::SR_48K;
 /// Quarter notes per frame at 120 BPM and 48 kHz.
@@ -100,6 +100,8 @@ struct Rig {
     refuse: AtomicBool,
     /// Chords the chunk had no room for, said in every `process` call.
     harmony_lost: AtomicUsize,
+    /// Input pulls the host refused, said in every `process` call.
+    pulls_refused: AtomicUsize,
     /// Log lines each `process` call carries.
     lines: AtomicUsize,
     /// MIDI events each `process` call sends out.
@@ -138,6 +140,7 @@ impl Rig {
             fail: AtomicBool::new(false),
             refuse: AtomicBool::new(false),
             harmony_lost: AtomicUsize::new(0),
+            pulls_refused: AtomicUsize::new(0),
             lines: AtomicUsize::new(0),
             emit: AtomicUsize::new(0),
             poison: AtomicBool::new(false),
@@ -449,6 +452,7 @@ impl RecProcessor {
             out.count_params_refused(2);
         }
         out.count_harmony_lost(self.rig.harmony_lost.load(Ordering::Relaxed));
+        out.count_input_pulls_refused(self.rig.pulls_refused.load(Ordering::Relaxed));
         for _ in 0..self.rig.lines.load(Ordering::Relaxed) {
             let line = tutti_graph_node::RtRecord::line(RtLevel::Info, RtTarget::Plugin, LINE);
             assert!(
@@ -1614,6 +1618,20 @@ fn harmony_a_chunk_had_no_room_for_is_counted_and_logged() {
     };
     assert_eq!(record.message(), HARMONY_LOST);
     assert_eq!(record.fields(), [("count", RtValue::U64(6))]);
+}
+
+/// **The input pulls a Processor's host refused are the node's own loss
+/// count**, in its units and apart from the refused audio entries: each piece
+/// says two, the block of two pieces counts four, and no entry was refused.
+#[test]
+fn input_pulls_the_host_refused_reach_block_losses_apart_from_entries() {
+    let rig = Rig::new(Some(64), transport());
+    rig.pulls_refused.store(2, Ordering::Relaxed);
+    let (mut unit, controls) = node(&rig, 128, tempo(None));
+    run_block(&mut unit, 0, 128);
+    let losses = controls.block_losses();
+    assert_eq!(losses.input_pulls_refused, Losses::refused(4));
+    assert_eq!(losses.entries_refused, Blocks::ZERO);
 }
 
 /// The text of the rig's log lines.

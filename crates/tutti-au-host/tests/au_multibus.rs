@@ -191,7 +191,7 @@ fn instruments_report_no_input_buses() {
 ///
 /// ## What this does and does not pin
 ///
-/// `StreamConfig::probe` derives `has_input` from the input **element count**.
+/// `StreamConfig::probe` derives `input_elements` from the input **element count**.
 /// Inferring it from whether the input stream-format read succeeded answers a
 /// different question: an AU may legally have an input element whose format it
 /// declines to report, and for that unit the format-based inference says "no
@@ -212,7 +212,7 @@ fn instruments_report_no_input_buses() {
 /// the case the change exists for, and this is where it would surface.
 /// Spec: au.prop.ElementCount
 #[test]
-fn has_input_is_derived_from_the_element_count() {
+fn input_elements_is_derived_from_the_element_count() {
     let _g = AU_LOCK.lock();
     let mut with_input = 0;
     let mut without_input = 0;
@@ -220,7 +220,7 @@ fn has_input_is_derived_from_the_element_count() {
     for unit in EFFECTS.iter().chain(INSTRUMENTS).chain(MIXERS) {
         let au = unit.open_uninitialized(RATE, BLOCK);
         let elements = au.bus_count(BusDirection::Input);
-        // `num_inputs` is `probe`'s `has_input` decision made visible: it
+        // `num_inputs` is `probe`'s `input_elements` decision made visible: it
         // reports 0 exactly when the host believes there is no input bus.
         let host_sees_input = au.num_inputs() > 0;
         assert_eq!(
@@ -239,7 +239,7 @@ fn has_input_is_derived_from_the_element_count() {
     }
 
     // Both branches must be exercised or the assertion above is half-vacuous:
-    // a corpus of only-instruments would pass it with `has_input` hard-wired
+    // a corpus of only-instruments would pass it with `input_elements` hard-wired
     // false, and only-effects with it hard-wired true.
     assert!(
         with_input >= 2 && without_input >= 2,

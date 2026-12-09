@@ -376,13 +376,14 @@ mod tests {
     #[test]
     fn a_blob_is_found_and_replaced_inside_a_wrapper() {
         let mut state = b"wrap".to_vec();
-        state.extend(blob(0, &[64]));
+        let held = blob(0, &[64]);
+        state.extend(&held);
         state.extend_from_slice(b"tail");
         let found = find_blob(&state);
         let patched = replace_blob(&state, &patch_mode(found, Mode::Notes));
         assert!(patched.starts_with(b"wrap") && patched.ends_with(b"tail"));
         assert_eq!(
-            Transcript::parse(&find_blob(&patched)).mode,
+            Transcript::parse(&find_blob(&patched)[..held.len()]).mode,
             Mode::Notes.index()
         );
     }

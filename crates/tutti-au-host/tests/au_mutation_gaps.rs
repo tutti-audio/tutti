@@ -14,7 +14,7 @@
 //!
 //! Absent behaviour in the corpus:
 //!
-//! * **`has_input` inferred from the stream-format read** instead of the input
+//! * **`input_elements` inferred from the stream-format read** instead of the input
 //!   element count. Probed across every instantiable component: **54 units, 0
 //!   disagreements** between the two inferences. Both answers are identical
 //!   here, so any test would be asserting a tautology. The element count is
@@ -38,7 +38,7 @@
 //!   in the callback supersedes the over-allocation. What remains is a
 //!   silence-vs-signal difference on a channel an AU pulls beyond its declared
 //!   input width, and no installed unit does that: every corpus effect is 2-in,
-//!   the instruments are 0-in with `has_input == false`, and AUSpatialMixer
+//!   the instruments are 0-in with `input_elements == 0`, and AUSpatialMixer
 //!   (1-in / 2-out, the one unit where the two counts differ) already renders
 //!   silence for channel 1 with the over-allocation in place — measured. So the
 //!   line is dead weight rather than a fix, and its comment overstates it.
@@ -166,10 +166,10 @@ fn push_refuses_a_scratch_with_no_input_bus() {
     );
 }
 
-/// The two `has_input` inferences agree on **every** installed component, which
+/// The two `input_elements` inferences agree on **every** installed component, which
 /// is why no test asserts one against the other.
 ///
-/// `StreamConfig::probe` derives `has_input` from the AU's input *element
+/// `StreamConfig::probe` derives `input_elements` from the AU's input *element
 /// count*. A refactor deriving it from whether the bus-0 stream-format read
 /// succeeded is a survivor of this crate's suites — and provably cannot be
 /// caught here, because the two answers coincide on all 54 instantiable units.
@@ -180,7 +180,7 @@ fn push_refuses_a_scratch_with_no_input_bus() {
 /// does not assert which inference is used — that would be the tautology this
 /// file's header explains.
 #[test]
-fn the_two_has_input_inferences_are_indistinguishable_on_this_machine() {
+fn the_two_input_elements_inferences_are_indistinguishable_on_this_machine() {
     use crate::support::au::Au;
     use tutti_au_host::component::{AuType, enumerate_components_of_type};
 
@@ -223,7 +223,7 @@ fn the_two_has_input_inferences_are_indistinguishable_on_this_machine() {
     );
     assert!(
         disagree.is_empty(),
-        "the two `has_input` inferences now disagree on {} of {checked} \
+        "the two `input_elements` inferences now disagree on {} of {checked} \
          components, so the element-count-vs-format-read survivor documented in \
          this file's header has become falsifiable — write the real assertion:\n  {}",
         disagree.len(),

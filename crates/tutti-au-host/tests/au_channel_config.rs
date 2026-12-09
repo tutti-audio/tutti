@@ -57,17 +57,17 @@ const BLOCK: u32 = 512;
 
 /// Build a config requesting `layout` on both sides.
 ///
-/// `has_input` is passed in rather than assumed: an instrument has no input bus,
+/// `input_elements` is passed in rather than assumed: an instrument has no input bus,
 /// and claiming otherwise makes `apply` write a format to a scope that does not
 /// exist.
-fn config_at(layout: ChannelLayout, has_input: bool) -> StreamConfig {
+fn config_at(layout: ChannelLayout, input_elements: u32) -> StreamConfig {
     StreamConfig::new(
         RATE,
         BLOCK,
         AuBusLayout {
             inputs: layout,
             outputs: layout,
-            input_elements: u32::from(has_input),
+            input_elements,
         },
     )
 }
@@ -84,9 +84,12 @@ fn an_au_opened_in_mono_reports_one_output_channel() {
     let _g = AU_LOCK.lock();
     for unit in ACCEPTS_MONO {
         let info = unit.require();
-        let has_input = unit.au_type == tutti_au_host::AuType::Effect;
-        let mut au = Au::new_with_config(info.component, config_at(ChannelLayout::MONO, has_input))
-            .unwrap_or_else(|e| panic!("{}: instantiate in mono failed: {e:?}", unit.label));
+        let input_elements = u32::from(unit.au_type == tutti_au_host::AuType::Effect);
+        let mut au = Au::new_with_config(
+            info.component,
+            config_at(ChannelLayout::MONO, input_elements),
+        )
+        .unwrap_or_else(|e| panic!("{}: instantiate in mono failed: {e:?}", unit.label));
 
         assert_eq!(
             au.num_outputs(),
@@ -137,9 +140,12 @@ fn a_refused_layout_reports_the_width_the_au_kept() {
     let _g = AU_LOCK.lock();
     for unit in REFUSES_MONO {
         let info = unit.require();
-        let has_input = unit.au_type == tutti_au_host::AuType::Effect;
-        let mut au = Au::new_with_config(info.component, config_at(ChannelLayout::MONO, has_input))
-            .unwrap_or_else(|e| panic!("{}: instantiate failed: {e:?}", unit.label));
+        let input_elements = u32::from(unit.au_type == tutti_au_host::AuType::Effect);
+        let mut au = Au::new_with_config(
+            info.component,
+            config_at(ChannelLayout::MONO, input_elements),
+        )
+        .unwrap_or_else(|e| panic!("{}: instantiate failed: {e:?}", unit.label));
 
         assert_eq!(
             au.num_outputs(),
@@ -183,9 +189,12 @@ fn a_quad_request_is_honoured_where_the_au_takes_it() {
     let _g = AU_LOCK.lock();
     for unit in ACCEPTS_MONO {
         let info = unit.require();
-        let has_input = unit.au_type == tutti_au_host::AuType::Effect;
-        let mut au = Au::new_with_config(info.component, config_at(ChannelLayout::QUAD, has_input))
-            .unwrap_or_else(|e| panic!("{}: instantiate in quad failed: {e:?}", unit.label));
+        let input_elements = u32::from(unit.au_type == tutti_au_host::AuType::Effect);
+        let mut au = Au::new_with_config(
+            info.component,
+            config_at(ChannelLayout::QUAD, input_elements),
+        )
+        .unwrap_or_else(|e| panic!("{}: instantiate in quad failed: {e:?}", unit.label));
         assert_eq!(
             au.num_outputs(),
             4,
@@ -213,9 +222,12 @@ fn the_wiring_reports_the_configured_widths() {
     let _g = AU_LOCK.lock();
     for unit in ACCEPTS_MONO {
         let info = unit.require();
-        let has_input = unit.au_type == tutti_au_host::AuType::Effect;
-        let au = Au::new_with_config(info.component, config_at(ChannelLayout::MONO, has_input))
-            .unwrap_or_else(|e| panic!("{}: instantiate in mono failed: {e:?}", unit.label));
+        let input_elements = u32::from(unit.au_type == tutti_au_host::AuType::Effect);
+        let au = Au::new_with_config(
+            info.component,
+            config_at(ChannelLayout::MONO, input_elements),
+        )
+        .unwrap_or_else(|e| panic!("{}: instantiate in mono failed: {e:?}", unit.label));
         let wiring = Driven::wiring(&*au, tutti_fixtures::main_thread());
         assert_eq!(
             wiring.total_outputs(),
@@ -296,7 +308,7 @@ fn the_layout_less_constructor_still_defaults_to_stereo() {
 /// Both legs are walked either way: measured on macOS 15.6, 45 units take the
 /// with-input path and 7 the `in == 0` path.
 #[test]
-fn has_input_agrees_with_the_input_element_count() {
+fn input_elements_agrees_with_the_input_element_count() {
     let _g = AU_LOCK.lock();
     let mut with_input = 0usize;
     let mut without_input = 0usize;
@@ -318,9 +330,9 @@ fn has_input_agrees_with_the_input_element_count() {
             // is the observable face of the flag. Note this shares `probe()`'s
             // source, which is why the module doc above is explicit that this
             // assertion is consistency rather than discrimination.
-            let host_says_has_input = au.num_inputs() > 0;
+            let host_says_input = au.num_inputs() > 0;
             assert_eq!(
-                host_says_has_input,
+                host_says_input,
                 element_count > 0,
                 "{}: input_elements must equal (input element count > 0); the AU \
                  reports {element_count} input elements",

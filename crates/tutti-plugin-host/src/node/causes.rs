@@ -57,6 +57,7 @@ fn slot(line: &RtRecord) -> (usize, usize) {
 /// `ProcessOutput`.
 const PARAMS_REFUSED: &str = "the plugin refused a parameter write";
 const INPUT_REFUSED: &str = "the host refused an input message";
+const INPUT_PULL_REFUSED: &str = "the host refused an input pull of the plugin";
 const ENTRY_REFUSED: &str = "the plugin refused an audio entry";
 const HARMONY_LOST: &str = "chord or scale past the chunk's room";
 
@@ -123,6 +124,7 @@ impl Causes {
             (PARAMS_REFUSED, out.params_refused()),
             (INPUT_REFUSED, out.input_refused()),
             (ENTRY_REFUSED, out.entries_refused()),
+            (INPUT_PULL_REFUSED, out.input_pulls_refused()),
             (HARMONY_LOST, out.harmony_lost()),
         ];
         // The node counts a piece's counts only when it ran, so a failed
