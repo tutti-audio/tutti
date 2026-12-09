@@ -406,6 +406,11 @@ pub(super) fn ensure_has_classes(library: &Library, path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The class's own vendor, else the factory's, else `None`.
+fn class_or_factory_vendor(class: Option<String>, factory: Option<String>) -> Option<String> {
+    class.or(factory)
+}
+
 /// Assembles `PluginInfo` from a class descriptor and the factory. Used by
 /// both [`Describe::describe`](tutti_plugin_types::Describe::describe) (which
 /// never creates a component) and [`Vst3Loaded::load`].
@@ -420,20 +425,17 @@ pub(super) fn build_plugin_info_raw(library: &Library, class: &AudioClass) -> Pl
     // They differ on distributor-published bundles, where the factory names the
     // distributor and the class names the maker — reading only the factory
     // credits the wrong one.
-    let vendor = class
-        .vendor
-        .clone()
-        .or_else(|| library.factory_info().and_then(|info| info.vendor));
+    let vendor = class_or_factory_vendor(
+        class.vendor.clone(),
+        library.factory_info().and_then(|info| info.vendor),
+    );
     // The real version string lives on the class (e.g. "1.0.0.512",
     // Major.Minor.Subversion.Build), and is kept as the plugin wrote it. A class that
     // declares none is `Absent`.
     let version = PluginVersion::text(class.version.clone().unwrap_or_default());
 
-    let info = PluginInfo::new(id_of(&class.cid), class.name.clone());
-    let info = match vendor {
-        Some(vendor) => info.vendor(vendor),
-        None => info,
-    };
+    let mut info = PluginInfo::new(id_of(&class.cid), class.name.clone());
+    info.vendor = vendor;
     info.version(version)
         .audio_io(0, 0)
         .bus_channels(Vec::new(), Vec::new())
@@ -557,4 +559,25 @@ pub(crate) fn read_classes(path: &Path) -> Result<(Vec<PluginInfo>, Cacheability
         .map(|class| build_plugin_info_raw(&library, class))
         .collect();
     Ok((infos, cacheability))
+}
+
+#[cfg(test)]
+mod vendor_tests {
+    use super::class_or_factory_vendor;
+
+    /// The class's vendor wins over the factory's, the factory's fills a class that declares
+    /// none, and neither declared reads as `None`.
+    #[test]
+    fn the_class_vendor_wins_and_the_factory_fills_a_missing_one() {
+        let some = |s: &str| Some(s.to_string());
+        assert_eq!(
+            class_or_factory_vendor(some("maker"), some("distributor")),
+            some("maker")
+        );
+        assert_eq!(
+            class_or_factory_vendor(None, some("distributor")),
+            some("distributor")
+        );
+        assert_eq!(class_or_factory_vendor(None, None), None);
+    }
 }

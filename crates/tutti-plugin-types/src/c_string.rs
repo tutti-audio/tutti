@@ -127,9 +127,24 @@ pub fn write_utf16_str(dst: &mut [u16], src: &str) -> usize {
     len
 }
 
+/// `None` for an empty string, so "the plugin said nothing" is distinct from "the plugin said
+/// the empty string" wherever a reader must fall back.
+#[must_use]
+pub fn non_empty(s: String) -> Option<String> {
+    (!s.is_empty()).then_some(s)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An empty string reads as absent and any other string as itself, which every format's
+    /// vendor reader relies on.
+    #[test]
+    fn an_empty_string_reads_as_absent() {
+        assert_eq!(non_empty(String::new()), None);
+        assert_eq!(non_empty("x".to_string()), Some("x".to_string()));
+    }
 
     /// A buffer with no NUL reads whole, and what follows a NUL is never read.
     #[test]

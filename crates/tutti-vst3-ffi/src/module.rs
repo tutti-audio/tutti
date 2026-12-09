@@ -16,7 +16,7 @@ use vst3::Steinberg::{
 use vst3::{ComPtr, ComWrapper, Interface};
 
 use tutti_plugin_types::{
-    LoadStage, MainThreadMarker, MainWorkHandle, read_c_chars, read_utf16_str,
+    LoadStage, MainThreadMarker, MainWorkHandle, non_empty, read_c_chars, read_utf16_str,
 };
 
 use crate::com::{BStream, HostApplication};
@@ -632,12 +632,6 @@ pub struct ClassInfo {
     /// Per-class version string, e.g. `"1.0.0.512"`
     /// (Major.Minor.Subversion.Build). `None` when the class declares none.
     pub version: Option<String>,
-}
-
-/// `None` for an empty string, so "the plugin said nothing" is distinct from
-/// "the plugin said the empty string" at every call site that must fall back.
-fn non_empty(s: String) -> Option<String> {
-    (!s.is_empty()).then_some(s)
 }
 
 #[cfg(test)]

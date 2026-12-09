@@ -13,7 +13,7 @@ use clap_sys::factory::plugin_factory::{CLAP_PLUGIN_FACTORY_ID, clap_plugin_fact
 use clap_sys::plugin::clap_plugin_descriptor;
 use clap_sys::version::{CLAP_VERSION_MAJOR, clap_version, clap_version_is_compatible};
 
-use tutti_plugin_types::MainWorkHandle;
+use tutti_plugin_types::{MainWorkHandle, non_empty};
 
 use crate::guard::lossy;
 use crate::host::Host;
@@ -509,7 +509,7 @@ unsafe fn describe(d: &clap_plugin_descriptor) -> DescriptorInfo {
         DescriptorInfo {
             id: lossy(d.id),
             name: lossy(d.name),
-            vendor: Some(lossy(d.vendor)).filter(|v| !v.is_empty()),
+            vendor: non_empty(lossy(d.vendor)),
             version: lossy(d.version),
             url: lossy(d.url),
             description: lossy(d.description),

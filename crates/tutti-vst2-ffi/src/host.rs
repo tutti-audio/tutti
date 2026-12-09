@@ -19,7 +19,8 @@ use std::thread::ThreadId;
 use std::{fmt, ptr, slice};
 
 use tutti_plugin_types::{
-    MainThreadMarker, MainWorkHandle, WindowHandle, c_str_prefix, check_state_len, read_c_str,
+    MainThreadMarker, MainWorkHandle, WindowHandle, c_str_prefix, check_state_len, non_empty,
+    read_c_str,
 };
 
 use crate::{
@@ -1259,8 +1260,7 @@ impl PluginInstance {
 
             plug.info = Info {
                 name,
-                vendor: Some(plug.read_string(op::GetVendorName, MAX_VENDOR_STR_LEN))
-                    .filter(|v| !v.is_empty()),
+                vendor: non_empty(plug.read_string(op::GetVendorName, MAX_VENDOR_STR_LEN)),
                 unique_id: effect.uniqueId,
                 version: effect.version,
                 category,

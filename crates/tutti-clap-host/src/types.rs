@@ -9,6 +9,8 @@
 use bitflags::bitflags;
 use std::fmt;
 
+use tutti_clap_ffi::DescriptorInfo;
+
 pub use tutti_plugin_types::{
     ChannelLayout, ContentScale, EditorCapabilities, NoteExpressionType, ParameterChanges,
     ParameterPoint, ParameterQueue, PluginVersion, TransportInfo, WindowHandle, WireMidi,
@@ -38,6 +40,21 @@ pub struct PluginInfo {
     pub features: Vec<String>,
 }
 
+impl From<&DescriptorInfo> for PluginInfo {
+    /// The descriptor's strings as the plugin gave them: a vendor it left empty is `None`.
+    fn from(d: &DescriptorInfo) -> Self {
+        Self {
+            id: d.id.clone(),
+            name: d.name.clone(),
+            vendor: d.vendor.clone(),
+            version: PluginVersion::text(d.version.clone()),
+            url: d.url.clone(),
+            description: d.description.clone(),
+            features: d.features.clone(),
+        }
+    }
+}
+
 impl PluginInfo {
     /// Creates a new [`PluginInfo`] with the given plugin ID and display name.
     /// Empty metadata fields but the id and name.
@@ -51,13 +68,6 @@ impl PluginInfo {
             description: String::new(),
             features: Vec::new(),
         }
-    }
-
-    /// Sets the plugin vendor (builder style).
-    #[must_use]
-    pub fn vendor(mut self, vendor: impl Into<String>) -> Self {
-        self.vendor = Some(vendor.into());
-        self
     }
 
     /// Sets the plugin version (builder style).

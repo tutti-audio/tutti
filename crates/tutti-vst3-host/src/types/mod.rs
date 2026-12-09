@@ -139,13 +139,6 @@ impl PluginInfo {
         }
     }
 
-    /// Sets the vendor; a plugin that declares none keeps `None`.
-    #[must_use]
-    pub fn vendor(mut self, vendor: impl Into<String>) -> Self {
-        self.vendor = Some(vendor.into());
-        self
-    }
-
     /// Sets the version.
     #[must_use]
     pub fn version(mut self, version: PluginVersion) -> Self {
