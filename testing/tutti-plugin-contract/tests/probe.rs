@@ -4,7 +4,7 @@
 //!
 //! One test per format reads the shared plugin's descriptor, and one test each
 //! reads a file of several plugins (a CLAP factory of two, a VST3 factory of
-//! three audio classes, a VST2 shell of two sub-plugins) and loads each plugin by
+//! four audio classes, a VST2 shell of two sub-plugins) and loads each plugin by
 //! the `PluginRef` its entry gives. The CLAP plugin's
 //! `init` also misbehaves by file name (`clap.rs`, `InitMode`): a probe sends
 //! no state and a plugin may be configured by no environment variable, so the
