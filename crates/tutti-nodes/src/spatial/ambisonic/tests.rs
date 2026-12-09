@@ -16,7 +16,7 @@ fn speakers(bed: Bed) -> BedLayout {
 }
 
 fn aim(azimuth: f64, elevation: f64) -> Direction {
-    Direction::new(Azimuth::new(azimuth), Elevation::new(elevation))
+    Direction::new(Azimuth::new(azimuth), Elevation::of(elevation))
 }
 
 fn harmonics(order: AmbisonicOrder, n: HarmonicNormalization, d: Direction) -> Vec<f64> {

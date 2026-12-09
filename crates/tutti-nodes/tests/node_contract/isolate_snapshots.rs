@@ -246,7 +246,7 @@ fn bit_crusher() {
 
 fn stereo_width() {
     IsolateRow::new("StereoWidthNode", || {
-        StereoWidthNode::<f32>::from(StereoWidthConfig::new().width(StereoWidth::new(1.5)))
+        StereoWidthNode::<f32>::from(StereoWidthConfig::new().width(StereoWidth::of(1.5)))
     })
     .control("width", |w| {
         assert_eq!(w.param_set().set(UnitParam::StereoWidth, 0.25), Ok(()))

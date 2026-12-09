@@ -250,7 +250,7 @@ impl<F: Float> VbapPannerNode<F> {
         let azimuth = self.good.azimuth.block(signal(0), cells.0.get());
         let elevation = self.good.elevation.block(signal(1), cells.1.get());
         let spread = Spread::clamped(self.good.spread.block(signal(2), cells.2.get()));
-        let width = StereoWidth::new(self.good.width.block(signal(3), cells.3.get()));
+        let width = StereoWidth::clamped(self.good.width.block(signal(3), cells.3.get()));
         let whole = !self.seated;
         steer(
             &mut self.aim_azimuth,
@@ -260,7 +260,7 @@ impl<F: Float> VbapPannerNode<F> {
         );
         steer(
             &mut self.aim_elevation,
-            Elevation::new_clamped(elevation),
+            Elevation::clamped(elevation),
             whole || signal(1).is_some(),
             self.steps,
         );

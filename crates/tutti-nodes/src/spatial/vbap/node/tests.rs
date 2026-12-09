@@ -35,7 +35,7 @@ fn tick_at(node: &mut VbapPannerNode<f32>, rate: SampleRate, input: &[f32; 2], o
 #[test]
 fn vbap_panner_tick() {
     let mut panner = prep(vbap::<f32>(tutti_buffers::Bed::Stereo));
-    aim(&panner.param_set(), Azimuth::new(0.0), Elevation::new(0.0));
+    aim(&panner.param_set(), Azimuth::new(0.0), Elevation::of(0.0));
 
     let input = [1.0f32, 1.0f32];
     let mut output = [0.0f32; 2];
@@ -61,13 +61,9 @@ fn vbap_panner_tick() {
 #[test]
 fn reset_keeps_the_authored_placement() {
     let mut panner = prep(vbap::<f32>(tutti_buffers::Bed::Surround51));
-    aim(
-        &panner.param_set(),
-        Azimuth::new(45.0),
-        Elevation::new(15.0),
-    );
+    aim(&panner.param_set(), Azimuth::new(45.0), Elevation::of(15.0));
     panner.cells.spread.store(Spread::of(0.3));
-    panner.cells.width.store(StereoWidth::new(1.5));
+    panner.cells.width.store(StereoWidth::of(1.5));
 
     Node::reset(&mut panner);
 
@@ -187,7 +183,7 @@ fn reset_on_a_clone_does_not_move_the_original() {
     aim(
         &panner.param_set(),
         Azimuth::new(-60.0),
-        Elevation::new(20.0),
+        Elevation::of(20.0),
     );
 
     let mut cloned = panner.clone();
@@ -234,11 +230,7 @@ fn vbap_clone_shares_atomics() {
     let cloned = panner.clone();
 
     // -- target: azimuth + elevation, set on the original.
-    aim(
-        &panner.param_set(),
-        Azimuth::new(90.0),
-        Elevation::new(45.0),
-    );
+    aim(&panner.param_set(), Azimuth::new(90.0), Elevation::of(45.0));
     assert!(
         (cloned.cells.azimuth.load().get() - 90.0).abs() < 0.001,
         "the clone did not see the original's bearing: {}",
@@ -254,7 +246,7 @@ fn vbap_clone_shares_atomics() {
     aim(
         &cloned.param_set(),
         Azimuth::new(-60.0),
-        Elevation::new(10.0),
+        Elevation::of(10.0),
     );
     assert!(
         (panner.cells.azimuth.load().get() - (-60.0)).abs() < 0.001,
@@ -283,13 +275,13 @@ fn vbap_clone_shares_atomics() {
     );
 
     // -- width: its own cell too.
-    panner.cells.width.store(StereoWidth::new(1.5));
+    panner.cells.width.store(StereoWidth::of(1.5));
     assert!(
         (cloned.cells.width.load().get() - 1.5).abs() < 0.001,
         "the clone did not see the original's width: {}",
         cloned.cells.width.load().get()
     );
-    cloned.cells.width.store(StereoWidth::new(0.4));
+    cloned.cells.width.store(StereoWidth::of(0.4));
     assert!(
         (panner.cells.width.load().get() - 0.4).abs() < 0.001,
         "the original did not see the clone's width: {}",
@@ -324,9 +316,9 @@ fn a_clone_ramps_at_the_originals_sample_rate() {
     assert_ne!(start, a);
 }
 
-/// A non-finite position, spread or width never reaches the solve: the node
-/// keeps the last finite value, renders finite audio, and follows the next
-/// finite write.
+/// A non-finite bearing never reaches the solve, and a height, spread or width a cell
+/// saturates reads in range: the node renders finite audio and follows the next finite
+/// write.
 #[test]
 fn a_non_finite_control_reads_as_unchanged() {
     let bad = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
@@ -345,9 +337,9 @@ fn a_non_finite_control_reads_as_unchanged() {
             run(&mut node, 64);
             match which {
                 0 => node.cells.azimuth.store(Azimuth::new(value)),
-                1 => node.cells.elevation.store(Elevation::new(value)),
+                1 => node.cells.elevation.store(Elevation::clamped(value)),
                 2 => node.cells.spread.store(Spread::clamped(value)),
-                _ => node.cells.width.store(StereoWidth::new(value)),
+                _ => node.cells.width.store(StereoWidth::clamped(value)),
             }
             // Everything else moves in the same block.
             if which != 0 {
@@ -357,9 +349,9 @@ fn a_non_finite_control_reads_as_unchanged() {
                 node.cells.spread.store(Spread::of(0.4));
             }
             run(&mut node, 4_800);
-            aim(&node.param_set(), Azimuth::new(10.0), Elevation::new(5.0));
+            aim(&node.param_set(), Azimuth::new(10.0), Elevation::of(5.0));
             node.cells.spread.store(Spread::of(0.1));
-            node.cells.width.store(StereoWidth::new(1.0));
+            node.cells.width.store(StereoWidth::of(1.0));
             run(&mut node, 4_800);
             assert!(all_finite, "control {which} = {value} reached the output");
         }
@@ -426,9 +418,9 @@ fn a_channels_speaker_skips_the_lfe() {
 fn the_panner_declares_its_params() {
     let node = vbap::<f32>(tutti_buffers::Bed::Stereo);
     node.cells.azimuth.store(Azimuth::new(10.0));
-    node.cells.elevation.store(Elevation::new(20.0));
+    node.cells.elevation.store(Elevation::of(20.0));
     node.cells.spread.store(Spread::of(0.3));
-    node.cells.width.store(StereoWidth::new(1.5));
+    node.cells.width.store(StereoWidth::of(1.5));
     assert_eq!(
         node.shape().params.as_slice(),
         &[

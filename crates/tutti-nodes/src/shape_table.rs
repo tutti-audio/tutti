@@ -457,7 +457,7 @@ fn each_node_declares_its_shape() {
         }),
         ("stereo_width", || {
             check(
-                StereoWidthNode::<f32>::from(StereoWidthConfig::new().width(StereoWidth::new(1.5))),
+                StereoWidthNode::<f32>::from(StereoWidthConfig::new().width(StereoWidth::of(1.5))),
                 Facts::default()
                     .io(2, 2)
                     .cost(Cost::Light)
