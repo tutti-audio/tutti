@@ -260,15 +260,17 @@ impl IpcController {
         self.link.bridge.audio().save_state(state_use)
     }
 
-    /// Puts a project's state `state` back into the plugin. Every host write made
-    /// before the call is stale once it runs. A dropped [`Answer`] cancels a call not
-    /// yet sent; one already sent is not recalled.
+    /// Puts a project's state `state` back into the plugin. A request that is
+    /// sent makes every host write made before the call stale; the answer is the
+    /// plugin's own. A dropped [`Answer`] cancels nothing already sent.
     ///
     /// # Errors
     ///
-    /// A [`StateError`] if the state was not applied; a plugin declining a chunk
+    /// A [`StateError`] when nothing was sent (the plugin is gone, the state is
+    /// too large, the queue is full): the host's writes are as they were. In the
+    /// answer, the state was not applied; a plugin declining a chunk
     /// ([`StateError::Rejected`]) is routine.
-    pub fn load_state(&self, state: &[u8]) -> Answer<Result<(), StateError>> {
+    pub fn load_state(&self, state: &[u8]) -> Result<Answer<Result<(), StateError>>, StateError> {
         self.link
             .bridge
             .audio()
@@ -276,13 +278,18 @@ impl IpcController {
     }
 
     /// Asks the plugin to load the preset `id`, by an id its list produced. As
-    /// [`load_state`](Self::load_state), every host write made before the call is
-    /// stale once it runs.
+    /// [`load_state`](Self::load_state), a request that is sent makes every host
+    /// write made before the call stale.
     ///
     /// # Errors
     ///
-    /// What the plugin answered, or [`PresetError::Lost`] when it is gone.
-    pub fn load_preset(&self, id: &PresetId) -> Answer<Result<(), PresetError>> {
+    /// [`PresetError::Lost`] when the plugin is gone and [`PresetError::Busy`]
+    /// when the queue is full: nothing was sent. In the answer, what the plugin
+    /// answered.
+    pub fn load_preset(
+        &self,
+        id: &PresetId,
+    ) -> Result<Answer<Result<(), PresetError>>, PresetError> {
         self.link.bridge.audio().load_preset(id.clone())
     }
 }

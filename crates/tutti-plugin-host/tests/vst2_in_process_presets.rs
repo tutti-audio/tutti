@@ -87,7 +87,7 @@ fn a_listed_preset_loads_the_program_it_names() {
     // from the listing is what a caller does.
     let wanted = presets[2].id.clone();
     assert_eq!(
-        block_on(handle.load_preset(&wanted)),
+        block_on(handle.load_preset(&wanted).expect("sent")),
         Some(Ok(())),
         "loading a preset the plugin listed must be accepted"
     );
@@ -116,21 +116,29 @@ fn an_id_from_another_format_is_unsupported_and_an_index_past_the_list_is_unlist
     let before = handle.current_preset(main_thread());
 
     assert_eq!(
-        block_on(handle.load_preset(&PresetId::Program {
-            list_id: 0,
-            index: 1
-        })),
+        block_on(
+            handle
+                .load_preset(&PresetId::Program {
+                    list_id: 0,
+                    index: 1
+                })
+                .expect("sent")
+        ),
         Some(Err(PresetError::Unsupported)),
         "a VST3 program id addresses no VST2 program"
     );
     assert_eq!(
-        block_on(handle.load_preset(&PresetId::Location(PathBuf::from("/x.clap-preset")))),
+        block_on(
+            handle
+                .load_preset(&PresetId::Location(PathBuf::from("/x.clap-preset")))
+                .expect("sent")
+        ),
         Some(Err(PresetError::Unsupported)),
         "a CLAP preset path addresses no VST2 program"
     );
 
     assert_eq!(
-        block_on(handle.load_preset(&PresetId::Number(3))),
+        block_on(handle.load_preset(&PresetId::Number(3)).expect("sent")),
         Some(Err(PresetError::Unlisted)),
         "the probe has programs 0 to 2"
     );
