@@ -387,14 +387,13 @@ impl AuMidiOutput {
     /// What can read the state is a render calling the AU's callback, and no
     /// render of this crate's can once the unit is uninitialized: the unit's
     /// gate admits renders only while it is initialized, and `withdraw` holds it
-    /// closed across the clearing write and the
-    /// free. A render admitted before the unit was uninitialized finished first
-    /// (`Unit::uninitialize` waits for it), and an `initialize` meanwhile is
-    /// refused, so it never reaches the AU and the AU keeps no callback pair but
-    /// the cleared one. A unit whose `AudioUnitUninitialize` failed, or has not
-    /// run, counts as initialized. A render made outside this crate's safe calls
-    /// (`RenderUnit::get`'s `unsafe` contract) is not guarded: its caller owes
-    /// that none overlaps a withdrawal.
+    /// closed across the clearing write and the free. A render admitted before
+    /// the unit was uninitialized finished first (`Unit::uninitialize` waits for
+    /// it), and an `initialize` meanwhile is refused, so it never reaches the AU
+    /// and the AU keeps no callback pair but the cleared one. A unit whose
+    /// `AudioUnitUninitialize` failed, or has not run, counts as initialized. A
+    /// render made outside this crate's safe calls (`RenderUnit::get`'s `unsafe`
+    /// contract) is not guarded: its caller owes that none overlaps a withdrawal.
     ///
     /// A host calls it after `Unit::uninitialize` and before the next
     /// `Unit::initialize`. Control side: no render waits on the hold.
@@ -419,8 +418,9 @@ impl AuMidiOutput {
             return Err((
                 self,
                 Error::Invalid(
-                    "the unit is initialized: nothing is withdrawn; uninitialize the \
-                     unit, then withdraw"
+                    "the unit is initialized, or another lifecycle call or withdrawal \
+                     is in flight: nothing is withdrawn; withdraw once the unit is \
+                     uninitialized"
                         .into(),
                 ),
             ));

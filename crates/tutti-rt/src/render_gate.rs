@@ -55,9 +55,11 @@
 //! so every admitted render's work is ordered before what the caller does
 //! next). A render lasts at most one block, so it backs off:
 //! a spin, then yields, then sleeps of at most a millisecond, for a fixed
-//! ceiling of steps (about ten seconds). The render's drop stays one `fetch_sub`: waking a parked waiter would need an unparker
-//! per gate, and a wait is rare and short, so polling costs the audio side
-//! nothing and the control side a bounded latency.
+//! ceiling of steps (about ten seconds).
+//!
+//! The render's drop stays one `fetch_sub`: waking a parked waiter would need an
+//! unparker per gate, and a wait is rare and short, so polling costs the audio
+//! side nothing and the control side a bounded latency.
 //!
 //! A leaked guard keeps the count above zero for good, and a render that
 //! never ends does the same: past the ceiling `close` panics, naming the gate,
