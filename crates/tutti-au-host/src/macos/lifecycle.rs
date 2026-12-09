@@ -85,7 +85,7 @@ impl Loaded for AuLoaded {
     /// initialized, and the guard retries on drop).
     fn deactivate(
         _main: MainThreadMarker,
-        mut processor: AuProcessor,
+        processor: AuProcessor,
         controller: AuController,
     ) -> Result<Self, Stuck<AuProcessor, AuController>> {
         if !processor.is_of(controller.loaded.unit()) {
