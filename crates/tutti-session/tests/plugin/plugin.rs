@@ -899,14 +899,14 @@ fn a_gave_up_node_is_revived_by_a_load_composed_from_its_state() {
             .expect("a node that gave up still reads the state worth keeping")
     };
     let info = handle.info();
-    let mut load = match s
+    let load = match s
         .load_plugin_as(info.id(), &catalog, info.hosting())
         .unwrap()
     {
         tutti_session::LoadPlugin::OutOfProcess(load) => load,
         other => panic!("{other:?}"),
     };
-    load.initial_state(state).expect("its own plugin's state");
+    let load = load.initial_state(state);
     let revived = load.block().expect("the plugin loads again");
     s.swap_plugin(node, revived, main).expect("it swaps in");
     let deadline = Instant::now() + Duration::from_secs(10);

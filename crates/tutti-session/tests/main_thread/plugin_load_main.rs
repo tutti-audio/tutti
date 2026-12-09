@@ -134,6 +134,47 @@ fn an_in_process_hosting_resolves_to_an_in_process_load() {
     ));
 }
 
+/// **An in-process load refuses a state saved from another plugin as
+/// `OtherPeer`, opening nothing, and runs with its own plugin's state**: the
+/// out-of-process half is `tests/plugin/plugin_load.rs`.
+fn an_in_process_load_refuses_another_plugins_state_and_runs_with_its_own() {
+    probe().thread_reset();
+    let (catalog, _dir) = catalog();
+    let s = session();
+    let state_of = |plugin: &PluginId| {
+        let entry = catalog
+            .entries()
+            .find(|entry| entry.id == Some(plugin))
+            .expect("the plugin is listed");
+        tutti_session::Saved::new(tutti_session::PeerState::of_plugin(
+            entry.plugin_ref(),
+            Vec::new(),
+        ))
+    };
+    let second = PluginId::Clap(
+        tutti_clap_test_plugin::SECOND_PLUGIN_ID
+            .to_str()
+            .expect("utf-8")
+            .into(),
+    );
+    let refused = s
+        .load_in_process(&id(), &catalog)
+        .initial_state(state_of(&second))
+        .run(tutti_fixtures::main_thread());
+    assert!(
+        matches!(refused, Err(tutti_session::LoadError::OtherPeer(_))),
+        "{refused:?}"
+    );
+    assert!(!deactivation().observed, "the refused load opened nothing");
+    let opened = s
+        .load_in_process(&id(), &catalog)
+        .initial_state(state_of(&id()))
+        .run(tutti_fixtures::main_thread())
+        .expect("its own plugin's state loads");
+    drop(opened);
+    s.close(tutti_fixtures::main_thread());
+}
+
 /// **An in-process plugin loads on the main thread** and is a plugin hosted in
 /// this process, live, whose node is hosted here.
 fn an_in_process_load_is_a_plugin_hosted_in_this_process() {
@@ -277,6 +318,7 @@ pub(crate) const CASES: &[(&str, fn())] = tutti_fixtures::cases!["plugin_load_ma
 an_in_process_load_is_a_plugin_hosted_in_this_process,
 an_in_process_load_stamps_its_module,
 an_in_process_hosting_resolves_to_an_in_process_load,
+an_in_process_load_refuses_another_plugins_state_and_runs_with_its_own,
 an_unadded_node_dropped_off_the_main_thread_closes_on_the_main_thread,
 an_unadded_node_dropped_on_the_main_thread_closes_in_place,
 a_node_keeps_an_in_process_plugin_open_after_its_handle_drops,
