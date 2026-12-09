@@ -415,9 +415,9 @@ pub enum RescanScope {
 /// Processor is lent.
 ///
 /// A [`Restart`](Self::Restart) is the same activation deactivated and
-/// activated again (tutti.life.restart#2): the plugin's own request (ports,
+/// activated again (tutti.life.restart#1): the plugin's own request (ports,
 /// latency, reload, rescan) or a render mode only an activation gives. A
-/// change of rate, block size or format is a new activation (tutti.life.restart#1),
+/// change of rate, block size or format is a new activation,
 /// and a deactivation, a relend and a rollback are neither: they recall as
 /// [`Rate`](Self::Rate).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, tutti_rt::AtomicWord)]

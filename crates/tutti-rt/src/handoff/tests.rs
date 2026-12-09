@@ -99,7 +99,7 @@ fn a_stale_recall_cleared_at_a_poll_leaves_its_reason_owed() {
 /// through `take` after the next poll, with `last` run on it once.
 #[test]
 fn a_lent_value_comes_back_after_a_recall() {
-    let (mut hand, mut rt) = handoff::<u32, ()>();
+    let (mut hand, mut rt): (Handoff<u32>, Rt<u32>) = handoff();
     hand.lend(7).unwrap();
     assert_eq!(rt.poll(|_| unreachable!()).copied(), Some(7), "taken");
     assert_eq!(hand.take(), None, "nothing returned yet");
@@ -126,7 +126,7 @@ fn a_lent_value_comes_back_after_a_recall() {
 /// audio end then finds nothing.
 #[test]
 fn a_recall_withdraws_an_offer_not_yet_taken() {
-    let (mut hand, mut rt) = handoff::<u32, ()>();
+    let (mut hand, mut rt): (Handoff<u32>, Rt<u32>) = handoff();
     hand.lend(3).unwrap();
     assert_eq!(hand.recall(()), Some(3));
     assert_eq!(rt.poll(|_| unreachable!()), None);
@@ -137,7 +137,7 @@ fn a_recall_withdraws_an_offer_not_yet_taken() {
 /// so is one while a returned value waits to be taken.
 #[test]
 fn a_lend_into_a_full_slot_is_refused() {
-    let (mut hand, mut rt) = handoff::<u32, ()>();
+    let (mut hand, mut rt): (Handoff<u32>, Rt<u32>) = handoff();
     hand.lend(1).unwrap();
     assert_eq!(hand.lend(2), Err(2), "an offer is waiting");
     rt.poll(|_| {});
@@ -155,7 +155,7 @@ fn a_lend_into_a_full_slot_is_refused() {
 /// nothing asking for it). That value then comes back at the next poll.
 #[test]
 fn a_lend_is_refused_while_a_recall_is_raised() {
-    let (mut hand, mut rt) = handoff::<u32, ()>();
+    let (mut hand, mut rt): (Handoff<u32>, Rt<u32>) = handoff();
     hand.lend(1).unwrap();
     assert_eq!(rt.poll(|_| unreachable!()).copied(), Some(1));
     assert_eq!(hand.recall(()), None);
@@ -170,7 +170,7 @@ fn a_lend_is_refused_while_a_recall_is_raised() {
 /// poll, and a lend after that is taken and kept, not sent straight back.
 #[test]
 fn the_audio_end_clears_a_stale_recall() {
-    let (mut hand, mut rt) = handoff::<u32, ()>();
+    let (mut hand, mut rt): (Handoff<u32>, Rt<u32>) = handoff();
     assert_eq!(hand.recall(()), None);
     assert_eq!(hand.lend(5), Err(5), "refused until the audio end polls");
     assert_eq!(rt.poll(|_| unreachable!()), None);
@@ -260,7 +260,7 @@ fn a_value_taken_out_of_the_audio_end_does_not_go_back() {
 #[test]
 #[should_panic(expected = "Rt<u32> dropped on the audio thread")]
 fn the_audio_end_dropped_in_a_block_panics() {
-    let (_hand, rt) = handoff::<u32, ()>();
+    let (_hand, rt): (Handoff<u32>, Rt<u32>) = handoff();
     let _inside = crate::RtScope::enter();
     drop(rt);
 }
