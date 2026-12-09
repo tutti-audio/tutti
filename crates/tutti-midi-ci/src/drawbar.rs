@@ -11,6 +11,7 @@
 //! channel.
 
 use core::ops::RangeInclusive;
+use tutti_units::Ranged;
 
 use tutti_ump::{ControlValue, MidiChannel, Rpn, U7};
 
@@ -141,13 +142,11 @@ impl Drawbar {
     }
 }
 
-tutti_units::ranged! {
-    /// A drawbar position, `0..=8`: 0 is Off or In, 8 is Full or Out (M2-121
-    /// §5.1.2, Table 6).
-    #[derive(Eq, Hash)]
-    DrawbarSetting(u8), NotADrawbarSetting, "a drawbar setting (0 to 8)",
-    |raw| raw <= 8
-}
+/// A drawbar position, `0..=8`: 0 is Off or In, 8 is Full or Out (M2-121
+/// §5.1.2, Table 6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
+#[ranged(error = NotADrawbarSetting, what = "a drawbar setting (0 to 8)", valid = |raw| raw <= 8)]
+pub struct DrawbarSetting(u8);
 
 /// Table 6: the first value each setting covers and its discrete value.
 const SETTINGS: [(u32, u32); 9] = [

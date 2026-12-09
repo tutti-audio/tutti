@@ -31,7 +31,7 @@ use crate::BlockMismatch;
 use crate::block::expect_widths;
 use core::num::NonZeroUsize;
 use tutti_buffers::{ChannelLayout, Float, InputOutput};
-use tutti_units::{Feedback, Hz, Mix, SampleRate, Samples, Seconds, Tail};
+use tutti_units::{Feedback, Hz, Mix, Ranged, SampleRate, Samples, Seconds, Tail};
 
 use crate::delay::trips;
 use crate::onepole::cutoff_pole;
@@ -47,13 +47,15 @@ pub(crate) const LOW_COEFFICIENT: f64 = 0.6;
 /// The all-pass coefficient of the high cascade at full dispersion.
 pub(crate) const HIGH_COEFFICIENT: f64 = 0.3;
 
-tutti_units::ranged! {
-    /// How many all-passes each cascade of a [`SpringReverb`] has, `1..=512`: the more, the
-    /// longer and the more audible the chirp.
-    #[derive(Eq, Hash, PartialOrd, Ord)]
-    SpringStages(u16), SpringStagesError, "a stage count within 1..=512",
-    |raw| raw >= 1 && raw <= 512
-}
+/// How many all-passes each cascade of a [`SpringReverb`] has, `1..=512`: the more, the
+/// longer and the more audible the chirp.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
+#[ranged(
+    error = SpringStagesError,
+    what = "a stage count within 1..=512",
+    valid = |raw| raw >= 1 && raw <= 512
+)]
+pub struct SpringStages(u16);
 
 impl SpringStages {
     /// The count as an index bound.
@@ -63,13 +65,15 @@ impl SpringStages {
     }
 }
 
-tutti_units::ranged! {
-    /// The length of a [`SpringReverb`]'s loop delay, `5 ms..=1 s`: the time between a spring's
-    /// echoes, before the chirp's own delay.
-    #[derive(PartialOrd)]
-    SpringLength(Seconds), SpringLengthError, "a spring length within 5 ms..=1 s",
-    |raw| raw.get().is_finite() && raw.get() >= 0.005 && raw.get() <= 1.0
-}
+/// The length of a [`SpringReverb`]'s loop delay, `5 ms..=1 s`: the time between a spring's
+/// echoes, before the chirp's own delay.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Ranged)]
+#[ranged(
+    error = SpringLengthError,
+    what = "a spring length within 5 ms..=1 s",
+    valid = |raw| raw.get().is_finite() && raw.get() >= 0.005 && raw.get() <= 1.0
+)]
+pub struct SpringLength(Seconds);
 
 /// What a [`SpringReverb`] is sized by: fixed at construction, since it sets the lines.
 #[derive(Clone, Copy, Debug, PartialEq)]

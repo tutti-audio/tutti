@@ -2,7 +2,7 @@
 
 use tutti_buffers::{ChannelLayout, Float, Planes, PlanesMut};
 use tutti_rt::GaugeWord;
-use tutti_units::{ReadPosition, ReadRate, Samples};
+use tutti_units::{Ranged, ReadPosition, ReadRate, Samples};
 
 use super::{ResampleError, WindowedSinc};
 use crate::CosineWindow;
@@ -16,13 +16,16 @@ const PHASES: usize = 512;
 /// The input frames kept before the head: the window less the frame it ends on.
 const HISTORY: usize = TAPS - 1;
 
-tutti_units::ranged! {
-    /// The input frames a [`VariableResampler`] reads per output frame: `0.95..=1.05`, 50 000
-    /// ppm either side of unity, fifty times the drift of a pair of free-running audio clocks.
-    /// [`new`](Self::new) refuses NaN and anything outside the range.
-    VariableRate(f64), VariableRateError, "a read rate from 0.95 to 1.05",
-    |raw| raw >= 0.95 && raw <= 1.05
-}
+/// The input frames a [`VariableResampler`] reads per output frame: `0.95..=1.05`, 50 000
+/// ppm either side of unity, fifty times the drift of a pair of free-running audio clocks.
+/// [`new`](Self::new) refuses NaN and anything outside the range.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = VariableRateError,
+    what = "a read rate from 0.95 to 1.05",
+    valid = |raw| raw >= 0.95 && raw <= 1.05
+)]
+pub struct VariableRate(f64);
 
 impl VariableRate {
     /// The slowest read, 0.95 input frames per output frame.

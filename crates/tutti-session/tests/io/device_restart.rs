@@ -12,7 +12,9 @@ use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_engine::{ManualStream, ManualStreamDriver};
 use tutti_graph_node::ForkByClone;
 use tutti_nodes::testing::Osc;
-use tutti_session::{Error, FeedbackWires, LiveSession, MainOutput, Session, Target as _, Wires};
+use tutti_session::{
+    Error, FeedbackWires, LiveSession, MainOutput, Rerate, Session, Target as _, Wires,
+};
 use tutti_units::{Hz, SampleRate, Samples};
 
 #[path = "../support/device_rig.rs"]
@@ -48,8 +50,7 @@ fn a_restart_past_the_block_capacity_is_refused_and_keeps_playing() {
         .restart_on(
             spec_at(NEW),
             driver,
-            Some(MaxBlock::of(Samples::new(16_384))),
-            None,
+            Rerate::new().max_block(MaxBlock::of(Samples::new(16_384))),
         )
         .expect_err("past the capacity");
     assert!(
@@ -73,8 +74,7 @@ fn a_restart_past_the_block_capacity_is_refused_and_keeps_playing() {
     s.restart_on(
         spec_with(NEW, 6),
         driver,
-        Some(MaxBlock::of(Samples::new(2_048))),
-        None,
+        Rerate::new().max_block(MaxBlock::of(Samples::new(2_048))),
     )
     .expect("at a block the engine holds");
     assert!(new.is_open());
@@ -107,8 +107,7 @@ fn a_restart_to_a_block_past_a_feedback_delay_is_refused_and_keeps_playing() {
         .restart_on(
             spec_at(NEW),
             driver,
-            Some(MaxBlock::of(Samples::new(DELAY + 1))),
-            None,
+            Rerate::new().max_block(MaxBlock::of(Samples::new(DELAY + 1))),
         )
         .expect_err("past the delay");
     assert!(
@@ -130,8 +129,7 @@ fn a_restart_to_a_block_past_a_feedback_delay_is_refused_and_keeps_playing() {
     s.restart_on(
         spec_at(NEW),
         driver,
-        Some(MaxBlock::of(Samples::new(DELAY))),
-        None,
+        Rerate::new().max_block(MaxBlock::of(Samples::new(DELAY))),
     )
     .expect("at the delay itself");
     assert!(new.is_open());
@@ -152,7 +150,7 @@ fn a_restart_onto_a_wider_device_leaves_the_main_output_as_declared() {
     assert_eq!(s.main_output_topology().width(), ChannelLayout::STEREO);
 
     let (driver, surround) = ManualStreamDriver::new();
-    s.restart_on(spec_with(NEW, 6), driver, None, None)
+    s.restart_on(spec_with(NEW, 6), driver, Rerate::new())
         .expect("restarts");
     assert_eq!(
         s.main_output_topology().width(),
@@ -185,7 +183,7 @@ fn a_restart_onto_a_wider_device_leaves_the_main_output_as_declared() {
     );
 
     let (driver, stereo) = ManualStreamDriver::new();
-    s.restart_on(spec_at(NEW), driver, None, None)
+    s.restart_on(spec_at(NEW), driver, Rerate::new())
         .expect("restarts");
     assert_eq!(s.main_output_topology().width(), ChannelLayout::from(6u16));
     assert_eq!(s.device().spec().channels, ChannelLayout::STEREO);
@@ -205,11 +203,11 @@ fn a_strip_past_a_narrower_device_keeps_its_value() {
     let four = tutti_buffers::ChannelIndex::of(4);
     s.set(s.output(four).mute().to(true)).unwrap_err();
     let (driver, _six) = ManualStreamDriver::new();
-    s.restart_on(spec_with(NEW, 6), driver, None, None)
+    s.restart_on(spec_with(NEW, 6), driver, Rerate::new())
         .expect("restarts");
     s.set(s.output(four).mute().to(true)).unwrap();
     let (driver, _stereo) = ManualStreamDriver::new();
-    s.restart_on(spec_at(NEW), driver, None, None)
+    s.restart_on(spec_at(NEW), driver, Rerate::new())
         .expect("restarts");
     assert!(
         s.set(s.output(four).mute().to(false)).is_err(),
@@ -217,7 +215,7 @@ fn a_strip_past_a_narrower_device_keeps_its_value() {
     );
     assert!(s.get(s.output(four).mute()).unwrap(), "the cell kept it");
     let (driver, _six) = ManualStreamDriver::new();
-    s.restart_on(spec_with(NEW, 6), driver, None, None)
+    s.restart_on(spec_with(NEW, 6), driver, Rerate::new())
         .expect("restarts");
     assert!(s.get(s.output(four).mute()).unwrap());
 }
@@ -244,7 +242,7 @@ fn a_replace_after_the_restart_lands_at_once() {
     .expect("patches");
     let _ = s.update();
     let (driver, new) = ManualStreamDriver::new();
-    s.restart_on(spec_at(NEW), driver, None, None)
+    s.restart_on(spec_at(NEW), driver, Rerate::new())
         .expect("restarts");
     let patched = s
         .patch((

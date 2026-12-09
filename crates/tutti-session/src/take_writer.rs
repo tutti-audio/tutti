@@ -53,13 +53,14 @@ impl<F: FftFloat> FileWriter<F> {
         layout: ChannelLayout,
         rate: SampleRate,
     ) -> Result<Self, TakeError> {
+        let open = |e| TakeError::Open(Arc::new(e));
+        let placement = to.resolve().map_err(open)?.placement();
         // A take has no length to plan: the format's limit is judged on each write.
-        let chain = Chain::new(&to, &ChannelSet::default_for(layout), rate, None)
-            .map_err(|e| TakeError::Open(Arc::new(e)))?;
+        let chain = Chain::new(&to, &ChannelSet::default_for(layout), rate, None).map_err(open)?;
         Ok(Self {
             chain,
             path: to.path().to_path_buf(),
-            placement: to.placement(),
+            placement,
         })
     }
 }

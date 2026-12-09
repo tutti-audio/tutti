@@ -36,7 +36,7 @@
 //! `g * 5 tau_fast` in the lookback, under the threshold when the fade is long enough.
 
 use tutti_buffers::Float;
-use tutti_units::{Amplitude, SampleRate, Samples, Seconds};
+use tutti_units::{Amplitude, Ranged, SampleRate, Samples, Seconds};
 
 use super::gain_pass::{floored, level};
 use crate::follower::{Follower, Smoothed};
@@ -49,18 +49,24 @@ const LOOKBACK_TIME_CONSTANTS: f64 = 5.0;
 /// The share of the threshold the difference must fall under before a new attack counts.
 const REARM: f64 = 0.5;
 
-tutti_units::ranged! {
-    /// How far the fast envelope must rise above the slow one for an attack: finite and above
-    /// zero, in the signal's own scale (a full-scale sample is `1.0`).
-    TransientThreshold(Amplitude), TransientThresholdError, "a transient threshold above zero",
-    |raw| raw.get() > 0.0 && raw.get().is_finite()
-}
+/// How far the fast envelope must rise above the slow one for an attack: finite and above
+/// zero, in the signal's own scale (a full-scale sample is `1.0`).
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = TransientThresholdError,
+    what = "a transient threshold above zero",
+    valid = |raw| raw.get() > 0.0 && raw.get().is_finite()
+)]
+pub struct TransientThreshold(Amplitude);
 
-tutti_units::ranged! {
-    /// The time constant of one of the two envelopes: within `0.1 ms..=1 s`.
-    TransientTime(Seconds), TransientTimeError, "an envelope time within 0.1 ms..=1 s",
-    |raw| raw.get() >= 1e-4 && raw.get() <= 1.0
-}
+/// The time constant of one of the two envelopes: within `0.1 ms..=1 s`.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = TransientTimeError,
+    what = "an envelope time within 0.1 ms..=1 s",
+    valid = |raw| raw.get() >= 1e-4 && raw.get() <= 1.0
+)]
+pub struct TransientTime(Seconds);
 
 /// The fast and the slow envelope's time constants of a [`TransientDetector`], the fast one
 /// strictly the shorter: a pair that is not so cannot be built.

@@ -19,23 +19,26 @@
 use alloc::vec::Vec;
 use tutti_music::PitchClass;
 use tutti_ump::{MidiChannel, NoteNumber, U7, U14};
-use tutti_units::{Cents, Semitones};
+use tutti_units::{Cents, Ranged, Semitones};
 
 /// Steps of a [`TuningFrequency`] in a semitone: the 14-bit fraction.
 const FRACTION_STEPS: u32 = 1 << 14;
 
-tutti_units::ranged! {
-    /// One frequency data word of MTS: 21 bits, the semitone (7 bits) over the
-    /// fraction of a semitone (14 bits). See the frequency data format in the module docs.
-    ///
-    /// `new` refuses a raw with a bit above the 21st; the raw is `semitone << 14 |
-    /// fraction`. [`NO_CHANGE`](Self::NO_CHANGE) (`7F 7F 7F`, the raw `0x1F_FFFF`)
-    /// is a value like any other; [`pitch`](Self::pitch) is `None` for it.
-    #[derive(Eq, Hash)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "u32", into = "u32"))]
-    TuningFrequency(u32), NotFrequencyData, "frequency data (21 bits)", |raw| raw <= 0x1F_FFFF
-}
+/// One frequency data word of MTS: 21 bits, the semitone (7 bits) over the
+/// fraction of a semitone (14 bits). See the frequency data format in the module docs.
+///
+/// `new` refuses a raw with a bit above the 21st; the raw is `semitone << 14 |
+/// fraction`. [`NO_CHANGE`](Self::NO_CHANGE) (`7F 7F 7F`, the raw `0x1F_FFFF`)
+/// is a value like any other; [`pitch`](Self::pitch) is `None` for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Ranged)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u32", into = "u32"))]
+#[ranged(
+    error = NotFrequencyData,
+    what = "frequency data (21 bits)",
+    valid = |raw| raw <= 0x1F_FFFF
+)]
+pub struct TuningFrequency(u32);
 
 impl TuningFrequency {
     /// `7F 7F 7F`: no change (the instrument keeps what it has for the key).

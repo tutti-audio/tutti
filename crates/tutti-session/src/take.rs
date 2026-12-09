@@ -905,7 +905,10 @@ impl<D: Destination<F>, F: FftFloat> fmt::Debug for Finishing<D, F> {
 /// [`Session::record`] takes it. The punch is [`Punch::new`] at
 /// [`At::NextBlock`] (a take that starts at once) until [`punch`](Self::punch).
 /// The destination is a [`ToFile`](tutti_codec::ToFile) (an integer format dithered as its
-/// `IntPcm` says), a [`ToMemory`](crate::ToMemory) or a [`ToSink`](crate::ToSink).
+/// `IntPcm` says), a [`ToMemory`](crate::ToMemory) or a [`ToSink`](crate::ToSink). A file take
+/// is written in place: it truncates an existing path at arming, and refuses it
+/// ([`TakeError::Open`] of [`EncodeError::Exists`](tutti_codec::EncodeError::Exists)) only
+/// under [`ToFile::create_new`](tutti_codec::ToFile::create_new).
 ///
 /// ```no_run
 /// # use tutti_session::{Input, Punch, Record};
@@ -914,7 +917,7 @@ impl<D: Destination<F>, F: FftFloat> fmt::Debug for Finishing<D, F> {
 /// # use tutti_units::Beat;
 /// # fn go(input: &Input) {
 /// let wav = Format::Wav(Pcm::Float(FloatWidth::F32));
-/// let _ = Record::new(input, ToFile::new("vox.wav", Encoding::new(wav)))
+/// let _ = Record::new(input, ToFile::new("vox.wav").encoding(Encoding::new(wav)))
 ///     .punch(Punch::new(Beat::new(16.0)));
 /// # }
 /// ```

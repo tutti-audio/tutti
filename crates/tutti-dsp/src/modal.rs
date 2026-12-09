@@ -20,7 +20,7 @@
 use crate::BlockMismatch;
 use crate::block::expect_widths;
 use tutti_buffers::{ChannelLayout, Float, InputOutput};
-use tutti_units::{Amplitude, Db, Gain, Hz, SampleRate, Samples, Seconds, Tail};
+use tutti_units::{Amplitude, Db, Gain, Hz, Ranged, SampleRate, Samples, Seconds, Tail};
 
 use crate::TAIL_FLOOR;
 use crate::onepole::ring_frames;
@@ -28,11 +28,14 @@ use crate::onepole::ring_frames;
 /// The most modes a bank holds.
 pub const MAX_MODES: usize = 64;
 
-tutti_units::ranged! {
-    /// How many modes a [`ModalBank`] holds: `1..=`[`MAX_MODES`].
-    ModeCount(usize), ModeCountError, "a mode count from 1 to 64",
-    |raw| raw >= 1 && raw <= MAX_MODES
-}
+/// How many modes a [`ModalBank`] holds: `1..=`[`MAX_MODES`].
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = ModeCountError,
+    what = "a mode count from 1 to 64",
+    valid = |raw| raw >= 1 && raw <= MAX_MODES
+)]
+pub struct ModeCount(usize);
 
 /// One mode of a body.
 #[derive(Clone, Copy, Debug, PartialEq)]

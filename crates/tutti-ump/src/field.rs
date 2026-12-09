@@ -7,48 +7,58 @@
 
 use crate::ControlValue;
 use tutti_music::Note;
+use tutti_units::Ranged;
 
-tutti_units::ranged! {
-    /// A 4-bit value: an MDS id, a chord degree.
-    #[repr(transparent)]
-    #[derive(Default, Eq, PartialOrd, Ord, Hash, bytemuck::NoUninit)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
-    U4(u8), U4OutOfRange, bits 4
-}
-tutti_units::ranged! {
-    /// A 7-bit data byte (`0..=127`): a velocity, a pressure, a program, a
-    /// controller value, a SysEx byte.
-    #[repr(transparent)]
-    #[derive(Default, Eq, PartialOrd, Ord, Hash, bytemuck::NoUninit)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
-    U7(u8), U7OutOfRange, bits 7
-}
-tutti_units::ranged! {
-    /// A 14-bit value (`0..=16383`): a MIDI 1.0 pitch bend, a song position.
-    #[repr(transparent)]
-    #[derive(Default, Eq, PartialOrd, Ord, Hash, bytemuck::NoUninit)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "u16", into = "u16"))]
-    U14(u16), U14OutOfRange, bits 14
-}
-tutti_units::ranged! {
-    /// A 28-bit value (`0..=0x0FFF_FFFF`): a MIDI-CI MUID, a 28-bit size.
-    #[repr(transparent)]
-    #[derive(Default, Eq, PartialOrd, Ord, Hash, bytemuck::NoUninit)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "u32", into = "u32"))]
-    U28(u32), U28OutOfRange, bits 28
-}
-tutti_units::ranged! {
-    /// A MIDI note number on the wire (`0..=127`), not a musical pitch.
-    #[repr(transparent)]
-    #[derive(Default, Eq, PartialOrd, Ord, Hash, bytemuck::NoUninit)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
-    NoteNumber(u8), NoteNumberOutOfRange, bits 7
-}
+/// A 4-bit value: an MDS id, a chord degree.
+#[repr(transparent)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Default, Eq, PartialOrd, Ord, Hash, bytemuck::NoUninit, Ranged,
+)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
+#[ranged(error = U4OutOfRange, bits = 4)]
+pub struct U4(u8);
+
+/// A 7-bit data byte (`0..=127`): a velocity, a pressure, a program, a
+/// controller value, a SysEx byte.
+#[repr(transparent)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Default, Eq, PartialOrd, Ord, Hash, bytemuck::NoUninit, Ranged,
+)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
+#[ranged(error = U7OutOfRange, bits = 7)]
+pub struct U7(u8);
+
+/// A 14-bit value (`0..=16383`): a MIDI 1.0 pitch bend, a song position.
+#[repr(transparent)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Default, Eq, PartialOrd, Ord, Hash, bytemuck::NoUninit, Ranged,
+)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u16", into = "u16"))]
+#[ranged(error = U14OutOfRange, bits = 14)]
+pub struct U14(u16);
+
+/// A 28-bit value (`0..=0x0FFF_FFFF`): a MIDI-CI MUID, a 28-bit size.
+#[repr(transparent)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Default, Eq, PartialOrd, Ord, Hash, bytemuck::NoUninit, Ranged,
+)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u32", into = "u32"))]
+#[ranged(error = U28OutOfRange, bits = 28)]
+pub struct U28(u32);
+
+/// A MIDI note number on the wire (`0..=127`), not a musical pitch.
+#[repr(transparent)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Default, Eq, PartialOrd, Ord, Hash, bytemuck::NoUninit, Ranged,
+)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
+#[ranged(error = NoteNumberOutOfRange, bits = 7)]
+pub struct NoteNumber(u8);
 
 /// The error converting a [`Note`] outside MIDI's `0..=127` note numbers to a
 /// [`NoteNumber`].
@@ -78,14 +88,15 @@ impl TryFrom<Note> for NoteNumber {
 
 /// MIDI note 0 is C-1, twelve semitones below C0.
 const MIDI_C0_OFFSET: i32 = 12;
-tutti_units::ranged! {
-    /// A Delta Clockstamp: ticks since the previous event (20 bits).
-    #[repr(transparent)]
-    #[derive(Default, Eq, PartialOrd, Ord, Hash, bytemuck::NoUninit)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "u32", into = "u32"))]
-    DeltaTicks(u32), DeltaTicksOutOfRange, bits 20
-}
+/// A Delta Clockstamp: ticks since the previous event (20 bits).
+#[repr(transparent)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Default, Eq, PartialOrd, Ord, Hash, bytemuck::NoUninit, Ranged,
+)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u32", into = "u32"))]
+#[ranged(error = DeltaTicksOutOfRange, bits = 20)]
+pub struct DeltaTicks(u32);
 
 impl U14 {
     /// `0x2000`, a pitch bend at rest (M1).
@@ -205,60 +216,62 @@ pub fn first_non_seven_bit(bytes: &[u8]) -> Option<usize> {
     bytes.iter().position(|&b| b & 0x80 != 0)
 }
 
-tutti_units::ranged! {
-    /// A Function Block number (`0..=31`). A reserved number read from the
-    /// wire is a [`Field::Reserved`](crate::Field::Reserved), not a value of
-    /// this type.
-    #[derive(Eq, PartialOrd, Ord, Hash)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
-    FunctionBlockId(u8), FunctionBlockIdOutOfRange, "within 0..=31", |raw| raw <= 31
-}
-tutti_units::ranged! {
-    /// A Group number as a Function Block declares its first Group (`0..=15`).
-    /// A reserved number read from the wire is a
-    /// [`Field::Reserved`](crate::Field::Reserved).
-    #[derive(Eq, PartialOrd, Ord, Hash)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
-    FirstGroup(u8), FirstGroupOutOfRange, "within 0..=15", |raw| raw <= 15
-}
-tutti_units::ranged! {
-    /// How many Groups a Function Block spans (`1..=16`). A reserved count read
-    /// from the wire is a [`Field::Reserved`](crate::Field::Reserved).
-    #[derive(Eq, PartialOrd, Ord, Hash)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
-    GroupSpan(u8), GroupSpanOutOfRange, "within 1..=16", |raw| raw >= 1 && raw <= 16
-}
-tutti_units::ranged! {
-    /// How many channels an MPE Profile zone has, its Manager Channel and one
-    /// to fifteen Member Channels: `2..=16` (M2-120 §2.1).
-    #[derive(Eq, PartialOrd, Ord, Hash)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
-    MpeChannels(u8), MpeChannelsOutOfRange, "within 2..=16", |raw| raw >= 2 && raw <= 16
-}
-tutti_units::ranged! {
-    /// A chord type, `0x00..=0x1B` (Table 14). A reserved type read from the
-    /// wire is a [`Field::Reserved`](crate::Field::Reserved), not a value of
-    /// this type.
-    #[derive(Eq, PartialOrd, Ord, Hash)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
-    ChordType(u8), ChordTypeOutOfRange, "within 0..=0x1B", |raw| raw <= 0x1B
-}
+/// A Function Block number (`0..=31`). A reserved number read from the
+/// wire is a [`Field::Reserved`](crate::Field::Reserved), not a value of
+/// this type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Ranged)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
+#[ranged(error = FunctionBlockIdOutOfRange, what = "within 0..=31", valid = |raw| raw <= 31)]
+pub struct FunctionBlockId(u8);
 
-tutti_units::ranged! {
-    /// How many Function Blocks an Endpoint Info Notification declares
-    /// (`0..=32`, M2-104 §7.1.2). A reserved count (`33..=127`) read from the
-    /// wire is a [`FunctionBlocks::Reserved`](crate::FunctionBlocks::Reserved),
-    /// not a value of this type.
-    #[derive(Eq, PartialOrd, Ord, Hash)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
-    FunctionBlockCount(u8), FunctionBlockCountOutOfRange, "within 0..=32", |raw| raw <= 32
-}
+/// A Group number as a Function Block declares its first Group (`0..=15`).
+/// A reserved number read from the wire is a
+/// [`Field::Reserved`](crate::Field::Reserved).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Ranged)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
+#[ranged(error = FirstGroupOutOfRange, what = "within 0..=15", valid = |raw| raw <= 15)]
+pub struct FirstGroup(u8);
+
+/// How many Groups a Function Block spans (`1..=16`). A reserved count read
+/// from the wire is a [`Field::Reserved`](crate::Field::Reserved).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Ranged)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
+#[ranged(error = GroupSpanOutOfRange, what = "within 1..=16", valid = |raw| raw >= 1 && raw <= 16)]
+pub struct GroupSpan(u8);
+
+/// How many channels an MPE Profile zone has, its Manager Channel and one
+/// to fifteen Member Channels: `2..=16` (M2-120 §2.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Ranged)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
+#[ranged(
+    error = MpeChannelsOutOfRange,
+    what = "within 2..=16",
+    valid = |raw| raw >= 2 && raw <= 16
+)]
+pub struct MpeChannels(u8);
+
+/// A chord type, `0x00..=0x1B` (Table 14). A reserved type read from the
+/// wire is a [`Field::Reserved`](crate::Field::Reserved), not a value of
+/// this type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Ranged)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
+#[ranged(error = ChordTypeOutOfRange, what = "within 0..=0x1B", valid = |raw| raw <= 0x1B)]
+pub struct ChordType(u8);
+
+/// How many Function Blocks an Endpoint Info Notification declares
+/// (`0..=32`, M2-104 §7.1.2). A reserved count (`33..=127`) read from the
+/// wire is a [`FunctionBlocks::Reserved`](crate::FunctionBlocks::Reserved),
+/// not a value of this type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Ranged)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
+#[ranged(error = FunctionBlockCountOutOfRange, what = "within 0..=32", valid = |raw| raw <= 32)]
+pub struct FunctionBlockCount(u8);
 
 impl FunctionBlockCount {
     /// The most blocks an Endpoint declares.
@@ -275,34 +288,32 @@ impl FunctionBlockCount {
     }
 }
 
-tutti_units::ranged! {
-    /// The Delta Clockstamp ticks per quarter note (`1..=65535`, M2-104
-    /// §7.2.3.1); `0` is reserved. A zero read from the wire is a
-    /// [`Utility::ReservedTicksPerQuarterNote`](crate::Utility::ReservedTicksPerQuarterNote),
-    /// not a value of this type.
-    #[derive(Eq, PartialOrd, Ord, Hash)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "u16", into = "u16"))]
-    TicksPerQuarterNote(u16), TicksPerQuarterNoteOutOfRange, "within 1..=65535", |raw| raw >= 1
-}
+/// The Delta Clockstamp ticks per quarter note (`1..=65535`, M2-104
+/// §7.2.3.1); `0` is reserved. A zero read from the wire is a
+/// [`Utility::ReservedTicksPerQuarterNote`](crate::Utility::ReservedTicksPerQuarterNote),
+/// not a value of this type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Ranged)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u16", into = "u16"))]
+#[ranged(error = TicksPerQuarterNoteOutOfRange, what = "within 1..=65535", valid = |raw| raw >= 1)]
+pub struct TicksPerQuarterNote(u16);
 
 impl TicksPerQuarterNote {
     /// The most ticks, 65535.
     pub const MAX: Self = Self(u16::MAX);
 }
 
-tutti_units::ranged! {
-    /// The channel count M of Mono Mode On, Control Change 126 (MIDI 1.0
-    /// Detailed Specification, Channel Mode Messages, Omni-Off/Mono): `1..=16`
-    /// channels from the Basic Channel, or `0`, which assigns every voice the
-    /// receiver has one channel each, up to Channel 16. The MIDI 2.0 Protocol
-    /// carries it in the top 7 bits of the Control Change's 32-bit value
-    /// (M2-104 §7.4.6.1).
-    #[derive(Eq, PartialOrd, Ord, Hash)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
-    MonoChannels(u8), MonoChannelsOutOfRange, "within 0..=16", |raw| raw <= 16
-}
+/// The channel count M of Mono Mode On, Control Change 126 (MIDI 1.0
+/// Detailed Specification, Channel Mode Messages, Omni-Off/Mono): `1..=16`
+/// channels from the Basic Channel, or `0`, which assigns every voice the
+/// receiver has one channel each, up to Channel 16. The MIDI 2.0 Protocol
+/// carries it in the top 7 bits of the Control Change's 32-bit value
+/// (M2-104 §7.4.6.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Ranged)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
+#[ranged(error = MonoChannelsOutOfRange, what = "within 0..=16", valid = |raw| raw <= 16)]
+pub struct MonoChannels(u8);
 
 impl MonoChannels {
     /// `0`: one channel for each voice of the receiver.
@@ -337,13 +348,16 @@ impl MonoChannels {
     }
 }
 
-tutti_units::ranged! {
-    /// Sharps (positive) or flats (negative) in a key signature, `-7..=7`.
-    #[derive(Eq, PartialOrd, Ord, Hash)]
-    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-    #[cfg_attr(feature = "serde", serde(try_from = "i8", into = "i8"))]
-    SharpsFlats(i8), SharpsFlatsOutOfRange, "within -7..=7", |raw| raw >= -7 && raw <= 7
-}
+/// Sharps (positive) or flats (negative) in a key signature, `-7..=7`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Ranged)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "i8", into = "i8"))]
+#[ranged(
+    error = SharpsFlatsOutOfRange,
+    what = "within -7..=7",
+    valid = |raw| raw >= -7 && raw <= 7
+)]
+pub struct SharpsFlats(i8);
 
 /// An unsigned fixed-point pitch: a MIDI note number with a fraction of a
 /// semitone, stored as Q7.25 (7 integer bits, 25 fractional bits). Note On

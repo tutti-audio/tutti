@@ -279,6 +279,24 @@ pub trait ParamNode<F: Float = f32>: Node<F> + Sized {
     fn fork_fresh(&self) -> Self;
 }
 
+/// The controls a node `N` hands its caller on insertion, built from the node's own handles.
+///
+/// A node that names its controls type with `#[params(controls = T)]` has `T` built here from
+/// its [`ParamSet`] and itself, before the node is boxed: `T` holds the `ParamSet` and whatever
+/// else the node lends (a meter's handle), which a caller cannot reach once the node runs.
+///
+/// ```ignore
+/// impl NodeControls<MeterNode> for MeterControls {
+///     fn from_node(params: ParamSet, node: &MeterNode) -> Self {
+///         Self { params, level: node.level.handle() }
+///     }
+/// }
+/// ```
+pub trait NodeControls<N> {
+    /// The controls of `node`, whose params are `params`.
+    fn from_node(params: ParamSet, node: &N) -> Self;
+}
+
 /// The fork source [`param_parts`] hands the editor: a template of the node
 /// that shares its cells (so a fork reads them as they are when it is
 /// taken), and its [`ParamSet`].

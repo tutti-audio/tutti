@@ -75,7 +75,7 @@ use crate::design::held_drive;
 use crate::newton::newton_steps;
 use crate::{GAIN_RAMP, Lerp, Ramp, Steps};
 use tutti_buffers::{ChannelLayout, Float, InputOutput};
-use tutti_units::{Db, SampleRate, Samples};
+use tutti_units::{Db, Ranged, SampleRate, Samples};
 
 /// The frames a coefficient set (the drive's gain) holds for: a control grid of the
 /// oversampled stream, counted from the last reset, so the render does not depend on where
@@ -105,13 +105,16 @@ const FULL_SCALE: f64 = 1.0;
 /// cap, against `4e-4` V at three (the module's measured sweep).
 pub(crate) const TUBE_NEWTON_CAP: usize = 4;
 
-tutti_units::ranged! {
-    /// The gain into a [`TubeStage`], in decibels over 1 V per unit of signal: from
-    /// [`MIN`](Self::MIN) (-60 dB) to [`MAX`](Self::MAX) (+30 dB), the range the solver's
-    /// residual is stated over (a grid swing of 31.6 V).
-    TubeDrive(Db), TubeDriveError, "a drive from -60 dB to +30 dB",
-    |raw| raw.get() >= -60.0 && raw.get() <= 30.0
-}
+/// The gain into a [`TubeStage`], in decibels over 1 V per unit of signal: from
+/// [`MIN`](Self::MIN) (-60 dB) to [`MAX`](Self::MAX) (+30 dB), the range the solver's
+/// residual is stated over (a grid swing of 31.6 V).
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = TubeDriveError,
+    what = "a drive from -60 dB to +30 dB",
+    valid = |raw| raw.get() >= -60.0 && raw.get() <= 30.0
+)]
+pub struct TubeDrive(Db);
 
 impl TubeDrive {
     /// The lowest drive: -60 dB.

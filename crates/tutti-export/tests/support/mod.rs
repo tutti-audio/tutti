@@ -113,7 +113,7 @@ impl ExportConfig {
         normalize: Option<Normalize>,
     ) -> FileTarget {
         // A test renders over its scratch path again and again.
-        let target = FileTarget::new(ToFile::new(path, self.encoding()).replace());
+        let target = FileTarget::new(ToFile::new(path).encoding(self.encoding()));
         match normalize {
             Some(normalize) => target.normalize(Gain::Own(normalize)),
             None => target,
@@ -142,7 +142,7 @@ pub(crate) fn write_wave(
 ) -> tutti_codec::Result<Landed> {
     tutti_codec::write(
         wave,
-        &ToFile::new(path.as_ref(), config.encoding()).replace(),
+        &ToFile::new(path.as_ref()).encoding(config.encoding()),
     )
 }
 

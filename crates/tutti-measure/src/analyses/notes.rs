@@ -84,7 +84,7 @@ use crate::{
     EmptyVelocityRange, FramingError, Measure, MeterError, NoteError, Region, StreamMeter,
 };
 use tutti_dsp::{median, median_of_sorted};
-use tutti_units::ranged;
+use tutti_units::Ranged;
 
 /// The longest YIN frame accepted. YIN allocates several buffers of about this
 /// size, so an absurd `min_freq` would otherwise ask for gigabytes.
@@ -97,40 +97,49 @@ const MAX_FRAMES: FrameCount = FrameCount(1 << 22);
 /// The most frames in one smoothing span, bounding the median's cost.
 const MAX_SMOOTHING_FRAMES: FrameCount = FrameCount(1024);
 
-ranged! {
-    /// A time setting of a note analysis: within `0..=60` seconds.
-    #[cfg_attr(
-        feature = "serde",
-        derive(serde::Serialize, serde::Deserialize),
-        serde(try_from = "Seconds", into = "Seconds")
-    )]
-    NoteSpan(Seconds), NoteSpanError, "a note time within 0..=60 s",
-    |raw| raw.get() >= 0.0 && raw.get() <= 60.0
-}
+/// A time setting of a note analysis: within `0..=60` seconds.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "Seconds", into = "Seconds")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = NoteSpanError,
+    what = "a note time within 0..=60 s",
+    valid = |raw| raw.get() >= 0.0 && raw.get() <= 60.0
+)]
+pub struct NoteSpan(Seconds);
 
-ranged! {
-    /// How far the pitch track advances per frame: at least one sample. Whether
-    /// the hop suits the YIN frame (not wider than it, not under a sixty-fourth
-    /// of it) is checked by the call that takes the config.
-    #[cfg_attr(
-        feature = "serde",
-        derive(serde::Serialize, serde::Deserialize),
-        serde(try_from = "Samples", into = "Samples")
-    )]
-    PitchHop(Samples), PitchHopError, "a hop of at least one sample",
-    |raw| raw.get() >= 1
-}
+/// How far the pitch track advances per frame: at least one sample. Whether
+/// the hop suits the YIN frame (not wider than it, not under a sixty-fourth
+/// of it) is checked by the call that takes the config.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "Samples", into = "Samples")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = PitchHopError,
+    what = "a hop of at least one sample",
+    valid = |raw| raw.get() >= 1
+)]
+pub struct PitchHop(Samples);
 
-ranged! {
-    /// A pitch change that splits a note: within `(0, 1200]` cents.
-    #[cfg_attr(
-        feature = "serde",
-        derive(serde::Serialize, serde::Deserialize),
-        serde(try_from = "Cents", into = "Cents")
-    )]
-    PitchSplit(Cents), PitchSplitError, "a pitch split within (0, 1200] cents",
-    |raw| raw.get() > 0.0 && raw.get() <= 1200.0
-}
+/// A pitch change that splits a note: within `(0, 1200]` cents.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "Cents", into = "Cents")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = PitchSplitError,
+    what = "a pitch split within (0, 1200] cents",
+    valid = |raw| raw.get() > 0.0 && raw.get() <= 1200.0
+)]
+pub struct PitchSplit(Cents);
 
 /// What [`transcribe`] and [`notes_from_track`] segment with. Immutable once
 /// built, and free of a sample rate: the call that takes the audio resolves

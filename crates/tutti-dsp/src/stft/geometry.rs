@@ -8,27 +8,29 @@
 //! it, never stored beside it, so they cannot contradict it.
 
 use tutti_buffers::Float;
-use tutti_units::{Hz, SampleRate, Samples, Seconds};
+use tutti_units::{Hz, Ranged, SampleRate, Samples, Seconds};
 
 use crate::stft::error::StftError;
 use crate::stft::grid::{BinCount, BinIndex, FrameCount};
 use crate::stft::window::{CosineWindow, Window};
 
-tutti_units::ranged! {
-    /// An analysis window's length: at least one sample.
-    ///
-    /// [`new`](Self::new) refuses a zero length and never clamps.
-    WindowLength(Samples), WindowLengthError, "a window of at least one sample",
-    |raw| raw.get() > 0
-}
+/// An analysis window's length: at least one sample.
+///
+/// [`new`](Self::new) refuses a zero length and never clamps.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = WindowLengthError,
+    what = "a window of at least one sample",
+    valid = |raw| raw.get() > 0
+)]
+pub struct WindowLength(Samples);
 
-tutti_units::ranged! {
-    /// How far an STFT's frames advance: at least one sample.
-    ///
-    /// [`new`](Self::new) refuses a zero hop, which would never advance, and never clamps.
-    HopSize(Samples), HopSizeError, "a hop of at least one sample",
-    |raw| raw.get() > 0
-}
+/// How far an STFT's frames advance: at least one sample.
+///
+/// [`new`](Self::new) refuses a zero hop, which would never advance, and never clamps.
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = HopSizeError, what = "a hop of at least one sample", valid = |raw| raw.get() > 0)]
+pub struct HopSize(Samples);
 
 /// Window, hop, window shape, and sample rate, valid together by construction.
 ///

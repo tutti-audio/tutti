@@ -35,7 +35,7 @@ fn wanted(r: Option<DeviceRestart>) -> Option<DeviceSelector> {
 fn every_automatic_behaviour_is_off_by_default() {
     let now = t0();
     for want in [DeviceSelector::Default, DeviceSelector::named("A")] {
-        let mut f = Follow::running(DevicePolicy::default(), want, Some(id("A")));
+        let mut f = Follow::running(DevicePolicy::default(), want).running_on(id("A"));
         f.step(FollowEvent::Lost, &view(&["B"], Some("B")), now);
         assert_eq!(
             wanted(f.step(FollowEvent::Look, &view(&["B"], Some("B")), at(now, 60_000))),
@@ -57,7 +57,7 @@ fn every_automatic_behaviour_is_off_by_default() {
 #[test]
 fn an_explicit_choice_is_never_overridden() {
     let now = t0();
-    let mut f = Follow::running(on(), DeviceSelector::named("A"), Some(id("A")));
+    let mut f = Follow::running(on(), DeviceSelector::named("A")).running_on(id("A"));
     // It vanishes and another card is the default: nothing.
     assert_eq!(
         wanted(f.step(FollowEvent::Look, &view(&["B"], Some("B")), now)),
@@ -92,8 +92,8 @@ fn an_explicit_choice_is_never_overridden() {
             ..on()
         },
         DeviceSelector::named("A"),
-        Some(id("A")),
-    );
+    )
+    .running_on(id("A"));
     f.step(FollowEvent::Lost, &view(&["B"], Some("B")), now);
     assert_eq!(
         wanted(f.step(
@@ -110,7 +110,7 @@ fn an_explicit_choice_is_never_overridden() {
 #[test]
 fn the_default_is_followed_when_it_moves_or_its_device_goes() {
     let now = t0();
-    let mut f = Follow::running(on(), DeviceSelector::Default, Some(id("A")));
+    let mut f = Follow::running(on(), DeviceSelector::Default).running_on(id("A"));
     assert_eq!(
         wanted(f.step(FollowEvent::Look, &view(&["A", "B"], Some("A")), now)),
         None
@@ -132,7 +132,7 @@ fn the_default_is_followed_when_it_moves_or_its_device_goes() {
         "its device vanished"
     );
     // With no default at all there is nothing to open: it waits.
-    let mut f = Follow::running(on(), DeviceSelector::Default, Some(id("A")));
+    let mut f = Follow::running(on(), DeviceSelector::Default).running_on(id("A"));
     assert_eq!(
         wanted(f.step(FollowEvent::Look, &view(&[], None), now)),
         None
@@ -152,7 +152,7 @@ fn a_flapping_device_is_held_by_the_backoff() {
         ..on()
     };
     let now = t0();
-    let mut f = Follow::running(policy, DeviceSelector::named("A"), Some(id("A")));
+    let mut f = Follow::running(policy, DeviceSelector::named("A")).running_on(id("A"));
     let gone = view(&["B"], Some("B"));
     let back = view(&["A", "B"], Some("B"));
     let mut asked = Vec::new();
@@ -194,7 +194,7 @@ fn a_flapping_device_is_held_by_the_backoff() {
 #[test]
 fn the_backoff_clears_after_the_device_settles() {
     let now = t0();
-    let mut f = Follow::running(on(), DeviceSelector::named("A"), Some(id("A")));
+    let mut f = Follow::running(on(), DeviceSelector::named("A")).running_on(id("A"));
     let gone = view(&["B"], Some("B"));
     let back = view(&["A", "B"], Some("B"));
     // Four attempts in a row: the waits grow to 4 s.
@@ -227,7 +227,7 @@ fn the_backoff_clears_after_the_device_settles() {
 #[test]
 fn a_failed_restart_is_retried_after_the_backoff_only() {
     let now = t0();
-    let mut f = Follow::running(on(), DeviceSelector::Default, Some(id("A")));
+    let mut f = Follow::running(on(), DeviceSelector::Default).running_on(id("A"));
     let v = view(&["A", "B"], Some("B"));
     assert!(f.step(FollowEvent::Look, &v, now).is_some());
     // Stopped: the old device is broken until something opens.
@@ -247,7 +247,7 @@ fn a_failed_restart_is_retried_after_the_backoff_only() {
     );
     // Still running after the refusal: nothing broke, and the default
     // being B is what a retry is for (it is not on B).
-    let mut g = Follow::running(on(), DeviceSelector::Default, Some(id("B")));
+    let mut g = Follow::running(on(), DeviceSelector::Default).running_on(id("B"));
     assert!(
         g.step(
             FollowEvent::RestartFailed { running: true },
@@ -301,7 +301,7 @@ fn restarts_are_never_closer_than_the_base_wait() {
     let names = ["A", "B", "C"];
     for want in [DeviceSelector::Default, DeviceSelector::named("A")] {
         let now = t0();
-        let mut f = Follow::running(on(), want, Some(id("A")));
+        let mut f = Follow::running(on(), want).running_on(id("A"));
         let mut last: Option<u64> = None;
         let mut ms = 0u64;
         for _ in 0..2_000 {
@@ -333,7 +333,7 @@ fn restarts_are_never_closer_than_the_base_wait() {
 #[test]
 fn an_unknown_device_is_not_a_different_one() {
     let now = t0();
-    let mut f = Follow::running(on(), DeviceSelector::Default, None);
+    let mut f = Follow::running(on(), DeviceSelector::Default);
     for k in 0..10 {
         let v = view(&["A", "B"], Some("A"));
         assert!(f.step(FollowEvent::Look, &v, at(now, k * 60_000)).is_none());
@@ -346,7 +346,7 @@ fn an_unknown_device_is_not_a_different_one() {
 fn absence_from_the_list_does_not_end_a_stream() {
     let now = t0();
     let usb1 = DeviceId::nth("USB", 1);
-    let mut f = Follow::running(on(), DeviceSelector::Id(usb1.clone()), Some(usb1));
+    let mut f = Follow::running(on(), DeviceSelector::Id(usb1.clone())).running_on(usb1);
     let gone = view(&["Built-in"], Some("Built-in"));
     let renumbered = Snapshot::from_names(["USB"], [], Some("USB"), None);
     let back = Snapshot::from_names(["USB", "USB"], [], Some("USB"), None);
@@ -367,7 +367,7 @@ fn absence_from_the_list_does_not_end_a_stream() {
 #[test]
 fn a_held_policy_asks_for_nothing() {
     let now = t0();
-    let mut f = Follow::running(on(), DeviceSelector::Default, Some(id("A")));
+    let mut f = Follow::running(on(), DeviceSelector::Default).running_on(id("A"));
     f.hold(true);
     let v = view(&["A", "B"], Some("B"));
     assert!(f.step(FollowEvent::Look, &v, now).is_none());

@@ -36,14 +36,17 @@ use alloc::vec;
 use tutti_midi_protocol::{KeyTable, OctaveOffsets, TuningFrequency};
 use tutti_music::PitchClass;
 use tutti_ump::{NoteNumber, U7};
-use tutti_units::{Losses, Semitones};
+use tutti_units::{Losses, Ranged, Semitones};
 
-tutti_units::ranged! {
-    /// A count of tuning banks, or of programs in a bank: 1 to 128, since a bank
-    /// and a program are 7-bit.
-    #[derive(Eq, Hash, PartialOrd, Ord)]
-    TuningCount(u8), TuningCountOutOfRange, "within 1..=128", |raw| raw >= 1 && raw <= 128
-}
+/// A count of tuning banks, or of programs in a bank: 1 to 128, since a bank
+/// and a program are 7-bit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Ranged)]
+#[ranged(
+    error = TuningCountOutOfRange,
+    what = "within 1..=128",
+    valid = |raw| raw >= 1 && raw <= 128
+)]
+pub struct TuningCount(u8);
 
 /// How many tuning banks and programs a bank a core holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -77,7 +77,7 @@ use tutti_dsp::FrameCount;
 use tutti_dsp::StftGeometry;
 use tutti_dsp::smooth_toward;
 use tutti_dsp::{log_band_edges, octave_band_edges};
-use tutti_units::ranged;
+use tutti_units::Ranged;
 
 /// The smallest and largest window accepted.
 const WINDOWS: RangeInclusive<Samples> = Samples::new(64)..=Samples::new(1 << 16);
@@ -101,61 +101,76 @@ const MAX_POWER: f64 = 1e20;
 /// subnormals.
 const POWER_EPSILON: f64 = 1e-30;
 
-ranged! {
-    /// A time constant or a hold: within `0..=3600` seconds.
-    #[cfg_attr(
-        feature = "serde",
-        derive(serde::Serialize, serde::Deserialize),
-        serde(try_from = "Seconds", into = "Seconds")
-    )]
-    SpectrumTime(Seconds), SpectrumTimeError, "a spectrum time within 0..=3600 s",
-    |raw| raw.get() >= 0.0 && raw.get() <= 3600.0
-}
+/// A time constant or a hold: within `0..=3600` seconds.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "Seconds", into = "Seconds")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = SpectrumTimeError,
+    what = "a spectrum time within 0..=3600 s",
+    valid = |raw| raw.get() >= 0.0 && raw.get() <= 3600.0
+)]
+pub struct SpectrumTime(Seconds);
 
-ranged! {
-    /// The level silence and anything quieter reads: within `-300..=0` dB.
-    #[cfg_attr(
-        feature = "serde",
-        derive(serde::Serialize, serde::Deserialize),
-        serde(try_from = "Db", into = "Db")
-    )]
-    SpectrumFloor(Db), SpectrumFloorError, "a spectrum floor within -300..=0 dB",
-    |raw| raw.get() >= -300.0 && raw.get() <= 0.0
-}
+/// The level silence and anything quieter reads: within `-300..=0` dB.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "Db", into = "Db")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = SpectrumFloorError,
+    what = "a spectrum floor within -300..=0 dB",
+    valid = |raw| raw.get() >= -300.0 && raw.get() <= 0.0
+)]
+pub struct SpectrumFloor(Db);
 
-ranged! {
-    /// How fast a held peak falls, in [`Db`] per second: within `0..=10000`. No
-    /// unit covers a rate of decibels.
-    #[cfg_attr(
-        feature = "serde",
-        derive(serde::Serialize, serde::Deserialize),
-        serde(try_from = "Db", into = "Db")
-    )]
-    PeakDecay(Db), PeakDecayError, "a peak decay within 0..=10000 dB per second",
-    |raw| raw.get() >= 0.0 && raw.get() <= 10_000.0
-}
+/// How fast a held peak falls, in [`Db`] per second: within `0..=10000`. No
+/// unit covers a rate of decibels.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "Db", into = "Db")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = PeakDecayError,
+    what = "a peak decay within 0..=10000 dB per second",
+    valid = |raw| raw.get() >= 0.0 && raw.get() <= 10_000.0
+)]
+pub struct PeakDecay(Db);
 
-ranged! {
-    /// Bands per octave: within `1..=48`.
-    #[cfg_attr(
-        feature = "serde",
-        derive(serde::Serialize, serde::Deserialize),
-        serde(try_from = "usize", into = "usize")
-    )]
-    BandsPerOctave(usize), BandsPerOctaveError, "a band count per octave within 1..=48",
-    |raw| raw >= 1 && raw <= 48
-}
+/// Bands per octave: within `1..=48`.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "usize", into = "usize")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = BandsPerOctaveError,
+    what = "a band count per octave within 1..=48",
+    valid = |raw| raw >= 1 && raw <= 48
+)]
+pub struct BandsPerOctave(usize);
 
-ranged! {
-    /// The number of log-spaced bands: within `1..=4096`.
-    #[cfg_attr(
-        feature = "serde",
-        derive(serde::Serialize, serde::Deserialize),
-        serde(try_from = "usize", into = "usize")
-    )]
-    BandCount(usize), BandCountError, "a band count within 1..=4096",
-    |raw| raw >= 1 && raw <= 4096
-}
+/// The number of log-spaced bands: within `1..=4096`.
+#[cfg_attr(
+    feature = "serde",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(try_from = "usize", into = "usize")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(
+    error = BandCountError,
+    what = "a band count within 1..=4096",
+    valid = |raw| raw >= 1 && raw <= 4096
+)]
+pub struct BandCount(usize);
 
 /// How the per-output power is smoothed from frame to frame.
 #[derive(Debug, Clone, Copy, PartialEq)]

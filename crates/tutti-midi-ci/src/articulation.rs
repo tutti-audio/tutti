@@ -20,6 +20,7 @@ use tutti_ump::{
     Articulation, ArticulationError, Classification, CustomClassification, MidiChannel,
     NoteArticulation, U4, U7, U14, Voice2,
 };
+use tutti_units::Ranged;
 
 use super::{
     CiDeviceId, InquiryTarget, ProfileDataError, ProfileId, ProfileState, ProfileTable,
@@ -78,13 +79,15 @@ impl ArticulationLevel {
     }
 }
 
-tutti_units::ranged! {
-    /// The number of Variations a Subclass has in a receiver, `0..=16`
-    /// (M2-123 Tables 23 and 25); zero declares no sound for the Subclass.
-    #[derive(Default, Eq, PartialOrd, Ord, Hash)]
-    VariationCount(u8), NotVariationCount, "a Variation count within 0..=16",
-    |raw| raw <= 16
-}
+/// The number of Variations a Subclass has in a receiver, `0..=16`
+/// (M2-123 Tables 23 and 25); zero declares no sound for the Subclass.
+#[derive(Clone, Copy, Debug, PartialEq, Default, Eq, PartialOrd, Ord, Hash, Ranged)]
+#[ranged(
+    error = NotVariationCount,
+    what = "a Variation count within 0..=16",
+    valid = |raw| raw <= 16
+)]
+pub struct VariationCount(u8);
 
 /// The Variation counts of the 16 Subclasses of one Classification (M2-123
 /// Tables 23 and 25).

@@ -7,6 +7,7 @@
 
 use bitflags::bitflags;
 use tutti_ump::{CiVersion, DeviceIdentity, FunctionBlockId, U7, U28};
+use tutti_units::Ranged;
 
 use super::CI_VERSION;
 
@@ -48,19 +49,21 @@ bitflags! {
 /// byte stream). [`ReplyVersion2::function_block`] is `None` for it.
 const NO_FUNCTION_BLOCK_WIRE: u8 = 0x7F;
 
-tutti_units::ranged! {
-    /// The Receivable Maximum SysEx Message Size (M2-101 §5.5.3): 28 bits, and at
-    /// least 128.
-    ///
-    /// Every device must support System Exclusive messages of at least 128 bytes,
-    /// so 128 is the smallest value. A device that can initiate Profile Configuration
-    /// or Property Exchange must support at least 512 bytes:
-    /// whether a device is one is the caller's to say, so that floor is
-    /// [`INITIATOR_MIN`](Self::INITIATOR_MIN) and not checked here.
-    #[derive(Eq, PartialOrd, Ord, Hash)]
-    MaxSysexSize(u32), NotASysexSize, "a receivable SysEx size (128 to 2^28 - 1)",
-    |raw| raw >= 128 && raw <= 0x0FFF_FFFF
-}
+/// The Receivable Maximum SysEx Message Size (M2-101 §5.5.3): 28 bits, and at
+/// least 128.
+///
+/// Every device must support System Exclusive messages of at least 128 bytes,
+/// so 128 is the smallest value. A device that can initiate Profile Configuration
+/// or Property Exchange must support at least 512 bytes:
+/// whether a device is one is the caller's to say, so that floor is
+/// [`INITIATOR_MIN`](Self::INITIATOR_MIN) and not checked here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Ranged)]
+#[ranged(
+    error = NotASysexSize,
+    what = "a receivable SysEx size (128 to 2^28 - 1)",
+    valid = |raw| raw >= 128 && raw <= 0x0FFF_FFFF
+)]
+pub struct MaxSysexSize(u32);
 
 impl MaxSysexSize {
     /// The smallest size, 128 bytes (§5.5.3).

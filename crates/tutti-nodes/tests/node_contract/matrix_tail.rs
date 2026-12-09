@@ -27,11 +27,10 @@ use tutti_buffers::{
 use tutti_dsp::MatrixConvolver;
 use tutti_fixtures::Record;
 use tutti_graph::GraphBuilder;
-use tutti_graph_node::{Cx, Io, Node, Prepare, Shape, Status, Unforkable};
+use tutti_graph_node::{Cx, Io, Node, ParamNode, ParamSet, Prepare, Shape, Status, Unforkable};
 use tutti_node_contract::{drive, prepared};
-use tutti_nodes::{ConvolverNode, FirConvolverConfig};
-use tutti_rt::Param;
-use tutti_units::{Amplitude, SampleRate, Samples};
+use tutti_nodes::{ConvolverConfig, ConvolverNode, ConvolverPaths};
+use tutti_units::{SampleRate, Samples, UnitParam};
 
 const SR: SampleRate = SampleRate::SR_48K;
 const BLOCK: usize = 64;
@@ -222,9 +221,10 @@ fn a_linear_phase_node_parks_after_its_response() {
         .unwrap();
     let delay = fir.delay().get();
     let node = ConvolverNode::<f32>::from(
-        FirConvolverConfig::new(ChannelTopology::MONO, std::sync::Arc::new(fir.clone()))
-            .unwrap()
-            .block_size(Samples::new(64)),
+        ConvolverConfig::new(
+            ConvolverPaths::fir(ChannelTopology::MONO, std::sync::Arc::new(fir.clone())).unwrap(),
+        )
+        .block_size(Samples::new(64)),
     );
     assert_parks_at_the_tail(node, 64 + delay, delay);
 }
@@ -408,7 +408,7 @@ fn signal() -> Vec<f32> {
 /// port if given. A block the node answers `Silent` to is zeros, as the graph would leave it.
 fn direct(
     node: ConvolverNode<f32>,
-    gain: &Param<Amplitude>,
+    gain: &ParamSet,
     input: &[Vec<f32>],
     block: usize,
     signal: Option<&[f32]>,
@@ -417,7 +417,7 @@ fn direct(
     let mut out: Vec<Vec<f32>> = vec![Vec::new(); usize::from(node.outputs().count())];
     for (lo, hi) in [(0, 1500), (1500, input[0].len())] {
         if lo == 1500 {
-            gain.store(Amplitude::new(0.25));
+            assert_eq!(gain.set(UnitParam::Volume, 0.25), Ok(()));
         }
         let mut at = lo;
         while at < hi {
@@ -492,14 +492,17 @@ fn a_burst_after_a_parked_gap_is_a_fresh_nodes_at_any_block_size() {
         let input = stream(2);
         // The second burst alone through a fresh node at the gain it resumes at.
         let fresh = make();
-        fresh.gain().store(Amplitude::new(0.25));
+        assert_eq!(
+            ParamNode::<f32>::param_set(&fresh).set(UnitParam::Volume, 0.25),
+            Ok(())
+        );
         let second: Vec<Vec<f32>> = input.iter().map(|c| c[3000..STREAM].to_vec()).collect();
         let want = direct_once(fresh, &second);
 
         let mut first_render: Option<Vec<Vec<f32>>> = None;
         for block in [64usize, 37, 100, 128] {
             let node = make();
-            let gain = node.gain();
+            let gain = ParamNode::<f32>::param_set(&node);
             let continuous = direct(node, &gain, &input, block, None);
             for (c, w) in want.iter().enumerate() {
                 assert!(
@@ -521,7 +524,7 @@ fn a_burst_after_a_parked_gap_is_a_fresh_nodes_at_any_block_size() {
 
             // The same stream through a graph, which skips the node once it is parked.
             let node = make();
-            let gain = node.gain();
+            let gain = ParamNode::<f32>::param_set(&node);
             let (recording, log) = Recording::new(node);
             let mut g = GraphBuilder::new(ChannelLayout::EMPTY, ChannelLayout::STEREO);
             let source = g.add(Unforkable(Bursts {
@@ -538,7 +541,7 @@ fn a_burst_after_a_parked_gap_is_a_fresh_nodes_at_any_block_size() {
                 .expect("a two-node graph builds");
             r.set_block(Samples::new(block));
             let mut got = r.render(1500);
-            gain.store(Amplitude::new(0.25));
+            assert_eq!(gain.set(UnitParam::Volume, 0.25), Ok(()));
             for (a, b) in got.iter_mut().zip(r.render(STREAM - 1500)) {
                 a.extend(b);
             }
@@ -587,7 +590,7 @@ fn a_burst_after_a_parked_gap_is_a_fresh_nodes_with_a_driven_gain() {
         let mut first_render: Option<Vec<Vec<f32>>> = None;
         for block in [64usize, 37, 100, 128] {
             let node = make();
-            let gain = node.gain();
+            let gain = ParamNode::<f32>::param_set(&node);
             let got = direct(node, &gain, &input, block, Some(&signal));
             for (c, w) in want.iter().enumerate() {
                 assert!(
@@ -768,12 +771,16 @@ fn per_channel_node<F: tutti_dsp::FftFloat + tutti_dsp::Lerp, S: tutti_buffers::
     block_size: tutti_units::Samples,
 ) -> Result<tutti_nodes::ConvolverNode<F>, tutti_nodes::ConvolverError> {
     let width = tutti_buffers::ChannelLayout::try_from(irs.len()).expect("a test width fits");
-    tutti_nodes::ConvolverConfig::new(
+    tutti_nodes::ConvolverPaths::new(
         unassigned_bus(width),
         tutti_nodes::IrLayout::PerChannel,
         std::sync::Arc::new(tutti_nodes::ImpulseResponses::new(irs)),
     )
-    .map(|config| tutti_nodes::ConvolverNode::from(config.block_size(block_size)))
+    .map(|paths| {
+        tutti_nodes::ConvolverNode::from(
+            tutti_nodes::ConvolverConfig::new(paths).block_size(block_size),
+        )
+    })
 }
 
 /// Every input folded to mono, then one response per output, at the engine's placement of
@@ -784,12 +791,16 @@ fn folded_node<F: tutti_dsp::FftFloat + tutti_dsp::Lerp, S: tutti_buffers::Sampl
 ) -> Result<tutti_nodes::ConvolverNode<F>, tutti_nodes::ConvolverError> {
     let width = tutti_buffers::ChannelLayout::try_from(irs.len()).expect("a test width fits");
     let bus = tutti_buffers::ChannelTopology::default_for(width).expect("a test width fits a bus");
-    tutti_nodes::ConvolverConfig::new(
+    tutti_nodes::ConvolverPaths::new(
         bus,
         tutti_nodes::IrLayout::Folded,
         std::sync::Arc::new(tutti_nodes::ImpulseResponses::new(irs)),
     )
-    .map(|config| tutti_nodes::ConvolverNode::from(config.block_size(block_size)))
+    .map(|paths| {
+        tutti_nodes::ConvolverNode::from(
+            tutti_nodes::ConvolverConfig::new(paths).block_size(block_size),
+        )
+    })
 }
 
 /// True stereo from `[LL, LR, RL, RR]`.
@@ -801,19 +812,21 @@ fn true_stereo_node<F: tutti_dsp::FftFloat + tutti_dsp::Lerp, S: tutti_buffers::
     block_size: tutti_units::Samples,
 ) -> tutti_nodes::ConvolverNode<F> {
     tutti_nodes::ConvolverNode::from(
-        tutti_nodes::ConvolverConfig::matrix(
-            tutti_buffers::ChannelTopology::STEREO,
-            tutti_nodes::MatrixLayout::TrueStereo,
-            std::sync::Arc::new(
-                tutti_dsp::MatrixResponses::new(
-                    tutti_buffers::ChannelLayout::STEREO,
-                    tutti_buffers::ChannelLayout::STEREO,
-                    &[ll, lr, rl, rr],
-                )
-                .expect("four responses"),
-            ),
+        tutti_nodes::ConvolverConfig::new(
+            tutti_nodes::ConvolverPaths::matrix(
+                tutti_buffers::ChannelTopology::STEREO,
+                tutti_nodes::MatrixLayout::TrueStereo,
+                std::sync::Arc::new(
+                    tutti_dsp::MatrixResponses::new(
+                        tutti_buffers::ChannelLayout::STEREO,
+                        tutti_buffers::ChannelLayout::STEREO,
+                        &[ll, lr, rl, rr],
+                    )
+                    .expect("four responses"),
+                ),
+            )
+            .expect("four responses on a stereo pair"),
         )
-        .expect("four responses on a stereo pair")
         .block_size(block_size),
     )
 }
@@ -828,6 +841,11 @@ fn ambisonic_node<F: tutti_dsp::FftFloat + tutti_dsp::Lerp, S: tutti_buffers::Sa
     let layout = tutti_nodes::MatrixLayout::Ambisonic(input);
     let responses =
         tutti_dsp::MatrixResponses::new(layout.input(output).width(), output.width(), irs)?;
-    tutti_nodes::ConvolverConfig::matrix(output, layout, std::sync::Arc::new(responses))
-        .map(|config| tutti_nodes::ConvolverNode::from(config.block_size(block_size)))
+    tutti_nodes::ConvolverPaths::matrix(output, layout, std::sync::Arc::new(responses)).map(
+        |paths| {
+            tutti_nodes::ConvolverNode::from(
+                tutti_nodes::ConvolverConfig::new(paths).block_size(block_size),
+            )
+        },
+    )
 }

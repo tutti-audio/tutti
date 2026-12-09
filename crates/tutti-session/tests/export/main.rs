@@ -18,7 +18,7 @@ mod new_session;
 // Stems: a node's own output beside the main output, aligned to it, in one pass.
 #[cfg(feature = "export")]
 mod bounce_stems;
-// A bounce's `replace`: a path that exists is refused unless the bounce replaces it.
+// A bounce's file: a path that exists is replaced, or refused under `create_new`.
 #[cfg(feature = "export")]
 mod bounce_replace;
 // A bounce's dither: triangular unless it says otherwise.

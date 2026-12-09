@@ -108,6 +108,7 @@ struct table::NoteStart
 struct table::VoiceTable
 struct tuning::NoSuchTuning
 struct tuning::TuningCapacity
+struct tuning::TuningCount
 struct voicing::Glide
 struct voicing::VoiceAllocator
 struct voicing::VoiceConfig

@@ -69,10 +69,10 @@ fn an_f64_bounce_to_a_float64_file_reads_back_exactly() {
         &mut session(),
         Bounce::new()
             .range(Range::Seconds(Seconds::new(0.0), Seconds::new(0.01)))
-            .main_output(tutti_codec::ToFile::new(
-                &path,
-                Encoding::new(Format::Wav(Pcm::Float(FloatWidth::F64))),
-            ))
+            .main_output(
+                tutti_codec::ToFile::new(&path)
+                    .encoding(Encoding::new(Format::Wav(Pcm::Float(FloatWidth::F64)))),
+            )
             .tail(BounceTail::None),
     )
     .expect("the f64 bounce runs");

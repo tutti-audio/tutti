@@ -1,4 +1,4 @@
-//! [`FirConvolverConfig`]: a linear-phase filter through the convolver.
+//! [`ConvolverPaths::fir`]: a linear-phase filter through the convolver.
 
 use std::sync::Arc;
 
@@ -7,7 +7,7 @@ use tutti_dsp::{Fir, LinearPhaseDesign, MatchedBell, Sos, Tilt};
 use tutti_graph_node::Node;
 use tutti_units::{Db, Hz, Q, SampleRate, Samples, Tail};
 
-use super::{ConvolverError, ConvolverNode, FirConvolverConfig};
+use super::{ConvolverConfig, ConvolverError, ConvolverNode, ConvolverPaths};
 use crate::test_support::render_f64;
 
 const RATE: SampleRate = SampleRate::SR_48K;
@@ -37,8 +37,7 @@ fn bus(width: u16) -> ChannelTopology {
 
 fn node(width: u16, fir: &Fir) -> ConvolverNode<f64> {
     ConvolverNode::from(
-        FirConvolverConfig::new(bus(width), Arc::new(fir.clone()))
-            .unwrap()
+        ConvolverConfig::new(ConvolverPaths::fir(bus(width), Arc::new(fir.clone())).unwrap())
             .block_size(Samples::new(BLOCK)),
     )
 }
@@ -82,6 +81,29 @@ fn the_declared_latency_is_the_block_plus_half_the_taps_less_one() {
     let shape = node(1, &fir).shape();
     assert_eq!(shape.latency.samples().get(), BLOCK + (n - 1) / 2);
     assert_eq!(shape.tail, Tail::Finite(Samples::new((n - 1) / 2)));
+}
+
+/// A zero-latency FIR node declares the filter's delay `(N - 1) / 2` and nothing of the block,
+/// its tail the same remaining `(N - 1) / 2`, and a flat target peaks at that latency.
+#[test]
+fn a_zero_latency_fir_declares_only_half_the_taps_less_one() {
+    let none: [Sos; 0] = [];
+    let fir = design(&none);
+    let n = fir.len().get();
+    let node = ConvolverNode::<f64>::from(
+        ConvolverConfig::new(ConvolverPaths::fir(bus(1), Arc::new(fir.clone())).unwrap())
+            .block_size(Samples::new(BLOCK))
+            .zero_latency(true),
+    );
+    let shape = node.shape();
+    assert_eq!(shape.latency.samples().get(), (n - 1) / 2);
+    assert_eq!(shape.tail, Tail::Finite(Samples::new((n - 1) / 2)));
+    let latency = (n - 1) / 2;
+    let out = &impulse_response(node, 1, &[0], latency + n + BLOCK)[0];
+    let peak = (0..out.len())
+        .max_by(|&a, &b| out[a].abs().total_cmp(&out[b].abs()))
+        .unwrap();
+    assert_eq!(peak, latency);
 }
 
 /// A flat target is a unit impulse at the centre of the taps, so the node's impulse response
@@ -142,7 +164,7 @@ fn channels_do_not_couple() {
 fn a_bus_of_no_channels_is_refused_by_name() {
     let fir = design(&bands());
     assert_eq!(
-        FirConvolverConfig::new(ChannelTopology::EMPTY, Arc::new(fir)).unwrap_err(),
+        ConvolverPaths::fir(ChannelTopology::EMPTY, Arc::new(fir)).unwrap_err(),
         ConvolverError::NoChannels
     );
 }

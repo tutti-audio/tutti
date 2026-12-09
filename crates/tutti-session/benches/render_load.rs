@@ -81,7 +81,8 @@
 use std::sync::Arc;
 use tutti_buffers::{ChannelLayout, ChannelTopology, Interleaved, InterleavedMut, MaxBlock, Mono};
 use tutti_nodes::{
-    BusStripConfig, ConvolverConfig, ImpulseResponses, IrLayout, LimiterConfig, LimiterControls,
+    BusStripConfig, ConvolverConfig, ConvolverPaths, ImpulseResponses, IrLayout, LimiterConfig,
+    LimiterControls,
 };
 use tutti_sampler::testing::placed_config;
 
@@ -328,11 +329,13 @@ fn scene(block: usize, workers: Workers, variant: Variant) -> Session {
         d.extend([NodeDecl::new(
             "conv",
             ConvolverConfig::new(
-                ChannelTopology::STEREO,
-                IrLayout::PerChannel,
-                Arc::new(ImpulseResponses::new(&[Mono::new(&l), Mono::new(&r)])),
+                ConvolverPaths::new(
+                    ChannelTopology::STEREO,
+                    IrLayout::PerChannel,
+                    Arc::new(ImpulseResponses::new(&[Mono::new(&l), Mono::new(&r)])),
+                )
+                .unwrap(),
             )
-            .unwrap()
             .block_size(Samples::new(PARTITION)),
         )]);
         for &send in &sends {

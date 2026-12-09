@@ -12,7 +12,7 @@ use tutti_cpal::{DeviceId, DeviceSelector};
 use tutti_engine::{ManualStreamDriver, OutputSpec};
 use tutti_fixtures::{HANG_GUARD, wait_until};
 use tutti_nodes::testing::Const;
-use tutti_session::{Error, LiveSession, Session, SessionEvent, SystemSession};
+use tutti_session::{Error, LiveSession, Rerate, Session, SessionEvent, SystemSession};
 use tutti_units::{SampleRate, Samples};
 
 const BLOCK: usize = 480;
@@ -469,7 +469,7 @@ fn a_restart_report_no_update_read_is_reported_after_the_switch() {
         .build_device_on(stereo(SampleRate::SR_48K), driver)
         .expect("builds with no device");
     let (driver, _new) = ManualStreamDriver::new();
-    live.restart_on(stereo(SampleRate::SR_44K1), driver, None, None)
+    live.restart_on(stereo(SampleRate::SR_44K1), driver, Rerate::new())
         .expect("restarts");
     let mut system = live
         .into_system_clock()

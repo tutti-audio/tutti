@@ -894,7 +894,7 @@ fn a_gave_up_node_is_revived_by_a_load_composed_from_its_state() {
         let view = s.plugin_view(node).unwrap();
         view.state()
             .withheld()
-            .or(view.state().last_good())
+            .or(view.state().last_good().map(|good| good.saved))
             .cloned()
             .expect("a node that gave up still reads the state worth keeping")
     };
@@ -1362,6 +1362,7 @@ fn a_replacement_with_other_ports_is_refused_and_the_graph_stays_editable() {
         .state()
         .last_good()
         .unwrap()
+        .saved
         .state()
         .bytes()
         .to_vec();
@@ -1550,6 +1551,7 @@ fn a_snapshot_that_kills_the_load_is_withheld_from_the_next_attempt() {
         .state()
         .last_good()
         .unwrap()
+        .saved
         .state()
         .bytes()
         .to_vec();
@@ -1606,6 +1608,7 @@ fn a_snapshot_that_kills_the_load_is_withheld_from_the_next_attempt() {
         .state()
         .last_good()
         .expect("a new snapshot")
+        .saved
         .state()
         .bytes();
     assert_ne!(fresh, users.as_slice(), "the plugin is at its defaults");

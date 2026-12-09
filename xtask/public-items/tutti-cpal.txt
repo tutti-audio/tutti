@@ -88,6 +88,7 @@ struct output::AudioEngine
 struct output::OutputConfig
 struct output::Resolved
 struct poller::DevicePoller
+struct poller::PollInterval
 struct roster::DeviceId
 struct roster::DeviceRoster
 struct roster::Snapshot

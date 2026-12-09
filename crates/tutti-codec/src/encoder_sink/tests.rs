@@ -8,6 +8,7 @@ use tutti_buffers::ChannelSet;
 use tutti_buffers::ChannelTopology;
 use tutti_buffers::FloatWidth;
 use tutti_buffers::{Interleaved, Sink};
+use tutti_platform::InPlace;
 use tutti_units::{SampleRate, Samples};
 
 /// One write of `samples`, viewed at the sink's own width.
@@ -29,7 +30,7 @@ fn sink_of(
         None => options,
     };
     Ok(EncoderSink::new(
-        options.file(path).in_place().replace().create()?,
+        options.file(InPlace::new(path.as_ref())).create()?,
     ))
 }
 

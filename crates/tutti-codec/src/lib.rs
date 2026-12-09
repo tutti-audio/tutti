@@ -14,20 +14,24 @@
 //!   `ChannelSet`, and `ChannelSet::default_for` states the engine's order for a bare width.
 //! - `EncoderOptions::new(&spec)` is how a file is begun: chained options (`dither_seed`,
 //!   `planned`, `limit_frames`), then `wrap(sink)` for an `Encoder` over any `Write + Seek`, or
-//!   `file(path)` for the `FileOptions` of a file (`replace`, `in_place`) and `create()` for a
-//!   `FileEncoder`. An `Encoder` has a fallible `write(block)` and `finish()`. A `FileEncoder`
-//!   is staged by default: it writes beside the path and moves the file into place on `finish`
+//!   `file(target)` for the `FileOptions` of a file (a path, a `Staged` or an `InPlace`, held as a
+//!   `DiskTarget`) and `create()` for a `FileEncoder`. An `Encoder` has a fallible `write(block)`
+//!   and `finish()`. A `FileEncoder` is staged by default: it writes beside the path and moves the file into place on `finish`
 //!   (which returns `()`: the file is synced and closed first, so nothing holds it open);
-//!   dropping it first removes the file, and so does `finish` after a failed `write`. With
-//!   `in_place` it writes the path from the start, and a recording cut short is kept. An
-//!   existing file at the path is refused (`EncodeError::Exists`) unless `replace` is set.
+//!   dropping it first removes the file, and so does `finish` after a failed `write`. An
+//!   `InPlace` target writes the path from the start, and a recording cut short is kept. An
+//!   existing file at the path is replaced unless the target is `create_new`
+//!   (`EncodeError::Exists`).
 //! - `EncoderSink` is the file sink, `FileIn`'s mirror: a `Sink` over a `FileEncoder`, for any
 //!   `Format` the build can write. It keeps the first write error (later writes are skipped and
 //!   return `SinkFailed`), and `finalize` is `FileEncoder::finish_keeping`, so a recording cut
 //!   short is kept, with the first error in `Kept`.
 //! - `Encoding` is the pipeline in front of the encoder: the `Format` plus the `channels` it is
 //!   folded onto (`tutti_buffers::Fold::to_channels`; the source's by default), a `Resample` and
-//!   the dither seed. `ToFile` is a path and its `Encoding` (`replace`, `in_place`).
+//!   the dither seed. `ToFile::new(path)` names a file, `.encoding(..)` states its `Encoding`
+//!   (else the path's extension picks the format where the file is written,
+//!   `EncodeError::UnknownExtension`), `create_new` and `in_place` say what happens to what is
+//!   at the path, and `with_path` is a like file at another path (format and resample kept, channels and seed its own).
 //!   `write(&wave, &to_file)` saves a whole `Wave` (folded, resampled, quantized, put in place),
 //!   `encode(&wave, &encoding)` gives the bytes of the same file in memory, and a `Chain` is the streaming form
 //!   of both: blocks in, then `finalize` and `Closed::commit`, with a gain `set_gain` can apply.
@@ -80,6 +84,7 @@ mod chain;
 mod contract;
 mod decode;
 mod decode_error;
+mod disk_target;
 mod encoder;
 mod encoder_sink;
 mod encoding;
@@ -108,6 +113,7 @@ pub use chain::{Chain, Closed, Landed};
 pub use decode::{FileIn, WaveDecode, WaveMetadata, read_any, read_wave, read_wave_metadata};
 pub use decode::{can_decode, decodable_extensions};
 pub use decode_error::DecodeError;
+pub use disk_target::DiskTarget;
 pub use encoder::{
     Encoder, EncoderOptions, FileEncoder, FileOptions, FinalizedFile, Kept, Unfinished,
 };

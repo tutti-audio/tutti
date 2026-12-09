@@ -47,7 +47,7 @@ use crate::BlockMismatch;
 use crate::block::expect_widths;
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_buffers::{Float, InputOutput, Mono};
-use tutti_units::{Amplitude, Db, SampleRate, Samples, Seconds};
+use tutti_units::{Amplitude, Db, Ranged, SampleRate, Samples, Seconds};
 
 use super::curves::{FloatCurve, LimiterCurve, level_db, limiter_gain};
 use super::gain_pass::{CHUNK, level};
@@ -138,18 +138,20 @@ impl Default for LimiterControls {
     }
 }
 
-tutti_units::ranged! {
-    /// How far ahead a limiter looks: the delay it runs its gain decision ahead of the
-    /// audio by, and so the processing latency it declares to PDC.
-    ///
-    /// A range-checked value: finite, above zero and at most [`CAP`](Self::CAP).
-    /// [`new`](Self::new) refuses anything else and never clamps, since the lookahead is the
-    /// latency the graph compensates, and a silently different figure would misalign
-    /// everything downstream.
-    #[derive(PartialOrd)]
-    Lookahead(Seconds), LookaheadError, "a lookahead, above zero and at most one second",
-    |raw| raw.get().is_finite() && raw.get() > 0.0 && raw.get() <= Lookahead::CAP.get()
-}
+/// How far ahead a limiter looks: the delay it runs its gain decision ahead of the
+/// audio by, and so the processing latency it declares to PDC.
+///
+/// A range-checked value: finite, above zero and at most [`CAP`](Self::CAP).
+/// [`new`](Self::new) refuses anything else and never clamps, since the lookahead is the
+/// latency the graph compensates, and a silently different figure would misalign
+/// everything downstream.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Ranged)]
+#[ranged(
+    error = LookaheadError,
+    what = "a lookahead, above zero and at most one second",
+    valid = |raw| raw.get().is_finite() && raw.get() > 0.0 && raw.get() <= Lookahead::CAP.get()
+)]
+pub struct Lookahead(Seconds);
 
 impl Lookahead {
     /// The lookahead of a limiter built without one: 5 ms, which catches peaks
