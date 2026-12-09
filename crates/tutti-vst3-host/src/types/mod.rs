@@ -83,8 +83,8 @@ pub struct PluginInfo {
     pub id: tutti_plugin_types::Uid,
     /// Display name from the factory's class info.
     pub name: String,
-    /// Vendor string; empty when the factory declares none.
-    pub vendor: String,
+    /// Vendor string; `None` when neither the class nor the factory declares one.
+    pub vendor: Option<String>,
     /// The class's version string verbatim (`PClassInfo2::version`, such as `"1.0.0.512"`);
     /// [`PluginVersion::Absent`] when the class declares none.
     pub version: PluginVersion,
@@ -126,7 +126,7 @@ impl PluginInfo {
         Self {
             id,
             name: name.into(),
-            vendor: String::new(),
+            vendor: None,
             version: PluginVersion::Absent,
             num_inputs: 2,
             num_outputs: 2,
@@ -139,10 +139,10 @@ impl PluginInfo {
         }
     }
 
-    /// Sets the vendor string.
+    /// Sets the vendor; a plugin that declares none keeps `None`.
     #[must_use]
     pub fn vendor(mut self, vendor: impl Into<String>) -> Self {
-        self.vendor = vendor.into();
+        self.vendor = Some(vendor.into());
         self
     }
 

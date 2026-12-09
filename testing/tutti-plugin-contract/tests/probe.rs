@@ -124,7 +124,7 @@ fn assert_shared_plugin(d: &PluginDescriptor, format: &str) {
 
 fn assert_named(d: &PluginDescriptor, format: &str, name: &str) {
     assert_eq!(d.name, name);
-    assert_eq!(d.vendor, "Tutti");
+    assert_eq!(d.vendor.as_deref(), Some("Tutti"));
     assert_eq!(d.class.format_name(), format, "{d:?}");
 }
 

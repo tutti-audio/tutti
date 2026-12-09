@@ -137,8 +137,8 @@ pub struct DescriptorInfo {
     pub id: String,
     /// Display name.
     pub name: String,
-    /// Vendor, empty when omitted.
-    pub vendor: String,
+    /// Vendor; `None` when the descriptor's is null or empty.
+    pub vendor: Option<String>,
     /// Version string.
     pub version: String,
     /// URL, empty when omitted.
@@ -509,7 +509,7 @@ unsafe fn describe(d: &clap_plugin_descriptor) -> DescriptorInfo {
         DescriptorInfo {
             id: lossy(d.id),
             name: lossy(d.name),
-            vendor: lossy(d.vendor),
+            vendor: Some(lossy(d.vendor)).filter(|v| !v.is_empty()),
             version: lossy(d.version),
             url: lossy(d.url),
             description: lossy(d.description),
@@ -651,6 +651,41 @@ mod tests {
 }
 
 #[cfg(test)]
+mod vendor_tests {
+    use super::*;
+
+    /// A descriptor whose only varying field is the vendor pointer.
+    fn vendor_of(vendor: *const c_char) -> Option<String> {
+        let d = clap_plugin_descriptor {
+            clap_version: clap_sys::version::CLAP_VERSION,
+            id: c"com.example.x".as_ptr(),
+            name: c"x".as_ptr(),
+            vendor,
+            url: std::ptr::null(),
+            manual_url: std::ptr::null(),
+            support_url: std::ptr::null(),
+            version: std::ptr::null(),
+            description: std::ptr::null(),
+            features: std::ptr::null(),
+        };
+        // SAFETY: every string field is null or a nul-terminated literal, and
+        // `features` is null.
+        unsafe { describe(&d).vendor }
+    }
+
+    /// A descriptor's vendor is `None` when its pointer is null or its string
+    /// is empty, and the string itself otherwise.
+    ///
+    /// Spec: tutti.load.describe#1
+    #[test]
+    fn a_vendor_the_descriptor_omits_reads_as_none() {
+        assert_eq!(vendor_of(std::ptr::null()), None);
+        assert_eq!(vendor_of(c"".as_ptr()), None);
+        assert_eq!(vendor_of(c"x".as_ptr()), Some("x".to_string()));
+    }
+}
+
+#[cfg(test)]
 mod select_tests {
     use super::*;
 
@@ -662,7 +697,7 @@ mod select_tests {
         DescriptorInfo {
             id: id.to_string(),
             name: String::new(),
-            vendor: String::new(),
+            vendor: None,
             version: String::new(),
             url: String::new(),
             description: String::new(),

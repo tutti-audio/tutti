@@ -20,7 +20,7 @@ pub(crate) mod wire;
 /// self-describing, a struct is positional and an enum is a varint over declaration
 /// order. Any change to a serialized type's shape, an appended field and an
 /// appended variant included, moves this.
-pub const PROTOCOL_VERSION: u32 = 92;
+pub const PROTOCOL_VERSION: u32 = 93;
 
 /// Largest frame body the control connection carries, either way, in bytes.
 ///
@@ -630,7 +630,10 @@ mod tests {
                 "LoadPlugin",
                 ControlReply::PluginLoaded {
                     id: PluginId::Vst3(Uid::new([0; 16])),
-                    descriptor: Box::new(PluginDescriptor::new("", PluginClass::Unknown)),
+                    descriptor: Box::new(PluginDescriptor {
+                        vendor: Some("Tutti".into()),
+                        ..PluginDescriptor::new("", PluginClass::Unknown)
+                    }),
                     loaded: Box::default(),
                     negotiated_format: FloatWidth::F32,
                     state_error: None,

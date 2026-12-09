@@ -420,20 +420,21 @@ pub(super) fn build_plugin_info_raw(library: &Library, class: &AudioClass) -> Pl
     // They differ on distributor-published bundles, where the factory names the
     // distributor and the class names the maker — reading only the factory
     // credits the wrong one.
-    let vendor = class.vendor.clone().unwrap_or_else(|| {
-        library
-            .factory_info()
-            .map(|info| info.vendor)
-            .unwrap_or_default()
-    });
+    let vendor = class
+        .vendor
+        .clone()
+        .or_else(|| library.factory_info().and_then(|info| info.vendor));
     // The real version string lives on the class (e.g. "1.0.0.512",
     // Major.Minor.Subversion.Build), and is kept as the plugin wrote it. A class that
     // declares none is `Absent`.
     let version = PluginVersion::text(class.version.clone().unwrap_or_default());
 
-    PluginInfo::new(id_of(&class.cid), class.name.clone())
-        .vendor(vendor)
-        .version(version)
+    let info = PluginInfo::new(id_of(&class.cid), class.name.clone());
+    let info = match vendor {
+        Some(vendor) => info.vendor(vendor),
+        None => info,
+    };
+    info.version(version)
         .audio_io(0, 0)
         .bus_channels(Vec::new(), Vec::new())
         .midi(false)

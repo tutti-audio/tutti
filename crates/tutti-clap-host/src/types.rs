@@ -24,8 +24,8 @@ pub struct PluginInfo {
     pub id: String,
     /// Display name for user-facing lists.
     pub name: String,
-    /// Vendor name; empty when the descriptor omits it.
-    pub vendor: String,
+    /// Vendor name; `None` when the descriptor omits it.
+    pub vendor: Option<String>,
     /// The `clap_plugin_descriptor` version string verbatim, not parsed or ordered by this
     /// crate; [`PluginVersion::Absent`] when the descriptor omits it.
     pub version: PluginVersion,
@@ -45,7 +45,7 @@ impl PluginInfo {
         Self {
             id: id.into(),
             name: name.into(),
-            vendor: String::new(),
+            vendor: None,
             version: PluginVersion::Absent,
             url: String::new(),
             description: String::new(),
@@ -56,7 +56,7 @@ impl PluginInfo {
     /// Sets the plugin vendor (builder style).
     #[must_use]
     pub fn vendor(mut self, vendor: impl Into<String>) -> Self {
-        self.vendor = vendor.into();
+        self.vendor = Some(vendor.into());
         self
     }
 
@@ -91,7 +91,8 @@ impl PluginInfo {
 
 impl fmt::Display for PluginInfo {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{} v{} by {}", self.name, self.version, self.vendor)
+        let vendor = self.vendor.as_deref().unwrap_or("unknown");
+        write!(f, "{} v{} by {}", self.name, self.version, vendor)
     }
 }
 

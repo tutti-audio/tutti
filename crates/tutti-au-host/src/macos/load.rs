@@ -102,7 +102,7 @@ impl AuLoaded {
                     id.clone(),
                     PluginDescriptor {
                         name: info.name,
-                        vendor: info.manufacturer,
+                        vendor: Some(info.manufacturer),
                         version: info.version,
                         class: PluginClass::Au {
                             component_type: class_of(info.component_type),

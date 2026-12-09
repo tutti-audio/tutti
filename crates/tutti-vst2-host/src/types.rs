@@ -25,8 +25,8 @@ pub struct PluginInfo {
     /// Display name from `effGetEffectName`, or the file stem if the plugin
     /// declares none.
     pub name: String,
-    /// Vendor string from `effGetVendorString`; empty if the plugin declines.
-    pub vendor: String,
+    /// Vendor string from `effGetVendorString`; `None` if the plugin declines.
+    pub vendor: Option<String>,
     /// `AEffect::version`, a bare `i32` the spec gives no encoding, kept as the integer
     /// ([`PluginVersion::Integer`]) rather than decoded into parts.
     pub version: PluginVersion,

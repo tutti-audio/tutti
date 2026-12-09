@@ -1202,7 +1202,7 @@ impl PluginInstance {
             // Replaced below, once the plugin has been asked.
             info: Info {
                 name: String::new(),
-                vendor: String::new(),
+                vendor: None,
                 unique_id: 0,
                 version: 0,
                 category: Ok(Category::Unknown),
@@ -1259,7 +1259,8 @@ impl PluginInstance {
 
             plug.info = Info {
                 name,
-                vendor: plug.read_string(op::GetVendorName, MAX_VENDOR_STR_LEN),
+                vendor: Some(plug.read_string(op::GetVendorName, MAX_VENDOR_STR_LEN))
+                    .filter(|v| !v.is_empty()),
                 unique_id: effect.uniqueId,
                 version: effect.version,
                 category,

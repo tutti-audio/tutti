@@ -69,9 +69,12 @@ fn load_failed(bundle_path: &Path, error: LoadError) -> ClapError {
 }
 
 fn info_of(d: &DescriptorInfo) -> PluginInfo {
-    PluginInfo::new(d.id.clone(), d.name.clone())
-        .vendor(d.vendor.clone())
-        .version(PluginVersion::text(d.version.clone()))
+    let info = PluginInfo::new(d.id.clone(), d.name.clone());
+    let info = match d.vendor.clone() {
+        Some(vendor) => info.vendor(vendor),
+        None => info,
+    };
+    info.version(PluginVersion::text(d.version.clone()))
         .url(d.url.clone())
         .description(d.description.clone())
         .features(d.features.clone())

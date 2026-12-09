@@ -120,7 +120,7 @@ fn host_loads_probe_and_reports_declared_metadata() {
     // `AEffect::uniqueId` at the wrong offset or with the wrong signedness.
     assert_eq!(meta.id, PROBE_UNIQUE_ID as u32);
     assert_eq!(meta.name, "Tutti VST2 Probe");
-    assert_eq!(meta.vendor, "Tutti");
+    assert_eq!(meta.vendor.as_deref(), Some("Tutti"));
     // The probe's defaults: stereo in, stereo out, four parameters.
     assert_eq!(instance.loaded().pins().0.count(), 2);
     assert_eq!(instance.loaded().pins().1.count(), 2);

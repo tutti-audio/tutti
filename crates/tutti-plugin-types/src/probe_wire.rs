@@ -25,7 +25,7 @@ const TAG: [u8; 4] = *b"TPRB";
 /// version mismatch is [`ResultError::ProtocolMismatch`] and not a decode
 /// error. Nothing derives the version from the types; a test that pinned the
 /// bytes of a value would pin tutti's own output, which is no spec.
-const VERSION: u8 = 9;
+const VERSION: u8 = 10;
 
 /// Magic, the version, then the payload length as a little-endian `u64`.
 const HEADER: usize = TAG.len() + 1 + 8;
@@ -190,10 +190,11 @@ mod tests {
     };
 
     fn described_as(cacheability: Cacheability) -> ProbeOutcome {
-        let plugin = |id: &str, widths| {
+        let plugin = |id: &str, widths: Option<Widths>| {
             Described::new(
                 PluginId::Clap(id.into()),
                 PluginDescriptor {
+                    vendor: widths.map(|_| "Tutti".to_string()),
                     widths,
                     ..PluginDescriptor::new(id, PluginClass::Unknown)
                 },
