@@ -726,19 +726,11 @@ impl DeviceRestart {
         }
     }
 
-    /// This restart stating what the new device's channels are
-    /// ([`Rerate::topology`]).
+    /// This restart re-preparing the session with `rerate`
+    /// ([`rerate`](Self::rerate)).
     #[must_use]
-    pub fn topology(mut self, topology: ChannelTopology) -> Self {
-        self.rerate = self.rerate.topology(topology);
-        self
-    }
-
-    /// This restart preparing the graph for blocks of up to `max_block`
-    /// ([`Rerate::max_block`]).
-    #[must_use]
-    pub fn max_block(mut self, max_block: MaxBlock) -> Self {
-        self.rerate = self.rerate.max_block(max_block);
+    pub fn rerate(mut self, rerate: Rerate) -> Self {
+        self.rerate = rerate;
         self
     }
 

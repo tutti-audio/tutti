@@ -236,10 +236,9 @@ fn device::Device::opened_id
 fn device::Device::spec
 fn device::Device::start_with
 fn device::Device::stop
-fn device::DeviceRestart::max_block
 fn device::DeviceRestart::new
 fn device::DeviceRestart::quantum
-fn device::DeviceRestart::topology
+fn device::DeviceRestart::rerate
 fn device::DeviceRestarted::rate_changed
 fn device::Rerate::max_block
 fn device::Rerate::new
