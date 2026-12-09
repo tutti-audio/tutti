@@ -103,7 +103,7 @@ pub(crate) use channels::COMMAND_QUEUE_SIZE;
 pub use channels::Replies;
 pub(crate) use channels::response_ring;
 pub(crate) use channels::{BATCH_OUTCOMES, BatchOutcome};
-use channels::{Channels, SaveHold};
+use channels::{CallHold, Channels};
 use lifecycle::Lifecycle;
 use messages::{
     Allowance, Asked, AudioCommand, AudioResponse, Call, ControlCommand, Lost, Outcome, Received,
@@ -688,24 +688,6 @@ impl AudioBridge {
         }
     }
 
-    /// Makes every write made so far stale: a state or preset load replaced the
-    /// values they were written against, so none still in its slot lands after it,
-    /// and none the lane owes again (a request the server did not hand over) is
-    /// sent: the lane voids what it drained in an earlier epoch before it builds
-    /// the next request.
-    ///
-    /// **The overlap window:** a write the audio lane has already taken into a
-    /// request it is sending is past the slots and is not voided. The load rides
-    /// the control lane, which waits for the blocks pushed before it, so such a
-    /// write reaches the server before the load and the load replaces it; one in
-    /// a block the lane sends after the load was asked for can land after it, as
-    /// a block overlaps any host call (the in-process path has the same window).
-    pub(crate) fn reset_host_edits(&self) {
-        if let Some(table) = self.host_edits.lock().as_mut() {
-            table.writer.reset();
-        }
-    }
-
     /// The host's writes the plugin has not applied, newest per parameter: from
     /// the writer's own record, so it never waits for the server
     /// ([`EditWriter::pending`]). Empty before the first write.
@@ -977,8 +959,7 @@ impl AudioBridge {
     // --- Main-thread sync request+response ---
 
     /// The object a state travels as: the one copy of it the host makes, on the
-    /// calling thread, which the bridge sends as it is. Voids the writes made so
-    /// far (they were made against the values the load replaces).
+    /// calling thread, which the bridge sends as it is.
     ///
     /// # Errors
     ///
@@ -995,7 +976,6 @@ impl AudioBridge {
         if self.lifecycle.is_crashed() {
             return Err(StateError::PluginCrashed);
         }
-        self.reset_host_edits();
         tutti_plugin_types::check_state_len(data.len()).map_err(StateError::too_large)?;
         let blob = Blob::create(data).map_err(|e| {
             StateError::Rejected(format!("the state could not be made into an object: {e}"))
@@ -1280,7 +1260,7 @@ impl AudioBridge {
         state_use: StateUse,
     ) -> (
         Vec<(ParamId, Normalized)>,
-        Option<SaveHold>,
+        Option<CallHold>,
         Option<Ask<bool>>,
     ) {
         match state_use {
@@ -1299,18 +1279,36 @@ impl AudioBridge {
     /// as [`save_state`](Self::save_state) is: [`StateError::Stalled`] at
     /// [`Timeouts::state`]. The server may apply a state whose answer is no
     /// longer awaited. A refusal to answer is not an acceptance.
+    ///
+    /// **A request that is sent voids the writes made before it and holds the
+    /// host's later writes until its outcome** (an answer, the plugin's refusal,
+    /// a lost reply, the queue's refusal or the lane's end): the lanes are not
+    /// ordered, so a write made after this call is sent after the load, by the
+    /// first block or flush after the hold ends. A write the audio lane already
+    /// took into a request sent before the load reaches the server first and the
+    /// load replaces it. A call that never leaves (a crashed plugin, a state over
+    /// [`MAX_STATE_BYTES`], an object that could not be made) voids and holds
+    /// nothing.
+    ///
+    /// [`MAX_STATE_BYTES`]: tutti_plugin_types::MAX_STATE_BYTES
     pub fn load_state(
         &self,
         data: &[u8],
         state_use: StateUse,
     ) -> Answer<std::result::Result<(), StateError>> {
         match self.state_message(data, state_use) {
-            Ok(announced) => self.answer_with(
-                |call| ControlCommand::ask_announcing(announced, call),
-                Allowance::State,
-                None,
-                |outcome| Some(state_loaded(typed::<LoadState>(outcome))),
-            ),
+            Ok(announced) => {
+                let hold = self.begin_restore();
+                self.answer_with(
+                    |call| ControlCommand::ask_announcing(announced, call),
+                    Allowance::State,
+                    None,
+                    move |outcome| {
+                        drop(hold);
+                        Some(state_loaded(typed::<LoadState>(outcome)))
+                    },
+                )
+            }
             Err(error) => Answer::ready(Err(error)),
         }
     }
@@ -1319,10 +1317,12 @@ impl AudioBridge {
     /// bridge has no answer ([`PresetError::Lost`], `Busy`, `Stalled`), filled
     /// and bounded as [`save_state`](Self::save_state) is:
     /// [`PresetError::Stalled`] at [`Timeouts::param`]. On an error a caller
-    /// must leave its selection where it was.
+    /// must leave its selection where it was. Voids and holds the host's writes
+    /// as [`load_state`](Self::load_state) does.
     pub fn load_preset(&self, id: PresetId) -> Answer<std::result::Result<(), PresetError>> {
-        self.reset_host_edits();
-        self.call_answer(LoadPreset { id }, Allowance::Query, None, |a| {
+        let hold = (!self.lifecycle.is_crashed()).then(|| self.begin_restore());
+        self.call_answer(LoadPreset { id }, Allowance::Query, None, move |a| {
+            drop(hold);
             Some(preset_loaded(a))
         })
     }
@@ -1369,23 +1369,46 @@ impl AudioBridge {
     /// The writes no block has applied, read and the hold on later ones begun at
     /// one moment, under the lock every write is made under: a write is either in
     /// the pending list or made after the hold began.
-    fn pending_and_hold(&self) -> (Vec<(ParamId, Normalized)>, SaveHold) {
-        let table = self.host_edits.lock();
-        let pending = table
-            .as_ref()
-            .map(|table| table.writer.pending())
-            .unwrap_or_default();
+    fn pending_and_hold(&self) -> (Vec<(ParamId, Normalized)>, CallHold) {
+        self.begin_hold(|table| {
+            table
+                .as_ref()
+                .map(|table| table.writer.pending())
+                .unwrap_or_default()
+        })
+    }
+
+    /// Begins the hold of a state or preset load that has been committed to the
+    /// queue, and voids the writes made so far (they were made against the values
+    /// the load replaces; the old epoch ends). Every later write is after the
+    /// hold and waits for the load's outcome. A write the audio lane already took
+    /// into a request sent before the load reaches the server first and the load
+    /// replaces it.
+    fn begin_restore(&self) -> CallHold {
+        self.begin_hold(|table| {
+            if let Some(table) = table.as_mut() {
+                table.writer.reset();
+            }
+        })
+        .1
+    }
+
+    /// Runs `under_lock` over the host's edits and begins the hold on later
+    /// writes in the same critical section, the one place a hold begins. The
+    /// hold's release owes the writes it kept a flush when no block follows: the
+    /// idle tick asks one.
+    fn begin_hold<R>(&self, under_lock: impl FnOnce(&mut Option<HostEdits>) -> R) -> (R, CallHold) {
+        let mut table = self.host_edits.lock();
+        let read = under_lock(&mut table);
         let (edits, channels) = (Arc::clone(&self.host_edits), self.channels.clone());
         let hold = self.channels.hold_writes(move || {
-            // The writes the hold kept owed wait for a flush when no block
-            // follows: the idle tick asks one.
             if let Some(table) = edits.lock().as_mut() {
                 table.written = true;
                 table.written_after = channels.pushed();
             }
         });
         drop(table);
-        (pending, hold)
+        (read, hold)
     }
 
     /// One question about a parameter, answered at the server's reply or at the
@@ -1844,7 +1867,7 @@ fn current_preset_read(
 /// the answer (or with the request if it is dropped unanswered).
 fn state_read(
     pending: Vec<(ParamId, Normalized)>,
-    hold: Option<SaveHold>,
+    hold: Option<CallHold>,
 ) -> impl FnOnce(Outcome) -> Option<std::result::Result<tutti_plugin_types::PluginState, StateError>>
 + Send
 + 'static {

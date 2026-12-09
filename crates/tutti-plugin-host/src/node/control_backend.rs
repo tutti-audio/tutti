@@ -227,7 +227,10 @@ impl ControlBackend {
     /// this is the main thread, else by the job the main thread's next tick
     /// runs. The values the host's writes so far were made against are replaced
     /// by the load: those writes are made stale, and a write made while `work`
-    /// runs applies after it. A node that is draining the writes holds the
+    /// runs applies after it (`post.restoring()` holds the claim the writes are
+    /// drained under for the length of the load, so the load is ordered before
+    /// any write made while it runs; a call off main defers the job and is
+    /// unchanged). A node that is draining the writes holds the
     /// claim the load needs for the length of one drain: the job queues itself
     /// for the next tick until it has it, or until its answer is dropped.
     /// `lost` answers a lost plugin.

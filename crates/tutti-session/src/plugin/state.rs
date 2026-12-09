@@ -27,7 +27,7 @@ use tutti_platform::Instant;
 use tutti_plugin_types::{Answer, PluginRef, PluginState, StateError, StateUse};
 use tutti_units::{Normalized, ParamId};
 
-use super::inbox::Post;
+use super::inbox::{Post, Replay};
 use super::{AnyPlugin, Ask, Gate, HostedPlugin, PluginCall, Race};
 use crate::session::parts::Loop;
 use crate::{
@@ -201,7 +201,8 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
     /// is owed, one it refuses is told), the session reads the plugin's
     /// parameters again and, for a plugin in a server, loads the state into its
     /// editor-only in-process instance. The restore makes the host's parameter
-    /// writes made before it stale. **The session's mirror of the parameters
+    /// writes made before it stale: when it lands, a write the plugin did not
+    /// answer for is forgotten. **The session's mirror of the parameters
     /// follows at that update**, so a read between the future and the update is
     /// the old one.
     ///
@@ -276,8 +277,11 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
             hosted.timeouts().state,
         );
         let answer = hosted.handle.load_state(saved.state().bytes());
-        let (pending, state) = (saved.pending().to_vec(), saved.into_state());
-        let answer = self.followed(node, hosted, ask, answer, pending, Some(state));
+        let replay = Replay {
+            pending: saved.pending().to_vec(),
+            mirror: Some(Box::new(saved.into_state())),
+        };
+        let answer = self.followed(node, hosted, ask, answer, Some(replay));
         Ok(PluginCall::new(answer, race))
     }
 
@@ -285,9 +289,10 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
     /// and what the session does when the plugin has answered it, whatever
     /// became of that future: a task on the session's executor awaits the
     /// plugin's answer and, when it took the call, leaves the note
-    /// ([`Arrival::Landed`](super::inbox::Arrival)) that has `Phase::Plugins` send
-    /// the `pending` writes, read the parameters again and load `mirror` into
-    /// the editor-only instance. The note carries `ask`, the load's place in the
+    /// ([`Arrival::Landed`](super::inbox::Arrival)) that has `Phase::Plugins` read
+    /// the parameters again and, for a restore's `replay`, end the epoch of the
+    /// writes owed, send the `pending` writes and load `mirror` into the
+    /// editor-only instance. The note carries `ask`, the load's place in the
     /// order of the plugin's asks. The task ends the future's answer with the
     /// plugin's.
     pub(super) fn followed<E: Send + 'static>(
@@ -296,8 +301,7 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
         hosted: &HostedPlugin,
         ask: Ask,
         answer: Answer<Result<(), E>>,
-        pending: Vec<(ParamId, Normalized)>,
-        mirror: Option<PeerState>,
+        replay: Option<Replay>,
     ) -> Answer<Result<(), E>> {
         let (tx, outcome) = Answer::channel();
         let landing = Landing {
@@ -321,13 +325,11 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
                         gate,
                         served,
                     } = landing;
-                    post.landed(
-                        node,
-                        gate,
-                        pending,
-                        mirror.filter(|_| served).map(Box::new),
-                        ask,
-                    );
+                    let replay = replay.map(|replay| Replay {
+                        mirror: replay.mirror.filter(|_| served),
+                        ..replay
+                    });
+                    post.landed(node, gate, replay, ask);
                 }
                 // The future was dropped: nobody to tell.
                 drop(tx.send(result));

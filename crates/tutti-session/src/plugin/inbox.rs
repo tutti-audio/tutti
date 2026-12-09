@@ -50,16 +50,14 @@ pub(crate) enum Arrival {
         values: ParamValues,
     },
     /// A state restore or a preset load the plugin took: the session reads the
-    /// plugin's parameters again, and loads `mirror` (the restored state of a
-    /// plugin in a server) into its editor-only instance.
+    /// plugin's parameters again, and a restore's `replay` is applied.
     Landed {
         node: NodeKey,
         /// The plugin instance the call was made on.
         gate: Gate,
-        /// The writes the restored state did not hold, which the session sends
-        /// after the load.
-        pending: Vec<(ParamId, Normalized)>,
-        mirror: Option<Box<PeerState>>,
+        /// What a state restore leaves for the session to do; `None` for a
+        /// preset load.
+        replay: Option<Replay>,
         /// The load's ask: its place in the order of the plugin's asks.
         ask: Ask,
     },
@@ -78,6 +76,18 @@ pub(crate) enum Arrival {
         ask: Ask,
         state: Result<tutti_plugin_types::PluginState, StateError>,
     },
+}
+
+/// What a state restore the plugin took leaves for the session: the restore
+/// made every write before it stale, so the session ends the epoch of the
+/// writes it owes and then sends `pending`, and loads `mirror` (the restored
+/// state of a plugin in a server) into its editor-only instance.
+#[derive(Debug)]
+pub(crate) struct Replay {
+    /// The writes the restored state did not hold, which the session sends
+    /// after the load.
+    pub(crate) pending: Vec<(ParamId, Normalized)>,
+    pub(crate) mirror: Option<Box<PeerState>>,
 }
 
 /// The session's end of the plugin loops: the receiver `Phase::Plugins` drains.
@@ -151,19 +161,11 @@ impl Post {
     }
 
     /// A state restore or a preset load the plugin took.
-    pub(crate) fn landed(
-        &self,
-        node: NodeKey,
-        gate: Gate,
-        pending: Vec<(ParamId, Normalized)>,
-        mirror: Option<Box<PeerState>>,
-        ask: Ask,
-    ) {
+    pub(crate) fn landed(&self, node: NodeKey, gate: Gate, replay: Option<Replay>, ask: Ask) {
         let _ = self.0.send(Arrival::Landed {
             node,
             gate,
-            pending,
-            mirror,
+            replay,
             ask,
         });
     }

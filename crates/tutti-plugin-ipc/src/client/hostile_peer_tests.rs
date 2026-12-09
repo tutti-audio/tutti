@@ -3123,7 +3123,12 @@ fn scripted_server(
             }
             _ => Action::Silent,
         },
-        |_| Action::Silent,
+        |msg| match msg {
+            ControlRequest::Attached(AttachedRequest::LoadState { .. }) => {
+                Action::Reply(Box::new(ControlReply::StateLoaded { error: None }))
+            }
+            _ => Action::Silent,
+        },
     );
     mock.bridge.audio().declare_host_edits([ParamId::new(1)]);
     (mock, release_tx, seen)
@@ -3295,11 +3300,11 @@ fn a_write_a_handed_block_carried_is_applied_when_its_audio_is_refused() {
     assert_eq!(audio.unapplied_edits(), 0);
 }
 
-/// **A write made before a reset is sent by no request after it**: the block
-/// that carried it was lost and owes it, the load that replaced the value resets,
+/// **A write made before an accepted load is sent by no request after it**: the block
+/// that carried it was lost and owes it, the load that replaced the value voids it,
 /// and the next block carries nothing of it.
 #[test]
-fn a_write_from_before_a_reset_is_not_sent_after_it() {
+fn a_write_from_before_an_accepted_load_is_not_sent_after_it() {
     let (mut mock, _release, seen) =
         scripted_server(crate::ApplyOutcome::Applied, Held::None, |n| {
             if n == 0 {
@@ -3316,7 +3321,10 @@ fn a_write_from_before_a_reset_is_not_sent_after_it() {
     tutti_fixtures::wait_until("the loss to be counted", NOTICE_TIMEOUT, || {
         audio.unapplied_edits() == 1
     });
-    audio.reset_host_edits();
+    assert_eq!(
+        await_answer(audio.load_state(&[1], tutti_plugin_types::StateUse::Project)),
+        Some(Ok(()))
+    );
     assert_eq!(pending(&audio), 0, "a stale write is not wanted");
     submit_block(&mock.bridge, 2);
     tutti_fixtures::wait_until("the second block's answer", NOTICE_TIMEOUT, || {
@@ -3336,7 +3344,10 @@ fn a_write_made_before_a_load_is_not_carried_after_it() {
     audio
         .write_parameter(ParamId::new(1), tutti_units::Normalized::of(0.875))
         .expect("declared");
-    audio.reset_host_edits();
+    assert_eq!(
+        await_answer(audio.load_state(&[1], tutti_plugin_types::StateUse::Project)),
+        Some(Ok(()))
+    );
     submit_block(&mock.bridge, 1);
     tutti_fixtures::wait_until("the first block's answer", NOTICE_TIMEOUT, || {
         answered(&mut mock, 1)

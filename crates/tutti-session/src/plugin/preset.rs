@@ -125,14 +125,7 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
             Instant::now(),
             hosted.timeouts().state,
         );
-        let answer = self.followed(
-            node,
-            hosted,
-            ask,
-            hosted.handle.load_preset(id),
-            Vec::new(),
-            None,
-        );
+        let answer = self.followed(node, hosted, ask, hosted.handle.load_preset(id), None);
         PluginCall::new(answer, race)
     }
 }
