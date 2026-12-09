@@ -1613,6 +1613,38 @@ unsafe fn pull_input(
     }
 }
 
+/// Pulls made with no buffer of the plugin's, past a host's answer slots.
+const PAST_SLOTS_PULLS: u32 = 9;
+
+/// One pull of input bus 0 over `frames` frames whose buffers have no data
+/// pointer, so the host supplies its own; the answer is not read.
+///
+/// # Safety
+/// `f`'s list is this instance's, with `CHANNELS` buffers; `proc_` and `ud` are
+/// the host's callback; `ts` is null or a valid stamp.
+unsafe fn pull_unbound(
+    f: &Frame,
+    (proc_, ud): (RenderProc, *mut c_void),
+    ts: *const sys::AudioTimeStamp,
+    frames: u32,
+) -> sys::OSStatus {
+    // SAFETY: the caller's contract.
+    unsafe {
+        let list = &mut *f.list;
+        list.mNumberBuffers = CHANNELS as u32;
+        let buffers = list.mBuffers.as_mut_ptr();
+        for c in 0..CHANNELS {
+            *buffers.add(c) = sys::AudioBuffer {
+                mNumberChannels: 1,
+                mDataByteSize: frames * 4,
+                mData: std::ptr::null_mut(),
+            };
+        }
+        let mut returned = 0u32;
+        proc_(ud, &mut returned, ts, 0, frames, f.list)
+    }
+}
+
 unsafe extern "C" fn render(
     self_: *mut c_void,
     flags: *mut u32,
@@ -1697,6 +1729,14 @@ unsafe extern "C" fn render(
                         if !data.is_null() {
                             *slot = data.cast();
                         }
+                    }
+                }
+                if i.core.pulls() == core::PULLS_PAST_SLOTS {
+                    // Nine pulls with no buffer of ours: the host answers each
+                    // from its answer slots, and the ninth has none left.
+                    // Neither the statuses nor the answers are the plugin's to act on.
+                    for _ in 0..PAST_SLOTS_PULLS {
+                        pull_unbound(&f, (proc_, ud), ts, frames);
                     }
                 }
                 if i.core.pulls() == core::PULLS_AND_SECOND_BUS {

@@ -1669,6 +1669,7 @@ fn refusals_for(seq: u64) -> crate::Refusals {
     let seq = u16::try_from(seq).unwrap();
     crate::Refusals {
         inputs: 10 * seq,
+        input_pulls: 3 * seq,
         params: 100 * seq,
         faults: tutti_plugin_types::Faults::default(),
     }

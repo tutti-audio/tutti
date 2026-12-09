@@ -1774,6 +1774,7 @@ mod tests {
                 Mode::Flood => false,
                 Mode::Refuse => {
                     out.count_input_refused(2);
+                    out.count_input_pulls_refused(4);
                     out.count_params_refused(3);
                     return Ok(());
                 }
@@ -1939,6 +1940,7 @@ mod tests {
         let (_link, mut side, _host) = seated(Faulty::new(Mode::Refuse));
         let one_block = Refusals {
             inputs: 2,
+            input_pulls: 4,
             params: 3,
             faults: tutti_plugin_types::Faults::default(),
         };

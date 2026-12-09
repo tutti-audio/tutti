@@ -58,7 +58,7 @@ constexpr uint32_t kLogTransports = 16;
 // declaration, is no notice here.
 constexpr uint32_t kNoticeOnLoad = 1, kNoticeGestureOnLoad = 2, kNoticeDocumentState = 3;
 // The input pulls selection (core.rs, "Input pulls"): bits 18 and 19 of the mode word, read by the AU shell alone; this plugin keeps it and records no pull.
-constexpr uint32_t kPulls = 3;
+constexpr uint32_t kPulls = 4;
 constexpr double kGestureValues[2] = {0.375, 0.625};
 // The controller tables a state selects between (core.rs, "Controller tables"): each the one (controller, parameter) mapped on bus 0, channel 0.
 constexpr uint32_t kMidiTables = 2;

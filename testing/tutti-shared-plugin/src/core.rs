@@ -90,7 +90,9 @@
 //! `PULLS_TWO_PIECES` pulls it in two, the first over the block's first half at the
 //! block's sample time and the second over the rest at the sample time moved on by
 //! the first's frames; `PULLS_AND_SECOND_BUS` pulls bus 0 whole and then bus 1,
-//! which the unit has no element for. The plugin records every pull of the last
+//! which the unit has no element for; `PULLS_PAST_SLOTS` pulls bus 0 whole and then nine
+//! more times with null buffers, one past the answers a host keeps apart for a render's
+//! pulls. The plugin records every pull of the last
 //! block as the host answered it (`Transcript::pulls`: the bus, the frame the pull
 //! began at, its frames, the flags word the host returned, and how many of the
 //! frames it received are not zero), before it orders or repairs anything; the C++
@@ -429,8 +431,9 @@ pub const PULLS_WHOLE: u32 = 0;
 pub const PULLS_TWO_PIECES: u32 = 1;
 /// The AU shell pulls bus 0 whole, then bus 1.
 pub const PULLS_AND_SECOND_BUS: u32 = 2;
-/// Number of input pull behaviours.
-pub const PULLS: u32 = 3;
+/// The AU shell pulls bus 0 whole, then nine more times with null buffers, one
+/// past the answer slots a host keeps apart per render, and ignores the statuses.
+pub const PULLS_PAST_SLOTS: u32 = 3;
 /// Pulls kept in the transcript: those of the last block.
 pub const LOG_PULLS: usize = 4;
 /// Words of one recorded pull: the bus, the first frame, the frames, the flags the host
@@ -1548,7 +1551,6 @@ impl Core {
         let (level, aux) = (float(8), float(16));
         if mode >= MODES
             || editor >= EDITORS
-            || pulls >= PULLS
             || table as usize >= MIDI_TABLES.len()
             || tail >= TAILS
             || rings >= RINGS
@@ -1677,8 +1679,6 @@ mod tests {
             &core.save()[4..8],
             &(2 | EDITOR_TIDY << 8 | NOTICE_ON_LOAD << 16).to_le_bytes()
         );
-        blob[4..8].copy_from_slice(&(PULLS << 18).to_le_bytes());
-        assert!(core.load(&blob).is_err());
     }
 
     #[test]

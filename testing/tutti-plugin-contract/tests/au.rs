@@ -97,9 +97,8 @@ mod ramped {
 /// What only the AU has: its unit pulls its input through a render callback the
 /// host answers per pull.
 ///
-/// Missing (work to do): the host stages input
-/// element 0 only, so a pull on another element is answered with flagged silence
-/// (`process.au#1`, `#3`); the bus-1 case below pins that behaviour.
+/// A pull on a bus other than 0 is answered with flagged silence; the bus-1 case
+/// below pins that.
 mod pulls {
     use tutti_buffers::FloatWidth;
     use tutti_plugin_contract::spec;
@@ -165,8 +164,6 @@ mod pulls {
     /// A pull for an input bus the host staged nothing for is answered with
     /// silence flagged as silence, and the staged bus is answered as before.
     ///
-    /// Untagged from `process.au#3`: the spec's AU row is Missing for every
-    /// element past 0.
     #[test]
     fn a_pull_for_a_bus_with_no_input_is_flagged_silence() {
         let mut a = active_pulling(spec::PULLS_AND_SECOND_BUS);

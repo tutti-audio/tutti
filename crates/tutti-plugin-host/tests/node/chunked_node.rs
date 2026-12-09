@@ -443,6 +443,8 @@ impl RecProcessor {
         out: &mut ProcessOutput,
     ) -> PluginResult<()> {
         let call = self.rig.calls.fetch_add(1, Ordering::Relaxed);
+        // Counted before a failure: a renderer's cursor moves when it reads them.
+        out.count_input_pulls_refused(self.rig.pulls_refused.load(Ordering::Relaxed));
         if self.rig.fail.load(Ordering::Relaxed)
             || (call == 1 && self.rig.fail_second.load(Ordering::Relaxed))
         {
@@ -452,7 +454,6 @@ impl RecProcessor {
             out.count_params_refused(2);
         }
         out.count_harmony_lost(self.rig.harmony_lost.load(Ordering::Relaxed));
-        out.count_input_pulls_refused(self.rig.pulls_refused.load(Ordering::Relaxed));
         for _ in 0..self.rig.lines.load(Ordering::Relaxed) {
             let line = tutti_graph_node::RtRecord::line(RtLevel::Info, RtTarget::Plugin, LINE);
             assert!(
@@ -1632,6 +1633,28 @@ fn input_pulls_the_host_refused_reach_block_losses_apart_from_entries() {
     let losses = controls.block_losses();
     assert_eq!(losses.input_pulls_refused, Losses::refused(4));
     assert_eq!(losses.entries_refused, Blocks::ZERO);
+}
+
+/// **A failed block still reports the pulls its Processor counted before it
+/// failed**: the renderer's cursor has moved, so the node's loss count and the
+/// logged causes both name them, and the failure is named beside them.
+#[test]
+fn input_pulls_refused_in_a_failed_block_are_counted_and_named() {
+    let rig = Rig::new(None, transport());
+    rig.pulls_refused.store(3, Ordering::Relaxed);
+    rig.fail.store(true, Ordering::Relaxed);
+    let (unit, controls) = node(&rig, 128, tempo(None));
+    let mut unit = unit.log(LogFilter::new(None, Some(RtLevel::Warn)));
+    run_block(&mut unit, 0, 128);
+    let losses = controls.block_losses();
+    assert_eq!(losses.input_pulls_refused, Losses::refused(3));
+    assert_eq!(losses.failed, Blocks::new(1));
+    let messages: Vec<_> = unit.logged().iter().map(|r| r.message()).collect();
+    assert!(
+        messages.contains(&"the host refused an input pull of the plugin"),
+        "{messages:?}"
+    );
+    assert!(messages.contains(&FAILURE), "{messages:?}");
 }
 
 /// The text of the rig's log lines.

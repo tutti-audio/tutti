@@ -124,11 +124,19 @@ impl Causes {
             (PARAMS_REFUSED, out.params_refused()),
             (INPUT_REFUSED, out.input_refused()),
             (ENTRY_REFUSED, out.entries_refused()),
-            (INPUT_PULL_REFUSED, out.input_pulls_refused()),
             (HARMONY_LOST, out.harmony_lost()),
         ];
-        // The node counts a piece's counts only when it ran, so a failed
-        // piece's are not named: the record follows the count.
+        // The node counts these only for a piece that ran, so a failed
+        // piece's are not named; it counts the refused input pulls for a
+        // failed piece too, so those are named either way: the record and
+        // the loss total stay in step.
+        if out.input_pulls_refused() > 0 {
+            self.add(
+                RtLevel::Warn,
+                INPUT_PULL_REFUSED,
+                out.input_pulls_refused() as u64,
+            );
+        }
         for (text, n) in counts {
             if n > 0 && failure.is_none() {
                 self.add(RtLevel::Warn, text, n as u64);

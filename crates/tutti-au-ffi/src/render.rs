@@ -219,7 +219,8 @@ pub(crate) struct RenderScratch {
     stride: usize,
     /// Answer slots the render's pulls have taken; returns to zero each block.
     answer_pulls: usize,
-    /// Pulls refused for want of an answer slot, counted where they happen.
+    /// Pulls refused for being out of answer slots for a staged bus-0 pull, counted
+    /// where they happen.
     refused: CounterWriter<Losses>,
     /// The reader of `refused`, which [`Renderer::refused_pulls`] hands out.
     refused_pulls: Counter<Losses>,
@@ -334,8 +335,18 @@ impl RenderScratch {
     /// `TransportState::set_transport`
     /// publishes. Writing a playhead here would answer that question twice, in
     /// two places, with no way for an AU to tell which clock it received.
+    ///
+    /// Also drops the staged input, so a render after the reset that stages
+    /// nothing never replays the block staged before it.
     pub(crate) fn reset_position(&mut self) {
         self.sample_position = 0.0;
+        self.staged = false;
+    }
+
+    /// Ends a block: its staged input is spent, so a render that stages nothing
+    /// answers every pull with flagged silence.
+    fn end_block(&mut self) {
+        self.staged = false;
     }
 
     /// The position the next block will be stamped with.
@@ -450,8 +461,8 @@ impl Renderer {
         self.scratch().emit_output(output);
     }
 
-    /// The count of input pulls the unit made that were refused for want of an
-    /// answer slot: the unit heard an error for each. Cumulative; a reader
+    /// The count of input pulls the unit made that were refused for being out of
+    /// answer slots for a staged bus-0 pull: the unit heard an error for each. Cumulative; a reader
     /// keeps its own cursor (`Counter::take_since`).
     pub fn refused_pulls(&self) -> Counter<Losses> {
         // SAFETY: the pointer is a live leaked box owned by `self`; this reads
@@ -495,6 +506,7 @@ impl Renderer {
             coreaudio_sys::AudioUnitRender(self.unit.raw(), &mut flags, &timestamp, 0, frames, abl)
         };
         drop(in_flight);
+        self.scratch().end_block();
         check_render("AudioUnitRender", status)?;
         Ok(())
     }
@@ -1354,6 +1366,23 @@ mod tests {
             block,
             tutti_fixtures::panic_tally(),
         )
+    }
+
+    /// **A block's staged input is spent when the block ends or the unit is
+    /// reset**: a pull of a later render that staged nothing reads silence,
+    /// never the earlier block.
+    #[test]
+    fn a_render_that_stages_nothing_never_replays_an_earlier_block() {
+        for spend in [RenderScratch::end_block, RenderScratch::reset_position] {
+            let mut scratch = stereo_scratch(8);
+            let l = [0.5f32; 4];
+            let ins = [&l[..], &l[..]];
+            scratch.stage_input(Planes::new(&ins).expect("equal planes"));
+            spend(&mut scratch);
+            let (status, silent, _) = null_pull(&mut scratch, 0.0, 4);
+            assert_eq!(status, 0);
+            assert!(silent, "an unstaged pull is flagged silence");
+        }
     }
 
     /// A stereo pull of `frames` at `offset` whose buffers all have null

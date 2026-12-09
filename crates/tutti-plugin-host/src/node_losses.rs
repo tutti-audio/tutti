@@ -98,7 +98,7 @@ pub struct BlockLosses {
     /// message or a whole SysEx message, not the node's events.
     pub inputs_refused: u64,
     /// Input pulls the plugin made that its host refused for want of an answer:
-    /// the plugin heard an error for each, in blocks that otherwise ran.
+    /// the plugin heard an error for each, in a block that ran or failed.
     pub input_pulls_refused: Losses,
 }
 
