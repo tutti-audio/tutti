@@ -26,8 +26,8 @@ use tutti_nodes::MetronomeMode;
 use tutti_session::{
     Armed, Click, CountIn, Destination, Graph, InletDecl, Input, InputConfig, InputDecl,
     InputFollowConfig, InputKind, InputOpener, IntoPatch, LiveSession, MainOutput, Mention,
-    OpenedInput, PluginDecl, Punch, Record, Recorded, Rolling, Session, Start, Take, TakeEnd,
-    TakeError, ToMemory, ToSink, Trim, Wires,
+    OpenedInput, PluginDecl, Punch, Record, Recorded, Rerate, Rolling, Session, Start, Take,
+    TakeEnd, TakeError, ToMemory, ToSink, Trim, Wires,
 };
 use tutti_units::{
     Amplitude, At, Beat, Bpm, CountInBeats, CountInSeconds, Frame, SampleRate, Samples, Seconds,
@@ -1355,7 +1355,7 @@ fn a_take_on_an_input_whose_reopen_failed_records_silence() {
         tutti_buffers::SampleFormat::F32,
     );
     rig.session
-        .restart_on(spec, driver, None, None)
+        .restart_on(spec, driver, Rerate::new())
         .expect("restarts");
     rig.stream = stream;
     let punch = Punch::new(Frame::new(1_000))

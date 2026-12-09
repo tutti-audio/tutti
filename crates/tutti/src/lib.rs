@@ -600,7 +600,7 @@ pub mod session {
     #[cfg(feature = "device")]
     pub use tutti_session::{
         Backoff, DeviceLatency, DevicePolicy, DeviceRestart, DeviceRestarted, DeviceWatch, Follow,
-        FollowEvent, RestartError, RestartOutcome,
+        FollowEvent, Rerate, RestartError, RestartOutcome,
     };
     #[cfg(feature = "export")]
     pub use tutti_session::{
