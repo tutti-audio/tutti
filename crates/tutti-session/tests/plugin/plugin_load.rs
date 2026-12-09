@@ -167,7 +167,7 @@ fn an_out_of_process_load_runs_on_a_spawned_thread_and_its_node_renders() {
 
 /// **A load that cannot run returns its error, named**: an id the catalog does
 /// not hold is `Unresolved` where the load is built, never a default plugin, and a state of another
-/// plugin is refused where the load is built, before anything opens.
+/// plugin ends the awaited load in `OtherPeer`, before anything opens.
 #[test]
 fn a_failed_load_returns_its_error() {
     let (catalog, _dir) = catalog();
@@ -183,16 +183,19 @@ fn a_failed_load_returns_its_error() {
         .find(|entry| entry.id == Some(&first_id()))
         .expect("the plugin is listed");
     let other = tutti_session::PeerState::of_plugin(entry.plugin_ref(), Vec::new());
+    let refused = s
+        .load_out_of_process(&second_id(), &catalog)
+        .initial_state(tutti_session::Saved::new(other.clone()))
+        .block();
     assert!(
-        s.load_out_of_process(&second_id(), &catalog)
-            .initial_state(tutti_session::Saved::new(other.clone()))
-            .is_err()
+        matches!(refused, Err(LoadError::OtherPeer(_))),
+        "{refused:?}"
     );
-    assert!(
-        s.load_out_of_process(&first_id(), &catalog)
-            .initial_state(tutti_session::Saved::new(other))
-            .is_ok()
-    );
+    let _own = s
+        .load_out_of_process(&first_id(), &catalog)
+        .initial_state(tutti_session::Saved::new(other))
+        .block()
+        .expect("its own plugin's state loads");
 }
 
 /// **A plugin loaded by one session is refused `Stale` by another, by a patch

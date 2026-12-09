@@ -46,7 +46,7 @@ use crate::loaded::{Stamp, caught};
 use crate::peer::sealed;
 use crate::single_use::SingleUse;
 use crate::{GiveUp, Key, LoadError, NoSuchNode, Peer, Presence};
-use crate::{OtherPeer, PeerResourceId, ReplaceRefused, Resource, Saved, SavedPeer, Session};
+use crate::{PeerResourceId, ReplaceRefused, Resource, Saved, SavedPeer, Session};
 
 /// A plugin to open, built by [`Session::load_plugin`] and not yet run. Where it
 /// runs is decided when it is built, from the catalog's row and the format: a
@@ -83,22 +83,25 @@ struct Request {
 }
 
 impl Request {
-    fn initial_state(&mut self, saved: Saved) -> Result<(), OtherPeer> {
-        saved
-            .state()
-            .check_for(&SavedPeer::Plugin(self.loadable.plugin().clone()))?;
+    fn initial_state(mut self, saved: Saved) -> Self {
         self.state = Some(Arc::new(saved));
-        Ok(())
+        self
     }
 
     /// Takes the module's stamp, opens with `open`, and wraps the result as a
     /// node of the session that built the load. `presets` reads the plugin's
-    /// preset list the way its hosting allows.
+    /// preset list the way its hosting allows. A state saved from another peer
+    /// than the plugin is refused first, before the module is touched.
     fn open(
         self,
         open: impl FnOnce(PluginLoad) -> Open,
         presets: impl FnOnce(&HostPlugin) -> Result<Vec<PluginPreset>, PresetError>,
     ) -> Result<LoadedPlugin, LoadError> {
+        if let Some(saved) = &self.state {
+            saved
+                .state()
+                .check_for(&SavedPeer::Plugin(self.loadable.plugin().clone()))?;
+        }
         let stamp = Stamp::take(Asset::from(module_of(self.loadable.plugin())?));
         let cx = self.cx;
         let request = PluginLoad {
@@ -137,14 +140,13 @@ impl LoadInProcess {
     /// With `saved`'s state restored at the load, before the plugin is activated,
     /// and its pending writes replayed once the plugin has taken it. A refusal
     /// by the plugin is logged, and it loads at its defaults with nothing
-    /// replayed.
-    ///
-    /// # Errors
-    ///
-    /// [`OtherPeer`] when `saved` was saved from another peer than the one the
-    /// id resolved to.
-    pub fn initial_state(&mut self, saved: Saved) -> Result<(), OtherPeer> {
-        self.request.initial_state(saved)
+    /// replayed. A `saved` from another peer than the one the id resolved to
+    /// makes the load end in [`LoadError::OtherPeer`], with nothing opened.
+    pub fn initial_state(self, saved: Saved) -> Self {
+        Self {
+            request: self.request.initial_state(saved),
+            main: self.main,
+        }
     }
 
     /// Opens the plugin on the main thread `main` proves and restores the
@@ -156,10 +158,11 @@ impl LoadInProcess {
     ///
     /// # Errors
     ///
-    /// [`LoadError::Module`] when its bundle holds no module for this target;
-    /// [`LoadError::Plugin`] when the catalog blacklisted the plugin since the
-    /// load was built or the plugin does not open; [`LoadError::Panicked`] when
-    /// a plugin or the host panicked in the open.
+    /// [`LoadError::OtherPeer`] when the initial state was saved from another
+    /// peer; [`LoadError::Module`] when its bundle holds no module for this
+    /// target; [`LoadError::Plugin`] when the catalog blacklisted the plugin
+    /// since the load was built or the plugin does not open;
+    /// [`LoadError::Panicked`] when a plugin or the host panicked in the open.
     pub fn run(self, main: MainThreadMarker) -> Result<LoadedPlugin, LoadError> {
         caught(|| {
             self.request.open(
@@ -189,14 +192,12 @@ impl LoadOutOfProcess {
     /// With `saved`'s state restored at the load, before the plugin is activated,
     /// and its pending writes replayed once the plugin has taken it. A refusal
     /// by the plugin is logged, and it loads at its defaults with nothing
-    /// replayed.
-    ///
-    /// # Errors
-    ///
-    /// [`OtherPeer`] when `saved` was saved from another peer than the one the
-    /// id resolved to.
-    pub fn initial_state(&mut self, saved: Saved) -> Result<(), OtherPeer> {
-        self.request.initial_state(saved)
+    /// replayed. A `saved` from another peer than the one the id resolved to
+    /// makes the load end in [`LoadError::OtherPeer`], with nothing launched.
+    pub fn initial_state(self, saved: Saved) -> Self {
+        Self {
+            request: self.request.initial_state(saved),
+        }
     }
 }
 
@@ -232,9 +233,10 @@ impl IntoFuture for LoadOutOfProcess {
 ///
 /// # Errors
 ///
-/// The output is [`LoadError::Module`] when the bundle holds no module for this
-/// target; [`LoadError::Plugin`] when the catalog blacklisted the plugin since
-/// the load was built, the session is gone
+/// The output is [`LoadError::OtherPeer`] when the initial state was saved from
+/// another peer, with no server launched; [`LoadError::Module`] when the bundle
+/// holds no module for this target; [`LoadError::Plugin`] when the catalog
+/// blacklisted the plugin since the load was built, the session is gone
 /// ([`IpcError::ShutDown`]), or the plugin does not open;
 /// [`IpcError::ShutDown`] too when the launch task ended without an answer
 /// (the executor dropped it before it ran: the host is shutting down, and the
@@ -765,16 +767,18 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
     ///     view.state().withheld().or(view.state().last_good().map(|good| good.saved)).cloned()
     /// };
     /// let loaded = match session.load_plugin_as(info.id(), catalog, info.hosting())? {
-    ///     LoadPlugin::InProcess(mut load) => {
-    ///         if let Some(state) = state {
-    ///             load.initial_state(state)?;
-    ///         }
+    ///     LoadPlugin::InProcess(load) => {
+    ///         let load = match state {
+    ///             Some(state) => load.initial_state(state),
+    ///             None => load,
+    ///         };
     ///         load.run(main)?
     ///     }
-    ///     LoadPlugin::OutOfProcess(mut load) => {
-    ///         if let Some(state) = state {
-    ///             load.initial_state(state)?;
-    ///         }
+    ///     LoadPlugin::OutOfProcess(load) => {
+    ///         let load = match state {
+    ///             Some(state) => load.initial_state(state),
+    ///             None => load,
+    ///         };
     ///         load.await?
     ///     }
     /// };

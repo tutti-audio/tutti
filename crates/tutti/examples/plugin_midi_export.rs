@@ -81,16 +81,18 @@ fn load(
     let plugin = entry.plugin_ref();
     let state = state.map(|bytes| Saved::new(PeerState::of_plugin(plugin, bytes)));
     let loaded = match s.load_plugin(&id, &catalog)? {
-        LoadPlugin::InProcess(mut load) => {
-            if let Some(state) = state {
-                load.initial_state(state)?;
-            }
+        LoadPlugin::InProcess(load) => {
+            let load = match state {
+                Some(state) => load.initial_state(state),
+                None => load,
+            };
             load.run(main)?
         }
-        LoadPlugin::OutOfProcess(mut load) => {
-            if let Some(state) = state {
-                load.initial_state(state)?;
-            }
+        LoadPlugin::OutOfProcess(load) => {
+            let load = match state {
+                Some(state) => load.initial_state(state),
+                None => load,
+            };
             tutti_fixtures::block_on(load)?
         }
     };

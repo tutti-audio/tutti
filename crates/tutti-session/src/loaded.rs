@@ -107,6 +107,11 @@ pub enum LoadError {
     #[cfg(feature = "plugin")]
     #[error(transparent)]
     Unresolved(tutti_plugin_db::BindError),
+    /// The initial state of a plugin load was saved from another peer than the
+    /// plugin. Nothing was opened.
+    #[cfg(feature = "plugin")]
+    #[error(transparent)]
+    OtherPeer(#[from] crate::OtherPeer),
     /// A load panicked (a decoder, a parser); `message` is the panic's, when it
     /// was a string.
     #[error("a load panicked: {message}")]
