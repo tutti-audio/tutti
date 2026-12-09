@@ -207,12 +207,23 @@ impl MuteType {
         }
     }
 
+    /// The first value of the subrange: what a sender writes, since every value
+    /// of a subrange means the same.
+    #[must_use]
+    pub const fn value(self) -> u32 {
+        (self.subrange() as u32) << 27
+    }
+}
+
+impl TryFrom<u32> for MuteType {
+    type Error = ReservedMuteType;
+
     /// The Mute Type of a 32-bit value.
     ///
     /// # Errors
     ///
     /// [`ReservedMuteType`] for a value in a reserved subrange.
-    pub const fn from_value(value: u32) -> Result<Self, ReservedMuteType> {
+    fn try_from(value: u32) -> Result<Self, ReservedMuteType> {
         Ok(match value >> 27 {
             0 => Self::NoMute,
             1 => Self::Straight,
@@ -238,13 +249,6 @@ impl MuteType {
             31 => Self::Manufacturer6,
             _ => return Err(ReservedMuteType(value)),
         })
-    }
-
-    /// The first value of the subrange: what a sender writes, since every value
-    /// of a subrange means the same.
-    #[must_use]
-    pub const fn value(self) -> u32 {
-        (self.subrange() as u32) << 27
     }
 }
 
@@ -298,6 +302,10 @@ impl MuteMessage {
         };
         Voice2::registered(rc, ControlValue::new(value))
     }
+}
+
+impl TryFrom<&Voice2> for MuteMessage {
+    type Error = MuteError;
 
     /// The mute message a Registered Controller carries.
     ///
@@ -307,7 +315,7 @@ impl MuteMessage {
     /// [`MuteError::Reserved`] for a Mute Type whose value is in a reserved
     /// subrange; a caller that applies messages to a [`MuteState`] leaves it
     /// unchanged on either.
-    pub const fn from_voice(message: &Voice2) -> Result<Self, MuteError> {
+    fn try_from(message: &Voice2) -> Result<Self, MuteError> {
         let Voice2::Registered { bank, index, value } = message else {
             return Err(MuteError::NotAMuteMessage);
         };
@@ -316,7 +324,7 @@ impl MuteMessage {
         }
         match index.get() {
             i if i == Rpn::ORCHESTRAL_MUTE_TYPE.index().get() => {
-                match MuteType::from_value(value.get()) {
+                match MuteType::try_from(value.get()) {
                     Ok(kind) => Ok(Self::Type(kind)),
                     Err(error) => Err(MuteError::Reserved(error)),
                 }

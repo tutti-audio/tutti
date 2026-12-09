@@ -24,7 +24,7 @@
 //! receiver's [`Sysex8StreamIds`]) and Mixed Data Sets (a set
 //! per Group and MDS ID, [`MixedDataSet::packets`] its inverse);
 //! [`SysexMessage::packets`] is its inverse, the one writer of a payload as
-//! SysEx7 packets ([`Sysex7Packets::from_payload`] for plain bytes), as
+//! SysEx7 packets ([`Sysex7Packets::from_payload`] for a checked [`Sysex7Payload`]), as
 //! [`flex_text_packets`] is of a text as Flex Data packets. [`split_stream`]
 //! cuts a buffer
 //! of concatenated packets (a native-UMP transport's) into [`Ump`]s.
@@ -58,7 +58,7 @@
 //! accidental under bass note 0, which is -8). A MIDI 1.0 Note On at velocity
 //! 0 is a Note On here: decoding never translates. Reading it as a Note Off, and
 //! scaling between the two protocols, is `Voice2::from(voice1)`,
-//! `Voice1::try_from(voice2)` and [`Message::to_midi2`].
+//! [`ExtremeValues::translate`] and [`Message::to_midi2`].
 //!
 //! # Messages are values
 //!
@@ -193,8 +193,8 @@ pub use os::{OsFunctionBlock, read_function_block, read_protocol};
 pub use reserved::{Field, Reserved, ReservedAccents, ReservedAttribute};
 pub use rpn::{RegisteredData, Rpn};
 pub use sysex::{
-    IDENTITY_REQUEST, SYSEX7_MAX_PAYLOAD, Sysex7Packets, SysexAssembler, SysexError, SysexMessage,
-    SysexPart, SysexRef, SysexStep, UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME,
+    IDENTITY_REQUEST, SYSEX7_MAX_PAYLOAD, Sysex7Packets, Sysex7Payload, SysexAssembler, SysexError,
+    SysexMessage, SysexPart, SysexRef, SysexStep, UNIVERSAL_NON_REAL_TIME, UNIVERSAL_REAL_TIME,
 };
 pub use sysex8::{
     Sysex8Assembler, Sysex8Message, Sysex8Packets, Sysex8Step, Sysex8Stream, Sysex8StreamCount,

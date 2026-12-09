@@ -377,7 +377,7 @@ fn convert(ev: &SmfEvent) -> std::result::Result<(Rank, Vec<Ump>), DropReason> {
             }
             let whole: Vec<u8> = std::iter::once(0xF0).chain(body).chain([0xF7]).collect();
             let message =
-                SysexMessage::from_framed(&whole).map_err(|_| DropReason::SysexNotComplete)?;
+                SysexMessage::try_from(&whole[..]).map_err(|_| DropReason::SysexNotComplete)?;
             other(message.packets(MidiGroup::FIRST).collect())
         }
         SmfEvent::Escape(_) => Err(DropReason::NoSuccessor),

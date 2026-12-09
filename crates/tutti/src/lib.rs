@@ -991,9 +991,10 @@ pub mod midi {
         MpeOverlap, MpeZoneSet, MpeZoneSpan, NotChunkSize, NotManufacturerId, NoteKey,
         NoteKeyEvent, PerNoteManagement, Pitch, RegisteredData, RegisteredPerNoteController,
         Reserved, ReservedAccents, ReservedAttribute, Rpn, SharpsFlats, StateValue, Stream,
-        SyllableError, Sysex7Packet, Sysex7Packets, Sysex8Packet, Sysex8Packets, Sysex8Stream,
-        Sysex8StreamCount, Sysex8StreamId, Sysex8StreamIds, SysexError, SysexMessage, SysexPart,
-        SysexRef, SysexStatus, SysexStep, System, U4, UiHint, UmpVersion, Unknown, Utility, Voice2,
+        SyllableError, Sysex7Packet, Sysex7Packets, Sysex7Payload, Sysex8Packet, Sysex8Packets,
+        Sysex8Stream, Sysex8StreamCount, Sysex8StreamId, Sysex8StreamIds, SysexError, SysexMessage,
+        SysexPart, SysexRef, SysexStatus, SysexStep, System, U4, UiHint, UmpVersion, Unknown,
+        Utility, Voice2,
     };
     pub use tutti_ump::{
         Address, CCNumber, DeviceIdentity, ExtremeValues, FunctionBlockSet, ManufacturerId,

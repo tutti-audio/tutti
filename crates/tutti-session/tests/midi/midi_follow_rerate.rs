@@ -18,7 +18,7 @@ use tutti_midi_protocol::SysexDeviceId;
 use tutti_session::{
     ClockKind, FollowClock, FollowMachineControl, FollowTempo, MidiEvent, Session, SessionEvent,
 };
-use tutti_ump::{Flex, FlexTempo, Message, MidiGroup, Sysex7Packets, System, Ump};
+use tutti_ump::{Flex, FlexTempo, Message, MidiGroup, Sysex7Packets, Sysex7Payload, System, Ump};
 use tutti_units::{Bpm, SampleRate};
 
 const RATE: f64 = 48_000.0;
@@ -119,7 +119,10 @@ const FOLLOWERS: [Follower; 3] = [
         },
         send: |fake| {
             let payload = [0x7F, 5, 0x06, 0x02];
-            for ump in Sysex7Packets::from_payload(G, &payload).expect("a 7-bit payload") {
+            for ump in Sysex7Packets::from_payload(
+                G,
+                Sysex7Payload::try_from(&payload[..]).expect("a 7-bit payload"),
+            ) {
                 send(fake, ump);
             }
         },

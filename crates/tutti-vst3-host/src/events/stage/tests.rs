@@ -645,10 +645,10 @@ fn draining_a_plugins_sysex_allocates_nothing() {
     // Several packets, staged through the reassembler and drained.
     let payload: Vec<u8> = (0..20).collect();
     let mut fragments = Vec::new();
-    fragments.extend(
-        tutti_ump::Sysex7Packets::from_payload(MidiGroup::FIRST, &payload)
-            .expect("a 7-bit payload"),
-    );
+    fragments.extend(tutti_ump::Sysex7Packets::from_payload(
+        MidiGroup::FIRST,
+        tutti_ump::Sysex7Payload::try_from(&payload[..]).expect("a 7-bit payload"),
+    ));
     let packets: Vec<UmpAt> = fragments
         .into_iter()
         .map(|ump| (Offset::ZERO, ump))
@@ -800,11 +800,13 @@ fn a_bend_range_set_in_one_piece_reads_the_bend_of_the_next() {
 #[test]
 fn a_sysex_across_a_cut_stages_once_in_the_piece_of_its_end() {
     let payload: Vec<u8> = (1..=12).collect();
-    let packets: Vec<UmpAt> = tutti_ump::Sysex7Packets::from_payload(MidiGroup::FIRST, &payload)
-        .expect("a 7-bit payload")
-        .enumerate()
-        .map(|(i, ump)| (at(if i == 0 { 30 } else { 40 }), ump))
-        .collect();
+    let packets: Vec<UmpAt> = tutti_ump::Sysex7Packets::from_payload(
+        MidiGroup::FIRST,
+        tutti_ump::Sysex7Payload::try_from(&payload[..]).expect("a 7-bit payload"),
+    )
+    .enumerate()
+    .map(|(i, ump)| (at(if i == 0 { 30 } else { 40 }), ump))
+    .collect();
     let src = midi_only(&packets);
     let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stager = Stager::default();

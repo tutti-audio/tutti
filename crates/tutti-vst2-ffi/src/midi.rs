@@ -729,7 +729,8 @@ mod tests {
     use tutti_fixtures::midi;
 
     use tutti_ump::{
-        Bank, BendValue, ControlValue, NoteVelocity, Rpn, Sysex7Packets, System, U7, U14,
+        Bank, BendValue, ControlValue, NoteVelocity, Rpn, Sysex7Packets, Sysex7Payload, System, U7,
+        U14,
     };
     use tutti_ump::{CCNumber, MidiChannel, MidiGroup};
 
@@ -1105,12 +1106,14 @@ mod tests {
     }
 
     fn sysex_packets(payload: &[u8], frame: u32) -> Vec<UmpAt> {
-        Sysex7Packets::from_payload(MidiGroup::FIRST, payload)
-            .expect("a payload of 7-bit bytes")
-            .collect::<Vec<Ump>>()
-            .into_iter()
-            .map(|e| at(frame as usize, e))
-            .collect()
+        Sysex7Packets::from_payload(
+            MidiGroup::FIRST,
+            Sysex7Payload::try_from(payload).expect("a payload of 7-bit bytes"),
+        )
+        .collect::<Vec<Ump>>()
+        .into_iter()
+        .map(|e| at(frame as usize, e))
+        .collect()
     }
 
     fn framed(payload: &[u8]) -> Vec<u8> {

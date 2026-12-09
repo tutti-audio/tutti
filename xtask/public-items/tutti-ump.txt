@@ -189,17 +189,13 @@ fn articulation::Articulation::subclass
 fn articulation::ArticulationAttribute::data
 fn articulation::ArticulationAttribute::kind
 fn articulation::Classification::attribute_type
-fn articulation::Classification::from_attribute_type
 fn articulation::CustomClassification::attribute_type
 fn articulation::CustomClassification::from_attribute_type
-fn articulation::NoteArticulation::from_attribute
-fn articulation::NoteArticulation::from_note_on
 fn articulation::NoteArticulation::new
 fn articulation::NoteArticulation::note_on
 fn articulation::NoteArticulation::to_attribute
 fn articulation::NoteEnding::from_subclass
 fn articulation::NoteEnding::subclass
-fn articulation::NoteOffArticulation::from_attribute
 fn articulation::NoteOffArticulation::from_note_off
 fn articulation::NoteOffArticulation::note_off
 fn articulation::NoteOffArticulation::to_attribute
@@ -388,10 +384,10 @@ fn midi_translation::ExtremeValues::assignable
 fn midi_translation::ExtremeValues::fourteen
 fn midi_translation::ExtremeValues::registered
 fn midi_translation::ExtremeValues::seven
+fn midi_translation::ExtremeValues::translate
 fn midi_translation::Message::to_midi1
 fn midi_translation::Message::to_midi2
 fn midi_translation::Ump::from_midi1_bytes
-fn midi_translation::Voice1::from_voice2
 fn mixed_data::MdsChunk::get
 fn mixed_data::MdsChunk::new
 fn mixed_data::MdsChunkSize::data_len
@@ -438,10 +434,8 @@ fn note_velocity::NoteVelocity::to_u7
 fn note_velocity::NoteVelocity::velocity
 fn orchestral::MuteAmount::get
 fn orchestral::MuteAmount::new
-fn orchestral::MuteMessage::from_voice
 fn orchestral::MuteMessage::to_voice
 fn orchestral::MuteState::apply
-fn orchestral::MuteType::from_value
 fn orchestral::MuteType::subrange
 fn orchestral::MuteType::value
 fn orchestral::PlayingPosition::from_voice
@@ -486,6 +480,8 @@ fn sysex8::Sysex8StreamIds::take_abort
 fn sysex8::Sysex8StreamIds::undiscovered
 fn sysex::Sysex7Packets::from_payload
 fn sysex::Sysex7Packets::part
+fn sysex::Sysex7Payload::bytes
+fn sysex::Sysex7Payload::of
 fn sysex::SysexAssembler::begin_block
 fn sysex::SysexAssembler::boxed
 fn sysex::SysexAssembler::bytes
@@ -498,7 +494,6 @@ fn sysex::SysexAssembler::push
 fn sysex::SysexAssembler::reset
 fn sysex::SysexAssembler::room_for
 fn sysex::SysexMessage::bytes
-fn sysex::SysexMessage::from_framed
 fn sysex::SysexMessage::packets
 fn sysex::SysexMessage::payload
 fn sysex::SysexRef::is_empty
@@ -636,6 +631,7 @@ struct sysex8::Sysex8StreamCount
 struct sysex8::Sysex8StreamId
 struct sysex8::Sysex8StreamIds
 struct sysex::Sysex7Packets
+struct sysex::Sysex7Payload
 struct sysex::SysexAssembler
 struct sysex::SysexMessage
 struct sysex::SysexRef

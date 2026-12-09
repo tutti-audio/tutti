@@ -65,7 +65,7 @@ impl ArticulationLevel {
     /// # Errors
     ///
     /// When the Profile is enabled, the inner [`ArticulationError`] of
-    /// [`NoteArticulation::from_note_on`]: the message is not a Note On, the
+    /// [`NoteArticulation::try_from`]: the message is not a Note On, the
     /// attribute type is not an articulation's (a Sender with no articulation
     /// sends `0x00`, §5.1), or the attribute names a reserved Classification,
     /// Subclass or stroke or sets a reserved bit.
@@ -75,7 +75,7 @@ impl ArticulationLevel {
         channel: MidiChannel,
         note_on: &Voice2,
     ) -> Option<Result<NoteArticulation, ArticulationError>> {
-        Self::enabled_on(table, channel).map(|_| NoteArticulation::from_note_on(note_on))
+        Self::enabled_on(table, channel).map(|_| NoteArticulation::try_from(note_on))
     }
 }
 

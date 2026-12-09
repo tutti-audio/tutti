@@ -134,7 +134,7 @@ impl PePeer {
             let SysexStep::Complete(done) = self.assembler.push(ump) else {
                 continue;
             };
-            let decoded = CiMessage::decode(self.assembler.message(done).payload());
+            let decoded = CiMessage::decode(self.assembler.message(done).payload().bytes());
             if let Decoded::Message(CiMessage::Discovery { source, .. }) = &decoded {
                 self.responder.accept(*source, MaxSysexSize::of(512));
                 let data = ReplyData::new(DeviceBody::new(

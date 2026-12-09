@@ -1034,6 +1034,24 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
         "the payload of Stream Configuration Request and Notification: its fields are the UMP wire message's own (protocol, rx_jr, tx_jr), a wire boundary",
     ),
     ty(
+        "crates/tutti-ump/src/articulation.rs",
+        "Articulation::from_parts",
+        CTOR,
+        "a Subclass is valid only for its Classification (M2-123 section 5.2): the two arguments are checked together, which no type of either can carry",
+    ),
+    ty(
+        "crates/tutti-ump/src/mpe_zone.rs",
+        "MpeZoneSet::with",
+        &[Rule::ChainResult],
+        "a zone is valid only against the zones already held, as `Track::push`: validity of the argument with the state, which no type of the zone can carry",
+    ),
+    ty(
+        "crates/tutti-ump/src/midi_translation.rs",
+        "Message::to_midi1",
+        &[Rule::ChainResult],
+        "a by-value conversion of a `Copy` message whose refusal is the message's own: the Result is the translation's, not a builder's",
+    ),
+    ty(
         "crates/tutti-plugin-ipc/src/config/bridge.rs",
         "IpcConfig",
         FIELDS,

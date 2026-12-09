@@ -470,9 +470,11 @@ fn dump_and_note() -> (
 ) {
     use tutti_ump::{MidiChannel, MidiGroup};
     let payload: Vec<u8> = (0..30).collect();
-    let dump: Vec<_> = tutti_ump::Sysex7Packets::from_payload(MidiGroup::FIRST, &payload)
-        .expect("a 7-bit payload")
-        .collect();
+    let dump: Vec<_> = tutti_ump::Sysex7Packets::from_payload(
+        MidiGroup::FIRST,
+        tutti_ump::Sysex7Payload::try_from(&payload[..]).expect("a 7-bit payload"),
+    )
+    .collect();
     assert_eq!(dump.len(), 5);
     let note = midi::note_on(MidiChannel::FIRST, 60, 1);
     (

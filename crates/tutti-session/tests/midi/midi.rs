@@ -1081,7 +1081,7 @@ fn a_midi_ci_peer_that_answers_discovery_is_in_the_ports_info() {
                 continue;
             };
             if let Decoded::Message(CiMessage::Discovery { source: from, .. }) =
-                CiMessage::decode(assembler.message(done).payload())
+                CiMessage::decode(assembler.message(done).payload().bytes())
                 && !replied
             {
                 replied = true;
@@ -1250,7 +1250,7 @@ fn a_midi_ci_peers_profiles_are_listed_and_switched_through_the_session() {
             let SysexStep::Complete(done) = assembler.push(ump) else {
                 continue;
             };
-            match CiMessage::decode(assembler.message(done).payload()) {
+            match CiMessage::decode(assembler.message(done).payload().bytes()) {
                 Decoded::Message(CiMessage::Discovery { source, .. }) => {
                     let data = ReplyData::new(DeviceBody::new(
                         identity(ManufacturerId::of(0x41)),
@@ -1516,7 +1516,7 @@ impl MpePeer {
             let SysexStep::Complete(done) = self.assembler.push(ump) else {
                 continue;
             };
-            let decoded = CiMessage::decode(self.assembler.message(done).payload());
+            let decoded = CiMessage::decode(self.assembler.message(done).payload().bytes());
             match &decoded {
                 Decoded::Message(CiMessage::SetProfileOn { format, .. }) => {
                     self.asked
@@ -2094,7 +2094,7 @@ fn a_midi_ci_peers_message_report_is_asked_for_through_the_session() {
             let SysexStep::Complete(done) = assembler.push(ump) else {
                 continue;
             };
-            match CiMessage::decode(assembler.message(done).payload()) {
+            match CiMessage::decode(assembler.message(done).payload().bytes()) {
                 Decoded::Message(CiMessage::Discovery { source, .. }) => {
                     let data = ReplyData::new(DeviceBody::new(
                         identity(ManufacturerId::of(0x41)),

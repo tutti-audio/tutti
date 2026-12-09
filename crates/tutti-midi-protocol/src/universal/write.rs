@@ -386,7 +386,7 @@ mod tests {
                 let mut framed = alloc::vec![0xF0];
                 framed.extend(payload.as_bytes().iter().map(|b| b.get()));
                 framed.push(0xF7);
-                let read = read(SysexMessage::from_framed(&framed).unwrap());
+                let read = read(SysexMessage::try_from(&framed[..]).unwrap());
                 assert_eq!(read, UniversalRead::Universal(Addressed { to, message }));
             }
         }

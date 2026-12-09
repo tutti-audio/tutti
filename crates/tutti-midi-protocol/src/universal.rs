@@ -607,13 +607,13 @@ pub enum UniversalRead {
 ///
 /// // Master Volume, all-call, 0x3FFF (lsb first).
 /// let bytes = [0xF0, 0x7F, 0x7F, 0x04, 0x01, 0x7F, 0x7F, 0xF7];
-/// let UniversalRead::Universal(heard) = read(SysexMessage::from_framed(&bytes).unwrap()) else { panic!() };
+/// let UniversalRead::Universal(heard) = read(SysexMessage::try_from(&bytes[..]).unwrap()) else { panic!() };
 /// assert_eq!(heard.to, tutti_midi_protocol::Recipient::AllCall);
 /// assert!(matches!(heard.message, Universal::MasterVolume(v) if v.get() == 0x3FFF));
 /// ```
 #[must_use]
 pub fn read(message: SysexMessage<'_>) -> UniversalRead {
-    let payload = message.payload();
+    let payload = message.payload().bytes();
     match payload.first() {
         Some(&(UNIVERSAL_NON_REAL_TIME | UNIVERSAL_REAL_TIME)) => read::parse(payload),
         _ => UniversalRead::Foreign,

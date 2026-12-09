@@ -51,7 +51,7 @@ fn feed(
 ) {
     if let SysexStep::Complete(at) = sysex7.push(ump) {
         assert!(at.len() <= sysex7.max_message());
-        assert_eq!(sysex7.message(at).payload().len() + 2, at.len());
+        assert_eq!(sysex7.message(at).payload().bytes().len() + 2, at.len());
     }
     if let Sysex8Step::Complete(whole) = sysex8.push(ump) {
         assert!(whole.payload.len() <= max);

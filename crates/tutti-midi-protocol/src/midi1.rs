@@ -1,13 +1,13 @@
 //! The MIDI 1.0 messages a [`Message`] stands for.
 
-use tutti_ump::{Message, Midi1Bytes, Ump, Voice1, Voice2};
+use tutti_ump::{ExtremeValues, Message, Midi1Bytes, Ump, Voice1, Voice2};
 
 /// The Default Translation; [`Midi1Translator`](crate::Midi1Translator) is it with the choices it leaves open.
 ///
 /// The MIDI 1.0 messages `message` stands for, in the order to send them:
 /// none when it has no MIDI 1.0 form, three for a MIDI 2.0 Program Change with
 /// a bank (CC 0 the bank MSB, CC 32 the LSB, then the Program Change; M2-104
-/// Appendix D), one otherwise. Channel voice messages translate as `Voice1::try_from` does.
+/// Appendix D), one otherwise. Channel voice messages translate as `ExtremeValues::translate` does.
 ///
 /// The bytes of the wire, for an output that speaks MIDI 1.0 and has no state
 /// to keep: a stream that must keep Registered and Assignable Controllers is a
@@ -38,7 +38,8 @@ fn slots_of(message: Message) -> [Option<Midi1Bytes>; 3] {
             [Some(msb), Some(lsb), Some(program)]
         }
         Message::Midi2(address, voice) => [
-            Voice1::try_from(voice)
+            ExtremeValues::Scaled
+                .translate(voice)
                 .ok()
                 .map(|voice| voice.bytes(address.channel)),
             none,

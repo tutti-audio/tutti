@@ -23,7 +23,7 @@ use tutti_session::{
     UnfollowCause,
 };
 use tutti_timeline::FadeOut;
-use tutti_ump::{Message, MidiGroup, Sysex7Packets};
+use tutti_ump::{Message, MidiGroup, Sysex7Packets, Sysex7Payload};
 use tutti_units::{Beat, SampleRate};
 
 const RATE: f64 = 48_000.0;
@@ -56,7 +56,10 @@ fn follow(s: &mut Keyed) {
 fn command(fake: &FakeCounters, device: u8, commands: &[u8]) {
     let mut payload = vec![0x7F, device, 0x06];
     payload.extend_from_slice(commands);
-    for ump in Sysex7Packets::from_payload(G, &payload).expect("a 7-bit payload") {
+    for ump in Sysex7Packets::from_payload(
+        G,
+        Sysex7Payload::try_from(&payload[..]).expect("a 7-bit payload"),
+    ) {
         assert!(fake.send_input(EndpointId::from_raw(KEYS), ump, next_block()));
     }
 }

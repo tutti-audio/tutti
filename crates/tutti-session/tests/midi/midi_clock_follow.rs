@@ -20,7 +20,7 @@ use tutti_session::{
     SessionEvent, Target as _, UnfollowCause,
 };
 use tutti_timeline::MotionCommand;
-use tutti_ump::{Message, MidiGroup, Sysex7Packets, System, U7, U14, Ump};
+use tutti_ump::{Message, MidiGroup, Sysex7Packets, Sysex7Payload, System, U7, U14, Ump};
 use tutti_units::{At, Bpm, Frame, Losses, SampleRate};
 
 const RATE: f64 = 48_000.0;
@@ -254,9 +254,10 @@ fn a_steady_clock_locks_and_sets_the_tempo_and_a_dropout_unlocks() {
 fn an_mtc_full_message_locates() {
     let (mut s, fake) = rig();
     follow(&mut s, ClockKind::Mtc);
-    for ump in Sysex7Packets::from_payload(G, &[0x7F, 0x7F, 0x01, 0x01, 1 << 5, 0, 2, 0])
-        .expect("a 7-bit payload")
-    {
+    for ump in Sysex7Packets::from_payload(
+        G,
+        Sysex7Payload::of(&[0x7F, 0x7F, 0x01, 0x01, 1 << 5, 0, 2, 0]),
+    ) {
         send(&fake, ump, Instant::now());
     }
     for _ in 0..40 {

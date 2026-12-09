@@ -1935,7 +1935,7 @@ mod note_cut_tests {
     /// second note-on is refused; the cut counts the note-on alone.
     #[test]
     fn a_sysex_packet_is_admitted_after_the_bound_and_only_the_note_on_is_counted() {
-        use tutti_ump::{MidiGroup, Sysex7Packets};
+        use tutti_ump::{MidiGroup, Sysex7Packets, Sysex7Payload};
         let on = |k| {
             ump(Voice2::note_on(
                 NoteNumber::of(k),
@@ -1943,9 +1943,11 @@ mod note_cut_tests {
             ))
         };
         let payload: Vec<u8> = (0..14).collect();
-        let packets: Vec<tutti_ump::Ump> = Sysex7Packets::from_payload(MidiGroup::FIRST, &payload)
-            .expect("7-bit bytes")
-            .collect();
+        let packets: Vec<tutti_ump::Ump> = Sysex7Packets::from_payload(
+            MidiGroup::FIRST,
+            Sysex7Payload::try_from(&payload[..]).expect("7-bit bytes"),
+        )
+        .collect();
         assert!(packets.len() >= 3, "a Start, a Continue and an End");
         let mut cut = NoteCut::new(1);
         assert!(cut.admits(&on(60)));
@@ -1960,12 +1962,14 @@ mod note_cut_tests {
     #[test]
     fn a_sysex_group_whose_packets_overflow_the_list_is_skipped_to_its_end() {
         use tutti_plugin_types::{MIDI_STACK_CAPACITY, MidiEventVec, MidiIntake, WireMidi};
-        use tutti_ump::{MidiGroup, Sysex7Packets};
+        use tutti_ump::{MidiGroup, Sysex7Packets, Sysex7Payload};
         let payload: Vec<u8> = (0..14).collect();
-        let packets: Vec<WireMidi> = Sysex7Packets::from_payload(MidiGroup::FIRST, &payload)
-            .expect("7-bit bytes")
-            .map(|ump| WireMidi { offset: 0, ump })
-            .collect();
+        let packets: Vec<WireMidi> = Sysex7Packets::from_payload(
+            MidiGroup::FIRST,
+            Sysex7Payload::try_from(&payload[..]).expect("7-bit bytes"),
+        )
+        .map(|ump| WireMidi { offset: 0, ump })
+        .collect();
         let (last, rest) = packets.split_last().expect("packets");
         let mut intake = MidiIntake::default();
         let mut list = MidiEventVec::new();

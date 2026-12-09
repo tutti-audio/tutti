@@ -206,10 +206,12 @@ mod tests {
 
     fn packets(group: MidiGroup, len: usize) -> Vec<WireMidi> {
         let payload: Vec<u8> = (0..len).map(|i| (i % 0x7F) as u8).collect();
-        tutti_ump::Sysex7Packets::from_payload(group, &payload)
-            .expect("7-bit bytes")
-            .map(wire)
-            .collect()
+        tutti_ump::Sysex7Packets::from_payload(
+            group,
+            tutti_ump::Sysex7Payload::try_from(&payload[..]).expect("7-bit bytes"),
+        )
+        .map(wire)
+        .collect()
     }
 
     fn note() -> WireMidi {

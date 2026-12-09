@@ -47,7 +47,7 @@ use tutti_midi_protocol::{Midi1Translator, Midi2Translator, PitchBendSensitivity
 #[cfg(test)]
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_ump::{
-    Address, Message, MidiChannel, MidiGroup, NoteId, NoteNumber, NoteVelocity, Rpn,
+    Address, ExtremeValues, Message, MidiChannel, MidiGroup, NoteId, NoteNumber, NoteVelocity, Rpn,
     SysexAssembler, SysexStep, U7, Ump, Voice1, Voice2, parse_exact,
 };
 use tutti_voicing::{NoteControl, NoteEvent, PerNoteState};
@@ -1470,7 +1470,8 @@ impl InputEventList {
                     velocity.map_or(0.0, |v| v.velocity().get()),
                 )
                 .into_midi_dialect(port, None),
-                (Voice2::PolyPressure { .. }, _) => Voice1::try_from(voice)
+                (Voice2::PolyPressure { .. }, _) => ExtremeValues::Scaled
+                    .translate(voice)
                     .ok()
                     .map(|voice| ClapEvent::midi(time, port, voice.bytes(channel).padded())),
                 _ => None,
@@ -2508,7 +2509,7 @@ mod tests {
     // (`use super::*` is already in scope from the top of this module.)
     use tutti_fixtures::midi;
 
-    use tutti_ump::{Bank, BendValue, Sysex7Packets};
+    use tutti_ump::{Bank, BendValue, Sysex7Packets, Sysex7Payload};
     use tutti_units::Bipolar;
 
     // --- Param-change denormalization (host 0..1 → CLAP plain) ---
@@ -2926,7 +2927,7 @@ mod tests {
     /// **A note on a MIDI-dialect note port is `clap_event_midi` bytes built
     /// from its typed message**: the status of its kind and channel, the key,
     /// and the velocity at 7 bits by the M2-115 shift (not the truncation of
-    /// `Voice1::try_from`), a Note On never below 1 (0 is a Note Off in MIDI 1.0), a
+    /// `ExtremeValues::translate`), a Note On never below 1 (0 is a Note Off in MIDI 1.0), a
     /// Note Off's own velocity kept.
     #[test]
     fn notes_on_a_midi_dialect_port_stage_exact_bytes() {
@@ -3501,9 +3502,10 @@ mod tests {
     #[test]
     fn a_plugin_with_no_input_note_port_is_sent_notes_and_no_midi_uncounted() {
         let sysex = {
-            let packets =
-                tutti_ump::Sysex7Packets::from_payload(MidiGroup::FIRST, &[0x7E, 0x09, 0x01])
-                    .expect("seven-bit bytes");
+            let packets = tutti_ump::Sysex7Packets::from_payload(
+                MidiGroup::FIRST,
+                tutti_ump::Sysex7Payload::of(&[0x7E, 0x09, 0x01]),
+            );
             (at(0), packets.into_iter().next().expect("one packet"))
         };
         let clock = (
@@ -3559,9 +3561,10 @@ mod tests {
     fn sysex_goes_to_its_groups_port_when_that_port_takes_midi() {
         let sysex = |group: u8| -> UmpAt {
             let payload = [0x7E, 0x09, 0x01];
-            let packets =
-                tutti_ump::Sysex7Packets::from_payload(MidiGroup::new(group).unwrap(), &payload)
-                    .expect("seven-bit bytes");
+            let packets = tutti_ump::Sysex7Packets::from_payload(
+                MidiGroup::new(group).unwrap(),
+                tutti_ump::Sysex7Payload::try_from(&payload[..]).expect("seven-bit bytes"),
+            );
             let ump = packets.into_iter().next().expect("one packet");
             (Offset::of(Samples::new(0), Samples::new(64)), ump)
         };
@@ -4582,12 +4585,14 @@ mod tests {
 
     /// The SysEx7 packets of `payload`, each `time` frames into the block.
     fn sysex_packets(payload: &[u8], time: usize) -> Vec<UmpAt> {
-        Sysex7Packets::from_payload(MidiGroup::FIRST, payload)
-            .expect("a payload of 7-bit bytes")
-            .collect::<Vec<Ump>>()
-            .into_iter()
-            .map(|ump| (at(time), ump))
-            .collect()
+        Sysex7Packets::from_payload(
+            MidiGroup::FIRST,
+            Sysex7Payload::try_from(payload).expect("a payload of 7-bit bytes"),
+        )
+        .collect::<Vec<Ump>>()
+        .into_iter()
+        .map(|ump| (at(time), ump))
+        .collect()
     }
 
     fn framed(payload: &[u8]) -> Vec<u8> {

@@ -10,7 +10,7 @@ use tutti_fixtures::midi;
 use tutti_midi_runtime::{
     BeatClockEvent, BeatClockFollower, ClockEvent, MidiClockDecoder, MtcEvent, MtcFollower,
 };
-use tutti_ump::{Message, MidiGroup, Sysex7Packets, System, U7, U14, Ump};
+use tutti_ump::{Message, MidiGroup, Sysex7Packets, Sysex7Payload, System, U7, U14, Ump};
 use tutti_units::{Bpm, Seconds};
 
 fn at(seconds: f64) -> Seconds {
@@ -496,9 +496,11 @@ fn a_jump_while_playing_locates_and_a_steady_run_does_not() {
 }
 
 fn full_frame(h: u8, m: u8, s: u8, f: u8, rate: u8) -> Vec<Ump> {
-    Sysex7Packets::from_payload(G, &[0x7F, 0x7F, 0x01, 0x01, rate << 5 | h, m, s, f])
-        .expect("a 7-bit payload")
-        .collect()
+    Sysex7Packets::from_payload(
+        G,
+        Sysex7Payload::of(&[0x7F, 0x7F, 0x01, 0x01, rate << 5 | h, m, s, f]),
+    )
+    .collect()
 }
 
 /// **A Full Message locates** to its position exactly (no two-frame offset,

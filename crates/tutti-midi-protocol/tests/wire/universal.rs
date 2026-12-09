@@ -10,12 +10,12 @@ use tutti_music::{SmpteFrameRate, SmpteTimecode, TimecodeHours, TimecodeMinutes,
 use tutti_ump::Voice1;
 use tutti_ump::{
     Address, DeviceIdentity, ManufacturerId, Message, MidiChannel, MidiGroup, NoteNumber,
-    SoftwareRevision, Sysex7Packets, SysexMessage, U7, Ump,
+    SoftwareRevision, Sysex7Packets, Sysex7Payload, SysexMessage, U7, Ump,
 };
 use tutti_units::{Losses, Seconds};
 
 fn parse(bytes: &[u8]) -> UniversalRead {
-    read(SysexMessage::from_framed(bytes).expect("a framed message"))
+    read(SysexMessage::try_from(bytes).expect("a framed message"))
 }
 
 fn heard(bytes: &[u8]) -> Addressed {
@@ -452,7 +452,7 @@ fn what_is_not_read_is_foreign_or_unread() {
 }
 
 fn packets(group: u8, bytes: &[u8]) -> Vec<Ump> {
-    SysexMessage::from_framed(bytes)
+    SysexMessage::try_from(bytes)
         .unwrap()
         .packets(MidiGroup::of(group))
         .collect()
@@ -1081,9 +1081,11 @@ mod machine_control {
         .unwrap();
         let payload = list.payload(Recipient::Device(SysexDeviceId::of(1)));
         assert_eq!(payload.len(), 11);
-        let packets: Vec<Ump> = Sysex7Packets::from_payload(MidiGroup::FIRST, &payload)
-            .unwrap()
-            .collect();
+        let packets: Vec<Ump> = Sysex7Packets::from_payload(
+            MidiGroup::FIRST,
+            Sysex7Payload::try_from(&payload[..]).unwrap(),
+        )
+        .collect();
         assert_eq!(packets.len(), 2, "eleven bytes: a start and an end");
     }
 

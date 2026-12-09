@@ -12,7 +12,7 @@ use crate::{
 const NOTE_ON_ZERO_RELEASE: NoteVelocity = NoteVelocity::new(0x8000);
 
 /// Why a MIDI 2.0 channel voice message has no single MIDI 1.0 message
-/// (the refusal of `Voice1::try_from`): the kind of message, as M2-104
+/// (the refusal of [`ExtremeValues::translate`]): the kind of message, as M2-104
 /// Appendix D.2 groups them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
 #[non_exhaustive]
@@ -105,6 +105,55 @@ impl ExtremeValues {
             Self::Avoided => U14::masked(avoid(u32::from(downscaled.get()), source, 32, 14) as u16),
         }
     }
+
+    /// `voice` at MIDI 1.0 resolution with this mode's extreme values (M2-104
+    /// D.1.5), or the [`NoMidi1Form`] that says why MIDI 1.0 has no single
+    /// message for it. [`Scaled`](Self::Scaled) is the Default Translation
+    /// (M2-115 section 3.4); [`Message::to_midi1`] translates a whole [`Message`]
+    /// with it.
+    ///
+    /// A Note On whose velocity translates to 0 becomes velocity 1, because a
+    /// MIDI 1.0 Note On at velocity 0 is a Note Off (M2-104 section 7.4.2). A
+    /// Program Change keeps its program and loses its bank. A reserved attribute
+    /// type is not read: MIDI 1.0 has no attribute.
+    ///
+    /// # Errors
+    ///
+    /// [`NoMidi1Form`] for a per-note message, a registered or assignable
+    /// controller, or per-note management.
+    pub fn translate(self, voice: Voice2) -> Result<Voice1, NoMidi1Form> {
+        Ok(match voice {
+            Voice2::NoteOn { note, velocity, .. } => Voice1::NoteOn {
+                note,
+                velocity: self.seven(velocity.to_note_on_u7(), u32::from(velocity.get()), 16),
+            },
+            Voice2::NoteOff { note, velocity, .. } => Voice1::NoteOff {
+                note,
+                velocity: self.seven(velocity.to_u7(), u32::from(velocity.get()), 16),
+            },
+            Voice2::PolyPressure { note, value } => Voice1::PolyPressure {
+                note,
+                pressure: self.seven(value.to_u7(), value.get(), 32),
+            },
+            Voice2::ControlChange { controller, value } => Voice1::ControlChange {
+                controller,
+                value: self.seven(value.to_u7(), value.get(), 32),
+            },
+            Voice2::ProgramChange { program, .. } => Voice1::ProgramChange(program),
+            Voice2::ChannelPressure(value) => {
+                Voice1::ChannelPressure(self.seven(value.to_u7(), value.get(), 32))
+            }
+            Voice2::PitchBend(bend) => Voice1::PitchBend(self.fourteen(bend.to_u14(), bend.get())),
+            Voice2::RegisteredPerNote { .. }
+            | Voice2::AssignablePerNote { .. }
+            | Voice2::PerNotePitchBend { .. } => return Err(NoMidi1Form::PerNote),
+            Voice2::Registered { .. }
+            | Voice2::Assignable { .. }
+            | Voice2::RelativeRegistered { .. }
+            | Voice2::RelativeAssignable { .. } => return Err(NoMidi1Form::Parameter),
+            Voice2::PerNoteManagement { .. } => return Err(NoMidi1Form::PerNoteManagement),
+        })
+    }
 }
 
 /// `downscaled`, the `dst_bits` wide downscaling of `source` (`source_bits` wide),
@@ -166,72 +215,6 @@ impl From<Voice1> for Voice2 {
     }
 }
 
-/// The Default Translation: `voice` at MIDI 1.0 resolution (M2-115 section
-/// 3.4), or the [`NoMidi1Form`] that says why MIDI 1.0 has no single message
-/// for it: per-note controllers and bend, RPN and NRPN, per-note management.
-/// For a [`Voice2`] you already hold; [`Message::to_midi1`] does the same
-/// to a whole [`Message`] and [`Voice1::from_voice2`] runs the alternate
-/// extreme values.
-///
-/// A Note On whose velocity translates to 0 becomes velocity 1, because a MIDI
-/// 1.0 Note On at velocity 0 is a Note Off (M2-104 section 7.4.2). A Program
-/// Change keeps its program and loses its bank. A reserved attribute type is not
-/// read: MIDI 1.0 has no attribute.
-impl TryFrom<Voice2> for Voice1 {
-    type Error = NoMidi1Form;
-
-    fn try_from(voice: Voice2) -> Result<Self, NoMidi1Form> {
-        Self::from_voice2(voice, ExtremeValues::Scaled)
-    }
-}
-
-impl Voice1 {
-    /// `voice` at MIDI 1.0 resolution with the extreme values of `extremes`
-    /// (M2-104 D.1.5): with [`Avoided`](ExtremeValues::Avoided), a value above
-    /// its minimum translates to at least 1 and one below its maximum to at most
-    /// the maximum less 1.
-    ///
-    /// # Errors
-    ///
-    /// [`NoMidi1Form`] for a per-note message, a registered or assignable
-    /// controller, or per-note management, as for `Voice1::try_from`.
-    pub fn from_voice2(voice: Voice2, extremes: ExtremeValues) -> Result<Self, NoMidi1Form> {
-        Ok(match voice {
-            Voice2::NoteOn { note, velocity, .. } => Self::NoteOn {
-                note,
-                velocity: extremes.seven(velocity.to_note_on_u7(), u32::from(velocity.get()), 16),
-            },
-            Voice2::NoteOff { note, velocity, .. } => Self::NoteOff {
-                note,
-                velocity: extremes.seven(velocity.to_u7(), u32::from(velocity.get()), 16),
-            },
-            Voice2::PolyPressure { note, value } => Self::PolyPressure {
-                note,
-                pressure: extremes.seven(value.to_u7(), value.get(), 32),
-            },
-            Voice2::ControlChange { controller, value } => Self::ControlChange {
-                controller,
-                value: extremes.seven(value.to_u7(), value.get(), 32),
-            },
-            Voice2::ProgramChange { program, .. } => Self::ProgramChange(program),
-            Voice2::ChannelPressure(value) => {
-                Self::ChannelPressure(extremes.seven(value.to_u7(), value.get(), 32))
-            }
-            Voice2::PitchBend(bend) => {
-                Self::PitchBend(extremes.fourteen(bend.to_u14(), bend.get()))
-            }
-            Voice2::RegisteredPerNote { .. }
-            | Voice2::AssignablePerNote { .. }
-            | Voice2::PerNotePitchBend { .. } => return Err(NoMidi1Form::PerNote),
-            Voice2::Registered { .. }
-            | Voice2::Assignable { .. }
-            | Voice2::RelativeRegistered { .. }
-            | Voice2::RelativeAssignable { .. } => return Err(NoMidi1Form::Parameter),
-            Voice2::PerNoteManagement { .. } => return Err(NoMidi1Form::PerNoteManagement),
-        })
-    }
-}
-
 impl Message {
     /// This message as MIDI 2.0 when it is a MIDI 1.0 channel voice message
     /// (`Voice2::from`, address kept); every other message as it came.
@@ -248,7 +231,7 @@ impl Message {
     }
 
     /// This message as MIDI 1.0 when it is a MIDI 2.0 channel voice message
-    /// (`Voice1::try_from`, Group and Channel kept); every other message as it
+    /// ([`ExtremeValues::translate`], Group and Channel kept); every other message as it
     /// came. The inverse of [`to_midi2`](Self::to_midi2), and the one to reach
     /// for when you hold a [`Message`] and want a [`Message`].
     ///
@@ -276,7 +259,10 @@ impl Message {
     /// controller, or per-note management.
     pub fn to_midi1(self) -> Result<Self, NoMidi1Form> {
         match self {
-            Self::Midi2(address, voice) => Ok(Self::Midi1(address, Voice1::try_from(voice)?)),
+            Self::Midi2(address, voice) => Ok(Self::Midi1(
+                address,
+                ExtremeValues::Scaled.translate(voice)?,
+            )),
             other => Ok(other),
         }
     }

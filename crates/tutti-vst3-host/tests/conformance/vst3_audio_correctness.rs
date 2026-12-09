@@ -1373,10 +1373,10 @@ fn a_sysex_open_across_a_stop_is_dropped() {
     let packets = |len: usize| {
         let payload: Vec<u8> = (0..len).map(|i| (i % 0x7F) as u8).collect();
         let mut out = Vec::new();
-        out.extend(
-            tutti_ump::Sysex7Packets::from_payload(MidiGroup::FIRST, &payload)
-                .expect("a 7-bit payload"),
-        );
+        out.extend(tutti_ump::Sysex7Packets::from_payload(
+            MidiGroup::FIRST,
+            tutti_ump::Sysex7Payload::try_from(&payload[..]).expect("a 7-bit payload"),
+        ));
         out.into_iter()
             .map(|ump| (Offset::ZERO, ump))
             .collect::<Vec<_>>()

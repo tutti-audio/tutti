@@ -212,8 +212,15 @@ impl U28 {
 /// The index of the first byte of `bytes` with its top bit set, or `None` when
 /// every byte is a 7-bit data byte.
 #[must_use]
-pub fn first_non_seven_bit(bytes: &[u8]) -> Option<usize> {
-    bytes.iter().position(|&b| b & 0x80 != 0)
+pub const fn first_non_seven_bit(bytes: &[u8]) -> Option<usize> {
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] & 0x80 != 0 {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
 }
 
 /// A Function Block number (`0..=31`). A reserved number read from the

@@ -292,7 +292,7 @@ fn sixteen_groups_assemble_at_once() {
                     && let SysexStep::Complete(r) = asm.push(*p)
                 {
                     let g = packets[0].group().unwrap().get() as usize;
-                    assert_eq!(asm.message(r).payload(), bodies[g].as_slice());
+                    assert_eq!(asm.message(r).payload().bytes(), bodies[g].as_slice());
                     done += 1;
                 }
             }
@@ -455,7 +455,7 @@ fn a_completed_message_is_a_sysex_message() {
     for p in packets(MidiGroup::FIRST, &body) {
         if let SysexStep::Complete(r) = asm.push(p) {
             let message = asm.message(r);
-            assert_eq!(message.payload(), body.as_slice());
+            assert_eq!(message.payload().bytes(), body.as_slice());
             assert_eq!(r.len(), body.len() + 2);
             assert!(!r.is_empty());
         }

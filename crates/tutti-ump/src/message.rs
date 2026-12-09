@@ -761,6 +761,18 @@ impl From<RegisteredPerNoteController> for u8 {
 }
 
 impl Attribute {
+    /// The attribute type and data as they lie on the wire (M2-104 section 7.4.1).
+    pub(crate) const fn wire_parts(self) -> (u8, u16) {
+        match self {
+            Self::None => (0x00, 0),
+            Self::Manufacturer(data) => (0x01, data),
+            Self::Profile(data) => (0x02, data),
+            Self::Pitch(pitch) => (0x03, pitch.q7_9()),
+            Self::Reserved(r) => (r.kind(), r.data()),
+            Self::Articulation(a) => (a.kind(), a.data()),
+        }
+    }
+
     /// The pitch of an [`Attribute::Pitch`] (§7.4.15.3), or `None` for any other
     /// attribute.
     #[must_use]
