@@ -119,7 +119,6 @@ fn transport::TransportState::test_callback_info
 fn transport::TransportState::test_pull
 fn transport::TransportState::withdraw
 fn unit::RenderUnit::get
-fn unit::RenderUnit::rendering
 fn unit::Unit::as_raw
 fn unit::Unit::copy_plist
 fn unit::Unit::copy_string

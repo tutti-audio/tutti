@@ -22,7 +22,7 @@ use tutti_plugin_types::{
     PluginResult, ProcessContext, ProcessOutput, Processor, Samples, TransportInfo, Window,
     WireMidi,
 };
-use tutti_rt::{Counter, Reader, RtVec, counter};
+use tutti_rt::{ControlDrop, Counter, Reader, RtVec, counter};
 use tutti_ump::{MessageType, SysexAssembler, SysexRef, Ump};
 use tutti_units::{Losses, ParamId};
 
@@ -35,10 +35,12 @@ use tutti_plugin_types::fake::{at_frame, unit_value};
 
 /// What an initialized unit holds beside its loaded state.
 ///
-/// Field order is drop order. The guard goes first: it uninitializes the unit
-/// before the renderer (whose input callback the unit may still call while
-/// initialized) is dropped.
+/// Field order is drop order. The control-drop mark goes first, so a drop on
+/// the audio thread asserts before the guard waits for a render. The guard goes
+/// next: it uninitializes the unit before the renderer (whose input callback the
+/// unit may still call while initialized) is dropped.
 pub(crate) struct Rendering {
+    pub(crate) _control: ControlDrop<Rendering>,
     pub(crate) guard: UninitializeOnDrop,
     /// The pre-render notify that schedules a block's automation at its frames
     /// ([`crate::automation`]); `None` when the unit refused it, and a block's
@@ -49,7 +51,7 @@ pub(crate) struct Rendering {
     /// The MIDI the unit generates while it renders, for a unit that publishes
     /// output streams. After the guard, so the unit is uninitialized when it is
     /// dropped: withdrawn then, which frees its state when the unit is
-    /// uninitialized and no render is in flight.
+    /// uninitialized.
     pub(crate) midi_out: Option<MidiOut>,
     /// The unit publishes MIDI output streams and refused the callback.
     pub(crate) midi_out_refusal: Option<String>,
@@ -172,11 +174,11 @@ impl MidiOut {
 }
 
 impl Drop for MidiOut {
-    /// Withdraws the registration, which frees its state when the unit is
-    /// uninitialized and no render of it is in flight, and leaves it allocated
-    /// otherwise ([`AuMidiOutput::withdraw`]): a `Rendering` dropped by
-    /// `deactivate` has uninitialized the unit, and one dropped on a failed
-    /// uninitialize leaks.
+    /// Withdraws the registration ([`AuMidiOutput::withdraw`]).
+    ///
+    /// The withdrawal frees the callback's state when the unit is
+    /// uninitialized, as it is after `deactivate`, and leaks it otherwise, as
+    /// after a failed uninitialize.
     fn drop(&mut self) {
         if let Some(registration) = self.registration.take() {
             // Teardown: a refused withdrawal is dropped here, which leaks its
@@ -190,15 +192,13 @@ impl Drop for MidiOut {
 /// [`Loaded::deactivate`](tutti_plugin_types::Loaded::deactivate) having done so.
 pub(crate) struct UninitializeOnDrop {
     pub(crate) unit: Unit,
-    pub(crate) armed: bool,
 }
 
 impl Drop for UninitializeOnDrop {
     fn drop(&mut self) {
-        if self.armed {
-            // Teardown: the status has nowhere to go.
-            let _ = self.unit.uninitialize();
-        }
+        // Teardown: the status has nowhere to go. An uninitialized unit is
+        // already done; a refusal leaves it initialized.
+        let _ = self.unit.uninitialize();
     }
 }
 

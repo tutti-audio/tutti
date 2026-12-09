@@ -14,7 +14,7 @@ use tutti_plugin_types::{
     Activation, Loaded, MainThreadMarker, ModeAnswer, PluginError, Prepare, Refused, RestartRules,
     Stuck, Widths, sysex_assembler,
 };
-use tutti_rt::Publisher;
+use tutti_rt::{ControlDrop, Publisher};
 
 use crate::automation::{Stage, schedule_pending};
 use crate::control::plugin_error;
@@ -76,8 +76,8 @@ impl Loaded for AuLoaded {
     ///
     /// ORDERING INVARIANT: the uninitialize runs before the renderer is dropped.
     /// Uninitialize is what stops the AU firing the input render callback, and
-    /// the renderer withdraws the callback itself before freeing; the guard is
-    /// disarmed only once the unit really is uninitialized.
+    /// the renderer withdraws the callback itself before freeing; the guard's
+    /// own uninitialize is then a no-op.
     ///
     /// # Errors
     /// [`Stuck`] hands both halves back, as they were, for a pair from two
@@ -102,7 +102,6 @@ impl Loaded for AuLoaded {
                 reason: plugin_error(e.into()),
             });
         }
-        processor.rendering.guard.armed = false;
         drop(processor);
         Ok(controller.loaded)
     }
@@ -193,10 +192,8 @@ impl AuLoaded {
             .ok()
         };
         let mut rendering = Box::new(Rendering {
-            guard: UninitializeOnDrop {
-                unit: unit.clone(),
-                armed: true,
-            },
+            _control: ControlDrop::new(),
+            guard: UninitializeOnDrop { unit: unit.clone() },
             notify,
             renderer,
             midi_out,
@@ -210,11 +207,10 @@ impl AuLoaded {
             // that too. The reported error is always `e`, the install failure: a
             // follow-on `AudioUnitUninitialize` complaint would only describe the
             // cleanup. If that cleanup also failed there is no `Loaded` unit to
-            // hand back: dropping the armed guard retries it and disposes.
+            // hand back: dropping the guard retries it and disposes.
             let error: AuError = e.into();
             return Err(match unit.uninitialize() {
                 Ok(_) => {
-                    rendering.guard.armed = false;
                     drop(rendering);
                     (Some(self), error)
                 }

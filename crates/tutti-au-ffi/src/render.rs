@@ -14,7 +14,7 @@ use coreaudio_sys::{AudioBuffer, AudioBufferList, AudioTimeStamp, AudioUnitRende
 use crate::callback::{Guarded, with_state_mut};
 use crate::error::{Error, Result, check};
 use crate::property::{Element, Scope, SetRenderCallback};
-use crate::status::CANNOT_DO_IN_CURRENT_CONTEXT;
+use crate::status::{CANNOT_DO_IN_CURRENT_CONTEXT, UNINITIALIZED};
 use crate::unit::Unit;
 
 /// Input/output channel layouts for an AU.
@@ -490,6 +490,9 @@ impl Renderer {
                 max: self.block_size,
             });
         }
+        let Some(in_flight) = self.unit.rendering() else {
+            return Err(uninitialized("AudioUnitRender"));
+        };
         let (abl, sample_time) = {
             let scratch = self.scratch();
             let abl = scratch.bind_output(frames);
@@ -497,7 +500,6 @@ impl Renderer {
         };
         let timestamp = timestamp_at(sample_time);
         let mut flags: AudioUnitRenderActionFlags = 0;
-        let in_flight = self.unit.rendering();
         // SAFETY: `abl` points at the scratch's list, bound to buffers of at
         // least `frames` frames (the caller's contract); `timestamp` and `flags`
         // are live for the call. The scratch is not borrowed across it, because
@@ -1048,7 +1050,9 @@ pub fn process_push(
     let timestamp = timestamp_at(scratch.advance(frames));
     let mut flags: AudioUnitRenderActionFlags = 0;
 
-    let in_flight = unit.rendering();
+    let Some(in_flight) = unit.rendering() else {
+        return Err(uninitialized("AudioUnitProcess"));
+    };
     // SAFETY: `list` is input slab 0, bound to buffers of `frames` frames by
     // `bind_inputs`, and `timestamp` and `flags` are live for the call.
     let status = unsafe {
@@ -1134,7 +1138,9 @@ pub fn process_push_multiple(
     // is a field read and nothing on this path allocates.
     let n_in = scratch.input_ptrs.len() as u32;
     let n_out = scratch.output_ptrs.len() as u32;
-    let in_flight = unit.rendering();
+    let Some(in_flight) = unit.rendering() else {
+        return Err(uninitialized("AudioUnitProcessMultiple"));
+    };
     // SAFETY: both pointer tables name `n_in` and `n_out` slabs bound by
     // `bind_inputs`/`bind_outputs` to buffers of `frames` frames; the timestamp
     // and flags are live for the call.
@@ -1154,6 +1160,14 @@ pub fn process_push_multiple(
     check_render("AudioUnitProcessMultiple", status)?;
 
     Ok(flags)
+}
+
+/// The refusal of a render on a unit that is not initialized: nothing was called.
+fn uninitialized(function: &'static str) -> Error {
+    Error::RenderFailed {
+        function,
+        status: UNINITIALIZED,
+    }
 }
 
 /// `check` for a render call: a failure carries the call and its `OSStatus`, and

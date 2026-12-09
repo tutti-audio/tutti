@@ -193,7 +193,7 @@ impl Decoder {
 /// null callback, so the AU stops calling, and **leaks** the state the AU's
 /// `userData` pointed at: a render may be running on another thread, and nothing
 /// in a `Drop` can know it is not. Freeing is [`withdraw`](Self::withdraw), which
-/// frees it when no render is in flight.
+/// frees it once the unit is uninitialized.
 #[must_use = "dropping it uninstalls the output and leaks its state; `withdraw` frees it"]
 pub struct AuMidiOutput {
     unit: Unit,
@@ -384,30 +384,20 @@ impl AuMidiOutput {
     /// Withdraws the callback and frees the state the AU's `userData` pointed at,
     /// when nothing can still read it.
     ///
-    /// What can read the state is a render calling the AU's callback. Two things
-    /// must hold for that to be impossible after the free. The unit's lifecycle
-    /// is checked first, before anything is written, and the lifecycle lock
-    /// (`Unit::while_uninitialized`) is then held across the clearing write, the
-    /// render check and the free:
-    ///
-    /// - **The unit is uninitialized**, and stays so until the free is done. An
-    ///   AU may take its callbacks at `AudioUnitInitialize` and keep calling the
-    ///   old pair after a later property write; an uninitialized unit renders
-    ///   nothing, and an `initialize` that waits on the lock takes the cleared
-    ///   callback. A unit whose `AudioUnitUninitialize` failed, or has not run,
-    ///   counts as initialized.
-    /// - **No render of this crate's is in flight** (`Unit::rendering`), read
-    ///   after the clearing write and a `SeqCst` fence. A render that began
-    ///   before the unit was uninitialized, or while a clone uninitialized it (it
-    ///   must not: `Unit::uninitialize`), is counted; one the count does not
-    ///   show starts after the check and reads the cleared callback. A render
-    ///   made outside this crate's safe calls (`RenderUnit::get`'s `unsafe`
-    ///   contract) is not counted: its caller owes that none overlaps a
-    ///   withdrawal.
+    /// What can read the state is a render calling the AU's callback, and no
+    /// render of this crate's can once the unit is uninitialized: the unit's
+    /// gate admits renders only while it is initialized, and `withdraw` holds it
+    /// closed across the clearing write and the
+    /// free. A render admitted before the unit was uninitialized finished first
+    /// (`Unit::uninitialize` waits for it), and an `initialize` meanwhile is
+    /// refused, so it never reaches the AU and the AU keeps no callback pair but
+    /// the cleared one. A unit whose `AudioUnitUninitialize` failed, or has not
+    /// run, counts as initialized. A render made outside this crate's safe calls
+    /// (`RenderUnit::get`'s `unsafe` contract) is not guarded: its caller owes
+    /// that none overlaps a withdrawal.
     ///
     /// A host calls it after `Unit::uninitialize` and before the next
-    /// `Unit::initialize`. The lifecycle lock is control-side: no render takes
-    /// it.
+    /// `Unit::initialize`. Control side: no render waits on the hold.
     ///
     /// # Errors
     /// The handle comes back with the error, still holding the unit's claim and
@@ -415,9 +405,8 @@ impl AuMidiOutput {
     /// withdraws the callback and leaks the state.
     /// - `Error::Os` if the AU refuses the clearing write: the unit may still
     ///   call into the state.
-    /// - `Error::Invalid` if the unit is initialized (nothing was written), or a
-    ///   render is in flight (the callback is cleared, and the state stays
-    ///   allocated because that render may still call it).
+    /// - `Error::Invalid` if the unit is initialized or another lifecycle call
+    ///   or withdrawal is in flight (nothing was written).
     ///
     /// An AU that refuses the clearing write of a handle that is then dropped
     /// keeps the unit's claim for good, so the unit cannot register again.
@@ -426,43 +415,30 @@ impl AuMidiOutput {
         let unit = self.unit.clone();
         // The lifecycle is checked before anything is written: a refusal on an
         // initialized unit changes nothing.
-        let freed = unit.while_uninitialized(|| {
-            self.clear_callback()?;
-            if !unit.no_render_in_flight() {
-                return Err(Self::left_allocated("a render of the unit is in flight"));
-            }
-            if let Some(state) = self.state.take() {
-                // SAFETY: made by `Box::into_raw` in `install`. The withdrawing
-                // write succeeded, the unit is uninitialized and `initialize`
-                // waits on the lock this runs under, and no render was in flight
-                // after the write (the fence in `no_render_in_flight` orders the
-                // two), so the AU holds no pointer it will use and no render
-                // reads the state; nothing else frees it.
-                drop(unsafe { Box::from_raw(state.as_ptr()) });
-            }
-            Ok(())
-        });
-        match freed {
-            Some(Ok(())) => {
-                self.unit.release_midi_output();
-                Ok(())
-            }
-            Some(Err(refused)) => Err((self, refused)),
-            None => Err((
+        let Some(hold) = unit.hold_uninitialized() else {
+            return Err((
                 self,
                 Error::Invalid(
                     "the unit is initialized: nothing is withdrawn; uninitialize the \
                      unit, then withdraw"
                         .into(),
                 ),
-            )),
+            ));
+        };
+        if let Err(refused) = self.clear_callback() {
+            return Err((self, refused));
         }
-    }
-
-    fn left_allocated(why: &str) -> Error {
-        Error::Invalid(format!(
-            "{why}: the callback is withdrawn and its state is left allocated"
-        ))
+        if let Some(state) = self.state.take() {
+            // SAFETY: made by `Box::into_raw` in `install`. The withdrawing
+            // write succeeded and the gate is held closed (`hold`), so no render
+            // of this crate's is admitted, none admitted earlier is in flight,
+            // and `initialize` is refused: the AU holds no pointer it will use
+            // and no render reads the state; nothing else frees it.
+            drop(unsafe { Box::from_raw(state.as_ptr()) });
+        }
+        drop(hold);
+        self.unit.release_midi_output();
+        Ok(())
     }
 
     /// Writes the callback away, so the AU calls no more, and releases the unit's
@@ -508,7 +484,7 @@ impl Drop for AuMidiOutput {
     /// is `Send` and public), and the callback reads the state during one: freeing
     /// here could be a use-after-free inside `AudioUnitRender`. The state is a
     /// few kilobytes per registration; a host that wants it back calls
-    /// [`withdraw`](Self::withdraw), which frees it when no render is in flight.
+    /// [`withdraw`](Self::withdraw), which frees it once the unit is uninitialized.
     ///
     /// The status is ignored because a `Drop` has nowhere to report one.
     fn drop(&mut self) {
@@ -538,14 +514,14 @@ impl Drop for AuMidiOutput {
 /// assumption about AudioToolbox: Apple's header says the callback is called
 /// from the render, and documents no concurrent calls), and the host side
 /// touches the state only before installing and in [`AuMidiOutput::withdraw`],
-/// which frees it only after the withdrawing write and with no render in flight.
+/// which frees it only after the withdrawing write, with the unit's gate held closed.
 ///
 /// That last step rests on a second assumption about AudioToolbox: once
 /// `AudioUnitSetProperty(MIDIOutputCallback)` returns, a render that starts
 /// after it reads the new `{proc, userData}`, even on an initialized unit. A
-/// render already in flight may still read the old pair; it is counted
-/// (`Unit::rendering`), and the withdrawal leaves the state allocated while it
-/// is. Neither is documented by Apple; both hold for every unit measured.
+/// render already in flight may still read the old pair, which is why `withdraw`
+/// needs the unit uninitialized, and `uninitialize` waits for such a render.
+/// Neither is documented by Apple; both hold for every unit measured.
 ///
 /// `pktlist` must be null or a well-formed `MIDIPacketList` valid for the
 /// duration of the call.
@@ -563,7 +539,7 @@ unsafe extern "C" fn au_midi_output_callback(
     // before installing and after withdrawing. A render that starts after the
     // withdrawing `AudioUnitSetProperty` returns reads the cleared pair (the
     // second AudioToolbox assumption, in this function's `# Safety`); one that
-    // began before is counted, and the box is left allocated for it.
+    // began before finished before the unit was uninitialized.
     // The one `unsafe` block also covers the `dispatch` call in the closure:
     // `state` is the only reference (the callback's invariant above) and
     // `pktlist` is non-null (checked) and the AU's, valid for the call.
@@ -1087,13 +1063,9 @@ mod tests {
         assert_eq!(delivered.load(Ordering::Relaxed), 0);
     }
 
-    /// **A withdrawal with a render in flight frees nothing, and can be retried**:
-    /// it is refused and hands the registration back with the claim and the state
-    /// a running render may read; a unit with a registration still refuses
-    /// another. Once the render ends the same registration withdraws and frees,
-    /// and the unit takes a new one.
-    #[test]
-    fn a_withdrawal_during_a_render_is_refused_and_retried() {
+    /// An uninitialized instance of Apple's AUDelay, with the main-thread work
+    /// queue it hands its drops to (kept alive for the test).
+    fn delay_unit() -> (tutti_plugin_types::MainWork, Unit) {
         let key = crate::ComponentKey::new(
             coreaudio_sys::kAudioUnitType_Effect,
             u32::from_be_bytes(*b"dely"),
@@ -1101,55 +1073,32 @@ mod tests {
         )
         .expect("an exact key");
         let comp = crate::ComponentRef::find(key).expect("AUDelay ships with macOS");
-        let (_work, handle) = tutti_plugin_types::MainWork::new();
+        let (work, handle) = tutti_plugin_types::MainWork::new();
         let unit = Unit::new(comp, &handle).expect("instantiate");
-        assert!(unit.no_render_in_flight());
-
-        let registration =
-            install(&unit, Box::new(|_, _| {}), tutti_fixtures::panic_tally()).expect("install");
-        let in_flight = unit.rendering();
-        assert!(!unit.no_render_in_flight());
-        let Err((registration, Error::Invalid(_))) = registration.withdraw() else {
-            panic!("a withdrawal with a render in flight is refused");
-        };
-        assert!(
-            install(&unit, Box::new(|_, _| {}), tutti_fixtures::panic_tally()).is_err(),
-            "the refused registration keeps the claim"
-        );
-        drop(in_flight);
-        assert!(
-            unit.no_render_in_flight(),
-            "the guard's drop ends the render"
-        );
-
-        registration.withdraw().expect("no render in flight: freed");
-        let again = install(&unit, Box::new(|_, _| {}), tutti_fixtures::panic_tally())
-            .expect("the claim was released");
-        again.withdraw().expect("freed");
+        (work, unit)
     }
 
     /// **A withdrawal on an initialized unit is refused**: an AU may have taken
     /// its callback at initialization, so the withdrawal hands the registration
     /// back with its claim; once the unit is uninitialized the same registration
-    /// withdraws, and the unit takes a new one. (That the refusal writes nothing,
-    /// and that the state stays allocated, is the documented behaviour of
-    /// `withdraw`; neither is observable here.)
+    /// withdraws, and the unit takes a new one. A render admitted meanwhile
+    /// changes nothing: the unit is still initialized. (That the refusal writes
+    /// nothing is the documented behaviour of `withdraw`, not observable here.)
     #[test]
     fn a_withdrawal_on_an_initialized_unit_is_refused_until_it_is_uninitialized() {
-        let key = crate::ComponentKey::new(
-            coreaudio_sys::kAudioUnitType_Effect,
-            u32::from_be_bytes(*b"dely"),
-            u32::from_be_bytes(*b"appl"),
-        )
-        .expect("an exact key");
-        let comp = crate::ComponentRef::find(key).expect("AUDelay ships with macOS");
-        let (_work, handle) = tutti_plugin_types::MainWork::new();
-        let unit = Unit::new(comp, &handle).expect("instantiate");
+        let (_work, unit) = delay_unit();
         let registration =
             install(&unit, Box::new(|_, _| {}), tutti_fixtures::panic_tally()).expect("install");
         unit.initialize().expect("initialize");
+        let render = unit
+            .rendering()
+            .expect("an initialized unit admits a render");
         let Err((registration, Error::Invalid(_))) = registration.withdraw() else {
             panic!("a withdrawal on an initialized unit is refused");
+        };
+        drop(render);
+        let Err((registration, Error::Invalid(_))) = registration.withdraw() else {
+            panic!("a withdrawal is refused with no render in flight too");
         };
         assert!(
             install(&unit, Box::new(|_, _| {}), tutti_fixtures::panic_tally()).is_err(),
@@ -1161,6 +1110,31 @@ mod tests {
             .expect("the claim was released")
             .withdraw()
             .expect("freed");
+    }
+
+    /// **A held gate admits no render and refuses initialize and uninitialize**:
+    /// while a MIDI-output withdrawal holds an uninitialized unit closed, it
+    /// answers `CannotDoInCurrentContext` and stays uninitialized; once the hold
+    /// drops, initialize succeeds.
+    #[test]
+    fn a_held_gate_admits_no_render_and_refuses_initialize() {
+        let (_work, unit) = delay_unit();
+        let hold = unit.hold_uninitialized().expect("uninitialized: holdable");
+        assert!(unit.rendering().is_none(), "a held gate admits no render");
+        let refused = |result: std::result::Result<(), crate::OsError>| {
+            result.expect_err("refused during the hold").status
+        };
+        assert_eq!(
+            refused(unit.initialize()),
+            crate::status::CANNOT_DO_IN_CURRENT_CONTEXT
+        );
+        assert_eq!(
+            refused(unit.uninitialize()),
+            crate::status::CANNOT_DO_IN_CURRENT_CONTEXT
+        );
+        drop(hold);
+        unit.initialize().expect("the hold dropped");
+        assert!(unit.rendering().is_some());
     }
 
     /// What `decoder` makes of `bytes` as one list at `offset`.
