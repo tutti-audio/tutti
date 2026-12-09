@@ -203,14 +203,12 @@ struct voice::loop_span::Loop
 struct voice::memory_source::MemorySource
 struct voice::memory_source::MemorySourceConfig
 struct voice::memory_source::VoiceWindow
-struct voice::node::Lent
 struct voice::node::VoiceNode
 struct voice::node_config::Free
 struct voice::node_config::Placed
 struct voice::node_config::Streamed
 struct voice::node_config::VoiceNodeConfig
 struct voice::node_controls::FreeRunning
-struct voice::node_controls::Steering
 struct voice::node_controls::VoiceNodeControls
 struct voice::pool::PoolDrops
 struct voice::pool::VoicePool
@@ -222,5 +220,5 @@ struct voice::types::Playback
 struct voice::types::SlotId
 struct voice::types::Voice
 trait SamplerFloat
-trait voice::node::sealed::VoiceDrive
-trait voice::node::sealed::Windowed
+trait voice::node_config::VoiceDrive
+trait voice::node_config::Windowed

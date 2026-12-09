@@ -45,7 +45,7 @@ pub enum StreamHold {
 /// seek, no re-arm), so applying every intermediate value in one block ends in
 /// the state applying the last does.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Steering {
+pub(crate) struct Steering {
     /// Whether the voice has been stopped.
     pub(crate) stopped: bool,
     /// How many times the voice has been played: each one starts a
@@ -130,7 +130,7 @@ impl FreeRunning {
 /// and the direction.
 #[derive(Clone, Debug)]
 pub(crate) struct Cells<H> {
-    /// The cell that says how the voice is driven: [`VoiceDrive::Head`].
+    /// The cell that says how the voice is driven: the drive's head: a [`FreeRunning`] or the window's publisher.
     pub(crate) drive: H,
     /// The voice's loop. A streamed voice's is its [`StreamHandle`]'s cell; a
     /// memory voice's is the node's alone.
@@ -147,8 +147,8 @@ pub(crate) struct Cells<H> {
 ///
 /// A voice is **free-running or placed for the node's life**, which its drive
 /// `D` says. [`steering`](Self::steering) exists only for a [`Free`] voice and
-/// [`window_cell`](Self::window_cell) only for a [`Windowed`] one ([`Placed`] or
-/// [`Streamed`]), so playing a placed voice by hand, or freeing it by
+/// [`window_cell`](Self::window_cell) only for a [`Windowed`] one ([`Placed`](super::node_config::Placed) or
+/// [`Streamed`](super::node_config::Streamed)), so playing a placed voice by hand, or freeing it by
 /// publishing no window, cannot be written. A placed voice's window can still
 /// be moved.
 ///
