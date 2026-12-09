@@ -17,7 +17,9 @@
 //! node's own generics when they are not the config's; a config generic the node
 //! lacks goes to `from_config::<S>` and no row may name it). `controls = T` makes
 //! insertion return `T`, built by [`NodeControls`](crate::NodeControls) from the
-//! `ParamSet` and the node. Each field takes one attribute:
+//! `ParamSet` and the node. `new = ctor` writes the required-argument constructor
+//! as a private `fn ctor` and no public `new`, for a config whose own constructors
+//! call it. Each field takes one attribute:
 //!
 //! - `#[param(Kind, default = ..)]`: a param addressed by the
 //!   [`UnitParam`] `Kind`, whose value the field's type is: a unit, an

@@ -560,6 +560,48 @@ fn a_controls_type_is_built_from_the_param_set_and_the_node() {
     assert!(!without.contains("NodeControls"), "{without}");
 }
 
+/// `new = ctor` writes a private required-argument constructor under that name and no `pub fn new`.
+#[test]
+fn a_named_constructor_is_private_and_replaces_the_public_new() {
+    let named = params::expand(quote! {
+        #[params(node = N, cells = C, new = from_placed)]
+        struct Cfg { #[required] wave: u8, #[param(Volume, default = x)] gain: Amplitude }
+    })
+    .expect("expands")
+    .to_string();
+    assert!(named.contains("fn from_placed (wave : impl"), "{named}");
+    assert!(!named.contains("pub fn from_placed"), "{named}");
+    assert!(!named.contains("pub fn new"), "{named}");
+    let plain = params::expand(quote! {
+        #[params(node = N, cells = C)]
+        struct Cfg { #[required] wave: u8, #[param(Volume, default = x)] gain: Amplitude }
+    })
+    .expect("expands")
+    .to_string();
+    assert!(plain.contains("pub fn new (wave : impl"), "{plain}");
+}
+
+/// `new = new` names the constructor the derive already writes; an unknown key lists `new`.
+#[test]
+fn a_constructor_named_new_and_an_unknown_key_are_refused() {
+    let msg = params_refusal(quote! {
+        #[params(node = N, cells = C, new = new)]
+        struct Cfg { #[param(Volume, default = x)] gain: Amplitude }
+    });
+    assert!(
+        msg.contains("`Cfg` cannot derive Params: `new = new` names the constructor the derive already writes; drop the attribute or name another"),
+        "{msg}"
+    );
+    let msg = params_refusal(quote! {
+        #[params(node = N, cells = C, build = x)]
+        struct Cfg { #[param(Volume, default = x)] gain: Amplitude }
+    });
+    assert!(
+        msg.contains("expected `node`, `cells`, `controls`, `node_generics` or `new`"),
+        "{msg}"
+    );
+}
+
 /// The opaque impl keeps the type's generics, lifetime, `?Sized` bound and where clause as
 /// declared and adds no `Debug` bound.
 #[test]
