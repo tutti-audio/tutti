@@ -1,5 +1,5 @@
 //! What a source has started and not ended: a bit per [`NoteKey`], the controllers
-//! per [`GroupChannelIndex`], and [`Held`], the two together.
+//! per [`GroupChannelIndex`](crate::GroupChannelIndex), and [`Held`], the two together.
 
 use alloc::boxed::Box;
 
