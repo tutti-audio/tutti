@@ -96,6 +96,28 @@ impl<'a> ProcessContext<'a> {
         Self::default()
     }
 
+    /// Whether the context gives a Processor nothing beyond audio: no MIDI, no
+    /// input of any kind, no helper threads.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        let Self {
+            midi_events,
+            param_changes,
+            note_expression,
+            transport,
+            transport_changes,
+            expressive,
+            helpers,
+        } = self;
+        midi_events.is_empty()
+            && param_changes.is_none()
+            && note_expression.is_none()
+            && transport.is_none()
+            && transport_changes.is_empty()
+            && expressive.is_none()
+            && helpers.is_none()
+    }
+
     /// Attaches this block's MIDI (builder).
     #[must_use]
     pub fn midi(mut self, events: &'a [UmpAt]) -> Self {

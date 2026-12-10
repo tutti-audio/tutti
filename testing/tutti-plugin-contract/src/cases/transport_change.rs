@@ -5,7 +5,9 @@ use super::{active_in, changes, note, silence, transport};
 use crate::spec::{self, Mode, Param};
 use crate::{Active, BLOCK, Format, Hosting, Kind, ParamTiming, Render, transcript};
 use tutti_graph_node::UmpAt;
-use tutti_plugin_types::{ParameterChanges, ProcessContext, TransportChange, TransportInfo};
+use tutti_plugin_types::{
+    ParameterChanges, ProcessContext, Processor, TransportChange, TransportInfo,
+};
 
 /// What the plugin was told of one transport: its call, offset, rolling and
 /// cycle state, tempo and beat.
@@ -96,6 +98,16 @@ fn render_scene<F: Format, H: Hosting<F>>(
         ],
         "the block's transport, then the change's"
     );
+    if F::SURFACE.change_delivery == spec::ChangeDelivery::PerPiece {
+        // The pieces tile the block: every frame the plugin was given is the
+        // block's or the flush's, which the latency and the chunk fix.
+        let processor = a.processor_shared();
+        let sent = BLOCK + processor.latency().get();
+        let flushed = processor
+            .chunk()
+            .map_or(sent, |chunk| sent.next_multiple_of(chunk.get()));
+        assert_eq!(t.frames, flushed as u64, "the pieces tile the block");
+    }
     (out, t)
 }
 

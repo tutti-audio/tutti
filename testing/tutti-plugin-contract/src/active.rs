@@ -256,7 +256,13 @@ impl Pipeline {
             (self.phase + lag).next_multiple_of(chunk.get()) - self.phase
         });
         let silent = vec![vec![S::SILENCE; pad]; 2];
-        let tail = self.feed(processor, &silent, &[pad], &ProcessContext::new(), &mut out);
+        // Calls no larger than the largest block rendered, which the Processor is
+        // prepared for.
+        let call = sizes.iter().copied().max().unwrap_or(1).max(1);
+        let calls: Vec<usize> = (0..pad.div_ceil(call))
+            .map(|i| call.min(pad - i * call))
+            .collect();
+        let tail = self.feed(processor, &silent, &calls, &ProcessContext::new(), &mut out);
         for (channel, tail) in heard.iter_mut().zip(tail) {
             channel.extend(tail);
             channel.drain(..lag);
@@ -276,7 +282,7 @@ impl Pipeline {
         out: &mut ProcessOutput,
     ) -> Vec<Vec<S>> {
         let chunk = processor.chunk().map(NonZeroUsize::get);
-        let carries = carries_anything(ctx);
+        let carries = !ctx.is_empty();
         let frames: usize = sizes.iter().sum();
         let mut heard = vec![vec![S::from(UNWRITTEN as f32); frames]; 2];
         let mut start = 0;
@@ -313,16 +319,6 @@ impl Pipeline {
         }
         heard
     }
-}
-
-/// Whether `ctx` gives the Processor anything beyond audio.
-fn carries_anything(ctx: &ProcessContext<'_>) -> bool {
-    !ctx.midi_events.is_empty()
-        || ctx.param_changes.is_some()
-        || ctx.note_expression.is_some()
-        || ctx.transport.is_some()
-        || !ctx.transport_changes.is_empty()
-        || ctx.expressive.is_some()
 }
 
 pub(crate) use tutti_fixtures::main_thread;
