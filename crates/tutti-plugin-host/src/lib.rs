@@ -63,9 +63,7 @@ pub use listeners::{
     InvalidateSink, Listener, ParameterChangeSink, PluginSignal, RefreshSink, Subscription,
 };
 pub use liveness::{Liveness, LivenessVerdict};
-pub use loader::{
-    ClientOverError, LoadClientError, client_over, load_client, load_client_restoring,
-};
+pub use loader::{ClientOverError, LoadError, client_over, load_client, load_client_restoring};
 pub use midi_map::MidiTranslation;
 pub use node::{
     InProcessClient, LiveView, ModeAnnouncer, Pending, PluginNode, RebindError, Rebinder,

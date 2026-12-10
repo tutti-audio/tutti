@@ -246,6 +246,7 @@ fn served_id(plugin: &PluginRef) -> PluginId {
             origin: plugin,
             format: plugin.format().expect("the ref names its format"),
             rate: SampleRate::SR_48K,
+            width: tutti_buffers::FloatWidth::F32,
             restore: None,
         },
         Some(tutti_plugin_ipc::EditorLoader::new(

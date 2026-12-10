@@ -31,6 +31,7 @@ use tutti_ump::U7;
 mod midi_learn;
 mod ports;
 mod requires_process;
+mod served_width;
 mod table_change;
 mod transport_change;
 pub use midi_learn::the_plugins_own_midi_learn_is_told_every_live_controller;
@@ -43,6 +44,7 @@ pub use ports::{
 pub use requires_process::{
     a_requires_process_write_is_stated_pending_until_a_block, assert_requires_process_write,
 };
+pub use served_width::a_served_launch_at_f64_carries_f64_blocks;
 pub use table_change::a_changed_controller_table_reaches_the_app_unasked;
 pub use transport_change::{
     a_loop_wrap_inside_a_block_is_told_at_its_frame, a_seek_inside_a_block_is_told_at_its_frame,
