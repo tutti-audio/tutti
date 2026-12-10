@@ -39,7 +39,8 @@ thiserror = { workspace = true, features = ["std"] }
 tracing.workspace = true
 # The scan's progress queue.
 crossbeam-queue = { version = "0.3", default-features = false, features = ["alloc"] }
-# The probe's private result directory (pure Rust; removed on drop, panic included).
+# The probe's private result directory (removed on drop, panic included), and
+# `replace_file`'s temporary beside the file it replaces.
 tempfile = "3"
 
 [dev-dependencies]

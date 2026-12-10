@@ -4,10 +4,8 @@
 mod file_stamp;
 mod source;
 mod staged;
-mod temp;
 mod write_target;
 
 pub use source::{Asset, Identity, Open, ReadSeek};
 pub use staged::{Staged, StagedCommitError, StagedFile, StagedKeep};
-pub use temp::temp_beside;
 pub use write_target::WriteTarget;

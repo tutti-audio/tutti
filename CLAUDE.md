@@ -355,11 +355,9 @@ touched.
 - The one pseudo-random generator is `tutti_rt::SplitMix64`.
 - A panic's text is `tutti_platform::panic_message`, never a local downcast.
 - A timing rule (when a wait ends) is `tutti_platform::Deadline`: it takes the `now` and reads no clock.
-- A file tutti writes is written to `tutti_platform::temp_beside(target)` (a temporary in
-  the target's directory), synced and persisted over the target; never `File::create` on the
-  target. `tutti-midi-file` writes through a `WriteTarget` and the codec through its own
-  `DiskTarget`, both over `tutti_platform::Staged` unless the app asks the codec for an
-  in-place file.
+- A file tutti replaces is written to a `tempfile::NamedTempFile` in the target's
+  directory, synced and persisted over the target; never `File::create` on the target.
+  `tutti-midi-file` and the codec write through `tutti_platform::Staged`.
 - A plugin call that can be lost answers its own typed `Lost`, never a default value or
   another variant; a question its hosting answers later is a
   `tutti_plugin_types::Answer<T>`.

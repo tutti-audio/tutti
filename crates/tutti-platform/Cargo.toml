@@ -14,10 +14,8 @@ categories = ["multimedia::audio", "os", "wasm"]
 workspace = true
 
 [dependencies]
-# `Staged`'s warning for a leftover that cannot be removed, and the executor's warnings.
+# `Staged`: the warning for a leftover that cannot be removed.
 tracing.workspace = true
-# `temp_beside`: the temporary file beside a target, and its `persist`.
-tempfile = "3.27"
 # The `Error` derive of `Panicked`.
 thiserror = { workspace = true, features = ["std"] }
 
@@ -61,6 +59,7 @@ windows = { version = "0.62", features = [
 
 [dev-dependencies]
 assert_no_alloc = { version = "1", default-features = false }
+tempfile = "3.10"
 # The tests' shared rigs (`EventCount`, `main_thread_cases`, `HANG_GUARD`). It depends
 # on this crate, so a test build links a second copy of it; no platform type crosses.
 tutti-fixtures = { path = "../../testing/tutti-fixtures" }

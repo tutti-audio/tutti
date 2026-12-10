@@ -121,9 +121,9 @@ impl Walk {
 }
 
 /// Replaces `path` with what `fill` writes, leaving the old file if anything
-/// fails. The temp file is `temp_beside(path)`, so the rename stays on one
-/// filesystem and a second writer of the path has a temp of its own. Keeps the
-/// pedal whole across a crash.
+/// fails. The temp file is a `NamedTempFile` in the target's directory, so the
+/// rename stays on one filesystem and a second writer of the path has a temp of
+/// its own. Keeps the pedal whole across a crash.
 pub(super) fn replace_file(
     path: &Path,
     fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
@@ -133,7 +133,8 @@ pub(super) fn replace_file(
     {
         std::fs::create_dir_all(parent)?;
     }
-    let mut tmp = tutti_platform::temp_beside(path)?;
+    let dir = path.parent().unwrap_or(Path::new(""));
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     fill(tmp.as_file_mut())?;
     // Durability across power loss cannot be observed by a test; the
     // contract this function's tests pin is the old-or-new one.

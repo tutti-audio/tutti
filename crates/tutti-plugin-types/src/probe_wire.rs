@@ -140,7 +140,8 @@ pub(crate) fn decode_result(bytes: &[u8]) -> Result<ProbeOutcome, ResultError> {
 ///
 /// Any I/O error from the write or the rename; a directory at `result` fails the rename.
 pub fn write_result(result: &Path, outcome: &ProbeOutcome) -> io::Result<()> {
-    let mut file = tutti_platform::temp_beside(result)?;
+    let dir = result.parent().unwrap_or(Path::new(""));
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
     file.write_all(&encode_result(outcome))?;
     file.as_file().sync_all()?;
     file.persist(result)?;
@@ -218,7 +219,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("result");
         assert_eq!(read_result(&path), Ok(None));
-        let mut planted = tutti_platform::temp_beside(&path).unwrap();
+        let mut planted = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
         planted.write_all(&encode_result(&described())).unwrap();
         assert_eq!(
             read_result(&path),

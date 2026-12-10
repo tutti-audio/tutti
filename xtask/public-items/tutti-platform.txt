@@ -25,7 +25,6 @@ fn asset::staged::StagedFile::keeper
 fn asset::staged::StagedFile::temp
 fn asset::staged::StagedKeep::keep
 fn asset::staged::StagedKeep::release
-fn asset::temp::temp_beside
 fn asset::write_target::WriteTarget::create_new
 fn clock::instant_of_monotonic_ns
 fn clock::monotonic_ns

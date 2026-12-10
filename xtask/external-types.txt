@@ -21,7 +21,6 @@ tutti-rt bytemuck::Pod  a: a value carried through a sequence slot is `Pod`
 tutti-rt bytemuck::NoUninit  a: a value a seq cell writes is `NoUninit`
 tutti-rt bytemuck::AnyBitPattern  a: a value a seq cell reads is `AnyBitPattern`
 tutti-rt arc_lend::*  b: the publish cell is tutti-audio's own crate, its owner is tutti-rt
-tutti-platform tempfile::NamedTempFile  b: the interchange type for an atomically replaced file
 tutti-dsp rustfft::FftNum  a: a user's float satisfies it to run an FFT
 tutti-dsp rustfft::Complex  b: the complex number type an FFT exchanges
 tutti-dsp rustfft::Complex32  b: the complex number type an FFT exchanges
