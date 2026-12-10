@@ -261,8 +261,8 @@ statement binds the host's mapping of that format only (`00-conventions.md` §0.
 4. A ramp is scheduled only for a parameter flagged `kAudioUnitParameterFlag_CanRamp`:
    a segment of such a parameter is scheduled as a ramped event, and a parameter
    without the flag gets each point as an immediate event at its frame
-   (`params.deliver#7`), since a ramp of another parameter changes nothing. (AUComponent.h, AUAudioUnit.h,
-   AudioUnitProperties.h) `params.au#4`
+   (`params.deliver#7`), since a ramp of another parameter changes nothing.
+   (AUComponent.h, AUAudioUnit.h, AudioUnitProperties.h) `params.au#4`
 5. A host write goes through the call that notifies the unit's listeners
    (`AUParameterSet`, the host as sender), never the plain set call, which notifies none.
    (AudioUnitUtilities.h) `params.au#5`

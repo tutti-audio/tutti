@@ -9,11 +9,12 @@
 //! before it calls `AudioUnitRender`: they are staged here, and the notify the
 //! activation installs ([`schedule_pending`]) hands them to the unit from inside
 //! that call. A queue's points are linear breakpoints. A parameter the unit
-//! flagged `kAudioUnitParameterFlag_CanRamp` gets each segment between two points at different offsets
-//! as one ramped event (start value, end value, start offset, duration in
-//! frames) and a step or a lone point as an immediate event; any other
-//! parameter gets each point as an immediate event at its frame, because the
-//! unit answers a ramped event on it without applying a ramp.
+//! flagged `kAudioUnitParameterFlag_CanRamp` gets each segment between two
+//! points at different offsets as one ramped event (start value, end value,
+//! start offset, duration in frames) and a step or a lone point as an
+//! immediate event; any other parameter gets each point as an immediate event
+//! at its frame, because the unit answers a ramped event on it without
+//! applying a ramp.
 //!
 //! The points are staged once per block, at their block frames. A block cut into
 //! pieces renders once per piece: [`Stage::arm`] names the piece's window before
@@ -44,7 +45,8 @@ const RUN_ROOM: usize = 256;
 /// How a parameter's points are scheduled, chosen from what its unit flagged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Delivery {
-    /// The parameter is flagged `kAudioUnitParameterFlag_CanRamp`: a ramped event per segment.
+    /// The parameter is flagged `kAudioUnitParameterFlag_CanRamp`: a ramped
+    /// event per segment.
     Ramped,
     /// The parameter is not: an immediate event per point.
     PerPoint,
@@ -295,10 +297,10 @@ mod tests {
         drained_in(stage, window(0, 1_024))
     }
 
-    /// A rampable parameter: a segment between two points at different offsets is one ramped event
-    /// with its start and end values in the AU's plain units, its start offset
-    /// and its length in frames; a lone point is an immediate event. Two
-    /// parameters keep their own runs.
+    /// A rampable parameter: a segment between two points at different offsets
+    /// is one ramped event with its start and end values in the AU's plain
+    /// units, its start offset and its length in frames; a lone point is an
+    /// immediate event. Two parameters keep their own runs.
     ///
     /// Spec: tutti.params.au#4
     #[test]
@@ -512,8 +514,9 @@ mod tests {
         }
     }
 
-    /// A parameter without `kAudioUnitParameterFlag_CanRamp` gets each point as an immediate event at
-    /// its frame, in the AU's plain units, and ends on the last point.
+    /// A parameter without `kAudioUnitParameterFlag_CanRamp` gets each point as
+    /// an immediate event at its frame, in the AU's plain units, and ends on
+    /// the last point.
     ///
     /// Spec: tutti.params.au#4, tutti.params.deliver#7
     #[test]

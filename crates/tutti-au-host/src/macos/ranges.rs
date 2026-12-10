@@ -157,7 +157,8 @@ impl RangeTable {
         self.non_realtime.binary_search(&id).is_ok()
     }
 
-    /// Whether the AU flagged `id` `kAudioUnitParameterFlag_CanRamp`: it takes a ramped event.
+    /// Whether the AU flagged `id` `kAudioUnitParameterFlag_CanRamp`: it takes
+    /// a ramped event.
     pub(crate) fn can_ramp(&self, id: u32) -> bool {
         self.can_ramp.binary_search(&id).is_ok()
     }
