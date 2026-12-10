@@ -939,11 +939,11 @@ impl<T: Vst3Sample> Vst3Processor<T> {
 
     /// Points the plugin emitted that the host could not hold whole since
     /// activation, by kind. [`Losses::evicted`]: an `addPoint` past an output
-    /// queue's `MIN_POINT_ROOM` or while the queue was held, or a point past
-    /// the drained output set's spent pool; each time the parameter kept its
-    /// latest value. [`Losses::refused`]: an `addParameterData` the list
-    /// refused (past its queues or while held), whose points the plugin never
-    /// got to add. A stamp outside the block is no such loss
+    /// queue's `MIN_POINT_ROOM`, or a point past the drained output set's
+    /// spent pool; each time the parameter kept its latest value.
+    /// [`Losses::refused`]: an `addParameterData` the list refused (past its
+    /// queues or while held), whose points the plugin never got to add, and
+    /// an `addPoint` that met a held queue. A stamp outside the block is no such loss
     /// ([`output_param_points_outside_block`](Self::output_param_points_outside_block)).
     /// Read on this instance only, like
     /// [`param_points_dropped`](Self::param_points_dropped).
