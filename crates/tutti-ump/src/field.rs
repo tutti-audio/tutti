@@ -5,7 +5,6 @@
 //! stores one. The codec builds a bit-width field from bits it has just masked,
 //! through `masked`; a bounded value out of range it reads as a `Field::Reserved`.
 
-use crate::ControlValue;
 use tutti_music::Note;
 use tutti_units::Ranged;
 
@@ -310,51 +309,6 @@ impl TicksPerQuarterNote {
     pub const MAX: Self = Self(u16::MAX);
 }
 
-/// The channel count M of Mono Mode On, Control Change 126 (MIDI 1.0
-/// Detailed Specification, Channel Mode Messages, Omni-Off/Mono): `1..=16`
-/// channels from the Basic Channel, or `0`, which assigns every voice the
-/// receiver has one channel each, up to Channel 16. The MIDI 2.0 Protocol
-/// carries it in the top 7 bits of the Control Change's 32-bit value
-/// (M2-104 §7.4.6.1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Ranged)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(try_from = "u8", into = "u8"))]
-#[ranged(error = MonoChannelsOutOfRange, what = "within 0..=16", valid = |raw| raw <= 16)]
-pub struct MonoChannels(u8);
-
-impl MonoChannels {
-    /// `0`: one channel for each voice of the receiver.
-    pub const ALL_VOICES: Self = Self(0);
-
-    /// The count in a MIDI 2.0 Control Change 126's value: its top 7 bits,
-    /// the other 25 ignored (M2-104 §7.4.6.1). `None` for a count past 16,
-    /// which the MIDI 1.0 specification does not define.
-    #[must_use]
-    pub const fn from_value(value: ControlValue) -> Option<Self> {
-        Self::new((value.get() >> 25) as u8)
-    }
-
-    /// The value that carries this count: the count in the top 7 bits, the
-    /// other 25 zero.
-    #[must_use]
-    pub const fn to_value(self) -> ControlValue {
-        ControlValue::new((self.0 as u32) << 25)
-    }
-
-    /// The count in a MIDI 1.0 Control Change 126's data byte, or `None` for a
-    /// count past 16.
-    #[must_use]
-    pub const fn from_data_byte(byte: U7) -> Option<Self> {
-        Self::new(byte.get())
-    }
-
-    /// The data byte of a MIDI 1.0 Control Change 126 that carries this count.
-    #[must_use]
-    pub const fn to_data_byte(self) -> U7 {
-        U7::masked(self.0)
-    }
-}
-
 /// Sharps (positive) or flats (negative) in a key signature, `-7..=7`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Ranged)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -491,8 +445,6 @@ mod tests {
         assert_eq!(first_non_seven_bit(&[]), None);
     }
 
-    use crate::Attribute;
-
     #[test]
     fn q7_9_is_widened_by_zero_extension() {
         for bits in [0u16, 1, 0x0200, 0x8C30, 0xFE00, 0xFFFF] {
@@ -512,20 +464,6 @@ mod tests {
         assert_eq!(
             Pitch::from(crate::NoteNumber::of(127)),
             Pitch::from_q7_25(127 << 25)
-        );
-    }
-
-    #[test]
-    fn only_the_pitch_attribute_has_a_pitch() {
-        assert_eq!(
-            Attribute::Pitch(Pitch::from_q7_9(61 << 9)).pitch(),
-            Some(Pitch::from_q7_25(61 << 25))
-        );
-        assert_eq!(Attribute::None.pitch(), None);
-        assert_eq!(Attribute::Manufacturer(61 << 9).pitch(), None);
-        assert_eq!(
-            Attribute::Reserved(crate::ReservedAttribute::wire(4, 1)).pitch(),
-            None
         );
     }
 }

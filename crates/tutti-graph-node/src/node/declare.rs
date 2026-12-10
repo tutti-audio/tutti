@@ -333,6 +333,7 @@ scalar_units!(
     Bipolar,
     BitDepth,
     CentsSpan,
+    Elevation,
     HoldFactor,
     Metres,
     ModulationIndex,
@@ -340,6 +341,7 @@ scalar_units!(
     Pan,
     SampleSpan,
     Spread,
+    StereoWidth,
 );
 
 scalar_units!(
@@ -349,7 +351,6 @@ scalar_units!(
     CompressionRatio,
     Db,
     Drive,
-    Elevation,
     Feedback,
     Gain,
     Hz,
@@ -358,7 +359,6 @@ scalar_units!(
     Resonance,
     Seconds,
     Semitones,
-    StereoWidth,
 );
 
 /// A value that is one of a fixed number of steps: what a switch or a mode is,

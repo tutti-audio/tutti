@@ -3,17 +3,20 @@
 //!
 //! `impl InProcess for X` or `impl OutOfProcess for X` in a crate's `src/`
 //! needs a contract suite whose format's loaded type is `X` and whose
-//! `contract!(.., hostings = [..])` names that marker. The other direction is
-//! the compiler's: `contract!` asserts each marker it lists, so a listed
-//! marker without its impl does not build.
+//! `contract!(.., hostings = [..])` names that marker. Each marker a suite
+//! lists is a run of every case in that hosting (`in_process::`,
+//! `out_of_process::`), so a listed marker whose hosting does not run fails
+//! its tests.
 //!
 //! The markers are safe and unsealed, so an impl is a promise no type checks;
 //! the contract's cases are what hold a format to it. An impl the contract
 //! does not list would be hostable without being tested in that hosting.
 //!
-//! The testing fake is the one exemption ([`NOT_FORMATS`]): it models an
-//! in-process format for host unit tests and has no plugin binary to run the
-//! contract against.
+//! Two exemptions, each a shrink-only table matched exactly: the testing fake
+//! ([`NOT_FORMATS`]) models an in-process format for host unit tests and has no
+//! plugin binary to run the contract against; one marker of one format
+//! ([`UNLISTED_MARKERS`]) has no run because the shared plugin cannot be served
+//! in that hosting, with the coverage that exists named in its reason.
 //!
 //! Limits: a textual scan. It sees `impl [<..>] [path::]InProcess for [path::]Name`
 //! on one line in `crates/*/src`, maps `Name` to a contract format through
@@ -37,6 +40,19 @@ const NOT_FORMATS: [(&str, &str, &str); 1] = [(
     "FakeLoaded",
     "the testing fake stands in for an in-process format in host unit tests; \
      no plugin binary exists to run the contract against",
+)];
+
+/// One marker a type implements that its format's suite does not list:
+/// `(file, type, marker, reason)`. The triple is matched exactly, so the same
+/// type elsewhere, or its other marker, is still held to the contract.
+const UNLISTED_MARKERS: [(&str, &str, &str, &str); 1] = [(
+    "crates/tutti-au-host/src/macos/hosting.rs",
+    "AuLoaded",
+    "OutOfProcess",
+    "the shared AU is registered in the test process only, so the contract serves no AU: \
+     serving it would need a system install or a registration in the server's production \
+     code. The served path is covered by `tutti-plugin-server`'s `render.rs` test \
+     `a_real_aus_refused_pull_crosses_the_wire_in_each_blocks_refusals`",
 )];
 
 /// The `[\w:]*` run at the start of `s`.
@@ -213,6 +229,9 @@ pub(super) fn check(tree: &dyn Tree) -> Report {
                 if NOT_FORMATS
                     .iter()
                     .any(|&(file, name, _)| file == path && name == ty)
+                    || UNLISTED_MARKERS
+                        .iter()
+                        .any(|&(file, name, m, _)| file == path && name == ty && m == marker)
                 {
                     continue;
                 }
@@ -357,6 +376,31 @@ mod tests {
         assert!(r.findings[1].contains("FakeLoaded implements InProcess, but no contract format"));
         let r = with(FAKE, "impl InProcess for FakeOther {}\n");
         assert!(r.findings[1].contains("FakeOther implements InProcess, but no contract format"));
+    }
+
+    const AU: &str = "crates/tutti-au-host/src/macos/hosting.rs";
+
+    #[test]
+    fn the_shared_aus_unserved_marker_is_exempt_but_nothing_else_is() {
+        let with = |path: &str, text: &str| {
+            let mut mem = tree(HOST_OK, FORMATS_OK, SUITE_OK);
+            mem.files.insert(path.to_owned(), text.to_owned());
+            check(&mem)
+        };
+        let r = with(AU, "impl OutOfProcess for AuLoaded {}\n");
+        assert_eq!(
+            r.out,
+            ["check-hosting: 2 hosting impls, each listed in the contract"]
+        );
+        let r = with(AU, "impl InProcess for AuLoaded {}\n");
+        assert!(r.findings[1].contains("AuLoaded implements InProcess, but no contract format"));
+        let r = with(AU, "impl OutOfProcess for AuOther {}\n");
+        assert!(r.findings[1].contains("AuOther implements OutOfProcess, but no contract format"));
+        let r = with(
+            "crates/tutti-other/src/hosting.rs",
+            "impl OutOfProcess for AuLoaded {}\n",
+        );
+        assert!(r.findings[1].contains("AuLoaded implements OutOfProcess, but no contract format"));
     }
 
     #[test]

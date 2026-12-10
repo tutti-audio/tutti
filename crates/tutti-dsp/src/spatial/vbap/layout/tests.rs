@@ -44,7 +44,7 @@ const ATMOS: [Position; 11] = [
 fn layout(positions: &[Position]) -> SpeakerLayout {
     let p: Vec<_> = positions
         .iter()
-        .map(|&(a, e)| Direction::new(Azimuth::new(a), Elevation::new(e)))
+        .map(|&(a, e)| Direction::new(Azimuth::new(a), Elevation::of(e)))
         .collect();
     SpeakerLayout::try_from(&p[..]).unwrap()
 }
@@ -76,7 +76,7 @@ fn tuples_of(layout: &SpeakerLayout) -> Vec<Vec<u16>> {
 fn raw(layout: &SpeakerLayout, azimuth: f64, elevation: f64) -> Vec<f64> {
     let mut gains = vec![0.0; layout.speaker_count()];
     layout.tuple_gains(
-        Direction::new(Azimuth::new(azimuth), Elevation::new(elevation)),
+        Direction::new(Azimuth::new(azimuth), Elevation::of(elevation)),
         &mut gains,
     );
     gains
@@ -201,7 +201,7 @@ fn the_corrected_gains_are_unit_power_everywhere() {
                     layout
                         .gains_into(
                             Azimuth::new(f64::from(az)),
-                            Elevation::new(f64::from(el)),
+                            Elevation::of(f64::from(el)),
                             Spread::clamped(spread),
                             &mut gains,
                         )
@@ -247,7 +247,7 @@ fn a_front_only_pair_mirrors_the_rear_and_hard_pans_outside_it() {
         layout
             .gains_into(
                 Azimuth::new(az),
-                Elevation::new(0.0),
+                Elevation::of(0.0),
                 Spread::POINT,
                 &mut got,
             )
@@ -268,7 +268,7 @@ fn a_surrounding_layout_does_not_fold_its_rear_arc() {
     let at = |az: f64| {
         let mut g = [Gain::SILENT; 4];
         layout
-            .gains_into(Azimuth::new(az), Elevation::new(0.0), Spread::POINT, &mut g)
+            .gains_into(Azimuth::new(az), Elevation::of(0.0), Spread::POINT, &mut g)
             .unwrap();
         g.map(Gain::get)
     };
@@ -299,7 +299,7 @@ fn gains_are_not_negative() {
                 }
                 let mut all = vec![Gain::SILENT; layout.speaker_count()];
                 layout
-                    .gains_into(Azimuth::new(a), Elevation::new(e), Spread::POINT, &mut all)
+                    .gains_into(Azimuth::new(a), Elevation::of(e), Spread::POINT, &mut all)
                     .unwrap();
                 assert!(all.iter().all(|g| g.get() >= 0.0), "{name} at ({a}, {e})");
             }
@@ -331,12 +331,7 @@ fn a_source_at_a_speaker_puts_all_its_gain_there() {
         for (s, &(a, e)) in positions.iter().enumerate() {
             let mut gains = vec![Gain::SILENT; layout.speaker_count()];
             layout
-                .gains_into(
-                    Azimuth::new(a),
-                    Elevation::new(e),
-                    Spread::POINT,
-                    &mut gains,
-                )
+                .gains_into(Azimuth::new(a), Elevation::of(e), Spread::POINT, &mut gains)
                 .unwrap();
             for (other, g) in gains.iter().enumerate() {
                 let (g, want) = (g.get(), if other == s { 1.0 } else { 0.0 });
@@ -416,8 +411,8 @@ fn a_shared_edge_has_the_same_gains_on_both_sides() {
     for &&((i, j), _) in &shared {
         let (pi, pj) = (ATMOS[usize::from(i)], ATMOS[usize::from(j)]);
         let (a, b) = (
-            super::super::math::direction(Direction::new(Azimuth::new(pi.0), Elevation::new(pi.1))),
-            super::super::math::direction(Direction::new(Azimuth::new(pj.0), Elevation::new(pj.1))),
+            super::super::math::direction(Direction::new(Azimuth::new(pi.0), Elevation::of(pi.1))),
+            super::super::math::direction(Direction::new(Azimuth::new(pj.0), Elevation::of(pj.1))),
         );
         let mid = [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
         let normal = super::super::math::cross(a, b);
@@ -459,7 +454,7 @@ fn a_layout_that_cannot_be_tiled_is_refused() {
     let make = |p: &[Position]| {
         let p: Vec<_> = p
             .iter()
-            .map(|&(a, e)| Direction::new(Azimuth::new(a), Elevation::new(e)))
+            .map(|&(a, e)| Direction::new(Azimuth::new(a), Elevation::of(e)))
             .collect();
         SpeakerLayout::try_from(&p[..]).unwrap_err()
     };
@@ -574,26 +569,23 @@ fn a_bed_layout_holds_a_bed_with_speakers_to_pan_between_and_refuses_mono() {
     );
 }
 
-/// A direction that is not a number gives silence, with no panic: the solve
-/// finds no energy at any height and answers all zeros, spread included.
+/// A bearing that is not a number gives silence, with no panic (a height is range-checked, so
+/// it is always a number): the solve finds no energy at any height and answers all zeros, spread included.
 #[test]
-fn a_non_finite_direction_gives_silence_without_panicking() {
+fn a_non_finite_bearing_gives_silence_without_panicking() {
     for (_, layout, _) in presets() {
-        for (az, el) in [(f64::NAN, 0.0), (0.0, f64::NAN), (f64::NAN, f64::NAN)] {
+        for az in [f64::NAN, f64::INFINITY] {
             for spread in [0.0, 0.5] {
                 let mut gains = vec![Gain::UNITY; layout.speaker_count()];
                 layout
                     .gains_into(
                         Azimuth::new(az),
-                        Elevation::new(el),
+                        Elevation::LEVEL,
                         Spread::clamped(spread),
                         &mut gains,
                     )
                     .unwrap();
-                assert!(
-                    gains.iter().all(|&g| g == Gain::SILENT),
-                    "({az}, {el}): {gains:?}"
-                );
+                assert!(gains.iter().all(|&g| g == Gain::SILENT), "{az}: {gains:?}");
             }
         }
     }

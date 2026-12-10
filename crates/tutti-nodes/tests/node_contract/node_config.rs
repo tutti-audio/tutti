@@ -541,7 +541,7 @@ fn each_config_lists_its_values_and_compares_its_structure() {
     check(
         "stereo width",
         &stereo_width,
-        Some(&stereo_width.width(StereoWidth::new(1.5))),
+        Some(&stereo_width.width(StereoWidth::of(1.5))),
         &[],
     );
     let decorrelator = DecorrelatorConfig::new(stereo());
@@ -620,7 +620,7 @@ fn each_config_lists_its_values_and_compares_its_structure() {
         pre_delay: Seconds::new(0.02),
         modulation: Bipolar::of(0.2),
         rate: Hz::new(0.7),
-        width: StereoWidth::new(0.5),
+        width: StereoWidth::of(0.5),
         wet: Db::new(-6.0),
     };
     let fdn = FdnConfig::new();
@@ -799,7 +799,7 @@ fn each_config_lists_its_values_and_compares_its_structure() {
     );
 
     // Ambisonics.
-    let side = Direction::new(Azimuth::new(90.0), Elevation::new(30.0));
+    let side = Direction::new(Azimuth::new(90.0), Elevation::of(30.0));
     let encoder = AmbisonicEncoderConfig::new(AmbisonicOrder::of(1), HarmonicNormalization::Sn3d);
     check(
         "ambisonic encoder",
@@ -848,9 +848,9 @@ fn each_config_lists_its_values_and_compares_its_structure() {
             &vbap
                 .clone()
                 .azimuth(Azimuth::new(45.0))
-                .elevation(Elevation::new(30.0))
+                .elevation(Elevation::of(30.0))
                 .spread(Spread::of(0.5))
-                .width(StereoWidth::new(1.5)),
+                .width(StereoWidth::of(1.5)),
         ),
         &[VbapPannerConfig::new(
             BedLayout::try_from(Bed::Surround51).unwrap(),
@@ -941,7 +941,7 @@ fn each_config_lists_its_values_and_compares_its_structure() {
             &hrtf
                 .clone()
                 .azimuth(Azimuth::new(45.0))
-                .elevation(Elevation::new(10.0))
+                .elevation(Elevation::of(10.0))
                 .blend(Mix::new(0.5)),
         ),
         &[HrtfBinauralConfig::new(sphere(48_000))],

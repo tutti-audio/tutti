@@ -123,11 +123,12 @@ use tutti_rt::Mutex;
 mod support;
 use support::corpus::{DELAY, DISTORTION, MULTI_CHANNEL_MIXER, N_BAND_EQ};
 
-use tutti_au_host::component::{self, AuType, ComponentKey};
+use tutti_au_host::component::{self, ComponentKey};
 use tutti_au_host::midi_out::MidiOutputInfo;
 use tutti_au_host::parameters::{self, ParamAddress};
 use tutti_au_host::{AuError, AuEvent, AuParameterListener, EventAddress};
 use tutti_au_host::{BusDirection, TransportInfo, TransportState};
+use tutti_plugin_types::AuComponentType;
 
 /// Serializes AudioToolbox discovery / instantiate / dispose, exactly as the
 /// `AU_LOCK` of the same name in `au_conformance.rs` and its siblings does:
@@ -1005,7 +1006,7 @@ fn find_component_agrees_with_the_enumerator() {
     .expect("an exact key");
     let found = component::find_component(desc).expect("AUDelay ships with macOS");
 
-    let enumerated = component::enumerate_components_of_type(AuType::Effect)
+    let enumerated = component::enumerate_components_of_type(AuComponentType::Effect)
         .into_iter()
         .find(|c| {
             c.sub_type == u32::from_be_bytes(*b"dely")
@@ -1021,66 +1022,18 @@ fn find_component_agrees_with_the_enumerator() {
 
 // ---------------------------------------------------------- four-char decode
 
-/// A four-char code as `AuType::Unknown`'s `Display` decodes it.
-fn fourcc_decode(code: u32) -> String {
-    let shown = AuType::Unknown(code).to_string();
-    shown
-        .strip_prefix("Unknown(")
-        .and_then(|rest| rest.strip_suffix(')'))
-        .expect("Unknown(<code>)")
-        .to_string()
-}
-
-/// A four-char code decodes to exactly four characters, big-endian, and never
-/// panics on bytes that are not UTF-8.
+/// Every manufacturer code on the system decodes to a 4-character string, big-endian.
 ///
-/// Every code this crate decodes comes from an AU, and third-party
-/// `componentManufacturer` codes are *not* required to be printable ASCII — they
-/// are an arbitrary `u32`. `AuComponentInfo::manufacturer` is built from this
-/// function on every enumeration, so a decode that panicked or truncated on a
-/// non-ASCII code would take down the plugin scan for one badly-behaved plugin,
-/// and `AuType::Unknown`'s `Display` would take a host's plugin list with it.
-///
-/// The byte-length arithmetic is the load-bearing part and is measured, not
-/// reasoned: `String::from_utf8_lossy` replaces each invalid byte with U+FFFD,
-/// which is **3 bytes**, so `0xFFFFFFFF` decodes to 4 chars / 12 bytes. A
-/// `len() == 4` assertion (the obvious one) would be wrong.
+/// Third-party `componentManufacturer` codes are an arbitrary `u32`, not
+/// required to be printable ASCII, and `AuComponentInfo::manufacturer` is built
+/// from the decoder on every enumeration, so a decode that panicked or
+/// truncated would take down the plugin scan for one badly-behaved plugin. The
+/// decoder's own cases (byte order, trailing space, non-UTF-8 and NUL codes)
+/// are pinned beside it in the crate.
 #[test]
-fn a_four_char_code_decodes_big_endian_and_survives_non_utf8() {
-    // Big-endian order, not little: a byte-swapped decode would render "aufx"
-    // as "xfua" and every AU type string in a browser would be reversed.
-    assert_eq!(fourcc_decode(u32::from_be_bytes(*b"aufx")), "aufx");
-    assert_eq!(fourcc_decode(u32::from_be_bytes(*b"dely")), "dely");
-    // Trailing space is significant — DLSMusicDevice's subtype is `dls ` and
-    // trimming it would stop it matching.
-    assert_eq!(fourcc_decode(u32::from_be_bytes(*b"dls ")), "dls ");
-
-    // Measured on macOS 15.6: an all-invalid code yields 4 replacement
-    // characters, which is 12 bytes. The *character* count is 4 in every case;
-    // the byte count is not, which is why the assertion is on `chars()`.
-    for code in [0x0000_0000u32, 0xFFFF_FFFF, 0x8081_8283] {
-        let s = fourcc_decode(code);
-        assert_eq!(
-            s.chars().count(),
-            4,
-            "{code:#010x} must decode to exactly 4 characters, got {s:?}"
-        );
-    }
-    assert_eq!(
-        fourcc_decode(0xFFFF_FFFF).len(),
-        12,
-        "four U+FFFD replacement characters are 12 bytes — a `len() == 4` check \
-         would be asserting the wrong quantity"
-    );
-    // A NUL code is four NUL *characters*, not an empty string: it must not be
-    // silently trimmed into one, or two distinct manufacturers would collide.
-    assert_eq!(fourcc_decode(0).chars().count(), 4);
-    assert!(!fourcc_decode(0).is_empty());
-
-    // Round-trip against the enumerator: every manufacturer code on the system
-    // decodes to a 4-character string, so no real plugin can break the scan.
+fn every_enumerated_manufacturer_decodes_to_four_characters() {
     let _g = AU_LOCK.lock();
-    let all = component::enumerate_components_of_type(AuType::Effect);
+    let all = component::enumerate_components_of_type(AuComponentType::Effect);
     assert!(!all.is_empty(), "the system has effect AUs registered");
     for c in &all {
         assert_eq!(
@@ -1093,8 +1046,8 @@ fn a_four_char_code_decodes_big_endian_and_survives_non_utf8() {
         );
         assert_eq!(
             c.manufacturer,
-            fourcc_decode(c.manufacturer_code),
-            "{}: the stored string must be the decode of the stored code",
+            String::from_utf8_lossy(&c.manufacturer_code.to_be_bytes()),
+            "{}: the stored string must be the big-endian decode of the stored code",
             c.name
         );
     }

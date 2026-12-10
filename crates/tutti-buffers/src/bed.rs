@@ -84,7 +84,7 @@ const fn at(speaker: Speaker, label: &'static str, azimuth: f64, elevation: f64)
         label,
         direction: Some(Direction::new(
             Azimuth::new(azimuth),
-            Elevation::new(elevation),
+            Elevation::of(elevation),
         )),
     }
 }
@@ -321,7 +321,7 @@ mod tests {
             b'B' => -30.0,
             other => panic!("label {label} has layer {other}"),
         };
-        Direction::new(Azimuth::new(sign * azimuth), Elevation::new(elevation))
+        Direction::new(Azimuth::new(sign * azimuth), Elevation::of(elevation))
     }
 
     /// Every row of every bed is at the nominal figure of its own label.

@@ -70,7 +70,7 @@ impl AngleSmoother {
     /// [`Node::reset`]: tutti_graph_node::Node::reset
     pub(crate) fn reset_to_target(&mut self, target: Direction) {
         self.azimuth = target.azimuth.wrap();
-        self.elevation = Elevation::new_clamped(target.elevation.get());
+        self.elevation = target.elevation;
     }
 
     /// Where the ramp currently is: the direction the last step returned (or

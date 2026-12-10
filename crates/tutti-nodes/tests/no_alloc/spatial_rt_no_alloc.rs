@@ -34,7 +34,7 @@ fn gate<N: IntoNode>(node: N, warm: usize) {
 #[test]
 fn vbap_panner_stereo_process_is_allocation_free() {
     let node = vbap::<f32>(tutti_buffers::Bed::Stereo);
-    aim(&node.param_set(), Azimuth::new(30.0), Elevation::new(0.0));
+    aim(&node.param_set(), Azimuth::new(30.0), Elevation::of(0.0));
     // One warm-up block.
     gate(node, 1);
 }
@@ -54,7 +54,7 @@ fn vbap_folded_rear_arc_is_allocation_free() {
     let mut node = vbap::<f32>(tutti_buffers::Bed::Stereo);
     // 200 degrees wraps to -160, well past the lateral axis: the fold fires and
     // mirrors it to -20. Plain VBAP would leave this bearing silent.
-    aim(&node.param_set(), Azimuth::new(200.0), Elevation::new(0.0));
+    aim(&node.param_set(), Azimuth::new(200.0), Elevation::of(0.0));
     // `reset` seats the de-zipper on the folded bearing, so the assertion
     // window measures the steady state rather than the ramp into it.
     Node::reset(&mut node);
@@ -78,7 +78,7 @@ fn vbap_folded_rear_arc_is_allocation_free() {
 fn vbap_elevation_retreat_is_allocation_free() {
     let mut node = vbap::<f32>(tutti_buffers::Bed::Quad);
     // Straight up: a 2D ring cannot solve this, so the retreat runs.
-    aim(&node.param_set(), Azimuth::new(0.0), Elevation::new(90.0));
+    aim(&node.param_set(), Azimuth::new(0.0), Elevation::of(90.0));
     Node::reset(&mut node);
     gate(node, 1);
 }
@@ -296,7 +296,7 @@ fn sphere_bytes(
 fn hrtf_binaural_process_is_allocation_free() {
     let bytes = tutti_fixtures::hrir::synthetic_hrir_sphere(48_000, 64);
     let node = hrtf::<f32>(&bytes).expect("synthetic sphere parses");
-    aim(&node.param_set(), Azimuth::new(30.0), Elevation::new(0.0));
+    aim(&node.param_set(), Azimuth::new(30.0), Elevation::of(0.0));
     // Three blocks: past the first step's latency, so the gate sees signal.
     // Nothing grows lazily, so nothing needs to warm before the window.
     gate(node, 3);
@@ -322,7 +322,7 @@ fn hrtf_binaural_moving_source_is_allocation_free() {
         } else {
             bearing + 37.0
         };
-        aim(&controls, Azimuth::new(bearing), Elevation::new(20.0));
+        aim(&controls, Azimuth::new(bearing), Elevation::of(20.0));
         rig.block();
     }
     assert!(
@@ -348,7 +348,7 @@ fn hrtf_binaural_nearest_vertex_fallback_is_allocation_free() {
     ];
     let bytes = sphere_bytes(48_000, 64, &verts, &[[0, 1, 2]]);
     let node = hrtf::<f32>(&bytes).expect("the sphere parses");
-    aim(&node.param_set(), Azimuth::new(180.0), Elevation::new(0.0));
+    aim(&node.param_set(), Azimuth::new(180.0), Elevation::of(0.0));
     gate(node, 3);
 }
 
@@ -380,7 +380,7 @@ fn hrtf_binaural_resampled_set_in_split_blocks_is_allocation_free() {
 
     let bytes = tutti_fixtures::hrir::synthetic_hrir_sphere(48_000, 64);
     let mut node = hrtf::<f32>(&bytes).expect("synthetic sphere parses");
-    aim(&node.param_set(), Azimuth::new(30.0), Elevation::new(0.0));
+    aim(&node.param_set(), Azimuth::new(30.0), Elevation::of(0.0));
     node.prepare(&Prepare::new(
         SampleRate::SR_44K1,
         MaxBlock::of(Samples::new(100)),

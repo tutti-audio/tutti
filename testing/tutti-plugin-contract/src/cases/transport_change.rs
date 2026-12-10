@@ -3,9 +3,9 @@
 
 use super::{active_in, changes, note, silence, transport};
 use crate::spec::{self, Mode, Param};
-use crate::{Active, BLOCK, Format, Kind, ParamTiming, Render, transcript};
+use crate::{Active, BLOCK, Format, Hosting, Kind, ParamTiming, Render, transcript};
 use tutti_graph_node::UmpAt;
-use tutti_plugin_types::{ParameterChanges, ProcessContext, TransportChange, TransportInfo, Wraps};
+use tutti_plugin_types::{ParameterChanges, ProcessContext, TransportChange, TransportInfo};
 
 /// What the plugin was told of one transport: its call, offset, rolling and
 /// cycle state, tempo and beat.
@@ -38,8 +38,8 @@ fn scene_transports(scene: &spec::Scene) -> (TransportInfo, [TransportChange; 1]
 /// transport, then the change's, the second in a call of its own whose frames
 /// sum with the first's to the block's, or at its frame inside the one call.
 /// Returns the plugin's transcript.
-fn render_scene<F: Format>(
-    a: &mut Active<F::L>,
+fn render_scene<F: Format, H: Hosting<F>>(
+    a: &mut Active<H::L>,
     scene: &spec::Scene,
     midi: &[UmpAt],
     params: &ParameterChanges,
@@ -51,7 +51,7 @@ fn render_scene<F: Format>(
         .midi(midi)
         .params(params);
     let out = a.render(&silence(BLOCK), BLOCK, &ctx);
-    let t = transcript::<F, _>(a.controller_mut().plugin_mut());
+    let t = transcript::<F, _>(&mut H::shell(a.controller_mut()));
     let told: Vec<Heard> = t
         .transports
         .iter()
@@ -106,9 +106,9 @@ fn render_scene<F: Format>(
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: clap.event.transport, tutti.transport.deliver#1, tutti.transport.deliver#4, tutti.transport.hosting#1
-pub fn transport_change_is_told_at_its_frame<F: Format>() {
-    let mut a = active_in::<F>(Mode::Tag);
-    render_scene::<F>(
+pub fn transport_change_is_told_at_its_frame<F: Format, H: Hosting<F>>() {
+    let mut a = active_in::<F, H>(Mode::Tag);
+    render_scene::<F, H>(
         &mut a,
         &spec::TEMPO_CHANGE,
         &[],
@@ -124,9 +124,9 @@ pub fn transport_change_is_told_at_its_frame<F: Format>() {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: clap.event.transport, tutti.transport.deliver#1, tutti.transport.deliver#4, tutti.transport.hosting#1
-pub fn a_seek_inside_a_block_is_told_at_its_frame<F: Format>() {
-    let mut a = active_in::<F>(Mode::Tag);
-    render_scene::<F>(&mut a, &spec::SEEK, &[], &ParameterChanges::default());
+pub fn a_seek_inside_a_block_is_told_at_its_frame<F: Format, H: Hosting<F>>() {
+    let mut a = active_in::<F, H>(Mode::Tag);
+    render_scene::<F, H>(&mut a, &spec::SEEK, &[], &ParameterChanges::default());
 }
 
 /// A loop wrap inside a block is told at its frame as the loop's start, still
@@ -137,9 +137,9 @@ pub fn a_seek_inside_a_block_is_told_at_its_frame<F: Format>() {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: clap.event.transport, tutti.transport.deliver#1, tutti.transport.deliver#4, tutti.transport.hosting#1
-pub fn a_loop_wrap_inside_a_block_is_told_at_its_frame<F: Format>() {
-    let mut a = active_in::<F>(Mode::Tag);
-    render_scene::<F>(&mut a, &spec::LOOP_WRAP, &[], &ParameterChanges::default());
+pub fn a_loop_wrap_inside_a_block_is_told_at_its_frame<F: Format, H: Hosting<F>>() {
+    let mut a = active_in::<F, H>(Mode::Tag);
+    render_scene::<F, H>(&mut a, &spec::LOOP_WRAP, &[], &ParameterChanges::default());
 }
 
 /// A note and a parameter point after a transport change fall in the piece the
@@ -152,14 +152,14 @@ pub fn a_loop_wrap_inside_a_block_is_told_at_its_frame<F: Format>() {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: clap.event.note_on, tutti.transport.deliver#4
-pub fn events_after_a_transport_change_keep_their_frames<F: Format>() {
+pub fn events_after_a_transport_change_keep_their_frames<F: Format, H: Hosting<F, L = F::L>>() {
     const ON: usize = 40;
     const OFF: usize = 50;
     const POINT: i32 = 36;
-    let mut a = active_in::<F>(Mode::Notes);
+    let mut a = active_in::<F, H>(Mode::Notes);
     let events = [note(ON, true), note(OFF, false)];
     let points = changes(&[(Param::Aux, POINT, 0.75)]);
-    let (out, t) = render_scene::<F>(&mut a, &spec::TEMPO_CHANGE, &events, &points);
+    let (out, t) = render_scene::<F, H>(&mut a, &spec::TEMPO_CHANGE, &events, &points);
     for (i, (&c0, &c1)) in out[0].iter().zip(&out[1]).enumerate() {
         let held = (ON..OFF).contains(&i);
         assert_eq!(c0, if held { 60.0 } else { 0.0 }, "ch0 frame {i}");

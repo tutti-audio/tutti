@@ -3,6 +3,30 @@
 use crate::active::main_thread;
 use crate::{Format, Gap, ParamTiming, plugin, spec};
 
+/// A served plugin's widths are the one its load settled on: the slab and the
+/// server's pipeline run that width until a reload.
+const SERVED_ONE_WIDTH: (&str, Gap) = (
+    "widths_report_the_declared_precision",
+    Gap {
+        why: "a served plugin answers the width its load settled on (32-bit), not every width \
+              the plugin could process",
+        fails_with: "declares 64-bit audio",
+    },
+);
+
+/// The surface a served VST3 plugin answers: the server activates it again
+/// itself for a render mode, so it is `Live` where the spec's in-process
+/// figure is `OnActivation`, and the edits the plugin reports reach the app
+/// through the bridge's listener, which `a_gesture_is_reported_in_order` reads.
+const SERVED_VST3_SURFACE: (&str, Gap) = (
+    "the_control_surface_answers_alike_loaded_and_active",
+    Gap {
+        why: "a served plugin's render mode is `Live` (its server activates it again), and the \
+              edits it reports cross by the bridge's listener, not a pass of the host's",
+        fails_with: "render_mode: Live",
+    },
+);
+
 /// CLAP.
 #[derive(Debug)]
 pub struct Clap;
@@ -14,12 +38,27 @@ impl Format for Clap {
     type L = tutti_clap_host::ClapLoaded;
     const PARAM_TIMING: ParamTiming = ParamTiming::SampleAccurate;
     const GAPS: &'static [(&'static str, Gap)] = &[CLAP_LISTS_NO_PRESET];
+    const SERVED_GAPS: &'static [(&'static str, Gap)] = &[
+        (
+            "the_control_surface_answers_alike_loaded_and_active",
+            Gap {
+                why: "the server runs the plugin's `request_callback` itself, so the callback \
+                      request the in-process host surfaces does not cross to the app",
+                fails_with: "requests: [Callback]",
+            },
+        ),
+        SERVED_ONE_WIDTH,
+    ];
+
+    fn module() -> std::path::PathBuf {
+        plugin::clap()
+    }
 
     fn load_with(work: &tutti_plugin_types::MainWorkHandle) -> Self::L {
         tutti_clap_host::ClapLoaded::load(
             main_thread(),
             work,
-            plugin::clap(),
+            Self::module(),
             tutti_clap_host::LoadOptions::new(),
         )
         .expect("the plugin loads")
@@ -64,8 +103,12 @@ impl Format for Vst2 {
     const PARAM_TIMING: ParamTiming = ParamTiming::BlockHead;
     const GAPS: &'static [(&'static str, Gap)] = &[VST2_NO_BYPASS];
 
+    fn module() -> std::path::PathBuf {
+        plugin::library()
+    }
+
     fn load_with(work: &tutti_plugin_types::MainWorkHandle) -> Self::L {
-        tutti_vst2_host::Vst2Loaded::load(main_thread(), work, plugin::library())
+        tutti_vst2_host::Vst2Loaded::load(main_thread(), work, Self::module())
             .expect("the plugin loads")
     }
 }
@@ -95,9 +138,14 @@ impl Format for Vst3 {
     type L = tutti_vst3_host::Vst3Loaded;
     const PARAM_TIMING: ParamTiming = ParamTiming::SampleAccurate;
     const GAPS: &'static [(&'static str, Gap)] = &[];
+    const SERVED_GAPS: &'static [(&'static str, Gap)] = &[SERVED_VST3_SURFACE, SERVED_ONE_WIDTH];
+
+    fn module() -> std::path::PathBuf {
+        plugin::vst3_module()
+    }
 
     fn load_with(work: &tutti_plugin_types::MainWorkHandle) -> Self::L {
-        vst3(work, plugin::vst3_module())
+        vst3(work, Self::module())
     }
 }
 
@@ -114,9 +162,14 @@ impl Format for Vst3Cpp {
     type L = tutti_vst3_host::Vst3Loaded;
     const PARAM_TIMING: ParamTiming = ParamTiming::SampleAccurate;
     const GAPS: &'static [(&'static str, Gap)] = &[];
+    const SERVED_GAPS: &'static [(&'static str, Gap)] = &[SERVED_VST3_SURFACE, SERVED_ONE_WIDTH];
+
+    fn module() -> std::path::PathBuf {
+        plugin::vst3_cpp_module()
+    }
 
     fn load_with(work: &tutti_plugin_types::MainWorkHandle) -> Self::L {
-        vst3(work, plugin::vst3_cpp_module())
+        vst3(work, Self::module())
     }
 }
 
@@ -180,12 +233,16 @@ impl Format for Au {
         ),
     ];
 
+    fn module() -> std::path::PathBuf {
+        plugin::au_bundle()
+    }
+
     fn load_with(work: &tutti_plugin_types::MainWorkHandle) -> Self::L {
         tutti_au_host::AuLoaded::load(
             main_thread(),
             work,
             &tutti_plugin_types::PluginRef::new(
-                plugin::au_bundle(),
+                Self::module(),
                 tutti_shared_plugin::AU_ID
                     .parse()
                     .expect("the shared AU's id is an AU id"),

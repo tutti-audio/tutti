@@ -12,12 +12,11 @@ use crate::kernel::{ControlSignals, Kernel, KernelNode};
 /// mid `M = (L + R) / 2` and the side `S = (L - R) / 2` of the input.
 ///
 /// Width 0 is the mono sum (`L = R = M`), 1 the pair as it is and 2 doubles the side. The
-/// width is a live [`StereoWidth`] cell, read from `0` up with no upper bound (the unit
-/// holds `0..`), set through the node's [`ParamSet`](tutti_graph_node::ParamSet)
-/// (`UnitParam::StereoWidth`) or the graph's `set_param`. A cell that moves is sampled at
+/// width is a live [`StereoWidth`] cell, read in `0..=12` (the unit's range), set through the node's
+/// [`ParamSet`](tutti_graph_node::ParamSet) (`UnitParam::StereoWidth`) or the graph's `set_param`. A cell that moves is sampled at
 /// the stream grid (16 frames, [`Kernel::GRID`]) and ramps over
 /// [`GAIN_RAMP`](tutti_dsp::GAIN_RAMP), 5 ms, so a write is no step and renders the same
-/// whatever the blocks; a value that is not finite reads as the last one that was.
+/// whatever the blocks; a NaN reads the natural width (1) and a value past `0` or `12` saturates at that end.
 ///
 /// Memoryless past the ramp: no latency and no tail. Made from the width it starts at
 /// ([`StereoWidthConfig`], `StereoWidthNode::from`).
@@ -146,7 +145,7 @@ mod tests {
     // The node tests run `F = f32`, the session's audio format.
     fn node(width: f64) -> StereoWidthNode<f32> {
         prepared(StereoWidthNode::<f32>::from(
-            StereoWidthConfig::new().width(StereoWidth::new(width)),
+            StereoWidthConfig::new().width(StereoWidth::of(width)),
         ))
     }
 

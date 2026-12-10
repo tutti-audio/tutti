@@ -15,59 +15,14 @@ use tutti_buffers::FloatWidth;
 use tutti_plugin::PluginClient;
 use tutti_plugin_contract::spec::{self, Mode, Param};
 use tutti_plugin_contract::{
-    Active, BLOCK, Clap, Format, RATE, Render, Shell, Transcript, Vst3, Vst3Cpp,
-    assert_requires_process_write, bundle_of, clap_path, gesture_edits,
-    live_controllers_reach_the_plugins_learn, patch_mode, prepare, select, select_table,
-    table_changes_reach_the_app, vst3_cpp_module, vst3_module,
+    Active, BLOCK, Clap, Format, Hosting, OutOfProcessRun, RATE, Render, Shell, Transcript, Vst3,
+    Vst3Cpp, assert_requires_process_write, bundle_of, clap_path, gesture_edits, patch_mode,
+    prepare, select, vst3_cpp_module, vst3_module,
 };
-use tutti_plugin_ipc::{Ipc, IpcConfig, IpcEvent, Launched};
-use tutti_plugin_types::{
-    Editor, IpcError, IpcResult, Lifecycle, LoadStage, MainThreadMarker, ParamEdit, SampleRate,
-};
+use tutti_plugin_ipc::{Ipc, IpcConfig, IpcController};
+use tutti_plugin_types::{OutOfProcess, ParamEdit, SampleRate};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
-
-/// A served plugin, through the bridge: its state calls are answered at the
-/// server's reply, which the shell waits for.
-struct Served<'a>(pub &'a mut tutti_plugin_ipc::IpcController);
-
-impl std::fmt::Debug for Served<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Served").finish_non_exhaustive()
-    }
-}
-
-impl Shell for Served<'_> {
-    fn driven(&mut self) -> &mut dyn tutti_plugin_types::Driven {
-        self.0
-    }
-
-    fn edit_passes(&mut self) -> &mut dyn tutti_plugin_types::EditPasses {
-        self.0
-    }
-
-    fn save_project(&mut self) -> tutti_plugin_types::PluginResult<Vec<u8>> {
-        block_on((*self.0).save_state(tutti_plugin_types::StateUse::Project))
-            .unwrap_or(Err(tutti_plugin_types::StateError::PluginCrashed))
-            .map(|state| state.bytes)
-            .map_err(tutti_plugin_types::PluginError::StateFailed)
-    }
-
-    fn load_project(&mut self, bytes: &[u8]) -> tutti_plugin_types::PluginResult<()> {
-        (*self.0)
-            .load_state(bytes)
-            .and_then(|answer| {
-                block_on(answer).unwrap_or(Err(tutti_plugin_types::StateError::PluginCrashed))
-            })
-            .map_err(tutti_plugin_types::PluginError::StateFailed)
-    }
-
-    fn has_editor(&mut self, main: tutti_plugin_types::MainThreadMarker) -> bool {
-        tutti_plugin_types::Driven::wiring(&*self.0, main)
-            .features
-            .contains(tutti_plugin_types::Features::EDITOR)
-    }
-}
 
 /// The plugin's own value of `level`, asked of the server: the figure the plugin
 /// holds, with the host's write the server has not answered for beside it.
@@ -217,55 +172,21 @@ fn vst3_cpp_mode_and_transcript_cross_the_process_boundary() {
     through_server::<Vst3Cpp>(bundle_of(&vst3_cpp_module()));
 }
 
-/// No editor in these tests: the served plugin is driven through `Ipc` alone.
-fn no_editor(
-    _: MainThreadMarker,
-    _: &tutti_plugin_types::MainWorkHandle,
-    plugin: &tutti_plugin_types::PluginRef,
-    _: tutti_plugin_types::PluginFormat,
-) -> IpcResult<Box<dyn Editor>> {
-    Err(IpcError::LoadFailed {
-        path: Some(plugin.path().to_path_buf()),
-        stage: LoadStage::Opening,
-        reason: "these tests load no editor".into(),
-    })
+/// The shell of a served plugin's controller.
+fn shell<F: Format>(controller: &mut IpcController) -> impl Shell + '_
+where
+    F::L: OutOfProcess,
+{
+    <OutOfProcessRun as Hosting<F>>::shell(controller)
 }
 
-/// A served plugin, loaded and not yet active.
-fn launched<F: Format>(path: PathBuf) -> Ipc {
-    // SAFETY: set before any thread of this test reads it.
-    unsafe { std::env::set_var("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server()) };
-    let Launched { ipc, .. } = Ipc::launch(
-        IpcConfig::new(),
-        &tutti_plugin_ipc::LoadRequest {
-            origin: &tutti_plugin_types::PluginRef::file(path),
-            format: F::FORMAT,
-            rate: SampleRate::of(RATE),
-            restore: None,
-        },
-        Some(tutti_plugin_ipc::EditorLoader::new(
-            no_editor,
-            tutti_fixtures::detached_work(),
-        )),
-        tutti_fixtures::executor(),
-    )
-    .unwrap_or_else(|e| panic!("{}: the server loads the plugin: {e:?}", F::NAME));
-    ipc
-}
-
-/// A served plugin, active: its parameter edits are heard through the bridge's
-/// listener (`Ipc::forward_events`), as the plugin node hears them.
-fn served<F: Format>(
-    path: PathBuf,
-) -> (Active<Ipc>, std::sync::Arc<tutti_rt::Mutex<Vec<ParamEdit>>>) {
-    let ipc = launched::<F>(path);
-    let heard = std::sync::Arc::new(tutti_rt::Mutex::new(Vec::new()));
-    let sink = std::sync::Arc::clone(&heard);
-    ipc.forward_events(Some(std::sync::Arc::new(move |event| {
-        if let IpcEvent::ParameterChanged { edit } = event {
-            sink.lock().push(edit);
-        }
-    })));
+/// A served plugin, active: its parameter edits are heard by the returned
+/// listener, as the plugin node hears them.
+fn served<F: Format>() -> (Active<Ipc>, <OutOfProcessRun as Hosting<F>>::Ear)
+where
+    F::L: OutOfProcess,
+{
+    let (ipc, heard) = <OutOfProcessRun as Hosting<F>>::load_hearing();
     let active = Active::activate(ipc, prepare(RATE, BLOCK, FloatWidth::F32))
         .unwrap_or_else(|(_, why)| panic!("{}: the served plugin activates: {why:?}", F::NAME));
     (active, heard)
@@ -291,46 +212,15 @@ impl HangGuard {
     }
 }
 
-/// A gesture the plugin makes in the server crosses the wire as the spec's four
-/// edits, in order, begin to end, each with its value: the same figures the
-/// in-process case reads ([`gesture_edits`]), here from the process the plugin
-/// lives in.
-fn a_served_gesture_arrives_in_order<F: Format>(path: PathBuf) {
-    let (mut a, heard) = served::<F>(path);
-    select::<F, _>(
-        &mut Served(a.controller_mut()),
-        if F::SURFACE.selects_editor {
-            spec::EDITOR_TIDY
-        } else {
-            0
-        },
-        spec::NOTICE_GESTURE_ON_LOAD,
-    );
-    // CLAP's plugin says it from `process`, so blocks run while the host waits.
-    let guard = HangGuard::new();
-    while heard.lock().len() < gesture_edits().len() {
-        guard.check("the gesture never arrived");
-        a.silent(BLOCK);
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    // Anything else the server sent before its answer to a control request has
-    // arrived by then: the control connection is one ordered stream.
-    a.silent(BLOCK);
-    Served(a.controller_mut()).save_project().expect("saves");
-    assert_eq!(
-        *heard.lock(),
-        gesture_edits(),
-        "{}: the gesture across the wire",
-        F::NAME
-    );
-}
-
 /// **A host gesture crosses the wire and reaches the plugin in the server as it
 /// reaches one in process**: begin, the latest value, end on a helper parameter,
 /// nothing for an automatable one, and `NotDefined` at the call for it.
-fn a_served_host_gesture_reaches_the_plugin_in_order<F: Format>(path: PathBuf) {
+fn a_served_host_gesture_reaches_the_plugin_in_order<F: Format>()
+where
+    F::L: OutOfProcess,
+{
     use tutti_plugin_types::{EditOutcome, ParamRole};
-    let (mut a, _heard) = served::<F>(path);
+    let (mut a, _heard) = served::<F>();
     let helper = spec::HELPER_ID;
     let level = Param::Level.id();
     let c = a.controller();
@@ -353,7 +243,7 @@ fn a_served_host_gesture_reaches_the_plugin_in_order<F: Format>(path: PathBuf) {
     let guard = HangGuard::new();
     let seen: Vec<_> = loop {
         guard.check("the host gesture never reached the plugin");
-        let t = tutti_plugin_contract::transcript::<F, _>(&mut Served(a.controller_mut()));
+        let t = tutti_plugin_contract::transcript::<F, _>(&mut shell::<F>(a.controller_mut()));
         let seen: Vec<_> = t
             .events
             .iter()
@@ -400,18 +290,18 @@ fn a_served_host_gesture_reaches_the_plugin_in_order<F: Format>(path: PathBuf) {
 
 #[test]
 fn vst3_host_gesture_reaches_the_served_plugin_in_order() {
-    a_served_host_gesture_reaches_the_plugin_in_order::<Vst3>(bundle_of(&vst3_module()));
+    a_served_host_gesture_reaches_the_plugin_in_order::<Vst3>();
 }
 
 #[test]
 fn vst3_cpp_host_gesture_reaches_the_served_plugin_in_order() {
-    a_served_host_gesture_reaches_the_plugin_in_order::<Vst3Cpp>(bundle_of(&vst3_cpp_module()));
+    a_served_host_gesture_reaches_the_plugin_in_order::<Vst3Cpp>();
 }
 
 #[test]
 fn clap_host_gesture_is_not_defined_for_a_served_plugin() {
     use tutti_plugin_types::{EditOutcome, ParamRole};
-    let (a, _heard) = served::<Clap>(clap_path());
+    let (a, _heard) = served::<Clap>();
     assert_eq!(
         a.controller()
             .edit(ParamEdit::Begin(Param::Level.id()), ParamRole::Other),
@@ -426,9 +316,9 @@ fn clap_host_gesture_is_not_defined_for_a_served_plugin() {
 /// send the write as a flush; the gesture it raises arrives in order.
 #[test]
 fn clap_gesture_from_a_flush_crosses_the_process_boundary_in_order() {
-    let (mut a, heard) = served::<Clap>(clap_path());
+    let (mut a, heard) = served::<Clap>();
     select::<Clap, _>(
-        &mut Served(a.controller_mut()),
+        &mut shell::<Clap>(a.controller_mut()),
         0,
         spec::NOTICE_GESTURE_ON_LOAD,
     );
@@ -451,7 +341,7 @@ fn clap_gesture_from_a_flush_crosses_the_process_boundary_in_order() {
 #[test]
 fn clap_requires_process_write_is_stated_pending_until_a_block_across_the_process_boundary() {
     use tutti_plugin_types::StateUse;
-    let (mut a, _) = served::<Clap>(clap_path());
+    let (mut a, _) = served::<Clap>();
     let observed = |a: &Active<Ipc>| {
         let c = a.controller();
         let value = block_on(c.parameter_value(Param::Aux.id()))
@@ -488,72 +378,20 @@ fn clap_requires_process_write_is_stated_pending_until_a_block_across_the_proces
     check(&a, 1);
 }
 
-/// **A served plugin's changed controller table reaches the app unasked**: the
-/// in-process case's body, over the production driver, from the process the plugin
-/// lives in. The server's news pushes the table and the client raises the request
-/// the driver's step turns into the notice; the wait is for that notice and only
-/// guards a hang.
-///
-/// Spec: vst3.IMidiMapping.getMidiControllerAssignment, vst3.IComponentHandler.restartComponent, tutti.midimap.notice#1
-fn a_served_changed_table_reaches_the_app_unasked<F: Format>(path: PathBuf) {
-    table_changes_reach_the_app::<F, _>(launched::<F>(path), |lifecycle, table| {
-        let Lifecycle::Active { controller, .. } = lifecycle else {
-            panic!("{}: the served plugin is active", F::NAME);
-        };
-        let mut served = Served(controller);
-        select_table::<F, _>(&mut served, table);
-        // The control connection is one ordered stream: what the server sent
-        // before this answer has arrived.
-        served.save_project().expect("saves");
-    });
-}
-
-#[test]
-fn vst3_changed_table_reaches_the_app_unasked_across_the_process_boundary() {
-    a_served_changed_table_reaches_the_app_unasked::<Vst3>(bundle_of(&vst3_module()));
-}
-
-#[test]
-fn vst3_cpp_changed_table_reaches_the_app_unasked_across_the_process_boundary() {
-    a_served_changed_table_reaches_the_app_unasked::<Vst3Cpp>(bundle_of(&vst3_cpp_module()));
-}
-
-/// **A served plugin's own MIDI learn is told every unmapped live controller of a block**:
-/// the in-process case's body over the production driver, forwarded by the
-/// server on its own main. `aux` is the plugin's own value, asked of the server.
-///
-/// Spec: vst3.IMidiLearn.onLiveMIDIControllerInput, tutti.ext-vst3-midi-learn#3
-fn a_served_plugins_own_midi_learn_is_told_every_live_controller<F: Format>(path: PathBuf) {
-    live_controllers_reach_the_plugins_learn::<F, _>(launched::<F>(path), false, |lifecycle| {
-        let Lifecycle::Active { controller, .. } = lifecycle else {
-            panic!("{}: the served plugin is active", F::NAME);
-        };
-        block_on(controller.parameter_value(Param::Aux.id()))
-            .expect("answered")
-            .expect("a declared parameter")
-            .plugin
-            .get()
-    });
-}
-
-#[test]
-fn vst3_cpp_own_midi_learn_is_told_every_live_controller_across_the_process_boundary() {
-    a_served_plugins_own_midi_learn_is_told_every_live_controller::<Vst3Cpp>(bundle_of(
-        &vst3_cpp_module(),
-    ));
-}
-
 /// A parameter value keeps its width across the wire: 0.3, which an `f32`
 /// cannot hold, is read back as sent (the wire carried an `f32` before version
 /// 31, which returned 0.30000001192092896).
-fn a_served_value_keeps_its_f64_width<F: Format>(path: PathBuf) {
+fn a_served_value_keeps_its_f64_width<F: Format>()
+where
+    F::L: OutOfProcess,
+{
     const SENT: f64 = 0.3;
     assert_ne!(
         f64::from(SENT as f32),
         SENT,
         "the value must not fit an f32, or the test cannot tell"
     );
-    let (mut a, _) = served::<F>(path);
+    let (mut a, _) = served::<F>();
     let before = level_of(a.controller());
     assert_ne!(
         before.map(Normalized::get),
@@ -590,10 +428,13 @@ fn a_served_value_keeps_its_f64_width<F: Format>(path: PathBuf) {
 /// (the client checks only that the plugin declares it), and the server's own
 /// `Writes::set_parameter` refuses it. The plugin's record of what the host sent has an event for `level`, the
 /// writable write sent the same way, and none for the meter.
-fn a_read_only_write_on_the_realtime_route_is_not_applied<F: Format>(path: PathBuf) {
+fn a_read_only_write_on_the_realtime_route_is_not_applied<F: Format>()
+where
+    F::L: OutOfProcess,
+{
     use tutti_plugin_contract::Kind;
 
-    let (mut a, _) = served::<F>(path);
+    let (mut a, _) = served::<F>();
     a.controller()
         .set_parameter_value(Param::Meter.id(), Normalized::of(spec::WRITE))
         .expect("a declared parameter");
@@ -619,7 +460,9 @@ fn a_read_only_write_on_the_realtime_route_is_not_applied<F: Format>(path: PathB
     // The read can come back before a block has run on the plugin's side, so the
     // record may lack the write yet: one more block, then the record.
     a.silent(BLOCK);
-    let state = Served(a.controller_mut()).save_project().expect("saves");
+    let state = shell::<F>(a.controller_mut())
+        .save_project()
+        .expect("saves");
     let t = Transcript::parse(&F::extract_blob(&state));
     assert!(
         t.of(Kind::Param).any(|e| e.id == Param::Level.id().get()),
@@ -636,49 +479,32 @@ fn a_read_only_write_on_the_realtime_route_is_not_applied<F: Format>(path: PathB
 
 #[test]
 fn clap_read_only_write_on_the_realtime_route_is_not_applied() {
-    a_read_only_write_on_the_realtime_route_is_not_applied::<Clap>(clap_path());
+    a_read_only_write_on_the_realtime_route_is_not_applied::<Clap>();
 }
 
 #[test]
 fn vst3_read_only_write_on_the_realtime_route_is_not_applied() {
-    a_read_only_write_on_the_realtime_route_is_not_applied::<Vst3>(bundle_of(&vst3_module()));
+    a_read_only_write_on_the_realtime_route_is_not_applied::<Vst3>();
 }
 
 #[test]
 fn vst3_cpp_read_only_write_on_the_realtime_route_is_not_applied() {
-    a_read_only_write_on_the_realtime_route_is_not_applied::<Vst3Cpp>(
-        bundle_of(&vst3_cpp_module()),
-    );
-}
-
-#[test]
-fn clap_gesture_crosses_the_process_boundary_in_order() {
-    a_served_gesture_arrives_in_order::<Clap>(clap_path());
-}
-
-#[test]
-fn vst3_gesture_crosses_the_process_boundary_in_order() {
-    a_served_gesture_arrives_in_order::<Vst3>(bundle_of(&vst3_module()));
-}
-
-#[test]
-fn vst3_cpp_gesture_crosses_the_process_boundary_in_order() {
-    a_served_gesture_arrives_in_order::<Vst3Cpp>(bundle_of(&vst3_cpp_module()));
+    a_read_only_write_on_the_realtime_route_is_not_applied::<Vst3Cpp>();
 }
 
 #[test]
 fn clap_value_keeps_its_f64_width_across_the_process_boundary() {
-    a_served_value_keeps_its_f64_width::<Clap>(clap_path());
+    a_served_value_keeps_its_f64_width::<Clap>();
 }
 
 #[test]
 fn vst3_value_keeps_its_f64_width_across_the_process_boundary() {
-    a_served_value_keeps_its_f64_width::<Vst3>(bundle_of(&vst3_module()));
+    a_served_value_keeps_its_f64_width::<Vst3>();
 }
 
 #[test]
 fn vst3_cpp_value_keeps_its_f64_width_across_the_process_boundary() {
-    a_served_value_keeps_its_f64_width::<Vst3Cpp>(bundle_of(&vst3_cpp_module()));
+    a_served_value_keeps_its_f64_width::<Vst3Cpp>();
 }
 
 /// The shared plugin's `IMidiMapping` (CC 74 on channel 0 to `level`) applied by
@@ -1349,7 +1175,7 @@ mod refusals {
     }
 
     macro_rules! hostings {
-        ($($name:ident: $case:ident, $format:ty, $path:expr;)*) => {$(
+        ($($name:ident: $case:ident, $format:ty;)*) => {$(
             mod $name {
                 use super::*;
 
@@ -1360,7 +1186,7 @@ mod refusals {
 
                 #[test]
                 fn hosted_served() {
-                    let mut a = served::<$format>($path).0;
+                    let mut a = served::<$format>().0;
                     let dropped = a.controller().bridge().audio().dropped_midi_cell();
                     $case::<$format, _>(&mut a, &|| dropped.get());
                 }
@@ -1369,12 +1195,12 @@ mod refusals {
     }
 
     hostings! {
-        clap_undeclared_write: a_write_to_an_undeclared_parameter_is_one_refused_write, Clap, clap_path();
-        vst3_undeclared_write: a_write_to_an_undeclared_parameter_is_one_refused_write, Vst3, bundle_of(&vst3_module());
-        vst3_cpp_undeclared_write: a_write_to_an_undeclared_parameter_is_one_refused_write, Vst3Cpp, bundle_of(&vst3_cpp_module());
-        clap_other_groups: the_notes_of_other_groups_are_refused_inputs, Clap, clap_path();
-        vst3_other_groups: the_notes_of_other_groups_are_refused_inputs, Vst3, bundle_of(&vst3_module());
-        vst3_cpp_other_groups: the_notes_of_other_groups_are_refused_inputs, Vst3Cpp, bundle_of(&vst3_cpp_module());
+        clap_undeclared_write: a_write_to_an_undeclared_parameter_is_one_refused_write, Clap;
+        vst3_undeclared_write: a_write_to_an_undeclared_parameter_is_one_refused_write, Vst3;
+        vst3_cpp_undeclared_write: a_write_to_an_undeclared_parameter_is_one_refused_write, Vst3Cpp;
+        clap_other_groups: the_notes_of_other_groups_are_refused_inputs, Clap;
+        vst3_other_groups: the_notes_of_other_groups_are_refused_inputs, Vst3;
+        vst3_cpp_other_groups: the_notes_of_other_groups_are_refused_inputs, Vst3Cpp;
     }
 }
 

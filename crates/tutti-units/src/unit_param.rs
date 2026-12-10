@@ -127,13 +127,13 @@ pub enum UnitParam {
     /// moved a little: smooth it on the arc ([`UnitParam::arc`],
     /// [`Azimuth::shortest_arc_to`]), never on the difference of two frames.
     Azimuth = 28,
-    /// A source's height (`Elevation`, degrees): 0 ear level, positive up,
-    /// saturating at the poles (a height does not wrap).
+    /// A source's height (`Elevation`, `-90..=90` degrees): 0 ear level, positive up,
+    /// bounded at the poles (a height does not wrap).
     Elevation = 29,
     /// Panner diffusion (`Spread`, `0..1`): how many speakers a point source
     /// is smeared across. Not [`Wet`](Self::Wet): it blends nothing.
     Spread = 30,
-    /// Mid/side stereo width (`StereoWidth`, `0..`): 1 is the source as it
+    /// Mid/side stereo width (`StereoWidth`, `0..=12`): 1 is the source as it
     /// is, 0 mono, above 1 wider. Not [`StereoSpread`](Self::StereoSpread),
     /// which spreads a synth's unison voices.
     StereoWidth = 31,

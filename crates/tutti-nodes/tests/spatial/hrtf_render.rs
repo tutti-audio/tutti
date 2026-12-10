@@ -155,7 +155,7 @@ fn bearing_of(p: [f32; 3]) -> Direction {
     let r = (x * x + y * y + z * z).sqrt();
     let az = (-x).atan2(-z).to_degrees();
     let el = (y / r).asin().to_degrees();
-    Direction::new(Azimuth::new(az), Elevation::new(el))
+    Direction::new(Azimuth::new(az), Elevation::clamped(el))
 }
 
 fn node(bytes: &[u8], rate: u32) -> HrtfBinauralNode<f32> {
@@ -862,7 +862,7 @@ fn the_render_is_independent_of_the_block_length() {
     let (verts, faces) = icosahedron();
     let bytes = sphere_bytes(RATE, LEN, &verts, &faces, mirrored_response(&verts, LEN));
     let input = noise(1000);
-    let at = Direction::new(Azimuth::new(37.0), Elevation::new(12.0));
+    let at = Direction::new(Azimuth::new(37.0), Elevation::of(12.0));
     let reference = render_in_blocks(&bytes, &input, 64, at, &[]);
     assert!(energy(&reference.0) > 0.0, "the reference is silent");
     for block in [1, 7, 33] {
@@ -889,16 +889,13 @@ fn a_moving_source_is_independent_of_the_block_length() {
     let (verts, faces) = icosahedron();
     let bytes = sphere_bytes(RATE, LEN, &verts, &faces, mirrored_response(&verts, LEN));
     let input = noise(1536);
-    let start = Direction::new(Azimuth::new(37.0), Elevation::new(12.0));
+    let start = Direction::new(Azimuth::new(37.0), Elevation::of(12.0));
     let moves = [
         (
             320,
-            Direction::new(Azimuth::new(-120.0), Elevation::new(-30.0)),
+            Direction::new(Azimuth::new(-120.0), Elevation::of(-30.0)),
         ),
-        (
-            832,
-            Direction::new(Azimuth::new(80.0), Elevation::new(50.0)),
-        ),
+        (832, Direction::new(Azimuth::new(80.0), Elevation::of(50.0))),
     ];
     let reference = render_in_blocks(&bytes, &input, 64, start, &moves);
     assert!(energy(&reference.0) > 0.0, "the reference is silent");
@@ -929,7 +926,7 @@ fn the_panner_takes_the_mean_of_a_stereo_pair() {
     let negated: Vec<f32> = x.iter().map(|v| -v).collect();
     let render = |l: &[f32], r: &[f32]| -> Vec<f32> {
         let mut node = node(&bytes, RATE);
-        aim(&node.param_set(), Azimuth::new(37.0), Elevation::new(12.0));
+        aim(&node.param_set(), Azimuth::new(37.0), Elevation::of(12.0));
         Node::reset(&mut node);
         let mut out = Vec::new();
         for (cl, cr) in l.chunks(64).zip(r.chunks(64)) {

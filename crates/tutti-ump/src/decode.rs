@@ -21,19 +21,18 @@ use crate::field::{
     TicksPerQuarterNote, U4, U7, U14,
 };
 use crate::message::{
-    Accidental, Address, Alteration, AlterationKind, Attribute, Bank, BarAccents, BlockDirection,
-    BlockFilter, BlockSelect, ChordBass, ChordName, ChordPitch, Data128, DeviceIdentity,
-    DiscoveryFilter, EndpointInfoNotification, Flex, FlexAddress, FlexTextKind, FlexTimeSignature,
-    Form, FunctionBlockInfo, FunctionBlocks, KeySignature, Letter, Message, Metronome, Midi1Port,
-    MixedDataHeader, PerNoteManagement, Protocol, SoftwareRevision, Stream, StreamConfig,
-    Sysex7Packet, Sysex8Packet, SysexStatus, System, UiHint, UmpVersion, Unknown, Utility, Voice1,
-    Voice2,
+    Accidental, Alteration, AlterationKind, Bank, BlockDirection, BlockFilter, BlockSelect,
+    ChordBass, ChordName, ChordPitch, Data128, DeviceIdentity, DiscoveryFilter,
+    EndpointInfoNotification, Flex, FlexAddress, FlexTextKind, FlexTimeSignature, Form,
+    FunctionBlockInfo, FunctionBlocks, KeySignature, Letter, Message, Metronome, Midi1Port,
+    MixedDataHeader, PerNoteManagement, SoftwareRevision, Stream, StreamConfig, Sysex7Packet,
+    Sysex8Packet, SysexStatus, System, UiHint, UmpVersion, Unknown, Utility, Voice1, Voice2,
 };
 use crate::{
-    ArticulationAttribute, BendValue, CCNumber, ControlValue, Field, ManufacturerId, MdsChunk,
-    MdsChunkSize, MdsChunks, MdsIdentity, MidiChannel, MidiGroup, NoteVelocity,
-    RegisteredPerNoteController, Reserved, ReservedAttribute, Sysex8StreamCount, Sysex8StreamId,
-    Ump,
+    Address, ArticulationAttribute, Attribute, BarAccents, BendValue, CCNumber, ControlValue,
+    Field, ManufacturerId, MdsChunk, MdsChunkSize, MdsChunks, MdsIdentity, MidiChannel, MidiGroup,
+    NoteVelocity, Protocol, RegisteredPerNoteController, Reserved, ReservedAttribute,
+    Sysex8StreamCount, Sysex8StreamId, Ump,
 };
 use crate::{FlexTempo, JrTicks};
 
@@ -48,7 +47,19 @@ impl Ump {
     /// [`Unknown`], holding the words, for a reserved message type, an
     /// undefined status, or a reserved value in a defined field.
     pub fn decode(self) -> Result<Message, Unknown> {
-        decode(self)
+        let w = self.0;
+        let message = match w[0] >> 28 {
+            0x0 => utility(w[0]).map(Message::Utility),
+            0x1 => system(w[0]).map(|s| Message::System(group(w[0]), s)),
+            0x2 => voice1(w[0]).map(|v| Message::Midi1(address(w[0]), v)),
+            0x3 => sysex7(w).map(|p| Message::Sysex7(group(w[0]), p)),
+            0x4 => voice2(w).map(|v| Message::Midi2(address(w[0]), v)),
+            0x5 => data128(w).map(|d| Message::Data128(group(w[0]), d)),
+            0xD => flex(w).map(|f| Message::Flex(group(w[0]), f)),
+            0xF => stream(w).map(Message::Stream),
+            _ => None,
+        };
+        message.ok_or(Unknown(self))
     }
 }
 
@@ -57,24 +68,8 @@ impl TryFrom<Ump> for Message {
     type Error = Unknown;
 
     fn try_from(ump: Ump) -> Result<Self, Unknown> {
-        decode(ump)
+        ump.decode()
     }
-}
-
-fn decode(ump: Ump) -> Result<Message, Unknown> {
-    let w = ump.0;
-    let message = match w[0] >> 28 {
-        0x0 => utility(w[0]).map(Message::Utility),
-        0x1 => system(w[0]).map(|s| Message::System(group(w[0]), s)),
-        0x2 => voice1(w[0]).map(|v| Message::Midi1(address(w[0]), v)),
-        0x3 => sysex7(w).map(|p| Message::Sysex7(group(w[0]), p)),
-        0x4 => voice2(w).map(|v| Message::Midi2(address(w[0]), v)),
-        0x5 => data128(w).map(|d| Message::Data128(group(w[0]), d)),
-        0xD => flex(w).map(|f| Message::Flex(group(w[0]), f)),
-        0xF => stream(w).map(Message::Stream),
-        _ => None,
-    };
-    message.ok_or(Unknown(ump))
 }
 
 // The decoder reads the header of a type it already matched, so the Group and

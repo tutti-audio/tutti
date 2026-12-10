@@ -223,7 +223,7 @@ fn each_band_decays_at_its_designed_rt60() {
         c.decay = [Seconds::new(1.5), Seconds::new(3.0), Seconds::new(0.6)];
         c.diffusion = Mix::new(0.0);
         c.pre_delay = Seconds::ZERO;
-        c.width = StereoWidth::new(1.0);
+        c.width = StereoWidth::of(1.0);
         c.wet = Db::UNITY;
     });
     let length = fdn_of(&design(&l, RATE, &c)).lines[0].length.get();
@@ -328,7 +328,7 @@ fn a_diagonal_network_is_the_identity_a_comb_a_line_with_a_positive_sign() {
         c.decay = [Seconds::new(2.0); 3];
         c.diffusion = Mix::new(0.0);
         c.pre_delay = Seconds::ZERO;
-        c.width = StereoWidth::new(1.0);
+        c.width = StereoWidth::of(1.0);
     });
     let net = design(&l, RATE, &c);
     let f = fdn_of(&net);
@@ -367,7 +367,7 @@ fn the_first_echo_follows_the_pre_delay_the_wet_gain_and_the_width() {
         let c = still(|c| {
             c.pre_delay = Seconds::new(0.1);
             c.wet = wet;
-            c.width = StereoWidth::new(width);
+            c.width = StereoWidth::of(width);
         });
         let net = design(&l, RATE, &c);
         let first = fdn_of(&net)
@@ -416,7 +416,7 @@ fn any_split_of_the_stream_gives_the_same_bits() {
         c.diffusion = Mix::new(0.3);
         c.pre_delay = Seconds::new(0.01);
         c.rate = Hz::new(3.0);
-        c.width = StereoWidth::new(0.5);
+        c.width = StereoWidth::of(0.5);
         c.wet = Db::new(-6.0);
     });
     let x = noise(7, 6_000);
@@ -1284,7 +1284,7 @@ fn at_zero_cents_the_echoes_are_the_feedback_and_its_delayed_copy() {
         c.decay = [Seconds::new(2.0); 3];
         c.diffusion = Mix::new(0.0);
         c.pre_delay = Seconds::ZERO;
-        c.width = StereoWidth::new(1.0);
+        c.width = StereoWidth::of(1.0);
         c.wet = Db::UNITY;
     });
     let shimmer = ShimmerControls {
@@ -1634,7 +1634,7 @@ fn a_profile_that_rises_decays_no_slower_at_its_peak_than_its_longest_band() {
         c.decay = [Seconds::new(2.0), Seconds::new(0.05), Seconds::new(2.0)];
         c.diffusion = Mix::new(0.0);
         c.pre_delay = Seconds::ZERO;
-        c.width = StereoWidth::new(1.0);
+        c.width = StereoWidth::of(1.0);
         c.wet = Db::UNITY;
     });
     let length = fdn_of(&design(&l, RATE, &c)).lines[0].length.get();
