@@ -366,9 +366,7 @@ mod tests {
     const BLOCK: usize = 64;
 
     fn tempo() -> TempoReader {
-        TempoReader::fixed(Arc::new(
-            TempoMap::constant(Bpm::of(120.0)).expect("a tempo"),
-        ))
+        TempoReader::fixed(Arc::new(TempoMap::constant(Bpm::of(120.0))))
     }
 
     /// A fake plugin hosted as an out-of-process one is, with a rebinder over it, and

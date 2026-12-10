@@ -7,7 +7,7 @@ use tutti_units::{Bpm, Cents, Db, SampleRate};
 const SECOND: usize = 48_000;
 
 fn map() -> TempoMap {
-    TempoMap::constant(Bpm::of(120.0)).expect("120 BPM is a tempo")
+    TempoMap::constant(Bpm::of(120.0))
 }
 
 fn note(cents: f64, start: usize, end: usize, level: f64) -> NoteEvent {

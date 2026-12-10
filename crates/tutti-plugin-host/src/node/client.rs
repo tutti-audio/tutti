@@ -1133,7 +1133,7 @@ mod transport_tests {
     /// `env()`'s transport carries, so a block reports the tempo the test's
     /// transport has.
     fn map() -> TempoMap {
-        TempoMap::constant(Bpm::of(132.0)).expect("a tempo")
+        TempoMap::constant(Bpm::of(132.0))
     }
 
     fn feed() -> TransportFeed {
@@ -1399,7 +1399,7 @@ mod transport_tests {
     fn a_block_reports_the_maps_tempo() {
         let e = env();
         let mut live = feed();
-        let map = TempoMap::constant(Bpm::of(100.0)).expect("a tempo");
+        let map = TempoMap::constant(Bpm::of(100.0));
         let (got, _) = live.block(
             &cx(&e),
             64,

@@ -453,12 +453,12 @@ mod tests {
     };
 
     /// A transport at `beat` that holds it for the whole block (the smallest
-    /// tempo, whose step per frame underflows to zero), under `deck`: the
+    /// tempo, whose frames per beat is not a finite count), under `deck`: the
     /// constant beat a test positions the playhead at.
     fn held(deck: Deck, beat: f64) -> tutti_graph_node::TransportPosition {
         tutti_graph_node::TransportPosition::new(
             deck.playing,
-            Bpm::of(f64::from_bits(1)),
+            Bpm::of(f64::MIN_POSITIVE),
             Beat::new(beat),
             None,
         )

@@ -1156,7 +1156,7 @@ fn a_declared_lfo_route_exports_and_plays_the_same_analytic_figure() {
     settle(&mut s);
     let timeline = Arc::new(OfflineTimeline::new(&OfflineTimelineConfig {
         start_beat: Beat::new(0.0),
-        tempo_map: Arc::new(tutti_tempo::TempoMap::constant(Bpm::of(120.0)).expect("a tempo")),
+        tempo_map: Arc::new(tutti_tempo::TempoMap::constant(Bpm::of(120.0))),
         sample_rate: SampleRate::of(RATE),
         loop_range: None,
     }));

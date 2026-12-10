@@ -91,9 +91,11 @@ fn automation_reaches_the_plugin_through_its_event_input() {
     let _controls = live.insert(
         key,
         "plugin",
-        probe.client.bind(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-        ),
+        probe
+            .client
+            .bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+                120.0,
+            ))),
     );
     live.connect_events(
         EventInputPort::new(key, 0),
@@ -159,9 +161,11 @@ fn render_gain(
     let _controls = live.insert(
         PLUGIN,
         "plugin",
-        probe.client.bind(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-        ),
+        probe
+            .client
+            .bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+                120.0,
+            ))),
     );
     if let Some(lane) = feeder {
         live.insert(NodeKey(1), "lane", lane);

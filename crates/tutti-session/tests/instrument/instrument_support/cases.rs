@@ -541,7 +541,7 @@ pub(crate) fn a_fork_starts_silent_and_plays<S: Subject>() {
     const PASS: usize = 64;
     let timeline = Arc::new(OfflineTimeline::new(&OfflineTimelineConfig {
         start_beat: tutti_units::Beat::new(0.0),
-        tempo_map: Arc::new(TempoMap::constant(tutti_units::Bpm::of(120.0)).expect("a tempo")),
+        tempo_map: Arc::new(TempoMap::constant(tutti_units::Bpm::of(120.0))),
         sample_rate: SampleRate::SR_48K,
         loop_range: None,
     }));

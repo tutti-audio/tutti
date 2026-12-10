@@ -72,11 +72,9 @@ fn a_restore_changes_only_the_target_that_differs() {
 fn a_restore_puts_the_tempo_map_back() {
     let s = session();
     let tempo = s.transport_handle().tempo();
-    s.set(tempo.to(TempoMap::constant(Bpm::of(90.0)).unwrap()))
-        .unwrap();
+    s.set(tempo.to(TempoMap::constant(Bpm::of(90.0)))).unwrap();
     let saved = s.saved_values().unwrap();
-    s.set(tempo.to(TempoMap::constant(Bpm::of(140.0)).unwrap()))
-        .unwrap();
+    s.set(tempo.to(TempoMap::constant(Bpm::of(140.0)))).unwrap();
 
     s.set(&saved).unwrap();
 

@@ -138,7 +138,7 @@ fn beat_duration_to_seconds_is_the_readout_conversion() {
     // The slowest tempo a `Bpm` holds (zero is not one) yields zero rather
     // than inf.
     assert_eq!(
-        BeatDuration(1.0).to_seconds(Bpm::of(f64::from_bits(1))),
+        BeatDuration(1.0).to_seconds(Bpm::of(f64::MIN_POSITIVE)),
         Seconds::new(0.0)
     );
 }
@@ -483,5 +483,5 @@ fn frames_per_beat_converts_beats_and_frames_at_rate_times_sixty_over_tempo() {
 #[test]
 fn the_slowest_tempo_has_no_frames_per_beat() {
     let rate = SampleRate::of(48_000.0);
-    assert_eq!(Bpm::of(f64::from_bits(1)).frames_per_beat(rate), None);
+    assert_eq!(Bpm::of(f64::MIN_POSITIVE).frames_per_beat(rate), None);
 }

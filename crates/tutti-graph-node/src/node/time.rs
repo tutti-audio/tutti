@@ -1167,7 +1167,7 @@ mod tests {
         let slow = env(
             0,
             64,
-            TransportPosition::new(true, Bpm::of(f64::from_bits(1)), Beat::new(0.0), None),
+            TransportPosition::new(true, Bpm::of(f64::MIN_POSITIVE), Beat::new(0.0), None),
         );
         assert_eq!(slow.frames_per_beat(), None);
         let normal = env(

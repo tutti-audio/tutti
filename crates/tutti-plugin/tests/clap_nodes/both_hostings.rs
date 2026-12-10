@@ -407,7 +407,7 @@ fn prepare(rate: f64) -> Prepare {
 }
 
 fn tempo() -> tutti_timeline::TempoReader {
-    tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo")
+    tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0))
 }
 
 /// Runs a case body against the plugin loaded in this process and through a

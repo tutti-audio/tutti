@@ -620,7 +620,7 @@ mod tests {
     /// run was `Some(inf)` before the one rule).
     #[test]
     fn the_slowest_tempo_has_no_frames_per_beat() {
-        let slow = TransportPosition::new(true, Bpm::of(f64::from_bits(1)), Beat::new(0.0), None);
+        let slow = TransportPosition::new(true, Bpm::of(f64::MIN_POSITIVE), Beat::new(0.0), None);
         let mut clock = Clock::new();
         let run = clock.observe(&env(slow, &[])).runs().next().expect("a run");
         assert_eq!(run.frames_per_beat(), None);

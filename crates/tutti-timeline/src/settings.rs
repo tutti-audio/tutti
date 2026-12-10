@@ -157,16 +157,10 @@ impl TransportSettings {
 
     /// Sets a constant tempo from the next block: sugar for publishing
     /// `TempoMap::constant(bpm)` ([`set_tempo_map`](Self::set_tempo_map)), so it
-    /// **replaces** any map. A [`Bpm`] is finite and above zero, so a caller
-    /// holding a raw number checks it with [`Bpm::new`] first.
-    ///
-    /// A tempo so small that a beat's rate underflows (a denormal) is no map
-    /// ([`TempoMap::constant`] refuses it): nothing is published and the
-    /// project keeps the map it had.
+    /// **replaces** any map. A [`Bpm`] is a valid tempo, so a caller holding a
+    /// raw number checks it with [`Bpm::new`] first.
     pub fn set_tempo(&self, bpm: Bpm) {
-        if let Ok(map) = TempoMap::constant(bpm) {
-            self.tempo_map.publish(map);
-        }
+        self.tempo_map.publish(TempoMap::constant(bpm));
         self.map_generation.fetch_add(1, Ordering::Release);
     }
 
@@ -189,7 +183,7 @@ impl TransportSettings {
     }
 
     fn default_map() -> TempoMap {
-        TempoMap::constant(Bpm::default()).expect("120 BPM is a map")
+        TempoMap::constant(Bpm::default())
     }
 
     /// A reader of the map, registered here on the control side: for the one
@@ -315,7 +309,7 @@ mod tests {
     fn a_constant_a_step_and_a_ramp_map_are_each_taken() {
         use tutti_tempo::{TempoPoint, Transition};
         let s = TransportSettings::new();
-        let constant = TempoMap::constant(Bpm::of(75.5)).unwrap();
+        let constant = TempoMap::constant(Bpm::of(75.5));
         s.set_tempo_map(Arc::new(constant));
         assert_eq!(s.tempo_map().constant_tempo(), Some(Bpm::of(75.5)));
 
@@ -349,7 +343,7 @@ mod tests {
     }
 
     fn constant_of(bpm: f64) -> TempoMap {
-        TempoMap::constant(Bpm::of(bpm)).unwrap()
+        TempoMap::constant(Bpm::of(bpm))
     }
 
     /// A map a block holds when it is replaced stays retired until the sweep

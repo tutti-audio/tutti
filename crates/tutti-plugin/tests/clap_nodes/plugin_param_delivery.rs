@@ -60,9 +60,9 @@ fn rig(client: tutti_plugin::PluginClient, lanes: Vec<ControlLaneNode<ForeignLan
         MaxBlock::of(Samples::new(BLOCK)),
     );
     let mut rig = Rig::prepared_with(
-        client.bind(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-        ),
+        client.bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+            120.0,
+        ))),
         prepare,
         lanes,
     );
@@ -248,9 +248,11 @@ fn an_export_renders_an_edit_made_in_the_plugin_as_live_does() {
         MaxBlock::of(Samples::new(FORK_BLOCK)),
     );
     let mut live = Rig::prepared_with(
-        probe.client.bind(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-        ),
+        probe
+            .client
+            .bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+                120.0,
+            ))),
         prepare,
         vec![held],
     );

@@ -86,12 +86,12 @@ fn a_rate_whose_tempo_overflows_is_refused() {
     ));
 }
 
-/// At 1e-300 Hz an interval of half the frame range is a tempo of order 1e-300
-/// BPM, whose segment duration overflows an `f64`: the map refuses it, and the
+/// At 1e-290 Hz an interval of half the frame range is a tempo of order 1e-307
+/// BPM (a normal `f64`), whose segment duration overflows an `f64`: the map refuses it, and the
 /// error names the segment.
 #[test]
 fn a_segment_too_long_for_the_map_is_the_maps_error() {
-    let rate = SampleRate::new(1e-300).unwrap();
+    let rate = SampleRate::new(1e-290).unwrap();
     let beats = frames(&[0, usize::MAX / 2, usize::MAX]);
     assert_eq!(
         TempoMap::from_beats(&beats, rate),

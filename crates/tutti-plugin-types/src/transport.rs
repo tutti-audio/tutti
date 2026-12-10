@@ -771,7 +771,7 @@ mod tests {
     /// seconds still move**: 12 000 frames at 48 kHz are a quarter second.
     #[test]
     fn advanced_holds_the_beat_at_a_tempo_with_no_frames_per_beat() {
-        let slow = Bpm::of(f64::from_bits(1));
+        let slow = Bpm::of(f64::MIN_POSITIVE);
         let t = rolling().tempo(slow).advanced(Samples::new(12_000));
         assert_eq!(t.position.beat, Beat::new(3.5));
         assert_eq!(t.position.seconds, Seconds::new(2.0));

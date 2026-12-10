@@ -89,7 +89,7 @@ fn an_in_process_instrument_without_a_live_render_mode_bounces_its_clip() {
     // 90 BPM: beat 1 is 2/3 s in, inside the 1.5 s bounced.
     let timeline = Arc::new(OfflineTimeline::new(&OfflineTimelineConfig {
         start_beat: Beat::new(0.0),
-        tempo_map: Arc::new(TempoMap::constant(Bpm::of(90.0)).expect("a tempo")),
+        tempo_map: Arc::new(TempoMap::constant(Bpm::of(90.0))),
         sample_rate: RATE,
         loop_range: None,
     }));

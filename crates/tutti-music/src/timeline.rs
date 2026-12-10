@@ -359,7 +359,7 @@ mod tests {
     /// zero tempo cannot be built).
     #[test]
     fn a_segment_that_does_not_move_places_nothing() {
-        let seg = TimelineSegment::new(Frame::ZERO, Beat::new(1.0), Bpm::of(f64::from_bits(1)), SR);
+        let seg = TimelineSegment::new(Frame::ZERO, Beat::new(1.0), Bpm::of(f64::MIN_POSITIVE), SR);
         assert_eq!(seg.frame_of(Beat::new(2.0)), None);
         assert!(!seg.reached_by(Frame::new(10), Beat::new(0.5)));
         assert_eq!(seg.beat_at(Frame::new(1_000)), Beat::new(1.0));

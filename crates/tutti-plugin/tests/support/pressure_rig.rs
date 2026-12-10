@@ -162,10 +162,11 @@ fn load_units(
         let probe = clap_probe::load_probe(SAMPLE_RATE);
         let (ins, outs) = (probe.client.inputs(), probe.client.outputs());
         let mut unit = GraphUnit::new(
-            probe.client.bind(
-                tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0))
-                    .expect("a tempo"),
-            ),
+            probe
+                .client
+                .bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+                    120.0,
+                ))),
             ins,
             outs,
         );

@@ -22,7 +22,7 @@ fn ramp_60_to_180() -> TempoMap {
 /// time; beat 5 is then 2 beats at 90 bpm (2/3 s each beat) later, 1.5 + 4/3 s.
 #[test]
 fn a_step_on_a_constant_map_is_one_point() {
-    let old = TempoMap::constant(bpm(120.0)).unwrap();
+    let old = TempoMap::constant(bpm(120.0));
     let new = old.stepped_to(Beat::new(3.0), bpm(90.0)).unwrap().unwrap();
     assert_eq!(
         new.points(),
@@ -157,7 +157,7 @@ fn a_step_at_the_origin_replaces_the_first_tempo() {
 /// change; with a point after it the step truncates, so it is one.
 #[test]
 fn a_repeated_tempo_is_no_change() {
-    let old = TempoMap::constant(bpm(120.0)).unwrap();
+    let old = TempoMap::constant(bpm(120.0));
     assert!(
         old.stepped_to(Beat::new(4.0), bpm(120.0))
             .unwrap()
@@ -177,9 +177,8 @@ fn a_repeated_tempo_is_no_change() {
 /// A tempo whose segment duration overflows an `f64` is refused.
 #[test]
 fn a_tempo_the_map_cannot_hold_is_refused() {
-    let old = TempoMap::constant(bpm(120.0)).unwrap();
-    let slowest = Bpm::new(f64::from_bits(1)).expect("positive and finite");
-    assert!(old.stepped_to(Beat::new(4.0), slowest).is_err());
+    let slowest = TempoMap::constant(Bpm::of(f64::MIN_POSITIVE));
+    assert!(slowest.stepped_to(Beat::new(4.0), bpm(120.0)).is_err());
 }
 
 /// `transition_to` is the three named steps chosen by value.

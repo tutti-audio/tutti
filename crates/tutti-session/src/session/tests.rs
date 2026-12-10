@@ -121,7 +121,7 @@ fn a_read_before_the_update_is_the_pending_value_and_the_audio_thread_reads_the_
     let old_meter = (*meters.lend()).clone();
     let old_tempo = (*tempos.lend()).clone();
     let (meter, tempo) = (s.transport_handle().meter(), s.transport_handle().tempo());
-    let new_tempo = Arc::new(TempoMap::constant(tutti_units::Bpm::of(77.0)).unwrap());
+    let new_tempo = Arc::new(TempoMap::constant(tutti_units::Bpm::of(77.0)));
 
     s.set((meter.to(meter_of(7)), tempo.to(Arc::clone(&new_tempo))))
         .unwrap();
@@ -153,7 +153,7 @@ fn a_batch_of_tempo_and_meter_lands_in_one_update() {
     let mut meters = s.transport.settings().project_meter().reader();
     let mut tempos = s.transport.settings().tempo_reader();
     let (meter_seq, tempo_seq) = (meters.lend().seq(), tempos.lend().seq());
-    let new_tempo = TempoMap::constant(tutti_units::Bpm::of(77.0)).unwrap();
+    let new_tempo = TempoMap::constant(tutti_units::Bpm::of(77.0));
 
     s.set((
         s.transport_handle().tempo().to(new_tempo),

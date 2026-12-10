@@ -42,9 +42,8 @@ use tutti_tempo::TempoMap;
 /// settings.set_tempo(Bpm::of(90.0));
 /// assert_eq!(reader.lend().constant_tempo(), Some(Bpm::of(90.0)));
 ///
-/// let mut fixed = TempoReader::fixed(TempoMap::constant(Bpm::of(100.0))?.into());
+/// let mut fixed = TempoReader::fixed(TempoMap::constant(Bpm::of(100.0)).into());
 /// assert_eq!(fixed.lend().constant_tempo(), Some(Bpm::of(100.0)));
-/// # Ok::<(), tutti_tempo::TempoError>(())
 /// ```
 #[derive(Debug)]
 pub struct TempoReader {
@@ -83,13 +82,8 @@ impl TempoReader {
 
     /// [`fixed`](Self::fixed) over one constant tempo: the reader a test or a
     /// host with no tempo map of its own gives a node.
-    ///
-    /// # Errors
-    ///
-    /// [`TempoError`](tutti_tempo::TempoError) when `tempo` is so small that
-    /// a beat's rate underflows ([`TempoMap::constant`]).
-    pub fn constant(tempo: tutti_units::Bpm) -> Result<Self, tutti_tempo::TempoError> {
-        Ok(Self::fixed(Arc::new(TempoMap::constant(tempo)?)))
+    pub fn constant(tempo: tutti_units::Bpm) -> Self {
+        Self::fixed(Arc::new(TempoMap::constant(tempo)))
     }
 
     /// Borrows the map in force until the [`Loan`] drops. Wait-free; once per
@@ -107,7 +101,7 @@ mod tests {
     use tutti_units::Bpm;
 
     fn constant(bpm: f64) -> Arc<TempoMap> {
-        Arc::new(TempoMap::constant(Bpm::of(bpm)).expect("a tempo"))
+        Arc::new(TempoMap::constant(Bpm::of(bpm)))
     }
 
     /// A fixed reader reads the map it was made with, and so does each clone,
@@ -121,7 +115,7 @@ mod tests {
         assert_eq!(b.lend().constant_tempo(), Some(Bpm::of(100.0)));
         drop(a);
         assert_eq!(b.lend().constant_tempo(), Some(Bpm::of(100.0)));
-        let mut c = TempoReader::constant(Bpm::of(77.0)).expect("a tempo");
+        let mut c = TempoReader::constant(Bpm::of(77.0));
         assert_eq!(c.lend().constant_tempo(), Some(Bpm::of(77.0)));
     }
 
