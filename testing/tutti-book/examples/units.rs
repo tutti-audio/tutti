@@ -11,8 +11,8 @@ use futures_lite::future::block_on;
 use std::future::IntoFuture as _;
 use tutti::nodes::{OscillatorConfig, OscillatorWave};
 use tutti::{
-    Amplitude, Bipolar, Bounce, Cents, Db, Hz, MainOutput, Mention, NodeDecl, SampleRate, Samples,
-    Seconds, Session, ToFile,
+    Amplitude, Bounce, Cents, Db, Hz, MainOutput, Mention, NodeDecl, SampleRate, Samples, Seconds,
+    Session, ToFile,
 };
 // ANCHOR_END: imports
 
@@ -30,11 +30,12 @@ fn level() -> Amplitude {
     Db::new(-12.0).to_amplitude()
 }
 
-/// How long the bounce runs, and the frames that makes at a rate.
+/// How long the bounce runs.
 fn length() -> Seconds {
     Seconds::new(2.0)
 }
 
+/// The whole frames that length holds at a rate.
 fn frames(rate: SampleRate) -> Samples {
     length().to_samples_floor(rate)
 }
@@ -43,8 +44,6 @@ fn frames(rate: SampleRate) -> Samples {
 // ANCHOR: checked
 /// The session's rate, taken from a number that might not be one.
 fn rate() -> Result<SampleRate, &'static str> {
-    // A checked unit answers `None` for a value out of range; it never clamps.
-    assert!(Bipolar::new(1.5).is_none());
     SampleRate::new(48_000.0).ok_or("a sample rate is positive and finite")
 }
 // ANCHOR_END: checked
@@ -103,7 +102,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tutti::ToMemory;
+    use tutti::{Bipolar, ToMemory};
 
     /// The bounce of both tones, in memory.
     fn render() -> tutti::Wave {
@@ -143,7 +142,8 @@ mod tests {
         let hertz = |channel| {
             let x = settled(&wave, channel);
             let crossings = x.windows(2).filter(|w| w[0] * w[1] < 0.0).count();
-            crossings as f64 / 2.0 / (x.len() as f64 / 48_000.0)
+            let span = Samples::new(x.len()).to_seconds(rate().unwrap());
+            crossings as f64 / 2.0 / span.get()
         };
         let fifth = 220.0 * 2f64.powf(7.0 / 12.0);
         assert!((hertz(0) - 220.0).abs() < 1.0, "left {}", hertz(0));

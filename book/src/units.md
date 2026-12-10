@@ -42,8 +42,8 @@ and 12 dB below it is about a quarter.
 <details><summary>🎧 Why decibels?</summary>
 
 Our ears hear loudness in ratios, not in differences. Each 6 dB is roughly a
-doubling of amplitude, so decibels turn "twice as loud, twice again" into
-simple sums.
+doubling of amplitude, so decibels turn "double it, then double it again"
+into simple sums.
 
 </details>
 
@@ -82,16 +82,21 @@ value is out of range. It never quietly clamps to the nearest allowed one,
 so a typo cannot hide.
 
 ```rust,ignore
-// A checked unit answers `None` for a value out of range; it never clamps.
 assert!(Bipolar::new(1.5).is_none());
-SampleRate::new(48_000.0).ok_or("a sample rate is positive and finite")
+assert!(SampleRate::new(0.0).is_none());
 ```
 
 [`Bipolar`](../api/tutti/struct.Bipolar.html) lives between -1 and 1, and
 `SampleRate` and [`Bpm`](../api/tutti/struct.Bpm.html) must be positive and
 finite. `Pan`, `Mix` and `Feedback` (found under `tutti::types`) check their
-ranges the same way. The program asks for its rate through that `Option` and
-stops with a message when the answer is `None`.
+ranges the same way. Our program asks for its rate through that `Option`, and
+stops with a message when the answer is `None`:
+
+```rust,ignore
+fn rate() -> Result<SampleRate, &'static str> {
+    SampleRate::new(48_000.0).ok_or("a sample rate is positive and finite")
+}
+```
 
 <details><summary>🦀 Why `Option` and not a panic?</summary>
 
@@ -127,8 +132,10 @@ You should hear a clean fifth, the right ear a little higher. 🎉
 
 - Change `Cents::new(700.0)` to `Cents::new(400.0)`, and the fifth becomes a
   major third, a sweeter, more settled pair.
-- Change `Db::new(-12.0)` to `Db::new(-6.0)` and the tones get twice as loud.
-- Ask for `Bipolar::new(1.5)` and read the `None` for yourself.
+- Change `Db::new(-12.0)` to `Db::new(-6.0)` and each tone has about twice the
+  amplitude.
+- Change `SampleRate::new(48_000.0)` to `SampleRate::new(0.0)`, and the program
+  stops with its message instead of rendering.
 
 Next, the graph shows how the oscillators we declared here become
 nodes you can wire together.
