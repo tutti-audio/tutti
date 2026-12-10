@@ -1150,7 +1150,9 @@ impl AuLoaded {
         self.transport.as_ref().map(HostCallbacks::state)
     }
 
-    /// Publishes a transport snapshot for the AU to pull during the next render.
+    /// Publishes a transport snapshot for the AU to pull during a render. The
+    /// host callbacks answer only while a render of the unit is in flight, so a
+    /// snapshot is never read between blocks.
     ///
     /// Convenience over `transport().set_transport(..)`; returns `false` when no
     /// callbacks are installed, so a caller that forgot
