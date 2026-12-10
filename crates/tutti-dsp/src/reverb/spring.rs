@@ -31,7 +31,7 @@ use crate::BlockMismatch;
 use crate::block::expect_widths;
 use core::num::NonZeroUsize;
 use tutti_buffers::{ChannelLayout, Float, InputOutput};
-use tutti_units::{Feedback, Hz, Mix, Ranged, SampleRate, Samples, Seconds, Tail};
+use tutti_units::{Feedback, Gain, Hz, Mix, Ranged, SampleRate, Samples, Seconds, Tail};
 
 use crate::delay::trips;
 use crate::onepole::cutoff_pole;
@@ -160,8 +160,8 @@ impl Default for SpringControls {
 /// gain and pole and the slowest trip.
 #[derive(Clone, Copy, Debug)]
 struct Design {
-    low: Feedback,
-    high: Feedback,
+    low: Gain,
+    high: Gain,
     loop_gain: Feedback,
     pole: f64,
     /// The slowest trip round the loop, in frames.
@@ -171,14 +171,14 @@ struct Design {
 impl Design {
     fn of(layout: SpringLayout, rate: SampleRate, controls: &SpringControls) -> Self {
         let (decay, tone, dispersion) = controls.read();
-        let low = Feedback::new_clamped(LOW_COEFFICIENT * dispersion.get());
-        let high = Feedback::new_clamped(HIGH_COEFFICIENT * dispersion.get());
+        let low = Gain::new(LOW_COEFFICIENT * dispersion.get());
+        let high = Gain::new(HIGH_COEFFICIENT * dispersion.get());
         let pole = cutoff_pole(tone, rate);
         let chain =
             (layout.stages.len() * STRETCH.get()) as f64 * (1.0 + low.get()) / (1.0 - low.get());
         let trip = loop_frames(layout, rate) as f64 + chain + pole / (1.0 - pole);
         let loop_gain =
-            Feedback::new_clamped(libm::pow(10.0, -3.0 * trip / (decay.get() * rate.get())));
+            Feedback::clamped(libm::pow(10.0, -3.0 * trip / (decay.get() * rate.get())));
         Self {
             low,
             high,
@@ -202,7 +202,7 @@ fn loop_frames(layout: SpringLayout, rate: SampleRate) -> usize {
 }
 
 /// `stages` all-passes of the stretched delay, each of the coefficient `gain`.
-fn cascade<F: Float>(stages: SpringStages, gain: Feedback) -> Vec<AllPassFilter<F>> {
+fn cascade<F: Float>(stages: SpringStages, gain: Gain) -> Vec<AllPassFilter<F>> {
     (0..stages.len())
         .map(|_| AllPassFilter::new(STRETCH, gain))
         .collect()
@@ -343,7 +343,7 @@ impl<F: Float> SpringReverb<F> {
         self.gain = F::from_design(self.glide.gain.now());
         self.pole = F::from_design(pole);
         self.leave = F::from_design(1.0 - pole);
-        let (low, high) = (Feedback::new_clamped(low), Feedback::new_clamped(high));
+        let (low, high) = (Gain::new(low), Gain::new(high));
         for spring in &mut self.springs {
             spring.low.iter_mut().for_each(|a| a.retarget(low));
             spring.high.iter_mut().for_each(|a| a.retarget(high));

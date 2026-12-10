@@ -165,7 +165,6 @@ fn unit_param::UnitParam::arc
 fn unit_param::UnitParam::is_circular
 fn unit_param::UnitParam::wrap
 fn units::amounts::Balance::gains
-fn units::amounts::Feedback::new_clamped
 fn units::amounts::Feedback::stable_pair
 fn units::amounts::Mix::new_clamped
 fn units::angles::Azimuth::lerp_shortest

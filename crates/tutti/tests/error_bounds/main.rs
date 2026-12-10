@@ -16,10 +16,11 @@ fn err<T: Error + Send + Sync + 'static>() {}
 fn types_errors_are_boxable() {
     use tutti::types::{
         BalanceOutOfRange, BeatsPerCycleOutOfRange, BipolarOutOfRange, BitDepthOutOfRange,
-        BpmOutOfRange, ElevationOutOfRange, HoldFactorOutOfRange, InvalidBeatsPerBar,
-        InvalidMaxBlock, InvalidNoteValue, LayoutError, LoopRangeError, MetresOutOfRange,
-        PanOutOfRange, ResonanceOutOfRange, SampleRateOutOfRange, SpeedOutOfRange,
-        SpreadOutOfRange, StereoWidthOutOfRange, TopologyError, UnitParamOutOfRange,
+        BpmOutOfRange, ElevationOutOfRange, FeedbackOutOfRange, HoldFactorOutOfRange,
+        InvalidBeatsPerBar, InvalidMaxBlock, InvalidNoteValue, LayoutError, LoopRangeError,
+        MetresOutOfRange, PanOutOfRange, ResonanceOutOfRange, SampleRateOutOfRange,
+        SpeedOutOfRange, SpreadOutOfRange, StereoWidthOutOfRange, TopologyError,
+        UnitParamOutOfRange,
     };
     err::<BalanceOutOfRange>();
     err::<BitDepthOutOfRange>();
@@ -28,6 +29,7 @@ fn types_errors_are_boxable() {
     err::<SpreadOutOfRange>();
     err::<StereoWidthOutOfRange>();
     err::<ElevationOutOfRange>();
+    err::<FeedbackOutOfRange>();
     err::<ResonanceOutOfRange>();
     err::<BeatsPerCycleOutOfRange>();
     err::<BpmOutOfRange>();

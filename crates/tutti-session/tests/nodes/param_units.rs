@@ -103,6 +103,7 @@ units! {
         }
         tutti_nodes::ModDelayNode<f32> { Rate => Hz, Depth => Seconds, Feedback => Feedback }
         tutti_nodes::PhaserNode<f32> { Rate => Hz, Depth => Bipolar, Feedback => Feedback }
+        tutti_nodes::CombFilterNode<f32> { Feedback => Bipolar }
         tutti_nodes::LfoNode { Depth => Bipolar, Rate => Hz }
         tutti_nodes::OscillatorNode { Frequency => Hz, Volume => Amplitude }
         tutti_nodes::NoiseNode<f32> { Volume => Amplitude }

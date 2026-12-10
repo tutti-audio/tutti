@@ -179,8 +179,8 @@ fn delay_line() {
         DelayNode::<f32>::from(DelayConfig::new(layout).controls(DelayControls {
             sync: tutti_units::DelaySync::Free,
             time: Seconds::new(0.05),
-            feedback: Feedback::new(0.5_f64),
-            cross_feedback: Feedback::new(0.3_f64),
+            feedback: Feedback::of(0.5),
+            cross_feedback: Feedback::of(0.3),
         }))
     })
     .control("delay time", |d| {
@@ -682,7 +682,7 @@ fn shimmer() {
         ShimmerNode::<f32>::from(
             ShimmerConfig::new()
                 .pitch(Cents::new(1200.0))
-                .send(Feedback::new_clamped(0.6)),
+                .send(Feedback::of(0.6)),
         )
     })
     .control("pitch", |r| {
@@ -781,7 +781,7 @@ fn phaser() {
             PhaserConfig::new(ChannelTopology::STEREO, Stages::of(4), Stagger::NONE)
                 .unwrap()
                 .controls(PhaserControls {
-                    feedback: Feedback::new(0.3_f64),
+                    feedback: Feedback::of(0.3),
                     ..PhaserControls::DEFAULT
                 }),
         )

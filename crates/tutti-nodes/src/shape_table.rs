@@ -373,7 +373,7 @@ fn each_node_declares_its_shape() {
                 prepared_at(
                     CombFilterNode::<f32>::from(
                         CombFilterConfig::new(1u16, CombForm::Feedforward, delay)
-                            .gain(Feedback::new(0.5)),
+                            .gain(Bipolar::of(0.5)),
                     ),
                     SampleRate::of(1_000.0),
                 ),

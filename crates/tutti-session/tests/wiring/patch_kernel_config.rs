@@ -23,8 +23,8 @@ fn delay(feedback: f64, sync: DelaySync) -> DelayConfig {
     DelayConfig::new(DelayLayout::new(ChannelTopology::MONO, MAX)).controls(DelayControls {
         sync,
         time: Seconds::new(0.25),
-        feedback: Feedback::new(feedback),
-        cross_feedback: Feedback::new(0.0),
+        feedback: Feedback::of(feedback),
+        cross_feedback: Feedback::of(0.0),
     })
 }
 
@@ -45,7 +45,7 @@ fn a_delays_changed_values_are_written_to_the_kept_node() {
     assert!(patched.rebuilt.is_empty(), "values are no rebuild");
     assert!(patched.readded.is_empty() && patched.unconverged.is_empty());
     assert_eq!(s.key::<DelayConfig>(&"delay").unwrap().erase(), key.erase());
-    assert_eq!(s.get(key.feedback()).unwrap(), Feedback::new(0.5));
+    assert_eq!(s.get(key.feedback()).unwrap(), Feedback::of(0.5));
     assert_eq!(s.get(key.sync()).unwrap(), DelaySync::Synced);
 }
 

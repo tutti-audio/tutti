@@ -23,8 +23,8 @@ fn delay(width: u16, time: f64, feedback: f64, cross: f64) -> DelayNode<f32> {
         .controls(DelayControls {
             sync: tutti_units::DelaySync::Free,
             time: Seconds::new(time),
-            feedback: Feedback::new(feedback),
-            cross_feedback: Feedback::new(cross),
+            feedback: Feedback::of(feedback),
+            cross_feedback: Feedback::of(cross),
         }),
     )
 }

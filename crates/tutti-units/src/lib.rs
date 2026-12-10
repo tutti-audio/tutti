@@ -62,7 +62,7 @@
 //! such a type documents is what its `new_clamped` or wrap produces, and
 //! `new_clamped` passes NaN through (see the `units` module docs). The checked
 //! types refuse a raw they cannot hold: `SampleRate`, `Bpm`, `Bipolar`, `Pan`,
-//! `Balance`, `Spread`, `BitDepth`, `HoldFactor`, `Metres`, `Speed`,
+//! `Balance`, `Spread`, `Feedback`, `BitDepth`, `HoldFactor`, `Metres`, `Speed`,
 //! `FrequencyRatio` and `ModulationIndex`. `SampleRate::new` (finite and above zero)
 //! and `Pan::new` (finite, `-1..=1`) return `None` for one. A checked unit with a
 //! declared neutral also saturates through `Unit::from_raw`, a NaN reading the neutral.
@@ -250,13 +250,13 @@ pub use units::{
     BitDepthOutOfRange, Bpm, BpmOutOfRange, Cents, CentsSpan, CentsSpanOutOfRange,
     CompressionRatio, Confidence, Correlation, CountInBeats, CountInBeatsOutOfRange,
     CountInSeconds, CountInSecondsOutOfRange, Db, Direction, Drive, Elevation, ElevationOutOfRange,
-    Feedback, FramesPerBeat, FramesPerBeatOutOfRange, FrequencyRatio, FrequencyRatioOutOfRange,
-    Gain, GainRefused, HoldFactor, HoldFactorOutOfRange, Hz, Metres, MetresOutOfRange, Mix,
-    ModulationIndex, ModulationIndexOutOfRange, Pan, PanOutOfRange, Phase, PhaseIncrement,
-    PhaseStep, PlaybackRate, PlaybackRateOutOfRange, Q, Radians, ReadPosition, ReadRate, Resonance,
-    ResonanceOutOfRange, RunningPhase, SamplePosition, SampleRate, SampleRateOutOfRange,
-    SampleSpan, SampleSpanOutOfRange, Seconds, Semitones, Speed, SpeedOutOfRange, Spread,
-    SpreadOutOfRange, SrcRatio, StereoBalance, StereoWidth, StereoWidthOutOfRange, StretchFactor,
-    TimecodeFrames, Unit, Velocity,
+    Feedback, FeedbackOutOfRange, FramesPerBeat, FramesPerBeatOutOfRange, FrequencyRatio,
+    FrequencyRatioOutOfRange, Gain, GainRefused, HoldFactor, HoldFactorOutOfRange, Hz, Metres,
+    MetresOutOfRange, Mix, ModulationIndex, ModulationIndexOutOfRange, Pan, PanOutOfRange, Phase,
+    PhaseIncrement, PhaseStep, PlaybackRate, PlaybackRateOutOfRange, Q, Radians, ReadPosition,
+    ReadRate, Resonance, ResonanceOutOfRange, RunningPhase, SamplePosition, SampleRate,
+    SampleRateOutOfRange, SampleSpan, SampleSpanOutOfRange, Seconds, Semitones, Speed,
+    SpeedOutOfRange, Spread, SpreadOutOfRange, SrcRatio, StereoBalance, StereoWidth,
+    StereoWidthOutOfRange, StretchFactor, TimecodeFrames, Unit, Velocity,
 };
 pub use units::{Interval, Quantity};

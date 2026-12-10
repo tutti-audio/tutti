@@ -39,7 +39,7 @@ pub enum UnitParam {
     GainDb = 2,
     /// Wet/dry mix (0..1).
     Wet = 3,
-    /// Feedback amount (0..1).
+    /// Feedback amount (`0..=Feedback::MAX_STABLE` for a delay or reverb; a comb's gain is a `Bipolar`).
     Feedback = 4,
     /// Delay time (beats or seconds — unit-defined).
     DelayTime = 5,

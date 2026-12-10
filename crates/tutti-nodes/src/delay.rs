@@ -329,8 +329,8 @@ mod tests {
         DelayControls {
             sync: DelaySync::Free,
             time: Seconds::new(time),
-            feedback: Feedback::new(feedback),
-            cross_feedback: Feedback::new(cross),
+            feedback: Feedback::of(feedback),
+            cross_feedback: Feedback::of(cross),
         }
     }
 

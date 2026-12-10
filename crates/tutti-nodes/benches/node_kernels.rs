@@ -303,7 +303,7 @@ fn brickwall(c: &mut Criterion) {
 fn delay_at_quarter() -> DelayControls {
     DelayControls {
         time: Seconds::new(0.25),
-        feedback: Feedback::new(0.4),
+        feedback: Feedback::of(0.4),
         ..DelayControls::DEFAULT
     }
 }
@@ -351,7 +351,7 @@ fn delay(c: &mut Criterion) {
                     .build()
                     .unwrap();
             DelayNode::<f32>::from(DelayConfig::new(layout).controls(DelayControls {
-                cross_feedback: Feedback::new(0.3),
+                cross_feedback: Feedback::of(0.3),
                 ..delay_at_quarter()
             }))
         },
