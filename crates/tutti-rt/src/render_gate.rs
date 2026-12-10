@@ -31,6 +31,8 @@
 //!   `fetch_sub` and returns `None`, as a refused shared claim
 //!   of an [`AudioThreadCell`](crate::AudioThreadCell) does. Wait-free; never locks or
 //!   allocates.
+//! - **Any thread:** [`in_flight`](RenderGate::in_flight) is an `Acquire` load
+//!   of the word: whether the count is nonzero, in any state.
 //! - **Control side:** [`begin_open`](RenderGate::begin_open),
 //!   [`close`](RenderGate::close) and [`hold_closed`](RenderGate::hold_closed)
 //!   are compare-exchanges (`AcqRel`) of the state bits that carry the count
@@ -67,7 +69,8 @@
 //! with the gate left `Closing` for the panic's unwind to revert. It never
 //! spins without bound.
 //!
-//! The model in `tests/render_gate_loom.rs` runs this code.
+//! The model in `tests/render_gate_loom.rs` runs this code, `enter`, `close`
+//! and `in_flight` included.
 
 use crate::sync::{AtomicU64, Ordering};
 
@@ -205,7 +208,7 @@ impl RenderGate {
         debug_assert!(outside, "RenderGate::close waits: control thread only");
         let mut backoff = Backoff::new();
         for _ in 0..steps {
-            if self.word.load(Ordering::Acquire) >> 3 == 0 {
+            if !self.in_flight() {
                 return Some(closing);
             }
             backoff.snooze();
@@ -220,6 +223,21 @@ impl RenderGate {
     pub fn hold_closed(&self) -> Option<Transition<'_>> {
         self.acquire(CLOSED, HELD)
             .then(|| Transition::new(self, HELD, CLOSED, CLOSED))
+    }
+
+    /// Whether some render of this gate is in flight: the count above the
+    /// state bits is nonzero, in any state. A render admitted before a
+    /// [`close`](Self::close) still counts while the gate is `Closing`.
+    /// Wait-free (one `Acquire` load).
+    ///
+    /// The read means "some render of this gate is in flight", never "this
+    /// thread is in it". It over-reads twice: a render on another thread
+    /// counts, and a refused [`enter`](Self::enter)'s add counts until it is
+    /// undone, so a gate that is not `Open` can read `true` for that moment.
+    /// It never under-reads: a thread that holds a [`GateGuard`] reads `true`.
+    #[must_use]
+    pub fn in_flight(&self) -> bool {
+        self.word.load(Ordering::Acquire) >> 3 != 0
     }
 
     /// The state now; it can have changed by the time it is read.
@@ -411,6 +429,29 @@ mod tests {
             gate.close().is_some(),
             "no refused enter left a count behind"
         );
+    }
+
+    /// **`in_flight` is true exactly while a guard is held**, in `Open` and in `Closing`.
+    /// Spec: tutti.transport.au#1
+    #[test]
+    fn in_flight_reads_a_held_guard_in_any_state() {
+        let gate = open();
+        assert!(!gate.in_flight(), "idle");
+        let guard = gate.enter().expect("open");
+        assert!(gate.in_flight(), "held");
+        drop(guard);
+        assert!(!gate.in_flight(), "dropped");
+        let guard = gate.enter().expect("open");
+        std::thread::scope(|s| {
+            let closer = s.spawn(|| gate.close().map(|c| c.finish()));
+            while gate.state() != GateState::Closing {
+                std::thread::yield_now();
+            }
+            assert!(gate.in_flight(), "an admitted render counts while Closing");
+            drop(guard);
+            closer.join().expect("closer");
+        });
+        assert!(!gate.in_flight(), "closed and idle");
     }
 
     /// **A leaked guard is a named panic, not a hang**: `close_within` gives up

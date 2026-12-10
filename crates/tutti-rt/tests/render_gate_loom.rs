@@ -17,7 +17,9 @@
 //!   afterwards is refused;
 //! - **`enter` racing `begin_open` and its finish**: an admitted render sees
 //!   the init write;
-//! - **`hold_closed` against `begin_open`**: exactly one wins.
+//! - **`hold_closed` against `begin_open`**: exactly one wins;
+//! - **`in_flight`**: a thread that holds a guard reads true whatever races it, and
+//!   it reads false once every guard dropped and every `enter` returned.
 
 #![cfg(loom)]
 
@@ -219,5 +221,57 @@ fn close_and_begin_open_are_granted_only_from_their_own_states() {
         assert!(opener.join().unwrap(), "no open from Open or Closing");
         closing.finish();
         assert_eq!(gate.state(), GateState::Closed);
+    });
+}
+
+/// Races a `close` against an `enter` on two threads; join them to end the race.
+fn race_close_and_enter(gate: &Arc<RenderGate>) -> [thread::JoinHandle<()>; 2] {
+    let closer = {
+        let gate = gate.clone();
+        thread::spawn(move || {
+            if let Some(closing) = gate.close() {
+                closing.finish();
+            }
+        })
+    };
+    let enterer = {
+        let gate = gate.clone();
+        thread::spawn(move || drop(gate.enter()))
+    };
+    [closer, enterer]
+}
+
+/// **A thread holding a guard reads `in_flight` true** in every interleaving of a
+/// racing `close` and a racing refused `enter`.
+/// Spec: tutti.transport.au#1
+#[test]
+fn a_held_guard_reads_in_flight_whatever_races_it() {
+    loom::model(|| {
+        let gate = Arc::new(RenderGate::new());
+        gate.begin_open().expect("closed").finish();
+        let racers = race_close_and_enter(&gate);
+        if let Some(_guard) = gate.enter() {
+            assert!(gate.in_flight(), "a held guard is in flight");
+        }
+        for racer in racers {
+            racer.join().unwrap();
+        }
+    });
+}
+
+/// **No count outlives the renders**: once every guard dropped and every `enter`
+/// returned, `in_flight` is false, so a refused `enter` leaves no count.
+/// Spec: tutti.transport.au#1
+#[test]
+fn in_flight_is_false_once_every_enter_has_returned() {
+    loom::model(|| {
+        let gate = Arc::new(RenderGate::new());
+        gate.begin_open().expect("closed").finish();
+        let racers = race_close_and_enter(&gate);
+        drop(gate.enter());
+        for racer in racers {
+            racer.join().unwrap();
+        }
+        assert!(!gate.in_flight());
     });
 }

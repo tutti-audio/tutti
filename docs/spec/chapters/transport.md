@@ -206,7 +206,6 @@ This chapter raises no notice.
 
 - CLAP: the tempo and the signature are always present and their flags always set
   (`transport.model#7`).
-- AU: a host callback outside a render is unverified (`transport.au#1`).
 - VST2 and VST3 are told one transport per piece of a block, cut at each in-block change (`transport.deliver#4`); AU still gets one per chunk.
 - `TransportInfo` carries `bar.number` 1-based; the model's `bar-index` is 0-based.
 - CLAP pre-roll (`IS_WITHIN_PRE_ROLL`): the graph's `count_in` is set by a take's punch lead and never forwarded; the project timecode exists but VST3/VST2 SMPTE is unfilled, and so is the VST3 chord field.

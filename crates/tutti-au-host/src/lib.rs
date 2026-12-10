@@ -246,7 +246,7 @@ pub use unit_code::unit_measures;
 // Shared host vocabulary re-exported so consumers can stay format-agnostic.
 // `WindowHandle` is consumed by the GUI bridge; `TransportInfo` is the input type of
 // `AuLoaded::set_transport`, which publishes it for the AU's host callbacks to
-// pull during render.
+// pull while a render is in flight.
 pub use tutti_plugin_types::{TransportInfo, WindowHandle};
 
 // Unit types this crate's API hands back: `Samples` from `get_latency`,

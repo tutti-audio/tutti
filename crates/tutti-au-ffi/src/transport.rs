@@ -5,13 +5,17 @@
 //! pulls it, by calling back into four C function pointers the host installed
 //! once. Those calls land **on the render thread, inside `AudioUnitRender`** —
 //! the header is explicit that an AU may call them only from within its render,
-//! because that is the only moment the answer is well-defined.
+//! because that is the only moment the answer is well-defined. A proc answers
+//! only while a render of its unit is in flight (the unit's
+//! [`RenderGate`](tutti_rt::RenderGate), read with `in_flight`); any other call
+//! answers `kAudioUnitErr_CannotDoInCurrentContext`.
 
 use std::os::raw::c_void;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use tutti_plugin_types::TransportInfo;
-use tutti_rt::PanicTally;
+use tutti_rt::{PanicTally, RenderGate};
 use tutti_units::{Beat, Bpm};
 
 use coreaudio_sys::OSStatus;
@@ -85,10 +89,10 @@ pub(crate) type TransportStateProc2 = unsafe extern "C" fn(
 
 /// The host's transport, readable from the render thread without a lock.
 ///
-/// Written once per render by the thread that renders (or from the control side
-/// between blocks) via [`set_transport`](Self::set_transport) and
-/// read by the AU through the C procs. See the module docs for why this is a
-/// set of atomics rather than a `Publisher` cell.
+/// Published by the host from any thread via [`set_transport`](Self::set_transport)
+/// and read by the AU through the C procs only while a render of its unit is in
+/// flight. See the module docs for why this is a set of atomics rather than a
+/// `Publisher` cell.
 ///
 /// Lives behind a `Box` owned by the owning registration so its address is stable for
 /// the `hostUserData` pointer the AU retains — the same pinning discipline
@@ -142,6 +146,9 @@ pub struct TransportState {
     /// pairs with the `Acquire` load in the procs, so an AU that sees it set
     /// also sees the snapshot's values.
     published: AtomicBool,
+    /// The unit's render gate: the procs answer only while a render of the
+    /// unit is in flight ([`RenderGate::in_flight`]).
+    gate: Arc<RenderGate>,
     /// Contains a panic in a proc the AU calls on this state.
     panics: PanicTally,
 }
@@ -153,13 +160,15 @@ impl Guarded for TransportState {
 }
 
 impl TransportState {
-    /// A state with nothing published yet, its procs contained by `panics`.
+    /// A state with nothing published yet, its procs contained by `panics` and
+    /// admitted by `gate`, the render gate of the unit that pulls from it.
     ///
     /// The procs answer `kAudioUnitErr_CannotDoInCurrentContext` until the
-    /// first [`set_transport`](TransportState::set_transport). The stored
+    /// first [`set_transport`](TransportState::set_transport), and whenever no
+    /// render of the unit is in flight. The stored
     /// values are a stopped 120 BPM, 4/4 transport at beat 0, the same musical
     /// defaults [`TransportInfo`] uses, so the getters never report 0 BPM.
-    pub fn new(panics: PanicTally) -> Self {
+    pub fn new(panics: PanicTally, gate: Arc<RenderGate>) -> Self {
         Self {
             tempo_bits: AtomicU64::new(120.0f64.to_bits()),
             beat_bits: AtomicU64::new(0.0f64.to_bits()),
@@ -175,13 +184,14 @@ impl TransportState {
             cycling: AtomicBool::new(false),
             state_changed: AtomicBool::new(false),
             published: AtomicBool::new(false),
+            gate,
             panics,
         }
     }
 
-    /// Publishes a new transport snapshot. Called once per render by the thread
-    /// that renders the unit, or between blocks from the control side: atomic
-    /// stores only, so it never allocates, locks or waits. One writer at a time.
+    /// Publishes a new transport snapshot, from any thread; the procs read it
+    /// only while a render of the unit is in flight. Atomic stores only, so it
+    /// never allocates, locks or waits. One writer at a time.
     ///
     /// Ordering is deliberate: every value field is stored *before*
     /// `state_changed`, so an AU that observes the changed flag is guaranteed to
@@ -258,8 +268,8 @@ impl TransportState {
     }
 
     /// Whether a transport is published: [`set_transport`](Self::set_transport)
-    /// has run, and [`withdraw`](Self::withdraw) has not since. Only then do the
-    /// procs answer with values.
+    /// has run, and [`withdraw`](Self::withdraw) has not since. Only then, and
+    /// while a render of the unit is in flight, do the procs answer with values.
     pub fn is_published(&self) -> bool {
         self.published.load(Ordering::Acquire)
     }
@@ -357,7 +367,9 @@ impl TransportState {
     }
 
     /// Pulls the four procs once, the way AudioToolbox does, with this state
-    /// as `hostUserData` and every out-param a valid local.
+    /// as `hostUserData` and every out-param a valid local. The pull enters the
+    /// unit's render gate for its call, so a gate that is not open answers
+    /// "cannot do" from every proc.
     ///
     /// A safe door for a test above this crate, which forbids `unsafe`: the
     /// procs and the user data are this state's own, so the call is sound by
@@ -370,6 +382,9 @@ impl TransportState {
         let (mut delta, mut num, mut den, mut downbeat) = (u32::MAX, f32::NAN, u32::MAX, 0.0);
         let (mut playing, mut changed, mut sample, mut cycling) = (0, 0, 0.0, 0);
         let (mut c0, mut c1) = (0.0, 0.0);
+        // The pull is a render of the unit for its duration; a gate that is
+        // not open admits none, and the procs then answer "cannot do".
+        let _render = self.gate.enter();
         // SAFETY: each proc is one of this file's own `extern "C"` functions
         // and `user` is `self`, which they read through as a `&TransportState`;
         // `self` is borrowed for the call. Every out-param is a valid local.
@@ -429,11 +444,15 @@ unsafe fn write_opt<T>(ptr: *mut T, value: T) {
     }
 }
 
-/// Runs `body` on the published state behind `user_data`; an unpublished or
-/// missing state answers "cannot do" without touching an out-param.
+/// Runs `body` on the published state behind `user_data`; a missing state, an
+/// unpublished one, or one whose unit has no render in flight answers "cannot
+/// do" without touching an out-param or consuming the locate flag. The
+/// in-flight read comes first.
 ///
 /// # Safety
 /// `user_data` is null or the `TransportState` the proc was installed with.
+///
+/// Spec: tutti.transport.au#1
 unsafe fn guarded(
     user_data: *mut c_void,
     body: impl FnOnce(&TransportState) -> OSStatus,
@@ -446,7 +465,7 @@ unsafe fn guarded(
             CANNOT_DO_IN_CURRENT_CONTEXT,
             CANNOT_DO_IN_CURRENT_CONTEXT,
             |state| {
-                if state.is_published() {
+                if state.gate.in_flight() && state.is_published() {
                     body(state)
                 } else {
                     CANNOT_DO_IN_CURRENT_CONTEXT
@@ -647,7 +666,7 @@ unsafe impl crate::plain::Plain for HostCallbackInfo {}
 /// null procs) before the state is freed, so no pull can reach a freed state.
 pub struct HostCallbacks {
     unit: crate::Unit,
-    state: std::sync::Arc<TransportState>,
+    state: Arc<TransportState>,
     installed: std::sync::atomic::AtomicBool,
 }
 
@@ -665,7 +684,7 @@ impl HostCallbacks {
     pub fn new(unit: &crate::Unit, panics: PanicTally) -> Self {
         Self {
             unit: unit.clone(),
-            state: std::sync::Arc::new(TransportState::new(panics)),
+            state: Arc::new(TransportState::new(panics, unit.gate())),
             installed: std::sync::atomic::AtomicBool::new(false),
         }
     }
@@ -680,8 +699,8 @@ impl HostCallbacks {
     /// from it when this registration drops (below), not when the last owner
     /// does, so an owner outliving the registration publishes into a state no
     /// AU reads.
-    pub fn share_state(&self) -> std::sync::Arc<TransportState> {
-        std::sync::Arc::clone(&self.state)
+    pub fn share_state(&self) -> Arc<TransportState> {
+        Arc::clone(&self.state)
     }
 
     /// Writes `kAudioUnitProperty_HostCallbacks` on the unit. Installing again
@@ -720,7 +739,7 @@ impl Drop for HostCallbacks {
             // The AU may still pull from the state, and other `Unit` clones can
             // keep it rendering: leak one owner, so the state is never freed
             // while it might be read.
-            std::mem::forget(std::sync::Arc::clone(&self.state));
+            std::mem::forget(Arc::clone(&self.state));
         }
         // Otherwise the AU was told to stop pulling, and the field's own drop
         // releases this owner.
