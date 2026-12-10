@@ -289,7 +289,7 @@ fn cases() -> Vec<Case> {
                 LadderType::LP24,
             )
             .freq(Hz::new(1_000.0))
-            .res(Resonance::new(0.3)),
+            .res(Resonance::of(0.3)),
         )
     }
     fn delay(w: usize) -> DelayNode<f32> {

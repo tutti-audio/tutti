@@ -203,12 +203,12 @@ fn a_release_starts_from_the_current_level() {
 fn a_voice_renders_the_same_in_any_lane_and_lanes_sum() {
     let filter = FilterType::Moog {
         cutoff: Hz::new(1_500.0),
-        resonance: Resonance::new(0.6),
+        resonance: Resonance::of(0.6),
         saturation: LadderSaturation::PerStage,
     };
     let solo = |lane: usize, freq: Hz| {
         let mut b = bank::<f32>(OscillatorType::Saw, filter, flat());
-        start(&mut b, lane, freq, Hz::new(1_500.0), Resonance::new(0.6));
+        start(&mut b, lane, freq, Hz::new(1_500.0), Resonance::of(0.6));
         render(&mut b, &[lane], 2048, CONTROL_BLOCK)
     };
 
@@ -232,21 +232,21 @@ fn a_voice_renders_the_same_in_any_lane_and_lanes_sum() {
         0,
         Hz::new(220.0),
         Hz::new(1_500.0),
-        Resonance::new(0.6),
+        Resonance::of(0.6),
     );
     start(
         &mut b,
         3,
         Hz::new(331.0),
         Hz::new(1_500.0),
-        Resonance::new(0.6),
+        Resonance::of(0.6),
     );
     start(
         &mut b,
         9,
         Hz::new(97.0),
         Hz::new(1_500.0),
-        Resonance::new(0.6),
+        Resonance::of(0.6),
     );
     let together = render(&mut b, &[0, 3, 9], 2048, CONTROL_BLOCK);
     for (i, &t) in together.iter().enumerate() {
@@ -379,11 +379,11 @@ fn ladder_gain_matches_the_closed_form<F: SynthFloat>() {
     let eps: f64 = F::EPSILON.into();
     let filter = FilterType::Moog {
         cutoff: Hz::new(fc),
-        resonance: Resonance::new(res),
+        resonance: Resonance::of(res),
         saturation: LadderSaturation::PerStage,
     };
     let mut b = bank::<F>(OscillatorType::Sine, filter, flat());
-    b.set_filter(0, 1, Hz::new(fc), Resonance::new(res));
+    b.set_filter(0, 1, Hz::new(fc), Resonance::of(res));
     let c = b.coef_target[0];
     let coefficients = tutti_dsp::LadderCoefficients { g1: c[0], k: c[1] };
     const AMPLITUDE: f64 = 1e-3;
@@ -425,11 +425,11 @@ fn lane_per_stage_ladder_is_the_scalar_solve<F: SynthFloat + SimdLanes>() {
     type L<F> = <F as SynthFloat>::Lanes;
     let filter = FilterType::Moog {
         cutoff: Hz::new(1_200.0),
-        resonance: Resonance::new(0.8),
+        resonance: Resonance::of(0.8),
         saturation: LadderSaturation::PerStage,
     };
     let mut b = bank::<F>(OscillatorType::Sine, filter, flat());
-    b.set_filter(0, 1, Hz::new(1_200.0), Resonance::new(0.8));
+    b.set_filter(0, 1, Hz::new(1_200.0), Resonance::of(0.8));
     let c = b.coef_target[0];
     let scalar = LadderCoefficients {
         g1: c[0].as_slice()[0],
@@ -890,12 +890,12 @@ fn adsr_stages_take_their_authored_times_at_f64() {
 fn lanes_sum_and_do_not_touch_each_other_at_f64() {
     let filter = FilterType::Moog {
         cutoff: Hz::new(1_500.0),
-        resonance: Resonance::new(0.6),
+        resonance: Resonance::of(0.6),
         saturation: LadderSaturation::PerStage,
     };
     let solo = |lane: usize, freq: Hz| {
         let mut b = bank::<f64>(OscillatorType::Saw, filter, flat());
-        start(&mut b, lane, freq, Hz::new(1_500.0), Resonance::new(0.6));
+        start(&mut b, lane, freq, Hz::new(1_500.0), Resonance::of(0.6));
         render(&mut b, &[lane], 2048, CONTROL_BLOCK)
     };
     let (a, o, far) = (
@@ -915,7 +915,7 @@ fn lanes_sum_and_do_not_touch_each_other_at_f64() {
             lane,
             Hz::new(freq),
             Hz::new(1_500.0),
-            Resonance::new(0.6),
+            Resonance::of(0.6),
         );
     }
     let together = render(&mut b, &[0, 3, 5], 2048, CONTROL_BLOCK);

@@ -141,7 +141,7 @@ fn svf_ladder_delay_moddelay_phaser_compressor_gate_hold_off_non_finite_controls
             LadderFilterNode::<f32>::from(
                 LadderFilterConfig::new(ChannelLayout::STEREO, LadderType::LP24)
                     .freq(Hz::new(900.0))
-                    .res(Resonance::new(0.5)),
+                    .res(Resonance::of(0.5)),
             )
         },
         |n| {

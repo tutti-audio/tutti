@@ -243,7 +243,6 @@ fn units::ratios::CentsSpan::to_cents
 fn units::ratios::CentsSpan::to_semitones
 fn units::ratios::CompressionRatio::new_clamped
 fn units::ratios::Q::new_clamped
-fn units::ratios::Resonance::new_clamped
 fn units::ratios::Semitones::from_pitch_ratio
 fn units::ratios::Semitones::to_cents
 fn units::ratios::Semitones::to_pitch_ratio

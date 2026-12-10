@@ -10,7 +10,7 @@ use tutti_units::{Hz, Resonance, SampleRate};
 const RATE: SampleRate = SampleRate::SR_48K;
 
 fn coefficients(fc: f64, res: f64) -> LadderCoefficients<f64> {
-    LadderCoefficients::from(&LadderDesign::new(Hz::new(fc), Resonance::new(res), RATE))
+    LadderCoefficients::from(&LadderDesign::new(Hz::new(fc), Resonance::of(res), RATE))
 }
 
 /// The bound on `|F''|` of [`loop_residual`]: each factor `1 - tanh^2 y_i` of `F'` has

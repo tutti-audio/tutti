@@ -143,7 +143,7 @@ fn sweep<F: Float + SimdLanes>() {
                 let node = LadderFilterNode::<F>::from(
                     LadderFilterConfig::new(ChannelLayout::from(width), ty)
                         .freq(Hz::new(1_000.0))
-                        .res(Resonance::new(0.5)),
+                        .res(Resonance::of(0.5)),
                 );
                 let set = node.param_set();
                 let mut rig = Direct::<_, F>::with_format(node, SR, FRAMES);
@@ -206,7 +206,7 @@ fn the_ladder_at_a_held_extreme_cutoff_is_allocation_free_and_bounded() {
                 let node = LadderFilterNode::<f32>::from(
                     LadderFilterConfig::new(ChannelLayout::STEREO, ty)
                         .freq(Hz::new(cutoff))
-                        .res(Resonance::new(1.0)),
+                        .res(Resonance::of(1.0)),
                 );
                 let set = node.param_set();
                 let mut rig = Direct::new(node, SR, FRAMES);
@@ -270,7 +270,7 @@ fn the_ladder_with_the_cutoff_anywhere_is_finite_and_within_the_stage_bound() {
                 let node = LadderFilterNode::<f32>::from(
                     LadderFilterConfig::new(ChannelLayout::STEREO, ty)
                         .freq(Hz::new(1_000.0))
-                        .res(Resonance::new(0.5)),
+                        .res(Resonance::of(0.5)),
                 );
                 let set = node.param_set();
                 let mut rig = Direct::new(node, rate, FRAMES);
@@ -308,7 +308,7 @@ fn a_forked_ladder_and_crossover_are_allocation_free() {
     let ladder = LadderFilterNode::<f32>::from(
         LadderFilterConfig::new(ChannelLayout::MONO, LadderType::HP24)
             .freq(Hz::new(800.0))
-            .res(Resonance::new(0.9)),
+            .res(Resonance::of(0.9)),
     );
     let fork = ladder.fork_fresh();
     let set = fork.param_set();

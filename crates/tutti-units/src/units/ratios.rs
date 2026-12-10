@@ -97,31 +97,30 @@ impl Q {
     }
 }
 
-unit! {
-    /// Ladder-filter resonance, `0..1` — the normalized feedback around the
-    /// filter's four poles.
-    ///
-    /// Distinct from [`Q`] even though both mean "how resonant": at `1.0` a
-    /// ladder self-oscillates, whereas `Q::new(1.0)` is a mild bell. They are
-    /// different parameterizations of different topologies, and swapping them
-    /// is silent.
-    pub struct Resonance(f64): Unit, Ordered, Bounded;
-}
-// NOT `Scalable` / `Additive`: as with `Feedback`, scaling walks
-// the value toward self-oscillation with no check.
+/// Ladder-filter resonance, `0..=1`: the normalized feedback around the filter's four poles.
+///
+/// Distinct from [`Q`] even though both mean "how resonant": at `1.0` a ladder
+/// self-oscillates, whereas `Q::new(1.0)` is a mild bell. They are different
+/// parameterizations of different topologies, and swapping them is silent.
+///
+/// [`new`](Self::new) refuses a value outside `0..=1` and a non-finite one;
+/// [`clamped`](Self::clamped) (`Unit::from_raw`) saturates, a NaN reading `0`. The
+/// self-oscillation threshold `1.0` is a valid value.
+///
+/// Not `Scalable` or `Additive`, as with [`Feedback`]: scaling walks the value toward
+/// self-oscillation with no check.
+#[repr(transparent)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = ResonanceOutOfRange, min = 0.0, max = 1.0, neutral = 0.0)]
+pub struct Resonance(f64);
 
 impl Resonance {
     /// No resonance.
-    pub const NONE: Resonance = Resonance(0.0);
+    pub const NONE: Resonance = Resonance::MIN;
     /// The self-oscillation threshold.
-    pub const SELF_OSCILLATION: Resonance = Resonance(1.0);
-
-    /// Constrain into `0..=1`.
-    #[inline]
-    #[must_use]
-    pub fn new_clamped(v: f64) -> Resonance {
-        Resonance(v).clamp(Self::NONE, Self::SELF_OSCILLATION)
-    }
+    pub const SELF_OSCILLATION: Resonance = Resonance::MAX;
 }
 
 unit! {

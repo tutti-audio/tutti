@@ -119,11 +119,11 @@ impl LadderFilterConfig {
         self
     }
 
-    /// The resonance at the start, held within `0.0..=1.0`: `0.0` gives no emphasis at the
+    /// The resonance at the start: `0.0` gives no emphasis at the
     /// cutoff and values near `1.0` approach self-oscillation.
     #[must_use]
     pub fn res(mut self, resonance: Resonance) -> Self {
-        self.controls.res = Resonance::new_clamped(resonance.get());
+        self.controls.res = resonance;
         self
     }
 
@@ -272,7 +272,7 @@ mod tests {
         let node = LadderFilterNode::<f64>::from(
             LadderFilterConfig::new(ChannelLayout::MONO, ty)
                 .freq(Hz::new(fc))
-                .res(Resonance::new(res)),
+                .res(Resonance::of(res)),
         );
         let n = 44100;
         let amp = 1e-4;
@@ -340,7 +340,7 @@ mod tests {
             LadderFilterNode::<f32>::from(
                 LadderFilterConfig::new(6u16, LadderType::LP24)
                     .freq(Hz::new(1000.0))
-                    .res(Resonance::new(0.3)),
+                    .res(Resonance::of(0.3)),
             ),
             RATE_44K,
         );
@@ -380,7 +380,7 @@ mod tests {
                 LadderFilterNode::<f32>::from(
                     LadderFilterConfig::new(ChannelLayout::STEREO, LadderType::LP24)
                         .freq(Hz::new(200.0))
-                        .res(Resonance::new(0.3)),
+                        .res(Resonance::of(0.3)),
                 ),
                 RATE_44K,
             );
@@ -406,7 +406,7 @@ mod tests {
             LadderFilterNode::<f32>::from(
                 LadderFilterConfig::new(ChannelLayout::STEREO, LadderType::LP24)
                     .freq(Hz::new(1000.0))
-                    .res(Resonance::new(0.3)),
+                    .res(Resonance::of(0.3)),
             ),
             RATE_44K,
         );
@@ -416,7 +416,7 @@ mod tests {
             LadderFilterNode::<f32>::from(
                 LadderFilterConfig::new(ChannelLayout::STEREO, LadderType::LP24)
                     .freq(Hz::new(1000.0))
-                    .res(Resonance::new(0.3)),
+                    .res(Resonance::of(0.3)),
             ),
             RATE_44K,
         );
@@ -448,7 +448,7 @@ mod tests {
             LadderFilterNode::<f32>::from(
                 LadderFilterConfig::new(ChannelLayout::STEREO, LadderType::LP24)
                     .freq(Hz::new(1_000.0))
-                    .res(Resonance::new(RES)),
+                    .res(Resonance::of(RES)),
             )
         };
         let change = |n: &LadderFilterNode<f32>| {
@@ -512,14 +512,14 @@ mod tests {
         let mut wide = prepared(LadderFilterNode::<f32>::from(
             LadderFilterConfig::new(6u16, LadderType::HP12)
                 .freq(Hz::new(800.0))
-                .res(Resonance::new(0.7)),
+                .res(Resonance::of(0.7)),
         ));
         let out = drive_block(&mut wide, &refs);
         for (c, input) in inputs.iter().enumerate() {
             let mut mono = prepared(LadderFilterNode::<f32>::from(
                 LadderFilterConfig::new(ChannelLayout::MONO, LadderType::HP12)
                     .freq(Hz::new(800.0))
-                    .res(Resonance::new(0.7)),
+                    .res(Resonance::of(0.7)),
             ));
             assert_eq!(
                 drive_block(&mut mono, &[&input[..]])[0],

@@ -184,7 +184,7 @@ impl Default for SynthConfig {
 ///         .polyphony(NonZeroUsize::new(8).unwrap())
 ///         .filter(FilterType::Moog {
 ///             cutoff: Hz::new(2_000.0),
-///             resonance: Resonance::new(0.5),
+///             resonance: Resonance::of(0.5),
 ///             saturation: LadderSaturation::PerStage,
 ///         }),
 /// );

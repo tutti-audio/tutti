@@ -12,8 +12,8 @@ use std::sync::atomic::Ordering;
 use tutti_graph_node::{DeclaredUnit, ParamSet, ParamValue, SetError};
 use tutti_rt::{Param, ParamCell};
 use tutti_units::{
-    Balance, BitDepth, Elevation, HoldFactor, Hz, Normalized, Pan, Spread, StereoWidth, UnitAddr,
-    UnitParam,
+    Balance, BitDepth, Elevation, HoldFactor, Hz, Normalized, Pan, Resonance, Spread, StereoWidth,
+    UnitAddr, UnitParam,
 };
 
 /// A set of one param, declared in `U`, holding `initial`; and its cell.
@@ -104,6 +104,12 @@ fn a_spread_refuses_what_is_outside_zero_to_one() {
 #[test]
 fn a_stereo_width_refuses_what_is_outside_zero_to_twelve() {
     assert_range_refused::<StereoWidth>(UnitParam::StereoWidth, 1.0, [0.0, 12.0], [-0.5, 12.5]);
+}
+
+/// The ladder's `Q` cell holds a `Resonance`.
+#[test]
+fn a_resonance_refuses_what_is_outside_zero_to_one() {
+    assert_range_refused::<Resonance>(UnitParam::Q, 0.3, [0.0, 1.0], [-0.001, 1.5]);
 }
 
 #[test]

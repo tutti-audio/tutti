@@ -226,7 +226,7 @@ fn sweep() {
             Box::new(LadderFilterNode::<f32>::from(
                 LadderFilterConfig::new(ChannelLayout::MONO, tutti_nodes::LadderType::LP24)
                     .freq(Hz::new(bz))
-                    .res(Resonance::new(0.5)),
+                    .res(Resonance::of(0.5)),
             ))
         }));
         // A split the controls refuse (a non-finite one) is replaced by the 1 kHz one.
