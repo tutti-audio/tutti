@@ -232,8 +232,7 @@ impl Sweep {
     }
 
     /// The most feedback the sweep applies, whatever it is asked for: a larger one reads as
-    /// it and one below zero as zero. [`Feedback::NONE`] makes the line a pure delay, with
-    /// no recirculation.
+    /// it. [`Feedback::NONE`] makes the line a pure delay, with no recirculation.
     #[must_use]
     pub const fn feedback_max(&self) -> Feedback {
         self.feedback_max

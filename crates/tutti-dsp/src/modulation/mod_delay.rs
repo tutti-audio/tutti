@@ -333,8 +333,8 @@ impl<F: Float + Lerp> ModDelayBank<F> {
     }
 
     /// The controls as the sweep runs them: a rate below 0.01 Hz is 0.01 Hz, a depth outside
-    /// the sweep's range is clamped into it and a feedback into `0..=feedback_max`; a control
-    /// that is not finite is the default's.
+    /// the sweep's range is clamped into it and a feedback to at most `feedback_max`; a rate or
+    /// depth that is not finite is the default's.
     #[must_use]
     pub fn design(&self, controls: &ModDelayControls) -> SweepDesign {
         let d = ModDelayControls::DEFAULT;
