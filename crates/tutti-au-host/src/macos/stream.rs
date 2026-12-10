@@ -145,10 +145,9 @@ impl StreamConfig {
             // invisible, because the effective layout handed back was an accurate
             // description of a format the caller never asked for.
             //
-            // Removing the floor is safe precisely because of that read-back: the
-            // units measured to refuse a narrowing (AUMatrixReverb and
-            // DLSMusicDevice both refuse mono with -10868,
-            // `kAudioUnitErr_FormatNotSupported`) keep their own width, which is
+            // Removing the floor is safe precisely because of that read-back: a
+            // unit that refuses a narrowing (`kAudioUnitErr_FormatNotSupported`,
+            // -10868) keeps its own width, which is
             // what gets returned and what `RenderScratch` is then sized from. The
             // floor was a default, never a guard; the default now lives in
             // `AuLoaded::new`, which is the one caller that has to invent a width.

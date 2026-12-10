@@ -18,7 +18,7 @@
 //!
 //! Applying a preset means handing the AU an opaque `data` blob it casts to its
 //! own internal state struct. That is an untrusted-input path, and the host is
-//! the *only* guard on it. Measured on macOS 15.6, in two steps:
+//! the *only* guard on it. Two steps pin it:
 //!
 //! * AUDistortion's `ClassInfo` offered to AUDelay verbatim is refused (-10851),
 //!   by all seven units tried — the four Apple ones plus TDR Nova, TAL Reverb 4
@@ -154,7 +154,7 @@ fn assert_still_renders(au: &mut crate::support::au::Au, context: &str) {
 /// `load_preset_file` that did nothing whatsoever would still leave the parameter
 /// at the saved value and pass.
 ///
-/// Measured on macOS 15.6: AUDelay's "Delay Time" (id 1) sits at 1.0 on a fresh
+/// AUDelay's "Delay Time" (id 1) sits at 1.0 on a fresh
 /// instance and takes both 0.75 and 0.05, so the three values are distinct and the
 /// restore is unambiguous.
 #[test]
@@ -634,7 +634,7 @@ fn a_missing_file_is_an_io_error_not_a_format_error() {
 /// other program could read; only parsing a file written by someone else can rule
 /// that out.
 ///
-/// Measured on macOS 15.6: 55 Apple-authored `.aupreset` files live under
+/// 55 Apple-authored `.aupreset` files live under
 /// `/System/Library/Audio/Tunings/**/AU/` bearing `aumx`/`3dem`/`appl`, i.e.
 /// AUSpatialMixer — which `auval -v aumx 3dem appl` passes. Their dictionaries
 /// carry the same six keys this host writes plus a `data` blob, and AUSpatialMixer
@@ -761,7 +761,7 @@ fn a_preset_crosses_between_two_instances() {
 ///
 /// Apple's header requires a host restoring a *document* to try property 50 first
 /// and fall back to `ClassInfo` when the AU errors or does not implement it.
-/// Measured on macOS 15.6: **every** unit probed answers 50 with
+/// **Every** unit probed answers 50 with
 /// `kAudioUnitErr_InvalidProperty` (-10879) — AUDelay, AUDistortion,
 /// AUMatrixReverb, AUSpatialMixer, AULowpass. So the fallback is the live path,
 /// and what must be proved is that the try-first does not break it: an

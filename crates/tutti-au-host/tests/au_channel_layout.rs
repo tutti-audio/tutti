@@ -11,9 +11,8 @@
 //! "cannot specify channel layout or purpose". Guess wrong and dialog is routed
 //! to the subwoofer at full level.
 //!
-//! Every number and status code asserted below was measured on this machine
-//! (macOS 15.6) with a throwaway probe before the assertion was written, and the
-//! measurement is recorded in `support/corpus.rs` beside the data. Nothing here is
+//! Every number and status code asserted below is a property of the installed
+//! Apple units, recorded in `support/corpus.rs` beside the data. Nothing here is
 //! inferred from Apple's documentation about what a unit *ought* to report — two
 //! of the findings contradict the naive reading of that documentation outright:
 //!

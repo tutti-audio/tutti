@@ -24,7 +24,7 @@
 //!
 //! * **A non-fatal sample-rate read-back.** The `?` in `StreamConfig::apply`
 //!   only fires for an AU that keeps a rate other than the one requested.
-//!   Probed at 8 k, 22.05 k, 44.1 k, 96 k, 192 k, 1 MHz and **7 Hz** across 12
+//!   Probed at 8 k, 22.05 k, 44.1 k, 96 k, 192 k, 1 MHz and **7 Hz** across the
 //!   units: every unit echoed every rate back verbatim. The guard is unreachable
 //!   without a probe AU that lies about its rate.
 //!
@@ -93,7 +93,7 @@ const BLOCK: u32 = 512;
 /// it indexes an empty `Vec`.
 ///
 /// The reachable shape, and why this is not a synthetic worry: an **instrument**
-/// has zero input buses. Measured on macOS 15.6, AUSampler reports 0 in / 1 out
+/// has zero input buses: AUSampler reports 0 in / 1 out
 /// and DLSMusicDevice 0 in / 2 out. A host that sizes its `PushScratch` honestly
 /// — from [`Au::bus_count`], which is exactly what `PushScratch::new`'s
 /// docs instruct — therefore hands `process_push` a zero-input scratch for every

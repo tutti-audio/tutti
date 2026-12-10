@@ -101,8 +101,7 @@ pub struct OverviewParameter {
 /// reference.
 ///
 /// # Errors
-/// `kAudioUnitErr_InvalidProperty` from a unit that does not implement it,
-/// though all 52 units measured do.
+/// `kAudioUnitErr_InvalidProperty` from a unit that does not implement it.
 pub(crate) fn set_context_name(unit: &Unit, name: &str) -> Result<()> {
     Ok(unit.set_string::<ContextName>(Scope::GLOBAL, Element::ZERO, name)?)
 }
@@ -191,8 +190,7 @@ pub(crate) fn parameters_for_overview(unit: &Unit) -> Result<Vec<OverviewParamet
 
 /// A file URL for the AU's icon, for a plugin browser row.
 ///
-/// `Ok(None)` means the AU implements the property but supplied no URL. 36 of
-/// 52 units measured return a usable URL.
+/// `Ok(None)` means the AU implements the property but supplied no URL.
 ///
 /// # Errors
 /// `kAudioUnitErr_InvalidProperty` from a unit that does not implement it.

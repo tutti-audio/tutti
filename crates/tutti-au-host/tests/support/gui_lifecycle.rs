@@ -330,7 +330,7 @@ fn repeated_open_close_cycles_stay_balanced() {
             // that it does not *drift* across identical cycles — a per-open leak
             // walks it up, an over-release walks it down or crashes on the way.
             //
-            // Measured over 8 cycles on macOS 15.6: AULowpass 3, AUDelay 5,
+            // Measured over 8 cycles: AULowpass 3, AUDelay 5,
             // DLSMusicDevice 58 — each bit-stable across every cycle. AUSampler
             // sits near 1712 and jitters by up to 2, because its view is a
             // heavyweight shared object with AppKit activity of its own that has
@@ -350,7 +350,7 @@ fn repeated_open_close_cycles_stay_balanced() {
             //    of this test passed with a deliberate double release.
             //  * The absolute count is not ours to predict: AppKit and the
             //    plugin's own object graph hold references too (measured: AUDelay
-            //    5, AULowpass 3, DLSMusicDevice 58, all bit-stable across 8
+            //    5, AULowpass 3, DLSMusicDevice 58, all bit-stable across
             //    cycles). So assert the *delta* — `close` must give up exactly the
             //    one reference `open` took.
             //

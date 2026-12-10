@@ -191,7 +191,7 @@ fn a_unit_without_the_offline_property_reports_the_refusal() {
 /// of exactly 0.0: a "peak is small" assertion alone cannot tell silence from
 /// garbage, and a "peak is large" one cannot tell audio from infinity.
 ///
-/// Measured on macOS 15.6: neither instrument audibly changes under the flag.
+/// Neither instrument audibly changes under the flag.
 /// AUSampler peaks at 0.2466 and DLSMusicDevice at 0.0953 over 16 blocks of a
 /// held middle C, identical with the flag set and clear. The assertion is
 /// therefore "still renders, still finite, still non-silent", not "sounds

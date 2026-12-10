@@ -28,11 +28,11 @@
 //!   returns the non-NaN operand and so `peak()` is NaN-blind. Every smallness
 //!   assertion here is paired with `all_finite`.
 //!
-//! ## Measured numbers behind the thresholds
+//! ## Figures behind the thresholds
 //!
-//! Measured on macOS 15.6, 48 kHz / 512-frame blocks, driving 80 blocks of
-//! ±0.9 square wave then rendering silence. Ten trials per unit, **bit-for-bit
-//! identical every trial** (these AUs are deterministic):
+//! 48 kHz / 512-frame blocks, driving 80 blocks of
+//! ±0.9 square wave then rendering silence. These AUs are deterministic, so the
+//! figures repeat bit for bit:
 //!
 //! | unit | 1st silent block, no reset | 1st silent block, after reset | ratio |
 //! |---|---|---|---|
@@ -43,9 +43,8 @@
 //! delay network at the start of the block following the reset; AUReverb2 does.
 //! Both facts are asserted, so a regression in either direction is caught.
 //!
-//! Notification latency was measured at **~208 ms** for the first event, which
-//! tracks `AuParameterListener`'s 200 ms notification interval. [`SETTLE`] is
-//! set well above that with margin for scheduling.
+//! The first event arrives after `AuParameterListener`'s 200 ms notification
+//! interval. [`SETTLE`] is set well above that with margin for scheduling.
 //!
 //! ## Running
 //!
@@ -513,8 +512,8 @@ fn measure_tail(unit: &support::corpus::AuRef) -> (f32, f32) {
 /// This is the audible payoff: without it, jumping the playhead smears the
 /// previous position's reverb across the new one.
 ///
-/// Thresholds come from measurement, not from taste. Measured on macOS 15.6 over
-/// 10 trials per unit, **bit-for-bit identical every trial**:
+/// Thresholds come from the units' deterministic figures, not from taste,
+/// and repeat bit for bit:
 ///
 /// - AUMatrixReverb: no-reset `1.277472`, after reset `0.171456` (ratio 0.1342)
 /// - AUReverb2: no-reset `0.003877`, after reset exactly `0.000000`
@@ -584,7 +583,7 @@ fn the_reset_residual_is_zero_for_reverb2_and_small_for_matrix_reverb() {
         matrix_after.is_finite(),
         "AUMatrixReverb post-reset peak must be finite, got {matrix_after}"
     );
-    // Measured 0.171456 exactly, 10/10 trials. Bounded above with ~2x headroom
+    // Measured 0.171456 exactly Bounded above with ~2x headroom
     // and below at zero-exclusive, so the "re-injects on the next block"
     // behaviour is pinned as a real, non-zero residual.
     assert!(

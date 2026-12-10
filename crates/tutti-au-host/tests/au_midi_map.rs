@@ -822,7 +822,7 @@ fn an_unmapped_cc_does_not_move_the_parameter() {
 /// Hot map completes: arm a parameter, send a CC, and the AU reports the mapping
 /// it made and adds it to the table.
 ///
-/// Measured on macOS 15.6: arming parameter 900 and sending CC 11 produced
+/// Arming parameter 900 and sending CC 11 produced
 /// `ControlChange { controller: 11 }` and grew the table from 0 to 1.
 /// Spec: au.prop.HotMapParameterMIDIMapping
 #[test]

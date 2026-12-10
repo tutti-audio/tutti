@@ -4,12 +4,12 @@
 //! host **writes** to tell a plugin how far downstream the listener is, one it
 //! **reads** to learn which parameters a meta-parameter silently moves.
 //!
-//! # The corpus cannot witness either, and that is the headline measurement
+//! # The corpus cannot witness either
 //!
-//! Probed on macOS 15.6 across **all 39 instantiable registered units** — the 35
-//! Apple Audio Units plus TDR Nova, TAL Reverb 4 and TAL-NoiseMaker:
+//! Across every instantiable registered unit (the Apple Audio Units plus TDR
+//! Nova, TAL Reverb 4 and TAL-NoiseMaker):
 //!
-//! * `PresentationLatency`: **0 of 39 accept it.** Every one answers
+//! * `PresentationLatency`: **no unit accepts it.** Every one answers
 //!   `kAudioUnitErr_InvalidProperty` (-10879), and the refusal survives every
 //!   spelling tried — input scope and output scope and global, before and after
 //!   `AudioUnitInitialize`, at `Float64` and at `Float32` width.
@@ -17,7 +17,7 @@
 //!   present-but-unwritable, so the refusal is honest: these units do not
 //!   implement it, they are not rejecting a malformed write.
 //!
-//! * `DependentParameters`: **0 of 39 answer it** — at the global scope, and at
+//! * `DependentParameters`: **no unit answers it** — at the global scope, and at
 //!   the address of each of the **28 parameters that carry a meta flag**
 //!   (AUNBandEQ's 8 per-band "Type" controls, AUGraphicEQ's "Number of Bands",
 //!   AUPitch's 9, AURoundTripAAC's 3, AURogerBeep's "Sensitivity", AUNewPitch's

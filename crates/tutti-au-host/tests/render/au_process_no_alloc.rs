@@ -23,8 +23,7 @@
 //!   that reach the AU through a property or parameter write rather than through
 //!   `AudioUnitRender`, so `AudioUnitRender` alone does not cover them.
 //!
-//! Every one measured allocation-free on macOS 15.6 (Apple silicon), with a
-//! scratch probe run while calibrating this file. So these are **regression
+//! Every one is allocation-free, so these are **regression
 //! guards**, not bug reproductions: they exist to fail the day someone adds a
 //! `Vec`, a `format!`, or a `CFString` to one of these paths.
 //!

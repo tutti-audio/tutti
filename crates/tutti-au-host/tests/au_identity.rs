@@ -176,7 +176,7 @@ fn a_nick_name_survives_non_ascii_text() {
 /// The overview list is a genuine *subset* of the parameter list, not a copy.
 ///
 /// If it merely echoed the parameter list, a host would gain nothing by asking.
-/// AUMatrixReverb reports 8 of its 17 parameters (measured, macOS 15.6).
+/// AUMatrixReverb reports 8 of its 17 parameters.
 #[test]
 fn the_overview_is_a_strict_subset_for_a_unit_that_curates() {
     let _g = AU_LOCK.lock();

@@ -10,8 +10,7 @@
 //! - per-element parameters: the same id on two elements is two values
 //! - and that a genuinely multi-bus unit still renders
 //!
-//! Every number asserted below was measured on this machine (macOS 15.6) with a
-//! throwaway probe before the assertion was written, and the measurement is
+//! Every number asserted below is a property of the installed Apple units,
 //! recorded beside it. Nothing here is inferred from Apple's documentation about
 //! what a unit *ought* to report.
 //!
@@ -95,7 +94,7 @@ fn assert_invalid_element<T: std::fmt::Debug>(result: Result<T, AuError>, what: 
 
 /// Every Apple effect is exactly one bus in, one bus out.
 ///
-/// Measured across all 22 Apple `aufx` units on macOS 15.6: input element count
+/// Measured across all 22 Apple `aufx` units: input element count
 /// 1, output element count 1, without exception. The single-bus render path in
 /// `Au::process` is correct *because* of this, so if it ever stops
 /// holding the render path needs revisiting rather than this assertion relaxing.
@@ -123,7 +122,7 @@ fn effects_have_exactly_one_bus_per_direction() {
 ///
 /// This is the one genuinely multi-bus unit among the instruments, and the
 /// reason the zero-input and multi-output cases can be asserted on a unit that
-/// also initializes and renders. Measured on macOS 15.6: input element count 0,
+/// also initializes and renders: input element count 0,
 /// output element count 2, both output buses reporting a stereo stream format.
 ///
 /// AUSampler is checked alongside it as the contrast — also zero-input, but only
@@ -250,7 +249,7 @@ fn input_elements_is_derived_from_the_element_count() {
 
 /// Mixers are the wide case: many input buses, sometimes several output buses.
 ///
-/// Measured on macOS 15.6 — AUMatrixMixer 64 in / 4 out, AUMultiChannelMixer
+/// AUMatrixMixer 64 in / 4 out, AUMultiChannelMixer
 /// 8 in / 1 out, AUMultiSplitter 1 in / 2 out. Asserted exactly rather than as
 /// "> 1" because an exact count is what a host builds its channel strip from,
 /// and a silently-halved count would still satisfy an inequality.
@@ -331,7 +330,7 @@ fn a_far_out_of_range_bus_does_not_alias_onto_a_real_one() {
 
 /// Both of DLSMusicDevice's output buses are real and separately addressable.
 ///
-/// Measured on macOS 15.6: output bus 0 and bus 1 each report a stereo stream
+/// Output bus 0 and bus 1 each report a stereo stream
 /// format. Reading bus 1 specifically is what proves `bus_layout` honours its
 /// index instead of always querying element 0 — the exact bug the pre-change
 /// code had, where every query was hard-wired to bus 0.
@@ -421,7 +420,7 @@ fn declared_channel_configs_decode_without_coercing_sentinels() {
 /// total-across-buses cap rather than as a channel count.
 ///
 /// This is the concrete instance of the coercion bug the typed representation
-/// exists to prevent. Measured on macOS 15.6: AUSampler publishes exactly one
+/// exists to prevent. AUSampler publishes exactly one
 /// entry, `{0, -16}`. Read as a count that would be *negative sixteen channels*;
 /// `abs()`-ed it becomes "16 channels on a single bus", which would have the
 /// host offer a 16-channel output bus on a unit whose only bus is stereo.
@@ -488,7 +487,7 @@ fn the_dls_synth_declares_a_literal_stereo_output() {
 
 /// The two wildcard spellings survive the trip through a real AU.
 ///
-/// Measured on macOS 15.6: AUMultiSplitter publishes `{-1, -1}` ("any width, but
+/// AUMultiSplitter publishes `{-1, -1}` ("any width, but
 /// input and output must match") while AUMatrixMixer and AUMultiChannelMixer
 /// publish `{-1, -2}` ("any width on each side, independently"). A decoder that
 /// collapsed both onto one "any" variant would report the splitter as accepting
@@ -540,7 +539,7 @@ fn the_matching_constraint_survives_a_real_au() {
 
 /// A mixer publishes an independent parameter strip on each input bus.
 ///
-/// Measured on macOS 15.6: AUMultiChannelMixer lists 7 parameter ids on the
+/// AUMultiChannelMixer lists 7 parameter ids on the
 /// input scope, and the list is identical for elements 0, 1 and 2 — the strip is
 /// per-element, not a single shared set. The global scope, by contrast, is where
 /// effects keep everything and where this mixer keeps nothing.
@@ -587,7 +586,7 @@ fn a_mixer_publishes_a_parameter_strip_per_input_bus() {
 /// hard-wired to element 0, the second write below would land on the first
 /// element and both reads would return `0.75`.
 ///
-/// Measured on macOS 15.6 before writing this: setting input element 0's volume
+/// Measured before writing this: setting input element 0's volume
 /// (id 0) to 0.25 and element 1's to 0.75 reads back exactly 0.25 and 0.75.
 #[test]
 fn the_same_parameter_id_on_two_elements_holds_two_values() {

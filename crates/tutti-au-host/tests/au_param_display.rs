@@ -22,8 +22,8 @@
 //! ## What cannot be proven against Apple's units
 //!
 //! `ParameterStringFromValue` / `ParameterValueFromString` are **unimplemented by
-//! every Apple AU** on macOS 15.6 (probed: 15 units × every parameter × several
-//! candidate values and strings; every call failed). So the round-trip is asserted
+//! every Apple AU** (every parameter, several
+//! candidate values and strings; every call fails). So the round-trip is asserted
 //! as the honest `None`, not as a success — see
 //! `the_string_conversions_report_absence_rather_than_fabricating`. Relaxing that
 //! into "either works or doesn't" would make it unfalsifiable; the absence is the
@@ -59,7 +59,7 @@ const BLOCK: u32 = 512;
 /// A parameter with value strings enumerates them, in order, with the exact
 /// labels the AU publishes.
 ///
-/// Measured on macOS 15.6. The counts and the first/last labels are pinned rather
+/// The counts and the first/last labels are pinned rather
 /// than merely asserting non-empty, because the failure this guards is a
 /// *truncated* or *misordered* `CFArray` walk — an off-by-one, or elements dropped
 /// by a `filter_map` — and "more than zero strings" would pass all of those.
@@ -236,7 +236,7 @@ fn clumped_parameters_resolve_to_section_names() {
 fn distortion_names_its_seven_sections() {
     let _g = AU_LOCK.lock();
     let au = DISTORTION.open(RATE, BLOCK);
-    // Measured on macOS 15.6.
+    //
     let expected = [
         (1u32, "Delay"),
         (2, "Ring Modulation"),
@@ -297,7 +297,7 @@ fn an_unclumped_unit_reports_no_groups() {
 fn a_log_taper_parameter_reports_a_logarithmic_curve() {
     let _g = AU_LOCK.lock();
     // (unit, param id, param name) measured to carry DisplayLogarithmic
-    // (flags & DisplayMask == 0x400000) on macOS 15.6.
+    // (flags & DisplayMask == 0x400000).
     let cases: &[(support::corpus::AuRef, u32, &str)] = &[
         (LOWPASS, 0, "Cutoff Frequency"),
         (DELAY, 3, "Lowpass Cutoff Frequency"),
@@ -364,7 +364,7 @@ fn non_linear_curves_are_actually_observed() {
 /// Meter pseudo-parameters are flagged, so a host can keep them out of its
 /// automation menu.
 ///
-/// Measured on macOS 15.6: AUMultibandCompressor publishes 12 and AUSampler 2.
+/// AUMultibandCompressor publishes 12 and AUSampler 2.
 /// The counts are pinned because the failure mode is under-detection — a host that
 /// flagged none would still pass an "at least zero" assertion, and the meters
 /// would reappear as automatable targets that discard writes.
@@ -395,7 +395,7 @@ fn meter_parameters_are_flagged_as_read_only_readings() {
 /// meters ("Comp Amount" 1000, "Input Amplitude" 2000, "Output Amplitude" 3000,
 /// all flags `0x48108010`), which the host reads correctly. The real invariant is
 /// that the flag separates the two populations rather than being stuck on or off,
-/// so this pins the exact split measured on macOS 15.6.
+/// so this pins the exact split measured.
 #[test]
 fn the_meter_flag_discriminates_meters_from_controls() {
     let _g = AU_LOCK.lock();
@@ -449,7 +449,7 @@ fn the_meter_flag_discriminates_meters_from_controls() {
 /// The two string-conversion properties report the AU's refusal honestly rather
 /// than fabricating a value.
 ///
-/// **Measured: no Apple AU on macOS 15.6 implements either property.** Probed
+/// **Measured: no Apple AU implements either property.** Probed
 /// across 15 units × every parameter × the min/mid/max of each range for
 /// `StringFromValue`, and × 5 candidate strings for `ValueFromString`; every call
 /// failed. So the assertion here is `None` — which is the *correct* answer, and

@@ -145,8 +145,8 @@ impl PacketListBuf {
     /// internally consistent; [`Self::from_raw_overclaiming`] is the deliberately
     /// inconsistent variant.
     ///
-    /// The layout written is the one measured from Apple's packer on macOS 15.6 /
-    /// arm64: `numPackets` at +0, first packet at +4, each packet `timeStamp` (8) +
+    /// The layout written is the one Apple's packer
+    /// writes on arm64: `numPackets` at +0, first packet at +4, each packet `timeStamp` (8) +
     /// `length` (2) + data, the next packet starting at the following 4-byte
     /// boundary.
     fn from_raw(packets: &[(u64, &[u8])]) -> Self {
@@ -251,7 +251,7 @@ fn no_installed_au_publishes_midi_output_info() {
 
     // A silent-skip guard: the sweep must actually have opened a substantial
     // number of units, or "none publish" is vacuous. Measured: 45 Audio Units
-    // instantiate on macOS 26.6. The floor is `au_identity`'s, 40.
+    // instantiate. The floor is `au_identity`'s, 40.
     assert!(
         probed >= 40,
         "only {probed} components instantiated; a negative assertion over that few \
@@ -271,7 +271,7 @@ fn no_installed_au_publishes_midi_output_info() {
 
 /// Accepting the property-48 **write** proves nothing about MIDI output.
 ///
-/// Measured on macOS 15.6: 45 units accept the callback install while publishing
+/// 45 units accept the callback install while publishing
 /// no MIDI output streams at all — AUDelay and AULowpass among them, neither of
 /// which has any conceivable MIDI output. So a host must gate on
 /// `midi_output_info`, never on whether `install_midi_output` returned `Ok`.
@@ -804,7 +804,7 @@ fn an_orphan_data_byte_is_dropped() {
 ///    a `u16` can claim 65535 and that read *would* leave the allocation.
 #[test]
 fn a_packet_claiming_more_bytes_than_it_holds_is_not_over_read() {
-    // A 64-byte declared window holding two real bytes. Measured on macOS 15.6:
+    // A 64-byte declared window holding two real bytes:
     // the decoder finds 31 messages — the real `90 3C` completed with a zero
     // velocity, then 30 running-status note-ons from the 60 zero bytes that follow.
     // That is CORRECT given a 64-byte claim: 1 + 30 running-status pairs = 61 bytes

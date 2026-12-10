@@ -77,7 +77,7 @@ fn config_at(layout: ChannelLayout, input_elements: u32) -> StreamConfig {
 /// The headline capability: an AU opened in mono reports **one** output channel
 /// and renders.
 ///
-/// Measured on macOS 15.6 — 12 of the 15 Apple units probed accept a 1-channel
+/// 12 of the 15 Apple units probed accept a 1-channel
 /// format and initialize at it. `ACCEPTS_MONO` names the corpus members that do.
 #[test]
 fn an_au_opened_in_mono_reports_one_output_channel() {
@@ -181,7 +181,7 @@ fn a_refused_layout_reports_the_width_the_au_kept() {
 /// A wider-than-stereo request must also be honoured, so the layout is genuinely
 /// caller-driven rather than "mono or a fixed default".
 ///
-/// Measured on macOS 15.6: every unit in `ACCEPTS_MONO` also accepts a 4-channel
+/// Every unit in `ACCEPTS_MONO` also accepts a 4-channel
 /// format. AUMatrixReverb takes 4 on output but keeps 2 on input, which is why
 /// this asserts per-side against the AU rather than assuming symmetry.
 #[test]
@@ -305,8 +305,8 @@ fn the_layout_less_constructor_still_defaults_to_stereo() {
 /// input element. None ships with macOS; building one is `tests/au_misbehaving`
 /// territory and is deliberately not attempted here.
 ///
-/// Both legs are walked either way: measured on macOS 15.6, 45 units take the
-/// with-input path and 7 the `in == 0` path.
+/// Both legs are walked either way: the corpus has units on the
+/// with-input path and units on the `in == 0` path.
 #[test]
 fn input_elements_agrees_with_the_input_element_count() {
     let _g = AU_LOCK.lock();

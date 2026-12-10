@@ -34,7 +34,7 @@
 //! cargo test -p tutti-au-host --test au_presets_bypass
 //! ```
 //!
-//! Measurements in the assertions below were taken on macOS 15.6 (Apple
+//! Measurements in the assertions below were taken (Apple
 //! silicon) with a scratch probe; each threshold cites the number it came from.
 //! As in `au_conformance.rs`, a missing unit **fails** rather than skipping.
 
@@ -124,7 +124,7 @@ fn a_unit_with_presets_enumerates_all_of_them() {
 /// An AU that answers the FactoryPresets property with an OSStatus error means
 /// "I have no presets", and the host reports that as an empty vec.
 ///
-/// This is not a hypothetical shape: on macOS 15.6 AUDelay, AULowpass and
+/// This is not a hypothetical shape: AUDelay, AULowpass and
 /// AUNBandEQ all fail the read outright rather than returning an empty array.
 /// Treating that as a hard error would make three perfectly functional Apple
 /// effects un-hostable, and would push the same `unwrap_or_default` into every
@@ -213,7 +213,7 @@ fn every_factory_preset_loads_and_reads_back() {
 /// renderable rather than wedged, because a preset browser will hit this every
 /// time a saved project names a preset a newer plugin version dropped.
 ///
-/// Measured on macOS 15.6: AUDistortion rejects `9999`, `-1` and `12345` with
+/// AUDistortion rejects `9999`, `-1` and `12345` with
 /// `-10851` (`kAudioUnitErr_InvalidPropertyValue`). The assertion does not pin
 /// that specific status — a different AU may reasonably answer
 /// `kAudioUnitErr_InvalidProperty` — only that it is an `OsStatus` refusal
@@ -259,7 +259,7 @@ fn loading_a_nonexistent_preset_is_an_error_and_the_au_still_renders() {
 /// this drives the parameters away from the preset's values first and watches
 /// them return.
 ///
-/// Measured on macOS 15.6 with AUDistortion (16 parameters, 22 presets):
+/// Measured with AUDistortion (16 parameters, 22 presets):
 /// slamming every parameter to its minimum moves **13 of 16** away from
 /// preset 0's values (the other 3 already sit at their minimum there), and
 /// reloading preset 0 restores **16 of 16**. Distinct presets differ from each
@@ -429,7 +429,7 @@ fn bypass_round_trips_on_effects() {
 /// An instrument has no input to pass through, so it implements no bypass
 /// property — and the host must say so rather than pretend the call worked.
 ///
-/// Measured on macOS 15.6: AUSampler and DLSMusicDevice reject **both** the
+/// AUSampler and DLSMusicDevice reject **both** the
 /// read and the write with `-10879` (`kAudioUnitErr_InvalidProperty`). The
 /// write half is the one that matters: a `set_bypass` that absorbed the failure
 /// into `Ok(())` would leave a DAW showing a lit bypass button over an
@@ -469,7 +469,7 @@ fn bypass_on_an_instrument_is_an_error() {
 /// An AU that accepted `BypassEffect` and kept on processing would satisfy
 /// `bypass_round_trips_on_effects` completely. Only rendered audio can tell.
 ///
-/// Measured on macOS 15.6, one 512-frame block of a unit impulse through
+/// One 512-frame block of a unit impulse through
 /// AUDistortion at 48 kHz:
 ///
 /// | | peak | block energy | max |diff| vs input | non-zero tail |
@@ -562,7 +562,7 @@ fn a_bypassed_effect_passes_audio_through_unchanged() {
 /// `set_sample_rate` uninitializes and re-initializes under the hood, so a
 /// bypass that silently reset there would drop out of bypass the first time a
 /// user changed the project sample rate — an audible failure with no error
-/// anywhere. Measured on macOS 15.6: AUDistortion reports `true` before, during
+/// anywhere. AUDistortion reports `true` before, during
 /// (in the `Loaded` state) and after the cycle.
 #[test]
 fn bypass_survives_an_initialize_cycle() {
