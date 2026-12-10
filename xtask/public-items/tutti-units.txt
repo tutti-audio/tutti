@@ -103,6 +103,7 @@ fn bars::BarNumber::from_index
 fn bars::BarNumber::get
 fn bars::BarNumber::index
 fn bars::BarNumber::new
+fn counts::Calls::saturating_sub
 fn counts::Chunks::saturating_sub
 fn frame::Frame::get
 fn frame::Frame::nearest

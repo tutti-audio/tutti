@@ -19,7 +19,7 @@ use vst3::Steinberg::Vst::{SpeakerArr, SpeakerArrangement};
 use tutti_buffers::{ChannelLayout, ChannelTopology};
 use tutti_plugin_types::{PointPool, RtMidiEvents};
 use tutti_ump::GroupSpan;
-use tutti_units::SampleRate;
+use tutti_units::{Calls, SampleRate};
 
 use crate::error::{LoadStage, Result, Vst3Error};
 use crate::events::{OutputStream, Stager};
@@ -264,8 +264,8 @@ impl<T: Vst3Sample> Staged<T> {
                 emitted_stream: Box::new(OutputStream::new()),
                 lost_told: 0,
                 emitted_lost: 0,
-                emitted_busy: 0,
-                busy_told: 0,
+                emitted_busy: Calls::ZERO,
+                busy_told: Calls::ZERO,
                 emitted_param_changes,
             },
             midi_learn: loaded.midi_learn.producer(),

@@ -12,7 +12,7 @@ use tutti_buffers::{InputOutput, Planes, PlanesMut};
 use tutti_fixtures::midi;
 use tutti_graph_node::Offset;
 use tutti_ump::MidiChannel;
-use tutti_units::{Losses, ParamId, Samples};
+use tutti_units::{Calls, Losses, ParamId, Samples};
 
 use active::{Active, ActiveExt};
 use tutti_fixtures::main_thread;
@@ -58,7 +58,7 @@ fn a_block_is_skipped_while_the_plugin_holds_the_input_list() {
         free[0].iter().all(|&s| s > 1.0),
         "processed: input plus tag"
     );
-    assert_eq!(plugin.processor().lists_busy(), 0);
+    assert_eq!(plugin.processor().lists_busy(), Calls::ZERO);
 
     let list = plugin.processor().input_event_list();
     let (held, ran) = {
@@ -70,7 +70,7 @@ fn a_block_is_skipped_while_the_plugin_holds_the_input_list() {
         held.iter().flatten().all(|&s| s == 0.0),
         "a skipped block is silence"
     );
-    assert_eq!(plugin.processor().lists_busy(), 1);
+    assert_eq!(plugin.processor().lists_busy(), Calls::new(1));
 
     let (after, ran) = render(&mut plugin);
     assert!(ran);
@@ -78,7 +78,11 @@ fn a_block_is_skipped_while_the_plugin_holds_the_input_list() {
         after[0].iter().all(|&s| s > 1.0),
         "the next block is processed"
     );
-    assert_eq!(plugin.processor().lists_busy(), 1, "and counts nothing");
+    assert_eq!(
+        plugin.processor().lists_busy(),
+        Calls::new(1),
+        "and counts nothing"
+    );
 }
 
 /// **A plugin that refuses `setProcessing(1)` fails the block that needs it.**

@@ -22,7 +22,8 @@
 
 use super::Lost;
 use tutti_derive::OpaqueDebug;
-use tutti_rt::PanicTally;
+use tutti_rt::{PanicTally, TallyWriter, tally};
+use tutti_units::Calls;
 use vst3::Steinberg::Vst::{IParamValueQueue, IParameterChanges, IParameterChangesTrait};
 use vst3::{Class, ComWrapper};
 
@@ -56,7 +57,7 @@ pub struct ParameterChangesImpl {
     dropped: Lost,
     /// Calls the audio thread skipped because a plugin thread held the list or
     /// one of its queues ([`busy`](Self::busy)).
-    busy: Lost,
+    busy: TallyWriter<Calls>,
     /// Contains a panic in a method the plugin calls.
     panics: PanicTally,
 }
@@ -101,7 +102,7 @@ impl ParameterChangesImpl {
                 .map(|_| ParamValueQueueImpl::with_room(ParamId::new(0), floor, panics.clone()))
                 .collect(),
             dropped: Lost::new(),
-            busy: Lost::new(),
+            busy: tally::<Calls>().writer(),
             panics,
         })
     }
@@ -117,9 +118,9 @@ impl ParameterChangesImpl {
         self.dropped.get()
     }
 
-    /// How many calls the host skipped because a plugin thread held the list
+    /// The calls the host skipped because a plugin thread held the list
     /// or one of its queues ([`try_begin`](Self::try_begin)).
-    pub fn busy(&self) -> u64 {
+    pub fn busy(&self) -> Calls {
         self.busy.get()
     }
 
@@ -130,7 +131,7 @@ impl ParameterChangesImpl {
 
     /// Counts one call skipped for a busy list or queue.
     fn count_busy(&self) {
-        self.busy.add(1);
+        self.busy.add(Calls::new(1));
     }
 
     /// Every point the list has storage for, in its queues and its pool.

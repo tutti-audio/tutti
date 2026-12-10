@@ -1,5 +1,5 @@
 use super::*;
-use tutti_units::{Losses, Samples};
+use tutti_units::{Calls, Losses, Samples};
 use vst3::ComRef;
 
 /// A list of `queues` queues of `room` points each.
@@ -199,19 +199,23 @@ fn a_held_queue_or_list_refuses_the_host_and_is_counted() {
         let _plugin_in_addpoint = changes.hold_queue(1);
         assert_eq!(
             changes.fill_changes(&mut out, window(0, 8)),
-            OutputRead::Refused { busy: 1 }
+            OutputRead::Refused {
+                busy: Calls::new(1)
+            }
         );
         assert!(out.is_empty(), "queue 0 was read, and is taken back");
-        assert_eq!(changes.busy(), 1);
+        assert_eq!(changes.busy(), Calls::new(1));
     }
     {
         let _plugin_in_addparameterdata = changes.hold_list();
         assert_eq!(
             changes.fill_changes(&mut out, window(0, 8)),
-            OutputRead::Refused { busy: 1 }
+            OutputRead::Refused {
+                busy: Calls::new(1)
+            }
         );
         assert_eq!(changes.clear(), Err(Busy));
-        assert_eq!(changes.busy(), 3);
+        assert_eq!(changes.busy(), Calls::new(3));
     }
     assert_eq!(
         changes.len(),
@@ -228,7 +232,11 @@ fn a_held_queue_or_list_refuses_the_host_and_is_counted() {
         "the read after the hold delivers the points"
     );
     assert_eq!(changes.clear(), Ok(()));
-    assert_eq!(changes.busy(), 3, "released, nothing is counted again");
+    assert_eq!(
+        changes.busy(),
+        Calls::new(3),
+        "released, nothing is counted again"
+    );
     assert_eq!(changes.points_outside_block(), Losses::late(0));
 }
 
@@ -367,11 +375,15 @@ fn a_refused_read_counts_no_point_outside_the_block() {
         let _plugin_in_addpoint = changes.hold_queue(1);
         assert_eq!(
             changes.fill_changes(&mut out, window(0, 8)),
-            OutputRead::Refused { busy: 1 }
+            OutputRead::Refused {
+                busy: Calls::new(1)
+            }
         );
         assert_eq!(
             changes.fill_changes(&mut out, window(0, 8)),
-            OutputRead::Refused { busy: 1 }
+            OutputRead::Refused {
+                busy: Calls::new(1)
+            }
         );
     }
     assert_eq!(changes.points_outside_block(), Losses::late(0));
