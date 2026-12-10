@@ -29,7 +29,7 @@ impl<T> Out<T> {
     /// Writes `value` if the plugin passed a pointer.
     pub(crate) fn set(&self, value: T) {
         if !self.0.is_null() {
-            // SAFETY: non-null, and valid for a write by `new`'s contract.
+            // SAFETY: non-null, and valid for a write by the contract of `Out::new`.
             unsafe { self.0.write(value) };
         }
     }
@@ -60,7 +60,7 @@ impl<T> In<T> {
         if self.0.is_null() {
             return None;
         }
-        // SAFETY: non-null, and valid for a read by `new`'s contract.
+        // SAFETY: non-null, and valid for a read by the contract of `In::new`.
         Some(unsafe { self.0.read() })
     }
 }

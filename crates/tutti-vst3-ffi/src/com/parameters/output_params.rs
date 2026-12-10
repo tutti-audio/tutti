@@ -28,6 +28,30 @@ use vst3::Steinberg::Vst::{
 use vst3::Steinberg::{kInvalidArgument, kResultFalse, kResultOk, tresult};
 use vst3::{Class, ComWrapper};
 
+/// What one [`fill_changes`](OutputParameterChangesImpl::fill_changes) read did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[must_use = "a refused read yields nothing"]
+pub enum OutputRead {
+    /// Every point the plugin emitted was appended.
+    Delivered,
+    /// A plugin thread held the list or a queue: no point was appended, and
+    /// the list counted `busy` reads in [`busy`](OutputParameterChangesImpl::busy).
+    Refused {
+        /// The busy reads this call added to the list's count.
+        busy: u64,
+    },
+}
+
+impl OutputRead {
+    /// The busy reads this call added to the list's count: none when delivered.
+    pub fn busy(self) -> u64 {
+        match self {
+            Self::Delivered => 0,
+            Self::Refused { busy } => busy,
+        }
+    }
+}
+
 /// A point as the plugin wrote it. This is the COM ABI, where types stop: the
 /// stamp is the plugin's `i32` frame and the value its `f64`, neither checked.
 #[derive(Debug, Clone, Copy)]
@@ -44,9 +68,12 @@ struct QueueState {
 
 struct OutputParamValueQueue {
     state: AudioThreadCell<QueueState>,
-    /// Points the plugin's `addPoint` could not keep whole. Atomic, beside
-    /// `state`, so a COM entry that finds `state` borrowed still counts.
-    dropped: Lost,
+    /// Points the plugin's `addPoint` took and could not keep whole. Atomic,
+    /// beside `state`, so a COM entry that finds `state` borrowed still counts.
+    evicted: Lost,
+    /// Points the plugin's `addPoint` offered while the queue was held, which
+    /// the queue never took.
+    refused: Lost,
     /// Contains a panic in a method the plugin calls.
     panics: PanicTally,
 }
@@ -63,7 +90,8 @@ impl OutputParamValueQueue {
                 param_id: ParamId::new(0),
                 points: CappedVec::with_capacity(room),
             }),
-            dropped: Lost::new(),
+            evicted: Lost::new(),
+            refused: Lost::new(),
             panics,
         })
     }
@@ -74,10 +102,10 @@ impl OutputParamValueQueue {
         self.state.borrow_mut()
     }
 
-    /// Whether the queue is the live one filed under `id`; false while another
-    /// thread writes it.
-    fn is_filed_under(&self, id: ParamId) -> bool {
-        self.state.try_borrow().is_some_and(|s| s.param_id == id)
+    /// Whether the queue is the live one filed under `id`; `None` while
+    /// another thread writes it, when the queue's id cannot be read.
+    fn is_filed_under(&self, id: ParamId) -> Option<bool> {
+        self.state.try_borrow().map(|s| s.param_id == id)
     }
 
     /// Empties the queue and files it under `id`; `None` while another thread
@@ -153,14 +181,14 @@ impl IParamValueQueueTrait for OutputParamValueQueue {
     /// slot's `index`), an earlier one is dropped (`kResultFalse`, `index`
     /// untouched). Either way a point is lost, counted
     /// ([`points_dropped`](OutputParameterChangesImpl::points_dropped)).
-    /// While another thread reads or writes the queue the point is dropped,
+    /// While another thread reads or writes the queue the point is refused,
     /// `kResultFalse`, and counted too. Never allocates.
     unsafe fn addPoint(&self, sample_offset: i32, value: f64, index: *mut i32) -> tresult {
         // SAFETY: a COM out-parameter: null or valid for this call.
         let index = unsafe { Out::new(index) };
         self.panics.run(vst3::Steinberg::kInternalError, || {
             let Some(mut state) = self.state.try_borrow_mut() else {
-                self.dropped.add(1);
+                self.refused.add(1);
                 return kResultFalse;
             };
             let point = WirePoint {
@@ -170,7 +198,7 @@ impl IParamValueQueueTrait for OutputParamValueQueue {
             let at = match state.points.push_within_capacity(point) {
                 Ok(()) => Some(state.points.len() - 1),
                 Err(point) => {
-                    self.dropped.add(1);
+                    self.evicted.add(1);
                     replace_latest_by(state.points.as_mut_slice(), point, |p| p.stamp)
                 }
             };
@@ -258,15 +286,16 @@ impl OutputParameterChangesImpl {
     }
 
     /// Points lost to the room since the list was built, by kind: the
-    /// plugin's `addPoint` past a queue's room or while the queue was held is
-    /// [`Losses::evicted`] (the list took the call and had no room), and each
-    /// `addParameterData` refused is [`Losses::refused`] (the list never took
-    /// it). Zero while the plugin stays within the room the list was built
+    /// plugin's `addPoint` past a queue's room is [`Losses::evicted`] (the
+    /// queue took the call and had no room), and each `addParameterData` or
+    /// `addPoint` refused, past the queues or while a queue was held, is
+    /// [`Losses::refused`] (the list never took it). Zero while the plugin stays within the room the list was built
     /// for. A stamp outside the block is no loss of this kind
     /// ([`points_outside_block`](Self::points_outside_block)).
     pub fn points_dropped(&self) -> Losses {
-        let added: u64 = self.queues.iter().map(|q| q.dropped.get()).sum();
-        Losses::evicted(added) + Losses::refused(self.refused.get())
+        let evicted: u64 = self.queues.iter().map(|q| q.evicted.get()).sum();
+        let refused: u64 = self.queues.iter().map(|q| q.refused.get()).sum();
+        Losses::evicted(evicted) + Losses::refused(refused + self.refused.get())
     }
 
     /// Points read by [`fill_changes`](Self::fill_changes) whose stamp was
@@ -289,13 +318,12 @@ impl OutputParameterChangesImpl {
     /// calls collects every call's points in order, and for an `out` built
     /// [`ParameterChanges::reserved`] this never allocates.
     ///
-    /// # Errors
-    ///
-    /// [`Busy`], counted in [`busy`](Self::busy), while a plugin thread is
-    /// inside the list or one of its queues: `out` keeps what it held before
-    /// the call ([`ParameterChanges::append_all_or_none`]).
+    /// While a plugin thread is inside the list or one of its queues the read
+    /// is [`OutputRead::Refused`], counted once in [`busy`](Self::busy): `out`
+    /// keeps what it held before the call
+    /// ([`ParameterChanges::append_all_or_none`]).
     #[must_use = "a refused read yields nothing"]
-    pub fn fill_changes(&self, out: &mut ParameterChanges, window: Window) -> Result<(), Busy> {
+    pub fn fill_changes(&self, out: &mut ParameterChanges, window: Window) -> OutputRead {
         let mut outside = 0;
         let read = out.append_all_or_none(|out| {
             let Some(live) = self.live.try_borrow() else {
@@ -315,7 +343,10 @@ impl OutputParameterChangesImpl {
         if read.is_some() {
             self.outside.add(outside);
         }
-        read.ok_or(Busy)
+        match read {
+            Some(()) => OutputRead::Delivered,
+            None => OutputRead::Refused { busy: 1 },
+        }
     }
 
     /// The frame of the block `stamp` names in `window`, clamped to its first
@@ -333,10 +364,9 @@ impl OutputParameterChangesImpl {
         })
     }
 
-    /// A hold on the list as a plugin thread inside `addParameterData` has one,
-    /// for a conformance test of what the host does while the plugin holds it.
-    #[cfg(any(test, feature = "conformance"))]
-    pub fn hold_list(&self) -> impl Sized + '_ {
+    /// A hold on the list as a plugin thread inside `addParameterData` has one.
+    #[cfg(test)]
+    pub(crate) fn hold_list(&self) -> impl Sized + '_ {
         self.live.borrow_mut()
     }
 
@@ -389,7 +419,8 @@ impl IParameterChangesTrait for OutputParameterChangesImpl {
     /// Past the list's queues it returns null, the failure the SDK's samples
     /// check for, counted in [`points_dropped`](OutputParameterChangesImpl::points_dropped);
     /// it never allocates. It also returns null, counted, while another
-    /// thread reads or adds to the list or holds the queue it would reuse.
+    /// thread reads or adds to the list or holds a live queue, whose id it
+    /// cannot read, or the queue it would reuse.
     unsafe fn addParameterData(&self, id: *const u32, index: *mut i32) -> *mut IParamValueQueue {
         // SAFETY: a COM out-parameter: null or valid for this call.
         let index = unsafe { Out::new(index) };
@@ -403,9 +434,22 @@ impl IParameterChangesTrait for OutputParameterChangesImpl {
                 self.refused.add(1);
                 return std::ptr::null_mut();
             };
-            let filed = self.queues[..*live]
-                .iter()
-                .position(|q| q.is_filed_under(param_id));
+            // A held queue's id is unreadable, so the call is refused: it may be
+            // the queue for `param_id`, and a second one would split its points.
+            let mut filed = None;
+            for (at, queue) in self.queues[..*live].iter().enumerate() {
+                match queue.is_filed_under(param_id) {
+                    Some(true) => {
+                        filed = Some(at);
+                        break;
+                    }
+                    Some(false) => {}
+                    None => {
+                        self.refused.add(1);
+                        return std::ptr::null_mut();
+                    }
+                }
+            }
             let at = match filed {
                 Some(at) => at,
                 None => {

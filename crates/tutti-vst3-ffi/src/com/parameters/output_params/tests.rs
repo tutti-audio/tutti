@@ -96,7 +96,7 @@ fn a_stamp_outside_the_call_is_clamped_into_it_and_counted_once() {
     ];
     plugin_emits(&changes, 9, &emitted);
     let mut out = ParameterChanges::reserved(1, 16);
-    assert_eq!(changes.fill_changes(&mut out, w), Ok(()));
+    assert_eq!(changes.fill_changes(&mut out, w), OutputRead::Delivered);
     let points = read(&out);
     assert_eq!(
         points,
@@ -128,11 +128,17 @@ fn a_stamp_past_one_window_never_lands_in_the_next() {
     let changes = list(1, 4);
     plugin_emits(&changes, 1, &[(4, 0.5)]);
     let mut out = ParameterChanges::reserved(1, 4);
-    assert_eq!(changes.fill_changes(&mut out, window(0, 4)), Ok(()));
+    assert_eq!(
+        changes.fill_changes(&mut out, window(0, 4)),
+        OutputRead::Delivered
+    );
     assert_eq!(read(&out), [(1, vec![(3, 0.5)])]);
     assert_eq!(changes.clear(), Ok(()));
     plugin_emits(&changes, 1, &[(0, 0.6)]);
-    assert_eq!(changes.fill_changes(&mut out, window(4, 4)), Ok(()));
+    assert_eq!(
+        changes.fill_changes(&mut out, window(4, 4)),
+        OutputRead::Delivered
+    );
     assert_eq!(read(&out), [(1, vec![(3, 0.5), (4, 0.6)])]);
     assert_eq!(changes.points_outside_block(), Losses::late(1));
 }
@@ -144,7 +150,10 @@ fn a_zero_length_window_counts_all_its_points() {
     plugin_emits(&changes, 1, &[(0, 0.5), (3, 0.5)]);
     plugin_emits(&changes, 2, &[(-1, 0.5)]);
     let mut out = ParameterChanges::reserved(2, 4);
-    assert_eq!(changes.fill_changes(&mut out, window(8, 0)), Ok(()));
+    assert_eq!(
+        changes.fill_changes(&mut out, window(8, 0)),
+        OutputRead::Delivered
+    );
     assert!(out.is_empty());
     assert_eq!(changes.points_outside_block(), Losses::late(3));
     assert_eq!(changes.points_dropped(), Losses::NONE);
@@ -188,13 +197,19 @@ fn a_held_queue_or_list_refuses_the_host_and_is_counted() {
     let mut out = ParameterChanges::reserved(2, 4);
     {
         let _plugin_in_addpoint = changes.hold_queue(1);
-        assert_eq!(changes.fill_changes(&mut out, window(0, 8)), Err(Busy));
+        assert_eq!(
+            changes.fill_changes(&mut out, window(0, 8)),
+            OutputRead::Refused { busy: 1 }
+        );
         assert!(out.is_empty(), "queue 0 was read, and is taken back");
         assert_eq!(changes.busy(), 1);
     }
     {
         let _plugin_in_addparameterdata = changes.hold_list();
-        assert_eq!(changes.fill_changes(&mut out, window(0, 8)), Err(Busy));
+        assert_eq!(
+            changes.fill_changes(&mut out, window(0, 8)),
+            OutputRead::Refused { busy: 1 }
+        );
         assert_eq!(changes.clear(), Err(Busy));
         assert_eq!(changes.busy(), 3);
     }
@@ -203,9 +218,17 @@ fn a_held_queue_or_list_refuses_the_host_and_is_counted() {
         2,
         "a refused clear leaves the list as it was"
     );
-    assert_eq!(changes.fill_changes(&mut out, window(0, 8)), Ok(()));
+    assert_eq!(
+        changes.fill_changes(&mut out, window(0, 8)),
+        OutputRead::Delivered
+    );
+    assert_eq!(
+        read(&out),
+        [(1, vec![(0, 0.5)]), (2, vec![(1, 0.5)])],
+        "the read after the hold delivers the points"
+    );
     assert_eq!(changes.clear(), Ok(()));
-    assert_eq!(changes.busy(), 3, "released, nothing is counted");
+    assert_eq!(changes.busy(), 3, "released, nothing is counted again");
     assert_eq!(changes.points_outside_block(), Losses::late(0));
 }
 
@@ -279,7 +302,10 @@ fn the_drain_into_a_reserved_set_does_not_allocate() {
     let mut out = ParameterChanges::reserved(4, 4);
     let first = out.point_storage();
     assert_no_alloc::assert_no_alloc(|| {
-        assert_eq!(changes.fill_changes(&mut out, window(2, 4)), Ok(()));
+        assert_eq!(
+            changes.fill_changes(&mut out, window(2, 4)),
+            OutputRead::Delivered
+        );
     });
     assert_eq!(out.point_storage(), first);
     assert_eq!(out.queues.len(), 4);
@@ -321,7 +347,10 @@ fn a_value_outside_the_unit_interval_is_clamped_at_the_read() {
     let changes = list(1, 4);
     plugin_emits(&changes, 1, &[(0, 7.0), (1, f64::NAN), (2, -3.0)]);
     let mut out = ParameterChanges::reserved(1, 4);
-    assert_eq!(changes.fill_changes(&mut out, window(0, 4)), Ok(()));
+    assert_eq!(
+        changes.fill_changes(&mut out, window(0, 4)),
+        OutputRead::Delivered
+    );
     assert_eq!(read(&out), [(1, vec![(0, 1.0), (1, 0.0), (2, 0.0)])]);
 }
 
@@ -336,10 +365,51 @@ fn a_refused_read_counts_no_point_outside_the_block() {
     let mut out = ParameterChanges::reserved(2, 4);
     {
         let _plugin_in_addpoint = changes.hold_queue(1);
-        assert_eq!(changes.fill_changes(&mut out, window(0, 8)), Err(Busy));
-        assert_eq!(changes.fill_changes(&mut out, window(0, 8)), Err(Busy));
+        assert_eq!(
+            changes.fill_changes(&mut out, window(0, 8)),
+            OutputRead::Refused { busy: 1 }
+        );
+        assert_eq!(
+            changes.fill_changes(&mut out, window(0, 8)),
+            OutputRead::Refused { busy: 1 }
+        );
     }
     assert_eq!(changes.points_outside_block(), Losses::late(0));
-    assert_eq!(changes.fill_changes(&mut out, window(0, 8)), Ok(()));
+    assert_eq!(
+        changes.fill_changes(&mut out, window(0, 8)),
+        OutputRead::Delivered
+    );
     assert_eq!(changes.points_outside_block(), Losses::late(1));
+}
+
+/// **A call that meets a held queue is refused and counted, never filed as a
+/// second queue or counted as an eviction**: `addParameterData` for an id
+/// while a live queue is held is null and leaves the list's queues as they
+/// were, and `addPoint` on the held queue is a refused point.
+/// Spec: vst3.IParameterChanges.addParameterData, vst3.IParamValueQueue.addPoint
+#[test]
+fn a_call_that_meets_a_held_queue_is_refused_not_split_or_evicted() {
+    let changes = list(2, 4);
+    plugin_emits(&changes, 7, &[(0, 0.5)]);
+    {
+        let _plugin_in_addpoint = changes.hold_queue(0);
+        let (queue, index) = plugin_queue(&changes, 7);
+        assert_eq!((queue.is_some(), index), (false, -1));
+        assert_eq!(changes.len(), 1, "no second queue for the held id");
+        assert_eq!(changes.points_dropped(), Losses::refused(1));
+    }
+    let queue = plugin_queue(&changes, 7).0.expect("the queue, released");
+    let held = {
+        let _plugin_in_getpoint = changes.hold_queue(0);
+        let mut at = -1;
+        // SAFETY: a COM call on a live object, with arguments valid for the call.
+        unsafe { queue.addPoint(1, 0.5, &mut at) }
+    };
+    assert_eq!(held, kResultFalse);
+    assert_eq!(
+        changes.points_dropped(),
+        Losses::refused(2),
+        "a point a held queue never took is refused, not evicted"
+    );
+    assert_eq!(plugin_reads(&changes, 0), [(0, 0.5)]);
 }

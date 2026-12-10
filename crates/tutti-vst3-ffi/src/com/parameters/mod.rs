@@ -8,8 +8,8 @@ mod param_queue;
 
 use super::Lost;
 
-pub use output_params::OutputParameterChangesImpl;
 pub(crate) use output_params::output_param_changes_ptr;
+pub use output_params::{OutputParameterChangesImpl, OutputRead};
 pub(crate) use param_changes::param_changes_ptr;
 pub use param_changes::{Busy, ParamStaging, ParameterChangesImpl};
 pub use param_queue::MIN_POINT_ROOM;

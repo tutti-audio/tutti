@@ -108,7 +108,6 @@ fn host::processor::Vst3Processor::flush_changes
 fn host::processor::Vst3Processor::flush_parameters
 fn host::processor::Vst3Processor::groups_dropped
 fn host::processor::Vst3Processor::input_event_list
-fn host::processor::Vst3Processor::input_param_list
 fn host::processor::Vst3Processor::is_processing
 fn host::processor::Vst3Processor::lists_busy
 fn host::processor::Vst3Processor::output_events_dropped

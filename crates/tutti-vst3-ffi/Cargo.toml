@@ -54,7 +54,9 @@ core-foundation-sys = "0.8"
 # `at_frame` and `unit_value`: the parameter points the tests build.
 tutti-plugin-types = { path = "../tutti-plugin-types", features = ["testing"] }
 assert_no_alloc = { version = "1", default-features = false }
-# `main_thread`: the token a test passes where an entry wants the main thread.
+# The `vst3-sdk` feature: `plugin_emits_point` and the other helpers that act as
+# a plugin through the COM ABI, and `main_thread`, the token a test passes where
+# an entry wants the main thread.
 tutti-fixtures = { path = "../../testing/tutti-fixtures", features = ["vst3-sdk"] }
 
 [package.metadata.docs.rs]

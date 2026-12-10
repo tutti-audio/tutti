@@ -227,11 +227,9 @@ impl ParameterChangesImpl {
         self.queues.len()
     }
 
-    /// A hold on queue `index` as a plugin thread inside `getPoint` has one,
-    /// for a conformance test of what the host does while the plugin holds it.
-    #[cfg(any(test, feature = "conformance"))]
-    #[doc(hidden)]
-    pub fn hold_queue_as_plugin(&self, index: usize) -> impl Sized + '_ {
+    /// A hold on queue `index` as a plugin thread inside `getPoint` has one.
+    #[cfg(test)]
+    pub(crate) fn hold_queue_as_plugin(&self, index: usize) -> impl Sized + '_ {
         self.queues[index].hold_as_plugin()
     }
 }

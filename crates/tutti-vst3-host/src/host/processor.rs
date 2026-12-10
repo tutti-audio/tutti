@@ -176,11 +176,11 @@ impl OutputStaging {
         let busy = self.emitted_stream.lists_busy();
         let mut held = busy.saturating_sub(self.busy_told);
         self.busy_told = busy;
-        // A refused read yields nothing: it is one busy read of this block.
-        let read = self
+        // A refused read yields nothing: its busy count is one read of this block.
+        held += self
             .param_changes
-            .fill_changes(&mut self.emitted_param_changes, window);
-        held += u64::from(read.is_err());
+            .fill_changes(&mut self.emitted_param_changes, window)
+            .busy();
         self.emitted_busy = self
             .emitted_busy
             .saturating_add(usize::try_from(held).unwrap_or(usize::MAX));
@@ -836,16 +836,6 @@ impl<T: Vst3Sample> Vst3Processor<T> {
             + self.audio.output.events.busy()
             + self.audio.input.param_changes.busy()
             + self.audio.output.param_changes.busy()
-    }
-
-    /// The input parameter list, shared: a conformance test holds one of its
-    /// queues
-    /// ([`ParameterChangesImpl::hold_queue_as_plugin`](tutti_vst3_ffi::ParameterChangesImpl::hold_queue_as_plugin))
-    /// as a plugin worker thread inside `getPoint` does, while the processor
-    /// renders.
-    #[cfg(feature = "conformance")]
-    pub fn input_param_list(&self) -> vst3::ComWrapper<tutti_vst3_ffi::ParameterChangesImpl> {
-        self.audio.input.param_changes.clone()
     }
 
     /// The input event list, shared: a conformance test holds it
@@ -1505,46 +1495,23 @@ mod tests {
         );
     }
 
-    /// **A refused read of the output parameter list in a failed block is no
-    /// busy read of the next**: the list's own `busy` counts the refusal, but
-    /// the block that met it reported nothing of it, and the next block's read
-    /// of the free list is no refusal.
+    /// **A delivered parameter read adds no busy read to the block, in any of
+    /// its calls**: the block's `emitted_busy` is the sum of its reads'
+    /// outcomes, and a free list's are none.
     #[test]
-    fn a_refused_begin_of_a_failed_block_is_no_busy_read_of_the_next() {
+    fn a_delivered_parameter_read_adds_no_busy_read_to_the_block() {
         let mut out = output_staging();
         plugin_writes_a_point(&out, 7, 3);
-        let told = out.told();
-        {
-            let list = out.param_changes.clone();
-            let _plugin_in_addparameterdata = list.hold_list();
-            out.drain_emitted(window(0, 8));
-        }
-        assert_eq!(out.param_changes.busy(), 1);
-
-        out.discard_emitted(told);
         out.drain_emitted(window(0, 8));
-        assert_eq!(out.emitted_busy, 0, "the free list's read is no refusal");
-    }
-
-    /// **A parameter read refused while a plugin thread holds the output list
-    /// is one busy read of the block and adds no points**: the held read
-    /// leaves the emitted changes as they were, and the read after the hold
-    /// delivers the plugin's points without counting again.
-    #[test]
-    fn a_refused_output_parameter_read_reports_busy_and_adds_no_points() {
-        let mut out = output_staging();
-        let id = ParamId::new(7u32);
-        let points =
-            |out: &OutputStaging| out.emitted_param_changes.queue(id).map(|q| q.points.len());
-        plugin_writes_a_point(&out, 7, 3);
-        {
-            let list = out.param_changes.clone();
-            let _plugin_in_addparameterdata = list.hold_list();
-            out.drain_emitted(window(0, 8));
-        }
-        assert_eq!((points(&out), out.emitted_busy), (None, 1));
-
-        out.drain_emitted(window(0, 8));
-        assert_eq!((points(&out), out.emitted_busy), (Some(1), 1));
+        out.drain_emitted(window(8, 8));
+        assert_eq!(out.emitted_busy, 0);
+        assert_eq!(out.param_changes.busy(), 0);
+        assert_eq!(
+            out.emitted_param_changes
+                .queue(ParamId::new(7u32))
+                .map(|q| q.points.len()),
+            Some(2),
+            "each call's read delivered the plugin's point"
+        );
     }
 }

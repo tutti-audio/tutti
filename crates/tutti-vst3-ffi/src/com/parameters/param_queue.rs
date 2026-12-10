@@ -185,9 +185,8 @@ impl ParamValueQueueImpl {
         self.state.try_borrow().map(|s| s.param_id)
     }
 
-    /// A hold on the queue as a plugin thread inside `getPoint` has one, for
-    /// a conformance test of what the host does while the plugin holds it.
-    #[cfg(any(test, feature = "conformance"))]
+    /// A hold on the queue as a plugin thread inside `getPoint` has one.
+    #[cfg(test)]
     pub(crate) fn hold_as_plugin(&self) -> impl Sized + '_ {
         self.state.borrow()
     }

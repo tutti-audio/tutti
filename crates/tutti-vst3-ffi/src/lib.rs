@@ -103,9 +103,9 @@ pub use com::RunLoopActivity;
 pub use com::SYSEX_OUT_ROOM;
 pub use com::{
     Busy, ComponentHandler, EVENT_CAPACITY, EventList, MIN_POINT_ROOM, NOTE_EXPRESSION_ROOM,
-    NOTIFICATION_CAPACITY, OutputParameterChangesImpl, PROGRESS_DESCRIPTION_CAPACITY, ParamStaging,
-    ParameterChangesImpl, ParameterEditEvent, PluginNotification, ProgressDescription,
-    ProgressEvent, ProgressKind, RestartFlags, Staged, Staging, UnitEvent,
+    NOTIFICATION_CAPACITY, OutputParameterChangesImpl, OutputRead, PROGRESS_DESCRIPTION_CAPACITY,
+    ParamStaging, ParameterChangesImpl, ParameterEditEvent, PluginNotification,
+    ProgressDescription, ProgressEvent, ProgressKind, RestartFlags, Staged, Staging, UnitEvent,
 };
 #[cfg(feature = "conformance")]
 #[doc(hidden)]

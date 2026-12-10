@@ -52,7 +52,8 @@ pub use event_list::{EVENT_CAPACITY, EventList, NOTE_EXPRESSION_ROOM, Staged, St
 pub(crate) use host_application::HostApplication;
 pub(crate) use lost::Lost;
 pub use parameters::{
-    Busy, MIN_POINT_ROOM, OutputParameterChangesImpl, ParamStaging, ParameterChangesImpl,
+    Busy, MIN_POINT_ROOM, OutputParameterChangesImpl, OutputRead, ParamStaging,
+    ParameterChangesImpl,
 };
 pub(crate) use parameters::{output_param_changes_ptr, param_changes_ptr};
 pub(crate) use plug_frame::HostPlugFrame;
