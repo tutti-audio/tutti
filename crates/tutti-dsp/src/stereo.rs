@@ -103,16 +103,10 @@ impl<F: Float + Lerp> WidthBank<F> {
         self.width.jump_to_target();
     }
 
-    /// Aims at `controls`: the width ramps over [`GAIN_RAMP`]. A width that is not
-    /// finite leaves the `retarget` as it is. No allocation.
+    /// Aims at `controls`: the width ramps over [`GAIN_RAMP`]. No allocation.
     pub fn retarget(&mut self, controls: &WidthControls) {
-        let w = controls.width;
-        if w.get().is_finite() {
-            self.width.retarget_by(
-                F::from_unit(StereoWidth::new_clamped(w.get())),
-                Steps::Fixed(self.steps),
-            );
-        }
+        self.width
+            .retarget_by(F::from_unit(controls.width), Steps::Fixed(self.steps));
     }
 
     /// Runs `input` into `output` at the width in force. No allocation.

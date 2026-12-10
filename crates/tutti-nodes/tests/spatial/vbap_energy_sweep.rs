@@ -45,7 +45,7 @@ fn tick(node: &mut VbapPannerNode<f32>, input: [f32; 2], out: &mut [f32]) {
 fn spread_reaches_the_stereo_width_path() {
     let mut node = vbap::<f32>(tutti_buffers::Bed::Surround51);
     assert_eq!(node.param_set().set(UnitParam::StereoWidth, 1.0), Ok(())); // the width>0 branch
-    aim(&node.param_set(), Azimuth::new(0.0), Elevation::new(0.0));
+    aim(&node.param_set(), Azimuth::new(0.0), Elevation::of(0.0));
 
     let mut out = vec![0.0f32; node.channels().count() as usize];
 

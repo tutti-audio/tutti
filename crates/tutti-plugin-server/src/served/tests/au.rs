@@ -280,7 +280,8 @@ fn run(
 fn test_au_enumerate_and_load() {
     use tutti_au_host::component;
 
-    let effects = component::enumerate_components_of_type(tutti_au_host::component::AuType::Effect);
+    let effects =
+        component::enumerate_components_of_type(tutti_plugin_types::AuComponentType::Effect);
     assert!(
         !effects.is_empty(),
         "Should find at least one AU effect on macOS"

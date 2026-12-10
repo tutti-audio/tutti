@@ -84,7 +84,7 @@ fn the_fdn_retargets_and_renders_without_allocating() {
             pre_delay: Seconds::new(0.05 * k),
             modulation: Bipolar::of(k),
             rate: Hz::new(0.1 + k),
-            width: StereoWidth::new(2.0 * k),
+            width: StereoWidth::clamped(2.0 * k),
             wet: Db::new(-12.0 * k),
         };
         let freeze = FreezeControls {

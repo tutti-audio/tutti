@@ -84,7 +84,7 @@ fn an_au_opened_in_mono_reports_one_output_channel() {
     let _g = AU_LOCK.lock();
     for unit in ACCEPTS_MONO {
         let info = unit.require();
-        let input_elements = u32::from(unit.au_type == tutti_au_host::AuType::Effect);
+        let input_elements = u32::from(unit.au_type == tutti_plugin_types::AuComponentType::Effect);
         let mut au = Au::new_with_config(
             info.component,
             config_at(ChannelLayout::MONO, input_elements),
@@ -140,7 +140,7 @@ fn a_refused_layout_reports_the_width_the_au_kept() {
     let _g = AU_LOCK.lock();
     for unit in REFUSES_MONO {
         let info = unit.require();
-        let input_elements = u32::from(unit.au_type == tutti_au_host::AuType::Effect);
+        let input_elements = u32::from(unit.au_type == tutti_plugin_types::AuComponentType::Effect);
         let mut au = Au::new_with_config(
             info.component,
             config_at(ChannelLayout::MONO, input_elements),
@@ -189,7 +189,7 @@ fn a_quad_request_is_honoured_where_the_au_takes_it() {
     let _g = AU_LOCK.lock();
     for unit in ACCEPTS_MONO {
         let info = unit.require();
-        let input_elements = u32::from(unit.au_type == tutti_au_host::AuType::Effect);
+        let input_elements = u32::from(unit.au_type == tutti_plugin_types::AuComponentType::Effect);
         let mut au = Au::new_with_config(
             info.component,
             config_at(ChannelLayout::QUAD, input_elements),
@@ -222,7 +222,7 @@ fn the_wiring_reports_the_configured_widths() {
     let _g = AU_LOCK.lock();
     for unit in ACCEPTS_MONO {
         let info = unit.require();
-        let input_elements = u32::from(unit.au_type == tutti_au_host::AuType::Effect);
+        let input_elements = u32::from(unit.au_type == tutti_plugin_types::AuComponentType::Effect);
         let au = Au::new_with_config(
             info.component,
             config_at(ChannelLayout::MONO, input_elements),
@@ -314,9 +314,9 @@ fn input_elements_agrees_with_the_input_element_count() {
     let mut without_input = 0usize;
 
     for au_type in [
-        tutti_au_host::AuType::Effect,
-        tutti_au_host::AuType::Instrument,
-        tutti_au_host::AuType::Mixer,
+        tutti_plugin_types::AuComponentType::Effect,
+        tutti_plugin_types::AuComponentType::Instrument,
+        tutti_plugin_types::AuComponentType::Mixer,
     ] {
         for info in tutti_au_host::component::enumerate_components_of_type(au_type) {
             let Ok(au) = Au::new(info.component, RATE, BLOCK) else {

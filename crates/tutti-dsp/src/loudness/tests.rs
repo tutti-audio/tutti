@@ -11,7 +11,7 @@ fn table_4_edges_are_closed_on_azimuth_and_open_on_elevation() {
     let at = |azimuth: f64, elevation: f64| {
         ChannelWeight::of(Direction::new(
             Azimuth::new(azimuth),
-            Elevation::new(elevation),
+            Elevation::of(elevation),
         )) == ChannelWeight::Surround
     };
     for sign in [1.0f64, -1.0] {

@@ -1232,7 +1232,7 @@ mod tests {
             );
         };
         let mut n = prepared_node(StereoWidthNode::<f32>::from(
-            StereoWidthConfig::new().width(StereoWidth::new(0.25)),
+            StereoWidthConfig::new().width(StereoWidth::of(0.25)),
         ));
         lands(&mut n, "prepare");
         set(&n, 1.5);

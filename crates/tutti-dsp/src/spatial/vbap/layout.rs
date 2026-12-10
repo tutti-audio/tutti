@@ -354,14 +354,12 @@ impl SpeakerLayout {
 
     /// Steps 1 to 3 of [`gains_into`](Self::gains_into), in `f64`, into `scratch`
     /// (`speaker_count` long).
-    fn unit_power_gains(&self, azimuth: Azimuth, elevation: Elevation, scratch: &mut [f64]) {
+    fn unit_power_gains(&self, azimuth: Azimuth, mut elevation: Elevation, scratch: &mut [f64]) {
         let azimuth = if self.has_rear_speakers {
             azimuth.wrap()
         } else {
             fold_to_front(azimuth)
         };
-
-        let mut elevation = Elevation::new_clamped(elevation.get());
 
         for _ in 0..MAX_ELEVATION_RETREATS {
             self.tuple_gains(Direction::new(azimuth, elevation), scratch);

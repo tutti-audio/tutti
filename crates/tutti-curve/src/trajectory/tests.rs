@@ -184,7 +184,7 @@ fn simplify_takes_its_tolerance_in_the_units_width() {
     use tutti_units::Elevation;
     let mut e = Trajectory::new();
     for (b, v) in [(0.0, 0.0), (1.0, 10.0 + 1e-9), (2.0, 20.0)] {
-        e.add_breakpoint(Breakpoint::new(Beat::new(b), Elevation::new(v)));
+        e.add_breakpoint(Breakpoint::new(Beat::new(b), Elevation::of(v)));
     }
     e.simplify(1e-12);
     assert_eq!(e.len(), 3, "a 1e-9 corner is above a 1e-12 tolerance");
