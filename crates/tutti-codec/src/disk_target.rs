@@ -7,9 +7,9 @@ use tutti_platform::Staged;
 /// path from the start ([`DiskTarget::InPlace`]).
 ///
 /// The two variants behave differently after a failure (a staged file is removed, an in-place
-/// file is left). Both replace an existing
-/// file by default and refuse one under [`create_new`](Self::create_new). A path
-/// ([`&Path`](Path), [`PathBuf`], [`&str`](str)) is the staged default.
+/// file is left). Both replace an existing file by default and refuse one under
+/// [`create_new`](Self::create_new). A path ([`&Path`](Path), [`PathBuf`], [`&str`](str))
+/// is the staged default.
 ///
 /// ```
 /// use tutti_codec::DiskTarget;
