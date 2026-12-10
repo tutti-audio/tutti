@@ -33,8 +33,9 @@ fn the_declared_bound_is_what_the_list_holds_and_the_intake_takes() {
         SampleRate::of(SAMPLE_RATE),
     )
     .expect("the reference plugin loads in process");
-    let mut node = client
-        .bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"));
+    let mut node = client.bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+        120.0,
+    )));
     // The activation's list holds 256 events (the intake's size) for the
     // notes, whatever the block; each parameter adds the protocol's rate for
     // the block the graph is prepared for.

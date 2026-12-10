@@ -14,7 +14,7 @@ fn at(frame: u64) -> Seconds {
 /// What a poll at `stand` places against: 120 bpm.
 fn poll(stand: &Stand) -> Poll<'_> {
     static MAP: std::sync::LazyLock<TempoMap> =
-        std::sync::LazyLock::new(|| TempoMap::constant(Bpm::of(120.0)).expect("a tempo"));
+        std::sync::LazyLock::new(|| TempoMap::constant(Bpm::of(120.0)));
     Poll {
         stand,
         tempo: Bpm::of(120.0),
@@ -36,7 +36,7 @@ fn rolling() -> Stand {
 }
 
 fn map(bpm: f64) -> Arc<TempoMap> {
-    Arc::new(TempoMap::constant(Bpm::of(bpm)).expect("a tempo"))
+    Arc::new(TempoMap::constant(Bpm::of(bpm)))
 }
 
 /// **A command is placed `CLOCK_LEAD` after its message's arrival frame.** The

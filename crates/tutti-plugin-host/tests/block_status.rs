@@ -62,7 +62,7 @@ fn node_at<F: Float>(
     let client =
         client_over::<FakeLoaded, F>(activation, prepare, descriptor, &wiring, [], 0, None)
             .expect("the fake is within a block's width");
-    let map = TempoMap::constant(Bpm::of(120.0)).expect("a tempo");
+    let map = TempoMap::constant(Bpm::of(120.0));
     (client.bind(TempoReader::fixed(Arc::new(map))), fake)
 }
 

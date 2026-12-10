@@ -5,9 +5,10 @@
 use tutti_fixtures::{RangeContract, check_range_contract, check_range_serde};
 use tutti_units::{Bpm, BpmOutOfRange};
 
-/// A tempo is finite and above zero, with no musical floor or ceiling.
+/// A tempo is finite and at least the smallest normal `f64`, with no musical
+/// ceiling: a subnormal is refused.
 #[test]
-fn a_tempo_is_finite_and_above_zero() {
+fn a_tempo_is_finite_and_at_least_the_smallest_normal_f64() {
     let c = RangeContract {
         new: Bpm::new,
         get: Bpm::get,
@@ -16,6 +17,7 @@ fn a_tempo_is_finite_and_above_zero() {
         invalid: &[
             0.0,
             -0.0,
+            f64::from_bits(1),
             -120.0,
             f64::NEG_INFINITY,
             f64::INFINITY,

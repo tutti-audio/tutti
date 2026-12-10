@@ -328,7 +328,7 @@ fn an_smpte_files_tracks_are_placed_in_beats_over_the_given_tempo_map() {
             RawEvent::note_on(1000, 0, 60, 100),
         ]
     };
-    let at = |tempo: f64| TempoMap::constant(Bpm::of(tempo)).expect("a tempo");
+    let at = |tempo: f64| TempoMap::constant(Bpm::of(tempo));
     let note_beats = |timelines: Vec<tutti_midi_file::SmfTimeline>| -> Vec<Beat> {
         timelines
             .iter()

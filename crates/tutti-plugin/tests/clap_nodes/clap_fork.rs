@@ -136,9 +136,9 @@ fn a_fork_renders_like_the_live_instance_from_its_state() {
 
     let fork = probe
         .client
-        .fork_instance(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-        )
+        .fork_instance(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+            120.0,
+        )))
         .expect("the probe forks");
     assert!(
         probe.client.plugin().id().is_some(),
@@ -159,9 +159,11 @@ fn a_fork_renders_like_the_live_instance_from_its_state() {
     }
 
     let mut live = Rig::new(
-        probe.client.bind(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-        ),
+        probe
+            .client
+            .bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+                120.0,
+            ))),
         SAMPLE_RATE,
         BLOCK,
     );
@@ -204,9 +206,9 @@ fn a_fork_and_the_live_instance_do_not_reach_each_other() {
 
     let fork = probe
         .client
-        .fork_instance(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-        )
+        .fork_instance(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+            120.0,
+        )))
         .expect("the probe forks");
     // The fork's own save flushed the -6 dB write to the live plugin, as every
     // save does. A write made after it, with no block run, is the host's alone:
@@ -248,9 +250,11 @@ fn a_fork_and_the_live_instance_do_not_reach_each_other() {
     };
 
     let mut live = Rig::new(
-        probe.client.bind(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-        ),
+        probe
+            .client
+            .bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+                120.0,
+            ))),
         SAMPLE_RATE,
         BLOCK,
     );
@@ -318,9 +322,9 @@ fn a_state_the_fresh_instance_refuses_is_a_named_fork_error() {
 
     let err = probe
         .client
-        .fork_instance(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-        )
+        .fork_instance(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+            120.0,
+        )))
         .expect_err("the fresh instance refuses the state");
     assert!(
         matches!(err, PluginForkError::LoadState(_)),
@@ -336,9 +340,11 @@ fn a_state_the_fresh_instance_refuses_is_a_named_fork_error() {
     let _controls = editor.insert(
         key,
         "plugin",
-        probe.client.bind(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-        ),
+        probe
+            .client
+            .bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+                120.0,
+            ))),
     );
     editor
         .wire_declared_outputs(vec![PortSource::Node(OutputPort::new(key, 0))])
@@ -386,9 +392,9 @@ fn a_fork_is_saved_and_restored_as_a_duplicate_and_a_project_save_is_not() {
 
     probe
         .client
-        .fork_instance(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-        )
+        .fork_instance(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+            120.0,
+        )))
         .expect("the fork saved for a duplicate and restored as one");
 }
 
@@ -401,9 +407,9 @@ fn a_plugin_that_cannot_save_its_state_is_a_named_fork_error() {
     let probe = load_probe(SAMPLE_RATE);
     let err = probe
         .client
-        .fork_instance(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-        )
+        .fork_instance(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+            120.0,
+        )))
         .expect_err("the live instance refuses to save");
     assert!(
         matches!(err, PluginForkError::SaveState(_)),
@@ -435,9 +441,11 @@ fn a_graph_holding_a_plugin_forks_and_renders_offline() {
     let _controls = editor.insert(
         key,
         "plugin",
-        probe.client.bind(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-        ),
+        probe
+            .client
+            .bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+                120.0,
+            ))),
     );
     editor
         .wire_declared_outputs(vec![PortSource::Node(OutputPort::new(key, 0))])
@@ -475,9 +483,9 @@ fn render_fork_of(client: PluginClient, blocks: usize) -> Editor {
     let _controls = editor.insert(
         key,
         "plugin",
-        client.bind(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-        ),
+        client.bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+            120.0,
+        ))),
     );
     editor
         .wire_declared_outputs(vec![PortSource::Node(OutputPort::new(key, 0))])
@@ -563,7 +571,9 @@ fn a_fork_of_a_dropped_plugin_is_live_gone() {
     let probe = load_probe(SAMPLE_RATE);
     let parts = probe
         .client
-        .bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"))
+        .bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+            120.0,
+        )))
         .into_parts();
     let source = parts.fork.expect("a plugin node is forkable");
     drop(parts.node);
@@ -614,9 +624,9 @@ fn a_dropped_forks_server_is_reaped() {
 
     let fork = probe
         .client
-        .fork_instance(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-        )
+        .fork_instance(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+            120.0,
+        )))
         .expect("the probe forks");
     let handle = fork.handle();
     let pid = handle.server_pid().expect("the fork has its own server");
@@ -650,9 +660,9 @@ fn a_failed_forks_server_is_reaped() {
     let _refuse = ProbeEnv::new().refuse_state_load(true);
     let err = probe
         .client
-        .fork_instance(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-        )
+        .fork_instance(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+            120.0,
+        )))
         .err();
     assert!(
         matches!(err, Some(PluginForkError::LoadState(_))),
@@ -663,8 +673,9 @@ fn a_failed_forks_server_is_reaped() {
 
 /// A live graph holding the plugin at key 9 on the main output, to export from.
 fn bound(client: PluginClient) -> PluginClient<Bound> {
-    client
-        .bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"))
+    client.bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+        120.0,
+    )))
 }
 
 fn live_graph(client: PluginClient<Bound>) -> (Editor, tutti_graph::Executor) {
@@ -1018,10 +1029,11 @@ fn a_clip_note_in_a_chunk_that_begins_mid_block_lands_on_its_frame() {
         let _controls = live.insert(
             key,
             "plugin",
-            probe.client.bind(
-                tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0))
-                    .expect("a tempo"),
-            ),
+            probe
+                .client
+                .bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+                    120.0,
+                ))),
         );
         feed_note(&mut live, key, NOTE_FRAME);
         live.wire_declared_outputs(vec![PortSource::Node(OutputPort::new(key, 0))])
@@ -1106,9 +1118,11 @@ fn a_clip_nodes_note_reaches_the_plugins_event_input_on_its_frame() {
     let _controls = live.insert(
         key,
         "plugin",
-        probe.client.bind(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-        ),
+        probe
+            .client
+            .bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+                120.0,
+            ))),
     );
     live.connect_events(
         EventInputPort::new(key, 0),
@@ -1221,10 +1235,11 @@ fn a_plugins_midi_out_keeps_its_place_against_its_audio() {
         let _controls = live.insert(
             key,
             "plugin",
-            probe.client.bind(
-                tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0))
-                    .expect("a tempo"),
-            ),
+            probe
+                .client
+                .bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+                    120.0,
+                ))),
         );
         let seen = tutti_fixtures::Record::new();
         live.insert(
@@ -1309,9 +1324,11 @@ fn an_export_is_aligned_when_the_plugin_latency_moves_offline() {
     let _controls = live.insert(
         key,
         "plugin",
-        probe.client.bind(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-        ),
+        probe
+            .client
+            .bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+                120.0,
+            ))),
     );
     for port in 0..inputs {
         live.connect_edge(EdgeId::into_port(
@@ -1441,9 +1458,11 @@ fn a_served_restore_loads_the_preset_and_the_state_into_a_fresh_served_instance(
         .expect("a declared parameter");
     // Blocks apply the write, so the state holds the gain.
     let mut live = Rig::new(
-        probe.client.bind(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-        ),
+        probe
+            .client
+            .bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+                120.0,
+            ))),
         SAMPLE_RATE,
         BLOCK,
     );
@@ -1521,16 +1540,18 @@ fn an_export_of_plugins_is_bit_identical_on_a_pool() {
     let _ = live.insert(
         NodeKey(9),
         "a",
-        a.client.bind(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-        ),
+        a.client
+            .bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+                120.0,
+            ))),
     );
     let _ = live.insert(
         NodeKey(10),
         "b",
-        b.client.bind(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-        ),
+        b.client
+            .bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+                120.0,
+            ))),
     );
     live.wire_declared_outputs(vec![
         PortSource::Node(OutputPort::new(NodeKey(9), 0)),
@@ -1602,7 +1623,7 @@ fn midi_past_the_chunks_capacity_is_counted() {
     let controls = probe.client.controls();
     let mut node = Direct::boxed(
         tutti_graph_node::IntoNode::into_node(probe.client.bind(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
+            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)),
         ))
         .0,
         SampleRate::of(SAMPLE_RATE),
@@ -1659,9 +1680,11 @@ fn a_fork_of_a_refused_rate_is_silent_and_a_failed_fault() {
     let _controls = editor.insert(
         key,
         "plugin",
-        probe.client.bind(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-        ),
+        probe
+            .client
+            .bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+                120.0,
+            ))),
     );
     editor
         .wire_declared_outputs(vec![PortSource::Node(OutputPort::new(key, 0))])

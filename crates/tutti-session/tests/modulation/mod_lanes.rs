@@ -68,7 +68,7 @@ fn an_export_plays_a_knob_written_after_the_lanes_were_built() {
 
     let timeline = Arc::new(OfflineTimeline::new(&OfflineTimelineConfig {
         start_beat: Beat::new(0.0),
-        tempo_map: Arc::new(tutti_tempo::TempoMap::constant(Bpm::of(120.0)).expect("a tempo")),
+        tempo_map: Arc::new(tutti_tempo::TempoMap::constant(Bpm::of(120.0))),
         sample_rate: SampleRate::of(RATE),
         loop_range: None,
     }));

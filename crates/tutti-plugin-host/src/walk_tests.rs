@@ -265,7 +265,7 @@ fn a_ramp_chunk_has_its_slope_and_its_cell_edges_are_no_entries() {
 #[test]
 fn a_stop_a_start_a_seek_and_a_wrap_are_entries() {
     let looped = LoopRange::new(Beat::new(1.0), Beat::new(2.0)).expect("a loop");
-    let mut rig = Rig::new(TempoMap::constant(Bpm::of(120.0)).expect("a tempo"));
+    let mut rig = Rig::new(TempoMap::constant(Bpm::of(120.0)));
     // 120 BPM: a frame is 1/24 000 beat. Playing from beat 1.5 in the loop
     // [1, 2]; stop at 100 (held at 1.5004), start again at 200, seek to
     // 1.9 at 300 (0.1 beat is 2 400 frames from the end: wrap at 2 700).
@@ -307,7 +307,7 @@ fn a_stop_a_start_a_seek_and_a_wrap_are_entries() {
 /// armed flag changed and everything else as it was.
 #[test]
 fn a_change_of_armed_alone_is_an_entry() {
-    let mut rig = Rig::new(TempoMap::constant(Bpm::of(120.0)).expect("a tempo"));
+    let mut rig = Rig::new(TempoMap::constant(Bpm::of(120.0)));
     let at = |f: usize| 1.0 + f as f64 / 24_000.0;
     let armed = rolling(120.0, 1.0).with_armed(true);
     let disarmed = rolling(120.0, at(100));
@@ -326,7 +326,7 @@ fn a_change_of_armed_alone_is_an_entry() {
 /// ran in the first call and saw only that call's `Env`.
 #[test]
 fn a_chunk_spanning_two_calls_sees_the_second_calls_seek() {
-    let mut rig = Rig::new(TempoMap::constant(Bpm::of(120.0)).expect("a tempo"));
+    let mut rig = Rig::new(TempoMap::constant(Bpm::of(120.0)));
     let first = block(64, rolling(120.0, 1.0), &[]);
     // The second call starts where the first ended (1 + 64 / 24 000) and
     // seeks to beat 8 at its frame 10.
@@ -347,7 +347,7 @@ fn a_chunk_spanning_two_calls_sees_the_second_calls_seek() {
 /// is not the stretch continued.
 #[test]
 fn a_seek_the_second_call_does_not_list_is_told_at_its_first_frame() {
-    let mut rig = Rig::new(TempoMap::constant(Bpm::of(120.0)).expect("a tempo"));
+    let mut rig = Rig::new(TempoMap::constant(Bpm::of(120.0)));
     let first = block(64, rolling(120.0, 1.0), &[]);
     let second = block(64, rolling(120.0, 8.0), &[]);
     let p = rig.chunk(128, &[first, second]);
@@ -428,7 +428,7 @@ fn a_point_the_engine_reaches_late_is_one_entry() {
 #[test]
 fn nine_changes_send_eight_count_one_and_the_ninth_waits_for_the_next_chunk() {
     assert_eq!(MAX_TRANSPORT_CHANGES, 8);
-    let mut rig = Rig::new(TempoMap::constant(Bpm::of(120.0)).expect("a tempo"));
+    let mut rig = Rig::new(TempoMap::constant(Bpm::of(120.0)));
     let seeks: Vec<(usize, TransportPosition)> = (0..8)
         .map(|i| (4 + 8 * i, rolling(120.0, 10.0 + i as f64)))
         .collect();

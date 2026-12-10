@@ -67,7 +67,7 @@ fn session() -> Session {
 fn timeline(tempo: f64) -> Arc<OfflineTimeline> {
     Arc::new(OfflineTimeline::new(&OfflineTimelineConfig {
         start_beat: Beat::new(0.0),
-        tempo_map: Arc::new(tutti_tempo::TempoMap::constant(Bpm::of(tempo)).expect("a tempo")),
+        tempo_map: Arc::new(tutti_tempo::TempoMap::constant(Bpm::of(tempo))),
         sample_rate: SampleRate::of(RATE),
         loop_range: None,
     }))

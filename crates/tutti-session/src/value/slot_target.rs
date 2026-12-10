@@ -157,7 +157,7 @@ impl<K: SlotKind> sealed::Store for SlotTarget<K> {
 /// the next [`Session::update`](crate::Session::update), as
 /// `session.transport_handle().tempo()` names it.
 ///
-/// A constant tempo is a one-step map, `tempo.to(TempoMap::constant(bpm)?)`;
+/// A constant tempo is a one-step map, `tempo.to(TempoMap::constant(bpm))`;
 /// a map by value works as it stands. The value is the **base**, the map
 /// the app writes: a write is read back at once, and the update publishes
 /// it with the meter and the other staged values. A live tempo the session

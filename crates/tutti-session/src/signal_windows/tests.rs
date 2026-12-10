@@ -12,7 +12,7 @@ fn region(start: usize, end: usize) -> Region {
 /// a window at beat 2 for 4 beats and one at beat 8 for 2.
 #[test]
 fn each_signal_region_is_a_window_at_its_start_for_its_length_in_beats() {
-    let map = TempoMap::constant(Bpm::of(120.0)).unwrap();
+    let map = TempoMap::constant(Bpm::of(120.0));
     let windows = windows_from_signal(
         &[region(SECOND, 3 * SECOND), region(4 * SECOND, 5 * SECOND)],
         &mut map.view(SampleRate::SR_48K),
@@ -29,7 +29,7 @@ fn each_signal_region_is_a_window_at_its_start_for_its_length_in_beats() {
 /// A scan with no signal is all silence, which no voice plays.
 #[test]
 fn no_signal_gives_no_windows() {
-    let map = TempoMap::constant(Bpm::of(120.0)).unwrap();
+    let map = TempoMap::constant(Bpm::of(120.0));
     assert!(windows_from_signal(&[], &mut map.view(SampleRate::SR_48K)).is_empty());
 }
 

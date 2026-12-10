@@ -248,7 +248,7 @@ fn two_outputs_of_different_formats_are_each_their_own_quantization_of_one_pass(
     let frames = 9_600;
     let timeline = OfflineTimeline::new(&OfflineTimelineConfig {
         start_beat: Beat::new(0.0),
-        tempo_map: Arc::new(TempoMap::constant(Bpm::of(120.0)).expect("a tempo")),
+        tempo_map: Arc::new(TempoMap::constant(Bpm::of(120.0))),
         sample_rate: RATE,
         loop_range: None,
     });

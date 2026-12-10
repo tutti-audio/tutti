@@ -48,8 +48,7 @@ fn unit() -> Direct<PluginNode<Vst2Loaded>> {
         SampleRate::of(SR),
     )
     .expect("the reference VST2 plugin must be built — see tutti-fixtures");
-    let tempo =
-        tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo");
+    let tempo = tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0));
     Direct::new(unit.bind(tempo), SampleRate::of(SR), BLOCK)
 }
 

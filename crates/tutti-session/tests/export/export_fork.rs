@@ -587,9 +587,7 @@ fn the_prepare_hook_sees_the_callers_timeline() {
     // A deliberately un-default transport: neither 120 BPM nor beat 0.
     let timeline = Arc::new(OfflineTimeline::new(&OfflineTimelineConfig {
         start_beat: tutti_units::Beat::new(16.0),
-        tempo_map: Arc::new(
-            tutti_tempo::TempoMap::constant(tutti_units::Bpm::of(90.0)).expect("a tempo"),
-        ),
+        tempo_map: Arc::new(tutti_tempo::TempoMap::constant(tutti_units::Bpm::of(90.0))),
         sample_rate: SampleRate::SR_44K1,
         loop_range: None,
     }));
@@ -625,9 +623,7 @@ fn a_main_output_exports_prepare_hook_sees_the_callers_timeline() {
     let (mut session, _node) = graph_with_one_node_on();
     let timeline = Arc::new(OfflineTimeline::new(&OfflineTimelineConfig {
         start_beat: tutti_units::Beat::new(4.0),
-        tempo_map: Arc::new(
-            tutti_tempo::TempoMap::constant(tutti_units::Bpm::of(90.0)).expect("a tempo"),
-        ),
+        tempo_map: Arc::new(tutti_tempo::TempoMap::constant(tutti_units::Bpm::of(90.0))),
         sample_rate: SampleRate::SR_44K1,
         loop_range: None,
     }));

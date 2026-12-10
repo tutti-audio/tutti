@@ -38,7 +38,7 @@ impl Default for OfflineTimelineConfig {
     fn default() -> Self {
         Self {
             start_beat: Beat::new(0.0),
-            tempo_map: Arc::new(TempoMap::constant(Bpm::default()).expect("120 BPM is a map")),
+            tempo_map: Arc::new(TempoMap::constant(Bpm::default())),
             sample_rate: SampleRate::SR_44K1,
             loop_range: None,
         }
@@ -60,7 +60,7 @@ impl Default for OfflineTimelineConfig {
 /// # use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig};
 /// let timeline = OfflineTimeline::new(&OfflineTimelineConfig {
 ///     start_beat: Beat::new(0.0),
-///     tempo_map: Arc::new(TempoMap::constant(Bpm::of(120.0))?),
+///     tempo_map: Arc::new(TempoMap::constant(Bpm::of(120.0))),
 ///     sample_rate: SampleRate::SR_44K1,
 ///     loop_range: None,
 /// });
@@ -69,7 +69,6 @@ impl Default for OfflineTimelineConfig {
 /// // At 120 BPM, that's 2 beats
 /// timeline.advance(Samples::new(44100));
 /// assert!((timeline.beat().get() - 2.0).abs() < 0.001);
-/// # Ok::<_, tutti_tempo::TempoError>(())
 /// ```
 ///
 /// # The frame is the source of truth
@@ -422,7 +421,7 @@ mod tests {
     use tutti_tempo::Transition;
 
     fn constant(bpm: f64) -> Arc<TempoMap> {
-        Arc::new(TempoMap::constant(Bpm::of(bpm)).expect("a tempo"))
+        Arc::new(TempoMap::constant(Bpm::of(bpm)))
     }
 
     /// An inverted region must not arm a loop that never wraps.

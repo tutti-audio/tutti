@@ -188,9 +188,11 @@ fn a_plugin_that_aborts_mid_render_leaves_the_host_alive_and_silent() {
     );
 
     let mut unit = Rig::new(
-        probe.client.bind(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-        ),
+        probe
+            .client
+            .bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+                120.0,
+            ))),
         SAMPLE_RATE,
         BLOCK,
     );
@@ -322,10 +324,11 @@ fn dropping_a_crashed_plugin_is_clean() {
 
     {
         let mut unit = Rig::new(
-            probe.client.bind(
-                tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0))
-                    .expect("a tempo"),
-            ),
+            probe
+                .client
+                .bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+                    120.0,
+                ))),
             SAMPLE_RATE,
             BLOCK,
         );

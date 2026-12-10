@@ -242,7 +242,7 @@ fn next_change_finds_the_next_point() {
     );
     assert_eq!(map.view(R).next_change(cuts[3]), Some(cuts[3]));
     assert_eq!(map.view(R).next_change(Frame::new(cuts[3].get() + 1)), None);
-    let constant = TempoMap::constant(tutti_units::Bpm::of(120.0)).unwrap();
+    let constant = TempoMap::constant(tutti_units::Bpm::of(120.0));
     assert_eq!(
         constant.view(R).next_change(Frame::new(0)),
         None,
@@ -316,7 +316,7 @@ fn chord_error_stays_under_a_fraction_of_a_frame() {
 #[test]
 fn a_step_cell_has_the_segments_exact_tempo() {
     for bpm in [133.3, 120.0, 97.7, 61.3] {
-        let map = TempoMap::constant(Bpm::of(bpm)).unwrap();
+        let map = TempoMap::constant(Bpm::of(bpm));
         for i in 0..100_000u64 {
             let c = map
                 .view(R)
