@@ -11,10 +11,6 @@ use tutti_platform::MainThreadMarker;
 use tutti_plugin_types::{Loaded, MainWork, MainWorkHandle, PluginError, Prepare, WindowHandle};
 
 /// The constant 120 BPM a plugin node's tests render under.
-///
-/// # Panics
-///
-/// Panics when the tempo reader cannot be built, which a constant 120 BPM never is.
 pub fn tempo() -> tutti_timeline::TempoReader {
     tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0))
 }

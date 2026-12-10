@@ -1,6 +1,6 @@
 //! `TempoMap::stepped_to` against hand-computed beats and seconds.
 
-use tutti_tempo::{TempoMap, TempoPoint, Transition};
+use tutti_tempo::{TempoError, TempoMap, TempoPoint, Transition};
 use tutti_units::{Beat, Bpm};
 
 fn bpm(x: f64) -> Bpm {
@@ -178,7 +178,10 @@ fn a_repeated_tempo_is_no_change() {
 #[test]
 fn a_tempo_the_map_cannot_hold_is_refused() {
     let slowest = TempoMap::constant(Bpm::of(f64::MIN_POSITIVE));
-    assert!(slowest.stepped_to(Beat::new(4.0), bpm(120.0)).is_err());
+    assert_eq!(
+        slowest.stepped_to(Beat::new(4.0), bpm(120.0)).unwrap_err(),
+        TempoError::Unrepresentable(0)
+    );
 }
 
 /// `transition_to` is the three named steps chosen by value.
