@@ -2,6 +2,7 @@
 
 use tutti_midi_protocol::Midi2Translator;
 use tutti_ump::{MidiChannel, NoteNumber};
+use tutti_units::Calls;
 
 /// The notes a plugin may name in an expression at once. A plugin sounds a few
 /// dozen voices; past this the oldest ended entry is evicted for a new note, or
@@ -52,7 +53,7 @@ pub struct OutputStream {
     buses_dropped: u64,
     full_dropped: u64,
     sysex_dropped: u64,
-    lists_busy: u64,
+    lists_busy: Calls,
     untranslated_dropped: u64,
 }
 
@@ -75,7 +76,7 @@ impl OutputStream {
             buses_dropped: 0,
             full_dropped: 0,
             sysex_dropped: 0,
-            lists_busy: 0,
+            lists_busy: Calls::ZERO,
             untranslated_dropped: 0,
         }
     }
@@ -125,17 +126,17 @@ impl OutputStream {
         self.untranslated_dropped
     }
 
-    /// Blocks whose output list a plugin thread held when the host came to read
-    /// it, so nothing of it was read, since construction.
+    /// The reads of an output list a plugin thread held when the host came to
+    /// drain it, so nothing of it was read, since construction.
     #[must_use]
-    pub fn lists_busy(&self) -> u64 {
+    pub fn lists_busy(&self) -> Calls {
         self.lists_busy
     }
 
     /// The events lost since construction: expressions dropped, events on a bus
     /// past the Groups, events a full block list had no room for, SysEx that did
-    /// not fit, events with no UMP form, and one for each block whose list could
-    /// not be read. What the host reports as lost MIDI, by its change from block
+    /// not fit, events with no UMP form, and one for each read of a list that
+    /// could not be read. What the host reports as lost MIDI, by its change from block
     /// to block. An eviction is not here: it loses a mapping, not an event, and any
     /// expression it later costs is already in `expressions_dropped`
     /// ([`notes_evicted`](Self::notes_evicted) is its own reading).
@@ -145,7 +146,8 @@ impl OutputStream {
             + self.buses_dropped
             + self.full_dropped
             + self.sysex_dropped
-            + self.lists_busy
+            // One lost event per unreadable read.
+            + self.lists_busy.get()
             + self.untranslated_dropped
     }
 
@@ -170,7 +172,7 @@ impl OutputStream {
     }
 
     pub(super) fn count_list_busy(&mut self) {
-        self.lists_busy += 1;
+        self.lists_busy += Calls::new(1);
     }
 
     /// The plugin started `note` on `channel` under `id` (`-1` is no id). A full
