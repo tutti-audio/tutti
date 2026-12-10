@@ -121,35 +121,22 @@ impl Walk {
 }
 
 /// Replaces `path` with what `fill` writes, leaving the old file if anything
-/// fails. The temp file is a sibling so the rename stays on one filesystem
-/// (a cross-device rename fails with EXDEV), named by the process id: the
-/// pedal's writers are serialized per path by the scan's claim. Keeps the pedal
-/// whole across a crash. Safe only under that claim: a second writer in the
-/// process would share the temp name.
+/// fails. The temp file is a `NamedTempFile` in the target's directory, so the
+/// rename stays on one filesystem and a second writer of the path has a temp of
+/// its own. Keeps the pedal whole across a crash.
 pub(super) fn replace_file(
     path: &Path,
     fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent)?;
-    }
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(format!(".tmp-{}", std::process::id()));
-    let tmp = PathBuf::from(tmp);
-    let written = (|| {
-        let mut f = std::fs::File::create(&tmp)?;
-        fill(&mut f)?;
-        // Durability across power loss cannot be observed by a test; the
-        // contract this function's tests pin is the old-or-new one.
-        f.sync_all()?;
-        std::fs::rename(&tmp, path)
-    })();
-    if written.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    written
+    let dir = path.parent().unwrap_or(Path::new(""));
+    std::fs::create_dir_all(dir)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    fill(tmp.as_file_mut())?;
+    // Durability across power loss cannot be observed by a test; the
+    // contract this function's tests pin is the old-or-new one.
+    tmp.as_file().sync_all()?;
+    tmp.persist(path)?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -225,6 +212,53 @@ mod tests {
         let absent = FileFacts::read(dir.path().join("gone.vst3"));
         assert!(!absent.exists());
         assert_eq!(absent, FileFacts::Missing);
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect()
+    }
+
+    /// Two writers of one path never share a temporary: it ends as exactly one
+    /// of the payloads, whole, and nothing else is left in the directory.
+    #[test]
+    fn two_threads_replacing_one_path_leave_one_whole_payload_and_no_temporary() {
+        use std::io::Write;
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("pedal");
+        let payloads = [vec![b'a'; 1 << 16], vec![b'b'; 1 << 16]];
+        std::thread::scope(|scope| {
+            for payload in &payloads {
+                let path = &path;
+                scope.spawn(move || {
+                    for _ in 0..20 {
+                        replace_file(path, |f| f.write_all(payload)).unwrap();
+                    }
+                });
+            }
+        });
+        let read = std::fs::read(&path).unwrap();
+        assert!(payloads.contains(&read), "a torn or foreign payload");
+        assert_eq!(names(dir.path()), ["pedal"]);
+    }
+
+    /// A failed fill leaves the old file and no temporary.
+    #[test]
+    fn a_failed_fill_keeps_the_old_file_and_leaves_no_temporary() {
+        use std::io::Write;
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("pedal");
+        std::fs::write(&path, b"old").unwrap();
+        let err = replace_file(&path, |f| {
+            f.write_all(b"half")?;
+            Err(std::io::Error::other("disk full"))
+        })
+        .expect_err("the fill failed");
+        assert_eq!(err.kind(), std::io::ErrorKind::Other);
+        assert_eq!(std::fs::read(&path).unwrap(), b"old");
+        assert_eq!(names(dir.path()), ["pedal"]);
     }
 
     #[cfg(unix)]

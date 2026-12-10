@@ -105,7 +105,6 @@ fn a_refused_commit_keeps_the_complete_file_and_leaves_the_target() {
     let kept = err.kept().to_path_buf();
     assert_eq!(err.kind(), ErrorKind::AlreadyExists);
     assert!(err.to_string().contains(&kept.display().to_string()));
-    assert_eq!(err.into_source().kind(), ErrorKind::AlreadyExists);
     assert_eq!(
         std::fs::read(&kept).unwrap(),
         b"new",
@@ -122,7 +121,7 @@ fn create_new_refuses_a_target_that_appears_after_the_staging() {
     std::fs::write(&target, b"raced").unwrap();
     let err = file.commit().unwrap_err();
     assert_eq!(std::fs::read(err.kept()).unwrap(), b"new");
-    assert_eq!(err.into_source().kind(), ErrorKind::AlreadyExists);
+    assert_eq!(err.kind(), ErrorKind::AlreadyExists);
     assert_eq!(std::fs::read(&target).unwrap(), b"raced");
 }
 
@@ -180,32 +179,20 @@ fn a_staging_equals_its_clone_and_differs_by_target_or_create_new() {
     assert_ne!(staged, staged.clone().create_new());
 }
 
-/// **A kept file stays at the path `keep` returns with the bytes written, and
-/// the target is untouched.**
-#[test]
-fn a_kept_file_holds_the_written_bytes_and_the_target_is_untouched() {
-    let dir = tempfile::tempdir().unwrap();
-    let target = dir.path().join("a.bin");
-    std::fs::write(&target, b"old").unwrap();
-    let kept = stage(Staged::new(&target), b"partial").keep();
-    assert_ne!(kept, target);
-    assert_eq!(std::fs::read(&kept).unwrap(), b"partial");
-    assert_eq!(std::fs::read(&target).unwrap(), b"old");
-    assert_eq!(names(dir.path()).len(), 2);
-}
-
-/// **A file whose keeper was used outlives its drop**, as a writer that lost
-/// the file to an error needs.
+/// **A file whose keeper was used outlives its drop** with the bytes written, and
+/// the target is untouched, as a writer that lost the file to an error needs.
 #[test]
 fn a_file_whose_keeper_fired_is_left_by_its_drop() {
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("a.bin");
+    std::fs::write(&target, b"old").unwrap();
     let file = stage(Staged::new(&target), b"partial");
     let temp = file.temp().to_path_buf();
     file.keeper().keep();
     drop(file);
     assert_eq!(std::fs::read(&temp).unwrap(), b"partial");
-    assert!(!target.exists());
+    assert_eq!(std::fs::read(&target).unwrap(), b"old");
+    assert_eq!(names(dir.path()).len(), 2);
 }
 
 #[test]

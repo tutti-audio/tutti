@@ -40,17 +40,16 @@ use crate::error::EncodeError;
 ///
 /// ```
 /// # #[cfg(feature = "encode-wav")] {
-/// use tutti_codec::{EncoderOptions, EncoderSink, Format, IntDepth, IntPcm, Pcm, Spec};
+/// use tutti_codec::{DiskTarget, EncoderOptions, EncoderSink, Format, IntDepth, IntPcm, Pcm, Spec};
 /// use tutti_buffers::{Interleaved, Sink};
 /// use tutti_units::SampleRate;
 /// use tutti_buffers::{ChannelLayout, ChannelSet};
-/// use tutti_platform::InPlace;
 ///
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let dir = tempfile::tempdir()?;
 /// let pcm = Pcm::Int(IntPcm::new(IntDepth::Int24));
 /// let spec = Spec::of_channels(Format::Wav(pcm), ChannelSet::default_for(ChannelLayout::STEREO), SampleRate::SR_48K);
-/// let mut out = EncoderSink::<f32>::new(EncoderOptions::new(&spec).file(InPlace::new(&dir.path().join("tone.wav"))).create()?);
+/// let mut out = EncoderSink::<f32>::new(EncoderOptions::new(&spec).file(DiskTarget::from(dir.path().join("tone.wav")).in_place()).create()?);
 /// let frames = [0.5, -0.5, 0.25, -0.25]; // two stereo frames
 /// out.write(Interleaved::new(&frames, ChannelLayout::STEREO)?).expect("the write lands");
 /// out.finalize()?;

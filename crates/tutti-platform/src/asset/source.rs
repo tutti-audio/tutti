@@ -17,9 +17,9 @@ impl<T: Read + Seek + Send + ?Sized> ReadSeek for T {}
 
 /// A cache key for one source: two equal identities name the same content.
 ///
-/// It is opaque. A path's identity carries its [`FileStamp`], so a file that changed
-/// is another identity; a source of bytes carries an id minted once per source,
-/// never an address, so a freed source's key is not reused.
+/// It is opaque. A path's identity carries its file's stamp (length and modification
+/// time), so a file that changed is another identity; a source of bytes carries an id
+/// minted once per source, never an address, so a freed source's key is not reused.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Identity(Key);
 
@@ -135,7 +135,7 @@ impl Open for BytesSource {
 /// is cheap to clone: clones share the source and keep the [`identity`](Self::identity).
 ///
 /// - A path opens a `File` on every [`open`](Self::open). Its identity is the
-///   path with the file's [`FileStamp`] as of the call that made the asset, so a file
+///   path with the file's stamp as of the call that made the asset, so a file
 ///   edited since is another asset; it is `None` when the file cannot be stamped.
 /// - Bytes open a cursor over the shared buffer, with no copy. Their identity is
 ///   minted when the asset is made, so two assets of equal bytes differ and a
@@ -208,7 +208,7 @@ impl Asset {
     }
 
     /// The cache key, taken now; see [`Open::identity`]. A file's key is its path and
-    /// its current [`FileStamp`], so a file changed since the last call has a new key;
+    /// its current stamp, so a file changed since the last call has a new key;
     /// `None` for a source that is not cached.
     #[must_use]
     pub fn identity(&self) -> Option<Identity> {

@@ -14,14 +14,14 @@
 //!   `ChannelSet`, and `ChannelSet::default_for` states the engine's order for a bare width.
 //! - `EncoderOptions::new(&spec)` is how a file is begun: chained options (`dither_seed`,
 //!   `planned`, `limit_frames`), then `wrap(sink)` for an `Encoder` over any `Write + Seek`, or
-//!   `file(target)` for the `FileOptions` of a file (a path, a `Staged` or an `InPlace`, held as a
-//!   `DiskTarget`) and `create()` for a `FileEncoder`. An `Encoder` has a fallible `write(block)`
-//!   and `finish()`. A `FileEncoder` is staged by default: it writes beside the path and moves the file into place on `finish`
-//!   (which returns `()`: the file is synced and closed first, so nothing holds it open);
-//!   dropping it first removes the file, and so does `finish` after a failed `write`. An
-//!   `InPlace` target writes the path from the start, and a recording cut short is kept. An
-//!   existing file at the path is replaced unless the target is `create_new`
-//!   (`EncodeError::Exists`).
+//!   `file(target)` for the `FileOptions` of a file (a path, a `Staged` or a `DiskTarget`) and
+//!   `create()` for a `FileEncoder`. An `Encoder` has a fallible `write(block)` and `finish()`.
+//!   A `FileEncoder` is staged by default: it writes beside the path and moves the file into
+//!   place on `finish` (which returns `()`: the file is synced and closed first, so nothing
+//!   holds it open); dropping it first removes the file, and so does `finish` after a failed
+//!   `write`. An in-place `DiskTarget` writes the path from the start, and a recording cut
+//!   short is kept. An existing file at the path is replaced unless the target is
+//!   `create_new` (`EncodeError::Exists`).
 //! - `EncoderSink` is the file sink, `FileIn`'s mirror: a `Sink` over a `FileEncoder`, for any
 //!   `Format` the build can write. It keeps the first write error (later writes are skipped and
 //!   return `SinkFailed`), and `finalize` is `FileEncoder::finish_keeping`, so a recording cut

@@ -353,8 +353,8 @@ impl<'a> EncoderOptions<'a> {
     }
 
     /// Goes on to a file at `target`, whose [`FileOptions`] hold where the bytes go and what
-    /// happens to what is there: a path, or a [`Staged`](tutti_platform::Staged) or an
-    /// [`InPlace`](tutti_platform::InPlace) for a [`DiskTarget`] of its own.
+    /// happens to what is there: a path, a [`Staged`](tutti_platform::Staged), or a
+    /// [`DiskTarget`] of its own ([`DiskTarget::in_place`] writes at the path).
     pub fn file(self, target: impl Into<DiskTarget>) -> FileOptions<'a> {
         FileOptions {
             options: self,
@@ -395,8 +395,15 @@ impl FileOptions<'_> {
         let path = target.path().to_path_buf();
         let exists = || EncodeError::Exists { path: path.clone() };
         let (sink, keep, at) = match target {
-            DiskTarget::InPlace(in_place) => {
-                let file = in_place.open().map_err(|e| {
+            DiskTarget::InPlace { create_new, .. } => {
+                let mut open = std::fs::OpenOptions::new();
+                open.write(true);
+                if create_new {
+                    open.create_new(true);
+                } else {
+                    open.create(true).truncate(true);
+                }
+                let file = open.open(&path).map_err(|e| {
                     if e.kind() == io::ErrorKind::AlreadyExists {
                         exists()
                     } else {
@@ -766,7 +773,7 @@ impl Kept {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unfinished {
     /// Where the file is: beside the path it was meant for, or the path itself for an
-    /// [`InPlace`](tutti_platform::InPlace) file.
+    /// [in-place](DiskTarget::in_place) file.
     pub path: PathBuf,
     /// Whether the file's header describes the frames kept: `true` when the
     /// header now states the lengths of the frames on disk (a WAV or AIFF that

@@ -373,12 +373,6 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
         "a conversion from measured beats that can fail on the input: the beats' count and order are the caller's, not a value's",
     ),
     ty(
-        "crates/tutti-platform/",
-        "FileStamp::of",
-        CTOR,
-        "stamping a file: the failure is the file's metadata, not a value's",
-    ),
-    ty(
         "crates/tutti-dsp/",
         "Polarity::new",
         CTOR,

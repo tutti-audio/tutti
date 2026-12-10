@@ -325,13 +325,13 @@ mod tests {
         assert_eq!(told.trim(), std::process::id().to_string());
     }
 
-    /// **A partial result is never read as a result**: a staging file left by a
-    /// probe that died mid-write is not one (it is a crash), and a cut-short
-    /// file at the result path is refused as a protocol fault, not decoded.
+    /// **A partial result is never read as a result**: a file beside the result
+    /// path is not one (the probe died without writing it: a crash), and a
+    /// cut-short file at the result path is refused as a protocol fault, not decoded.
     #[test]
     fn a_partial_result_file_is_not_a_result() {
         let dir = TempDir::new().unwrap();
-        let staged = stand_in(&dir, "printf 'TPRB\\001' > \"$2.tmp\"");
+        let staged = stand_in(&dir, "printf 'TPRB\\001' > \"$2.other\"");
         let result = probe(&staged, Duration::from_secs(10));
         assert_eq!(
             result.unwrap_err(),
