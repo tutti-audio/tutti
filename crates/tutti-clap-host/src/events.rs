@@ -2081,10 +2081,11 @@ impl OutputEventList {
         self.block_end = Some(frames);
     }
 
-    /// The order mark the list takes if `event` is kept, or `None` (counted
-    /// as refused) when it is at or past the block's end or before the
-    /// latest one kept. Moves nothing: `push` commits the mark once the
-    /// event is stored.
+    /// The order mark the list takes if `event` is kept, or `None` when it is
+    /// at or past the block's end or before the latest one kept (the refusal
+    /// is counted here). A note end, and any event of a list with no block, is
+    /// admitted with the mark unchanged. Moves no mark: `push` commits the
+    /// returned one once the event is stored.
     fn admits(&mut self, event: &PluginEvent<'_>) -> Option<u32> {
         let Some(block_end) = self.block_end else {
             return Some(self.last_time);
@@ -2122,18 +2123,20 @@ impl OutputEventList {
         &self.events
     }
 
-    /// Pushes the plugin's `try_push` refused (the plugin was told `false`):
-    /// one at or past the end of the block, or earlier than one already kept
-    /// (within a block; a note end is exempt), and those
-    /// made past their room rather than grown into: an event other
-    /// than `PARAM_VALUE` past [`OutputRooms::new`]'s room,
-    /// or a `PARAM_VALUE` past the room set with
-    /// [`OutputRooms::params`]'s room whose id is not one of the
-    /// plugin's parameters (a listed one keeps its latest value instead), or
-    /// an event of another space or smaller than its type's struct, or a SysEx
-    /// message longer than a pool buffer or with none free.
-    /// Counted since the list was built; zero while the plugin stays within
-    /// the room.
+    /// Pushes the plugin's `try_push` refused (the plugin was told `false`),
+    /// counted since the list was built; zero while the plugin stays within
+    /// the room and the block's time order.
+    ///
+    /// Refused for time order: an event at or past the end of the block, or
+    /// earlier than one already kept in the block (a note end is exempt and
+    /// moves no mark).
+    ///
+    /// Refused for room: an event other than `PARAM_VALUE` past
+    /// [`OutputRooms::new`]'s room, a `PARAM_VALUE` past the room set with
+    /// [`OutputRooms::params`] whose id is not one of the plugin's parameters
+    /// (a listed one keeps its latest value instead), an event of another
+    /// space or smaller than its type's struct, or a SysEx message longer than
+    /// a pool buffer or with none free.
     pub fn events_refused(&self) -> u64 {
         self.refused
     }

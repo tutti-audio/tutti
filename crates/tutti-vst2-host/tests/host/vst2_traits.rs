@@ -4,7 +4,9 @@
 //! The plugin's switches, capture and trace are process-global, so every test
 //! holds [`PROBE_LOCK`].
 
-use crate::probe::{call_void, preset_trace, probe_call, read_capture, set_switch_bool, trace};
+use crate::probe::{
+    call_void, preset_trace, probe_call, read_capture, set_switch_bool, set_switch_i32, trace,
+};
 use std::sync::MutexGuard;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use tutti_buffers::InputOutput;
@@ -92,14 +94,6 @@ impl Probe {
             Err(refused) => panic!("the plugin refused: {}", refused.reason),
         }
     }
-}
-
-fn set_late_latency(samples: i32) {
-    probe_call(b"tutti_vst2_probe_set_late_latency\0", |sym| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: extern "C" fn(i32) = unsafe { std::mem::transmute(*sym) };
-        f(samples);
-    });
 }
 
 fn fire_io_changed(latency: i32, inputs: i32) -> isize {
@@ -1010,7 +1004,7 @@ fn an_io_changed_callback_restarts_the_plugin_and_renders_its_new_pins() {
     let mut driven = Driven::activated(&probe);
     // The probe settles its latency at each resume, so the figure it announces is the one
     // the restart reads.
-    set_late_latency(2048);
+    set_switch_i32(b"tutti_vst2_probe_set_late_latency\0", 2048);
     clear_trace();
     assert_eq!(fire_io_changed(2048, 4), 1, "the host handles it");
     driven.pass();
@@ -1177,9 +1171,9 @@ fn a_display_update_raised_during_activation_reaches_the_host() {
 #[test]
 fn a_rate_change_that_moves_the_latency_is_told() {
     let probe = Probe::acquire();
-    set_late_latency(0);
+    set_switch_i32(b"tutti_vst2_probe_set_late_latency\0", 0);
     let mut driven = Driven::activated(&probe);
-    set_late_latency(1537);
+    set_switch_i32(b"tutti_vst2_probe_set_late_latency\0", 1537);
     let wanted = prepare().with_rate(SampleRate::SR_96K);
     driven.drive(Event::Op(HostOp::Reconfigure(wanted)));
     assert_eq!(driven.state.stage(), Stage::Active);

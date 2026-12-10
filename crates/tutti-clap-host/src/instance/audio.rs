@@ -281,9 +281,10 @@ impl ClapProcessor {
     }
 
     /// Output events the plugin pushed that were refused: the plugin's
-    /// `try_push` returned `false` for an event outside the block or earlier
-    /// than one already pushed (a note end is exempt), or past its room
-    /// rather than the host growing its list on the audio thread. The rooms are separate: 256 events other
+    /// `try_push` returned `false`: for time order, an event outside the
+    /// block or earlier than one already pushed (a note end is exempt); for
+    /// room, an event past its room rather than the host growing its list on
+    /// the audio thread. The rooms are separate: 256 events other
     /// than parameter values (notes, MIDI, expressions), so a parameter flood
     /// never refuses a note-off, and every parameter's points for a block of
     /// the block size it was activated for. Past the parameter room
