@@ -233,8 +233,8 @@ impl CfPlist {
 /// the unchecked conversion killed the test binary with SIGBUS
 /// (`tests/au_misbehaving.rs`). `CFGetTypeID` is the documented way to ask what an
 /// object is, but it dereferences, and it faults on a word that is not a CF
-/// reference, so a plausibility gate runs first. Both halves measured on macOS 15
-/// arm64:
+/// reference, so a plausibility gate runs first. The gate's two halves are
+/// pinned values:
 ///
 /// | value | bit 63 | 8-aligned |
 /// |---|---|---|
@@ -576,7 +576,7 @@ mod tests {
         );
 
         // Misaligned AND untagged: the shape recovered from a CFData header when
-        // it is misread as an `AUPreset`. `CFGetTypeID` faults on this (measured),
+        // it is misread as an `AUPreset`. `CFGetTypeID` faults on this,
         // so the plausibility gate must reject it before the dereference. Bit 63
         // is clear here, which is what separates it from a tagged CFString.
         let garbage = 0x2bc1_3900_1484usize as coreaudio_sys::CFStringRef;

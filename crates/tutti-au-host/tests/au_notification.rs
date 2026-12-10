@@ -471,7 +471,7 @@ fn a_project_load_through_property_50_notifies_listeners() {
 fn measure_tail(unit: &support::corpus::AuRef) -> (f32, f32) {
     let n = BLOCK as usize;
     // A ±0.9 square wave: broadband, loud, and deterministic. Deterministic
-    // matters — the thresholds below are calibrated to exact measured values.
+    // matters — the thresholds below are calibrated to exact pinned values.
     let loud: Vec<Vec<f32>> = (0..2)
         .map(|_| {
             (0..n)
@@ -519,7 +519,7 @@ fn measure_tail(unit: &support::corpus::AuRef) -> (f32, f32) {
 /// - AUReverb2: no-reset `0.003877`, after reset exactly `0.000000`
 ///
 /// The assertion is `reset <= no_reset * 0.5`, roughly 3.7x looser than the
-/// worst measured ratio, so ordinary AU revisions do not break it while a reset
+/// worst pinned ratio, so ordinary AU revisions do not break it while a reset
 /// that silently did nothing (ratio ~1.0) fails immediately.
 ///
 /// Every smallness check is paired with a finiteness check, because `peak()`
@@ -551,7 +551,7 @@ fn reset_clears_a_reverb_tail() {
             after_reset <= no_reset * 0.5,
             "{}: reset did not clear the tail — first silent block was \
              {after_reset:.6} after reset vs {no_reset:.6} without it \
-             (measured 0.171456 vs 1.277472 for AUMatrixReverb, 0.0 vs \
+             (pinned 0.171456 vs 1.277472 for AUMatrixReverb, 0.0 vs \
              0.003877 for AUReverb2)",
             unit.label
         );
@@ -574,7 +574,7 @@ fn the_reset_residual_is_zero_for_reverb2_and_small_for_matrix_reverb() {
     let (_, reverb2_after) = measure_tail(&REVERB2);
     assert_eq!(
         reverb2_after, 0.0,
-        "AUReverb2 measured exactly 0.0 for the first silent block after a \
+        "AUReverb2 is pinned at exactly 0.0 for the first silent block after a \
          reset over 10 trials; it now reports {reverb2_after:e}"
     );
 

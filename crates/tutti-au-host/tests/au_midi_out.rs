@@ -7,16 +7,16 @@
 //!
 //! ## What is and is not exercised here, stated plainly
 //!
-//! **No AU installed on this machine emits MIDI.** All 138
-//! registered components were probed for `kAudioUnitProperty_MIDIOutputCallbackInfo`
+//! **No AU installed on this machine emits MIDI.** Every
+//! registered component is probed for `kAudioUnitProperty_MIDIOutputCallbackInfo`
 //! at global, input and output scope, before and after `AudioUnitInitialize` —
-//! zero publish it. `no_installed_au_publishes_midi_output_info` re-runs that sweep
+//! none publishes it. `no_installed_au_publishes_midi_output_info` re-runs that sweep
 //! as a test, so the claim is checked rather than recorded.
 //!
 //! So **end-to-end delivery is unexercised.** Nothing here proves an AU's notes
 //! reach the sink, because nothing on this machine produces any. What *is* proven:
 //!
-//! * the info read reports what was measured, over the whole registry;
+//! * the info read reports what is pinned, over the whole registry;
 //! * the callback installs and uninstalls without crashing, and stops delivering
 //!   after removal;
 //! * the packet→`WireMidi` decode is driven **directly**, against hand-built
@@ -294,7 +294,7 @@ fn accepting_the_callback_write_does_not_mean_the_au_emits_midi() {
             .install_midi_output(Box::new(|_, _| {}))
             .unwrap_or_else(|e| {
                 panic!(
-                    "{}: measured to ACCEPT the MIDIOutputCallback write despite \
+                    "{}: pinned to ACCEPT the MIDIOutputCallback write despite \
                  publishing no outputs, got {e:?}. If this AU now refuses, the \
                  asymmetry documented in midi_out.rs no longer holds.",
                     unit.label
@@ -447,7 +447,7 @@ fn no_delivery_arrives_after_the_callback_is_withdrawn() {
     // expected count and end-to-end delivery is NOT what this test proves.
     assert!(
         au.midi_output_info().is_none(),
-        "DLSMusicDevice was measured to publish no MIDI outputs; if it now does, \
+        "DLSMusicDevice was pinned to publish no MIDI outputs; if it now does, \
          this test's zero-call expectation is no longer the right one"
     );
     assert_eq!(
@@ -634,8 +634,8 @@ fn the_decode_covers_exactly_what_send_midi_encodes() {
 
 /// One packet carrying several messages yields several events.
 ///
-/// Apple's own packer does this — measured: `90 3E 5A 90 40 50` goes into a single
-/// 6-byte packet — so a decoder that handed the whole `data` blob to a
+/// Apple's own packer does this (`90 3E 5A 90 40 50` goes into a single
+/// 6-byte packet), so a decoder that handed the whole `data` blob to a
 /// one-message parser drops the second note. Every event from a multi-message
 /// packet carries that packet's timestamp, which is correct: the packet is the
 /// timing unit.
@@ -793,7 +793,7 @@ fn an_orphan_data_byte_is_dropped() {
 /// byte-for-byte indistinguishable from one that genuinely carries 64: both are
 /// legal, and both windows are inside the allocation the AU sized. The decoder
 /// therefore reads the whole declared window and finds messages in the AU's own
-/// slack — which is the *plugin's* bug, and the measured behaviour asserted below
+/// slack — which is the *plugin's* bug, and the pinned behaviour asserted below
 /// rather than hidden.
 ///
 /// What the host must guarantee is narrower and is what is actually pinned:

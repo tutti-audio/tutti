@@ -305,7 +305,7 @@ fn loading_a_preset_changes_parameter_values() {
     assert!(
         moved * 2 >= params.len(),
         "only {moved} of {} parameters moved away from preset {}'s values, so \
-         the restore below would be vacuous (measured: 13 of 16 move)",
+         the restore below would be vacuous",
         params.len(),
         presets[0].number
     );
@@ -489,7 +489,7 @@ fn a_bypassed_effect_passes_audio_through_unchanged() {
 
     let render_once = |bypass: bool| -> Vec<Vec<f32>> {
         // A fresh instance per case: AUDistortion has a 512-sample decay tail
-        // (measured: per-block energy 0.348 → 9.9e-6 → 6.0e-8 → 3.5e-10), so
+        // (per-block energy falls 0.348 → 9.9e-6 → 6.0e-8 → 3.5e-10), so
         // toggling bypass on one instance would leave the previous mode's tail
         // bleeding into the next block and the comparison would be measuring
         // the tail, not the bypass.
@@ -541,8 +541,8 @@ fn a_bypassed_effect_passes_audio_through_unchanged() {
     );
 
     // Peak is the coarse, shape-independent version of the same claim: the
-    // impulse survives bypass at unity (measured 1.000000) and is attenuated by
-    // the distortion (measured 0.587368).
+    // impulse survives bypass at unity (1.000000) and is attenuated by
+    // the distortion (0.587368).
     assert!(
         (peak(&bypassed) - 1.0).abs() <= 1e-6,
         "bypassed peak was {} — a unit impulse must survive bypass at unity",

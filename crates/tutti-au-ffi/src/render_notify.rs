@@ -107,12 +107,10 @@ pub struct RenderNotification {
 pub enum ParamEvent {
     /// Jump to `value`, notionally at `buffer_offset` frames into the block.
     ///
-    /// **`buffer_offset` is ignored by every Apple unit** —
-    /// offsets 0/128/256/384 produce bit-identical output on all six units
-    /// probed, so the change lands at the block start regardless. It is carried
-    /// because it is Apple's ABI and a host must not silently rewrite what it
-    /// was asked to schedule, but do not build sample-accurate placement on it
-    /// without measuring the specific plugin.
+    /// **`buffer_offset` carries no sample-accuracy guarantee**: the host does
+    /// not rely on a unit honouring it, and the change may land at the block
+    /// start. It is carried because it is Apple's ABI and a host must not
+    /// silently rewrite what it was asked to schedule.
     Immediate {
         /// Frames into the block at which the change notionally applies.
         buffer_offset: u32,

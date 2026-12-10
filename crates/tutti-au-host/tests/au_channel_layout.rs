@@ -82,15 +82,15 @@ fn assert_status<T: std::fmt::Debug>(result: Result<T, AuError>, want: i32, what
 // ------------------------------------------------------ supported layout tags
 
 /// Each unit that publishes `SupportedChannelLayoutTags` reports exactly the
-/// sequence measured on this machine.
+/// sequence pinned on this machine.
 ///
 /// The whole sequence is asserted, in order, rather than a count or a
 /// non-emptiness: the failure being guarded is a **truncated or misordered**
 /// array walk — an off-by-one in the chunk loop, elements silently dropped — and
 /// every one of those passes "at least one tag".
 ///
-/// See `LAYOUT_TAG_UNITS` for what each row measured and why. Only 11 of the ~38
-/// units probed answer this property at all; the refusers are asserted separately
+/// See `LAYOUT_TAG_UNITS` for what each row pins and why. Only the units in
+/// `LAYOUT_TAG_UNITS` answer this property; the refusers are asserted separately
 /// by `units_without_layout_tags_report_an_empty_list`.
 /// Spec: au.prop.SupportedChannelLayoutTags
 #[test]
@@ -166,7 +166,7 @@ fn units_without_layout_tags_report_an_empty_list() {
         for dir in BusDirection::ALL {
             assert!(
                 au.supported_layout_tags(dir, 0).is_empty(),
-                "{} {dir}: measured to refuse SupportedChannelLayoutTags with \
+                "{} {dir}: pinned to refuse SupportedChannelLayoutTags with \
                  {INVALID_PROPERTY}; an empty list is how that is reported",
                 unit.label
             );
@@ -224,7 +224,7 @@ fn the_description_sentinel_reports_no_channel_count() {
 // ------------------------------------------------------- current layout (read)
 
 /// Reading the current layout returns the tag the AU holds, on every unit
-/// measured to have one.
+/// pinned to have one.
 /// Spec: au.prop.AudioChannelLayout
 #[test]
 fn the_current_layout_is_read_from_the_au() {
@@ -313,7 +313,7 @@ fn a_supported_layout_at_the_matching_width_is_accepted_and_sticks() {
         let (mut au, accepted_width) = open_at_output_width(unit, RATE, BLOCK, *width);
         assert_eq!(
             accepted_width, *width,
-            "{}: the AU was measured to accept a {width}-channel output; without \
+            "{}: the AU was pinned to accept a {width}-channel output; without \
              that width the layout assertion below is meaningless",
             unit.label
         );
@@ -321,7 +321,7 @@ fn a_supported_layout_at_the_matching_width_is_accepted_and_sticks() {
 
         au.set_layout_tag(dir, 0, *tag).unwrap_or_else(|e| {
             panic!(
-                "{} {dir} at {width}ch: setting {tag} was measured to succeed, \
+                "{} {dir} at {width}ch: setting {tag} was pinned to succeed, \
                  got {e:?}",
                 unit.label
             )
@@ -357,7 +357,7 @@ fn a_supported_layout_at_the_matching_width_is_accepted_and_sticks() {
 /// Both refusal reasons are covered by the table, and they are separate findings:
 ///
 /// * a tag the AU publishes, at a width that does not match it. This is what
-///   makes the acceptance test's width column meaningful — without a measured
+///   makes the acceptance test's width column meaningful — without a pinned
 ///   mismatch, `Quadraphonic` succeeding at 4 channels could be luck.
 /// * a tag the AU never publishes at all.
 ///
@@ -448,7 +448,7 @@ fn the_same_advertised_tag_is_refused_at_stereo_and_accepted_when_widened() {
     let (mut quad, w) = open_at_output_width(unit, RATE, BLOCK, 4);
     assert_eq!(
         w, 4,
-        "{}: the AU was measured to accept a 4-channel output",
+        "{}: the AU was pinned to accept a 4-channel output",
         unit.label
     );
     quad.set_layout_tag(BusDirection::Output, 0, AuLayoutTag::Quadraphonic)
@@ -514,7 +514,7 @@ fn a_tag_survives_the_round_trip_through_audio_toolbox() {
 
 // ------------------------------------------------------------- element names
 
-/// The Apple unit that names its buses reports exactly the names measured.
+/// The Apple unit that names its buses reports exactly the names pinned.
 ///
 /// DLSMusicDevice is the only Apple AU on this machine that publishes element
 /// names, and its second output is literally called "unused" — which is precisely
@@ -528,7 +528,7 @@ fn element_names_read_back_what_the_au_published() {
         let dir = direction(*is_output);
         let got = au.element_name(dir, *element).unwrap_or_else(|e| {
             panic!(
-                "{} {dir}[{element}]: measured to be named {expected:?}, got {e:?}",
+                "{} {dir}[{element}]: pinned to be named {expected:?}, got {e:?}",
                 unit.label
             )
         });
@@ -667,7 +667,7 @@ fn the_element_name_boundary_is_the_bus_count() {
         assert_eq!(
             au.bus_count(dir),
             *element,
-            "{} {dir}: element {element} was measured to be the first \
+            "{} {dir}: element {element} was pinned to be the first \
              out-of-range index, so it must equal the bus count",
             unit.label
         );

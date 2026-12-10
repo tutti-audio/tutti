@@ -64,8 +64,7 @@ const BLOCK: u32 = 512;
 /// `(reference, gain_parameter_id)`.
 ///
 /// Defined here rather than in `support/corpus.rs` because it is this suite's
-/// fixture alone. Parameter `900` is `Gain` on both, range `-96..=12` dB —
-/// measured, and load-bearing for
+/// fixture alone. Parameter `900` is `Gain` on both, range `-96..=12` dB, and load-bearing for
 /// [`a_mapped_cc_actually_moves_the_parameter`]: a mapping is only observable
 /// through a parameter whose value the host can read back.
 const IMPLEMENTERS: &[(AuRef, u32)] = &[(SAMPLER, 900), (MIDI_SYNTH, 900)];
@@ -106,7 +105,7 @@ fn the_capability_gate_agrees_with_the_table_read() {
         let au = unit.open(RATE, BLOCK);
         assert!(
             au.supports_parameter_midi_mapping(),
-            "{} implements property 41 (measured), so the gate must say so",
+            "{} implements property 41 (pinned), so the gate must say so",
             unit.label
         );
         au.parameter_midi_mappings().unwrap_or_else(|e| {
@@ -120,7 +119,7 @@ fn the_capability_gate_agrees_with_the_table_read() {
         let au = unit.open(RATE, BLOCK);
         assert!(
             !au.supports_parameter_midi_mapping(),
-            "{} does not implement property 41 (measured), so the gate must say no",
+            "{} does not implement property 41 (pinned), so the gate must say no",
             unit.label
         );
         let err = au
@@ -184,7 +183,7 @@ fn exactly_two_installed_components_implement_the_mapping_family() {
     assert!(
         unexpected.is_empty(),
         "a component implements kAudioUnitProperty_AllParameterMIDIMappings that \
-         was not measured to: {unexpected:?}. THIS IS GOOD NEWS — it is a third \
+         is not listed in `IMPLEMENTERS`: {unexpected:?}. THIS IS GOOD NEWS — it is a third \
          unit the mapping path can be tested against. Confirm it round-trips a \
          mapping, then add it to `IMPLEMENTERS` and to this test's `expected`. \
          Do NOT relax this assertion to make it pass."
@@ -252,7 +251,7 @@ fn nothing_implements_the_deprecated_midi_control_mapping_property() {
         hits.is_empty(),
         "kAudioUnitProperty_MIDIControlMapping (17) is implemented by {hits:?}. \
          THIS IS GOOD NEWS: the deprecated read-only form was skipped precisely \
-         because 0 of 59 components answered it, making a decoder untestable. \
+         because no Apple component answers it, making a decoder untestable. \
          A hit means the AudioUnitMIDIControlMapping fallback can now be written \
          against a real unit. Write it — do NOT delete this assertion."
     );
@@ -438,7 +437,7 @@ fn the_any_note_flag_survives_a_real_au() {
 /// **same** parameter keeps one, the last.
 ///
 /// Both halves are Apple's documented rule ("there can be only one mapping per
-/// parameter … it replaces the previous mapping") and both were measured. The
+/// parameter … it replaces the previous mapping") and the corpus pins both. The
 /// comparison is order-insensitive because AUSampler returns the table
 /// reordered — an index-wise assertion would fail for the wrong reason.
 #[test]
@@ -927,7 +926,7 @@ fn an_unarmed_hot_map_read_answers_noerr_not_the_documented_error() {
         assert_eq!(
             status,
             coreaudio_sys::noErr as i32,
-            "{}: measured deviation — an unarmed HotMap read answers noErr, not \
+            "{}: pinned deviation — an unarmed HotMap read answers noErr, not \
              the kAudioUnitErr_InvalidPropertyValue the header specifies. If this \
              now fails, the OS has started honouring the header and \
              `midi_map::hot_map`'s mStatus==0 rule can be revisited.",
@@ -982,7 +981,7 @@ fn the_au_does_not_validate_the_parameter_id() {
 
     assert!(
         accepted && table.contains(&nonsense),
-        "measured: {} accepts a mapping for nonexistent parameter {BOGUS} with \
+        "pinned: {} accepts a mapping for nonexistent parameter {BOGUS} with \
          noErr and stores it (accepted={accepted}, table={table:?}). If this now \
          fails the AU has started validating, which is GOOD NEWS — relax \
          `add_parameter_midi_mapping`'s docs rather than this assertion.",

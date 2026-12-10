@@ -349,7 +349,7 @@ fn repeated_open_close_cycles_stay_balanced() {
             //    pre-close sample. That is why the earlier nullness-only version
             //    of this test passed with a deliberate double release.
             //  * The absolute count is not ours to predict: AppKit and the
-            //    plugin's own object graph hold references too (measured: AUDelay
+            //    plugin's own object graph hold references too (AUDelay
             //    5, AULowpass 3, DLSMusicDevice 58, all bit-stable across
             //    cycles). So assert the *delta* — `close` must give up exactly the
             //    one reference `open` took.

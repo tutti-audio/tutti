@@ -289,7 +289,7 @@ struct ProbeHostCallbacks {
             *mut f64,
         ) -> sys::OSStatus,
     >,
-    // v2 is never called: a unit that pulls only v1 is the measured case (see
+    // v2 is never called: a unit that pulls only v1 is a supported case (see
     // `transport.rs`), and the host must serve it.
     _transport_state2: *mut c_void,
 }

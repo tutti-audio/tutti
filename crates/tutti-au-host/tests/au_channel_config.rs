@@ -77,7 +77,7 @@ fn config_at(layout: ChannelLayout, input_elements: u32) -> StreamConfig {
 /// The headline capability: an AU opened in mono reports **one** output channel
 /// and renders.
 ///
-/// 12 of the 15 Apple units probed accept a 1-channel
+/// The corpus units in `ACCEPTS_MONO` accept a 1-channel
 /// format and initialize at it. `ACCEPTS_MONO` names the corpus members that do.
 #[test]
 fn an_au_opened_in_mono_reports_one_output_channel() {
@@ -94,7 +94,7 @@ fn an_au_opened_in_mono_reports_one_output_channel() {
         assert_eq!(
             au.num_outputs(),
             1,
-            "{}: measured to accept a 1-channel format, so the host must report \
+            "{}: pinned to accept a 1-channel format, so the host must report \
              1 output channel — a 2 here means the stereo floor is back",
             unit.label
         );
@@ -149,7 +149,7 @@ fn a_refused_layout_reports_the_width_the_au_kept() {
         assert_eq!(
             au.num_outputs(),
             2,
-            "{}: measured to REFUSE a mono output format (-10868), so the host \
+            "{}: pinned to REFUSE a mono output format (-10868), so the host \
              must report the 2 channels the AU kept, not the 1 requested",
             unit.label
         );
@@ -197,7 +197,7 @@ fn a_quad_request_is_honoured_where_the_au_takes_it() {
         assert_eq!(
             au.num_outputs(),
             4,
-            "{}: measured to accept a 4-channel format",
+            "{}: pinned to accept a 4-channel format",
             unit.label
         );
         au.initialize()
@@ -372,7 +372,7 @@ fn input_elements_agrees_with_the_input_element_count() {
     }
 
     // Both legs must actually have been walked, or the assertion above proved
-    // nothing. Lower bounds, not the exact measured 45/7, so a machine with a
+    // nothing. Lower bounds, not the exact 45/7, so a machine with a
     // different plugin set still exercises the property.
     assert!(
         with_input >= 10,
@@ -566,7 +566,7 @@ fn block_size_and_sample_rate_do_not_clobber_each_other() {
 /// not running at — `process` would then admit frame counts past what the AU
 /// allocated for.
 ///
-/// CAVEAT on what this proves locally: every Apple unit measured accepts every
+/// CAVEAT on what this proves locally: every corpus unit accepts every
 /// block size offered (64 … 8192), so the *rejection* branch is not driven on
 /// this machine. `AuError::BlockSizeRejected` is what would carry it, and this
 /// test is the standing guarantee that the two agree for whatever an AU does —

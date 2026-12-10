@@ -222,7 +222,7 @@ fn each_half_carries_its_own_phase_flag() {
 /// This is the property that makes the notify useful for metering: on post-render
 /// `ioData` holds what the AU actually produced. Apple documents the buffer list
 /// as nullable in general ("Can be null in the notification that input is
-/// available"), so this asserts the *measured* behaviour for the post half of a
+/// available"), so this asserts the pinned behaviour for the post half of a
 /// real effect render rather than assuming it.
 #[test]
 fn post_render_exposes_the_buffers_the_au_produced() {
@@ -642,7 +642,7 @@ fn the_can_ramp_flag_is_a_claim_not_a_guarantee() {
         assert_eq!(
             (p.range.min, p.range.max),
             (lo, hi),
-            "the measured range is pinned so a changed parameter is caught"
+            "the range is pinned so a changed parameter is caught"
         );
     }
 
@@ -679,7 +679,7 @@ fn the_can_ramp_flag_is_a_claim_not_a_guarantee() {
     assert!(
         diff < 1.0e-6,
         "BEHAVIOUR CHANGE: AUSpatialMixer advertises CanRamp on \
-         parameter {param_id} but was measured NOT to honour it (envelopes \
+         parameter {param_id} but is pinned NOT to honour it (envelopes \
          identical to 0.000000000 over 5 runs). It now differs by {diff}, which \
          means either the AU started ramping or this host started scheduling \
          differently. Both are worth knowing — re-measure before relaxing this.\n\
@@ -743,7 +743,7 @@ fn scheduling_does_not_validate_the_parameter_id() {
     );
     assert!(
         ramp_result.is_ok(),
-        "a ramp on a non-rampable parameter was measured to return noErr; got \
+        "a ramp on a non-rampable parameter is pinned to return noErr; got \
          {ramp_result:?}"
     );
 }

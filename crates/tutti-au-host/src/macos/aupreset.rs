@@ -20,19 +20,18 @@
 //!
 //! Feeding one AU's `ClassInfo` to a different AU is an untrusted-input path: the
 //! `data` value is an opaque blob the AU casts to its own internal state struct.
-//! Two facts about the AU's own check:
+//! The host's own check, [`AuError::PresetIdentityMismatch`], is what stands
+//! between a mislabelled file and corrupt plugin state:
 //!
-//! * A dictionary whose identity keys name a different AU is *refused* with
-//!   `kAudioUnitErr_InvalidPropertyValue` (-10851).
-//! * The AU checks the **identity keys, not the blob**. A dictionary relabelled
-//!   with the AU's own `type`/`subtype`/`manufacturer` is *accepted* and the AU
-//!   adopts garbage parameter values: audibly, a silent plugin the user cannot
-//!   explain.
+//! * A dictionary whose identity keys name a different AU is refused before it
+//!   reaches the AU.
+//! * The identity keys are all the host can compare, not the blob. A dictionary
+//!   relabelled with the AU's own `type`/`subtype`/`manufacturer` passes the
+//!   check, and an AU may adopt garbage parameter values from it: audibly, a
+//!   silent plugin the user cannot explain.
 //!
-//! So the AU trusts the identity keys it is handed and does not re-derive them
-//! from the blob: **the host is the only thing standing between a mislabelled
-//! file and corrupt plugin state**. Validation here is not redundant with the
-//! AU's own check; it is the layer the AU's check delegates to.
+//! So the host does not rely on the AU to re-derive the identity from the blob:
+//! validation here is the layer that decides whether a file may be applied.
 //!
 //! ## What "matches" means
 //!

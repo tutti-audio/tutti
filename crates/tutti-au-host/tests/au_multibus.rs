@@ -16,8 +16,8 @@
 //!
 //! ## The corpus, and why mixers joined it
 //!
-//! Effects and instruments are nearly all single-bus: all 22 Apple effects
-//! measured are exactly 1 in / 1 out, and only DLSMusicDevice (0 in / **2 out**)
+//! Effects and instruments are nearly all single-bus: the corpus's Apple effects
+//! are exactly 1 in / 1 out, and only DLSMusicDevice (0 in / **2 out**)
 //! breaks the pattern among instruments. The mixers are where AUv2's multi-bus
 //! and per-element-parameter features are actually used — AUMatrixMixer is 64 in
 //! / 4 out — so `support/corpus.rs` gained three of them.
@@ -565,7 +565,7 @@ fn a_mixer_publishes_a_parameter_strip_per_input_bus() {
          replicated per bus, not partitioned across them"
     );
 
-    // The output scope has its own, different strip: 5 parameters, measured.
+    // The output scope has its own, different strip: 5 parameters.
     let out = parameters::list_at(&unit, ParamAddress::on_bus(BusDirection::Output, 0));
     assert_eq!(
         out.len(),

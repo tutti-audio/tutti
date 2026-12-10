@@ -105,7 +105,7 @@ fn a_value_strings_parameter_enumerates_them() {
 ///
 /// This is the trap the implementation had to avoid, pinned so a later "tidy-up"
 /// cannot reintroduce it: AUNBandEQ's "Type" answers the value-strings property
-/// with 11 labels while leaving the flag clear (flags `0xd8100000`, measured). A
+/// with 11 labels while leaving the flag clear (flags `0xd8100000`, pinned). A
 /// host that checked the flag first would render a filter-type menu as bare
 /// floats.
 #[test]
@@ -121,7 +121,7 @@ fn value_strings_are_not_gated_on_the_flag_that_under_reports() {
 
     assert!(
         !type_param.values_have_strings,
-        "AUNBandEQ param 2000 was measured to leave ValuesHaveStrings CLEAR. If \
+        "AUNBandEQ param 2000 was pinned to leave ValuesHaveStrings CLEAR. If \
          this now reports true, re-measure — but the read below must not become \
          conditional on it either way."
     );
@@ -188,7 +188,7 @@ fn clumped_parameters_resolve_to_section_names() {
         let clumped: Vec<_> = params.iter().filter(|p| p.clump.is_some()).collect();
         assert!(
             !clumped.is_empty(),
-            "{}: measured to group its parameters, but none reported a clump",
+            "{}: pinned to group its parameters, but none reported a clump",
             unit_ref.label
         );
 
@@ -286,7 +286,7 @@ fn an_unclumped_unit_reports_no_groups() {
 
 // -------------------------------------------------------------- display curves
 
-/// The display-curve flags are read, and the specific parameters measured to
+/// The display-curve flags are read, and the specific parameters pinned to
 /// carry a logarithmic taper report one.
 ///
 /// The named parameters are frequency and time controls — exactly the ones where
@@ -295,7 +295,7 @@ fn an_unclumped_unit_reports_no_groups() {
 #[test]
 fn a_log_taper_parameter_reports_a_logarithmic_curve() {
     let _g = AU_LOCK.lock();
-    // (unit, param id, param name) measured to carry DisplayLogarithmic
+    // (unit, param id, param name) pinned to carry DisplayLogarithmic
     // (flags & DisplayMask == 0x400000).
     let cases: &[(support::corpus::AuRef, u32, &str)] = &[
         (LOWPASS, 0, "Cutoff Frequency"),
@@ -310,13 +310,13 @@ fn a_log_taper_parameter_reports_a_logarithmic_curve() {
             .unwrap_or_else(|| panic!("{}: no parameter {id}", unit_ref.label));
         assert_eq!(
             p.name, name,
-            "{}: parameter {id} is not the one this case was measured against",
+            "{}: parameter {id} is not the one this case was pinned for",
             unit_ref.label
         );
         assert_eq!(
             p.display,
             DisplayCurve::Logarithmic,
-            "{} {:?}: measured to carry DisplayLogarithmic; a Linear here means \
+            "{} {:?}: pinned to carry DisplayLogarithmic; a Linear here means \
              the display flags are being dropped (or the mask lost bit 22)",
             unit_ref.label,
             p.name
@@ -394,11 +394,11 @@ fn meter_parameters_are_flagged_as_read_only_readings() {
 /// meters ("Comp Amount" 1000, "Input Amplitude" 2000, "Output Amplitude" 3000,
 /// all flags `0x48108010`), which the host reads correctly. The real invariant is
 /// that the flag separates the two populations rather than being stuck on or off,
-/// so this pins the exact split measured.
+/// so this pins the exact split.
 #[test]
 fn the_meter_flag_discriminates_meters_from_controls() {
     let _g = AU_LOCK.lock();
-    // (unit, meter count) measured across the corpus effects. AUDelay, AUNBandEQ
+    // (unit, meter count) pinned across the corpus effects. AUDelay, AUNBandEQ
     // and AULowpass publish none; AUDynamicsProcessor publishes three.
     let expected: &[(&str, usize)] = &[
         ("AUDelay", 0),
@@ -417,7 +417,7 @@ fn the_meter_flag_discriminates_meters_from_controls() {
             .iter()
             .find(|(label, _)| *label == unit.label)
             .map(|(_, n)| *n)
-            .unwrap_or_else(|| panic!("{}: no measured meter count", unit.label));
+            .unwrap_or_else(|| panic!("{}: no pinned meter count", unit.label));
         assert_eq!(
             meters.len(),
             want,
@@ -458,7 +458,7 @@ fn the_meter_flag_discriminates_meters_from_controls() {
 ///
 /// This test is deliberately NOT written as "either `Some` or `None` is fine": that
 /// would be unfalsifiable. If a future macOS implements these, this test fails and
-/// should be *re-measured and tightened* into a real round-trip — not loosened.
+/// should be *re-pinned and tightened* into a real round-trip — not loosened.
 #[test]
 fn the_string_conversions_report_absence_rather_than_fabricating() {
     let _g = AU_LOCK.lock();
@@ -470,9 +470,9 @@ fn the_string_conversions_report_absence_rather_than_fabricating() {
                 assert_eq!(
                     parameters::string_from_value(au.unit(), p.id, value),
                     None,
-                    "{} param {} ({:?}): no Apple AU was measured to implement \
+                    "{} param {} ({:?}): no corpus unit implements \
                      ParameterStringFromValue. A Some() here means macOS gained \
-                     the property — re-measure and tighten this into a real \
+                     the property — re-pin and tighten this into a real \
                      round-trip rather than relaxing it.",
                     unit.label,
                     p.id,

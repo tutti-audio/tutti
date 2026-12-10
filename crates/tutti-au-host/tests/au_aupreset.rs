@@ -330,9 +330,9 @@ fn metadata_can_be_read_without_applying_anything() {
 
 /// A preset saved from a different AU must be **refused**, not applied.
 ///
-/// The reason this matters is measured, not theoretical — see the module docs. The
-/// AU validates the identity keys and not the blob, so a mislabelled file reaches
-/// its internal state struct intact. This host is the layer that has to compare.
+/// See the module docs. The identity keys are all the host can compare, so
+/// without this check a mislabelled file reaches the AU's internal state struct
+/// intact. This host is the layer that has to compare.
 ///
 /// Both directions are checked (a delay preset offered to a distortion and the
 /// reverse) so the refusal cannot be an artefact of one unit's blob happening to
@@ -730,7 +730,7 @@ fn a_preset_crosses_between_two_instances() {
         writer.get_parameter(target.id).unwrap()
     };
 
-    // A brand-new instance, which starts at the factory default (1.0, measured) —
+    // A brand-new instance, which starts at the factory default (1.0) —
     // so the restore below moves it.
     let mut reader = DELAY.open(RATE, BLOCK);
     let params = reader.get_parameter_list();
@@ -760,7 +760,7 @@ fn a_preset_crosses_between_two_instances() {
 ///
 /// Apple's header requires a host restoring a *document* to try property 50 first
 /// and fall back to `ClassInfo` when the AU errors or does not implement it.
-/// **Every** unit probed answers 50 with
+/// The corpus units answer 50 with
 /// `kAudioUnitErr_InvalidProperty` (-10879) — AUDelay, AUDistortion,
 /// AUMatrixReverb, AUSpatialMixer, AULowpass. So the fallback is the live path,
 /// and what must be proved is that the try-first does not break it: an
@@ -789,7 +789,7 @@ fn a_project_state_round_trips_through_the_documented_fallback() {
     au.load_for(main_thread(), &blob, StateUse::Project)
         .unwrap_or_else(|e| {
             panic!(
-                "the Project load failed: {e}. Every unit measured refuses \
+                "the Project load failed: {e}. Every corpus unit refuses \
              ClassInfoFromDocument (-10879), so this must have fallen back to \
              ClassInfo — propagating the refusal would break every project load."
             )

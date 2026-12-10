@@ -83,7 +83,7 @@ const BLOCK: u32 = 512;
 
 // ------------------------------------------------------------------ tail time
 
-/// Every effect that reports a tail must report the measured value.
+/// Every effect that reports a tail must report the pinned value.
 ///
 /// Exact values, not merely "non-zero" — see [`TAIL_EFFECTS`] for why: the
 /// failure mode is reading a neighbouring `Float64` global property (Latency is
@@ -223,7 +223,7 @@ fn zero_tail_and_absent_tail_are_different_answers() {
         assert_eq!(
             tail.get(),
             0.0,
-            "{}: measured to report exactly zero tail",
+            "{}: pinned to report exactly zero tail",
             unit.label
         );
     }

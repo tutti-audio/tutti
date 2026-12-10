@@ -263,7 +263,7 @@ fn a_host_property_write_reaches_a_property_listener() {
 
     assert!(
         log.wait_for_at_least(1),
-        "no PropertyChanged arrived within {SETTLE:?} — measured first arrival is \
+        "no PropertyChanged arrived within {SETTLE:?} — first arrival is pinned as \
          202-216 ms, so this is a dead notification path, not a slow one"
     );
     let ids = property_ids(&log.snapshot());
@@ -406,7 +406,7 @@ fn two_watched_properties_arrive_under_their_own_ids() {
 
 /// Registration must not be mistaken for a capability check.
 ///
-/// `watch_property` returns the AU's own status, and AudioToolbox was measured to
+/// `watch_property` returns the AU's own status, and AudioToolbox was pinned to
 /// accept **every** property id including `u32::MAX` and ids no AU declares. So a
 /// host cannot use a successful registration to decide whether a property exists,
 /// and — the reason this is a test rather than a doc note — a delivery test that
@@ -426,7 +426,7 @@ fn registration_never_refuses_a_property_id() {
     for id in [0u32, 999_999, u32::MAX] {
         assert!(
             listener.watch_property(id, EventAddress::GLOBAL).is_ok(),
-            "AudioToolbox was measured to accept property id {id}; a refusal here \
+            "AudioToolbox was pinned to accept property id {id}; a refusal here \
              is a real behaviour change, not a bug in this test"
         );
     }
@@ -604,7 +604,7 @@ fn clump_name_at_is_answered_only_on_the_global_scope() {
     let au = DISTORTION.open(RATE, BLOCK);
     let unit = au.unit().clone();
 
-    // The full measured table, so a shifted or truncated read is caught rather
+    // The full pinned table, so a shifted or truncated read is caught rather
     // than merely a read that returns nothing.
     let expected = [
         (1u32, "Delay"),
@@ -656,7 +656,7 @@ fn clump_name_at_is_answered_only_on_the_global_scope() {
 /// The string↔value conversions report absence at *every* address, and the
 /// `_at` forms agree with their wrappers.
 ///
-/// `au_param_display.rs` pins the measured absence at the global scope: no Apple
+/// `au_param_display.rs` pins the absence at the global scope: no Apple
 /// AU implements `ParameterStringFromValue` or
 /// `ParameterValueFromString`. This extends that to the per-element forms, which
 /// are what a mixer strip UI would call, and asserts the honest `None` rather
@@ -674,7 +674,7 @@ fn clump_name_at_is_answered_only_on_the_global_scope() {
 /// `status != NO_ERR || !outValue.is_finite()` and on Apple's units the *status*
 /// arm always fires first — the sentinel is never reached. Proving it needs an AU
 /// that answers the property, and none exists on this machine (see the module
-/// docs' measured-absence table). Recorded here rather than left as an implied
+/// docs' absence table). Recorded here rather than left as an implied
 /// claim: the assertions below pin the `None`, not the mechanism that produces it.
 ///
 /// Subject: AUMultiChannelMixer, whose 8 input elements each carry a 7-parameter
@@ -885,8 +885,8 @@ fn a_fresh_transport_state_is_stopped() {
 /// `stream_count` that counted only the `Some` entries would under-report, and a
 /// host routing by index would send stream 3's notes to stream 2.
 ///
-/// A unit test rather than a corpus test because **no AU on this machine
-/// publishes the property** — measured: 0 of 138 components, at any scope,
+/// A unit test rather than a corpus test because **no Apple component
+/// publishes the property** at any scope,
 /// initialized or not (see `au_midi_out.rs::no_installed_au_publishes_midi_output_info`).
 /// A hand-built value is the only way to exercise the accessor at all, and it is
 /// honest about that.
@@ -934,7 +934,7 @@ fn stream_count_is_the_length_of_the_name_list_including_unnamed_slots() {
 /// directly on this path, so a null slipping through turns every "unit is
 /// missing" diagnostic into a crash inside AudioToolbox.
 ///
-/// `zzzz`/`zzzz` was measured absent, which is unsurprising but is
+/// `zzzz`/`zzzz` is absent, which is unsurprising but is
 /// the measurement the assertion rests on.
 #[test]
 fn find_component_reports_absence_as_a_named_error() {

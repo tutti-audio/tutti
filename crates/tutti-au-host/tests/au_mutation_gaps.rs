@@ -6,7 +6,7 @@
 //!
 //! ## What is deliberately *not* here
 //!
-//! Six survivors were measured to be unfalsifiable on this machine, and a test
+//! Six survivors are unfalsifiable on this machine, and a test
 //! that cannot fail is worse than no test. Four are unfalsifiable because the
 //! installed AUs never exhibit the distinguishing behaviour; two are
 //! unfalsifiable *in kind*, being races that no sampling schedule can exhaust —
@@ -40,7 +40,7 @@
 //!   input width, and no installed unit does that: every corpus effect is 2-in,
 //!   the instruments are 0-in with `input_elements == 0`, and AUSpatialMixer
 //!   (1-in / 2-out, the one unit where the two counts differ) already renders
-//!   silence for channel 1 with the over-allocation in place — measured. So the
+//!   silence for channel 1 with the over-allocation in place. So the
 //!   line is dead weight rather than a fix, and its comment overstates it.
 //!
 //! Races, which are unfalsifiable in kind rather than for want of a plugin:
