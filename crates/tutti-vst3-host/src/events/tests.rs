@@ -11,7 +11,7 @@ use tutti_ump::{
     MidiGroup, NoteId, NoteNumber, NoteVelocity, PerNoteManagement, Pitch, Sysex7Packets,
     Sysex7Payload, SysexStatus, System, U7, U14, Ump, Voice2,
 };
-use tutti_units::{Bipolar, Samples};
+use tutti_units::{Bipolar, Calls, Samples};
 use tutti_vst3_ffi::EventList;
 
 /// A packet from its words, zero-padded to four, at offset 0.
@@ -1583,7 +1583,10 @@ mod message {
             drain_midi(&list, &mut stream, &mut out, Samples::ZERO);
         }
         assert!(out.is_empty());
-        assert_eq!((stream.lists_busy(), stream.lost_total()), (1, 1));
+        assert_eq!(
+            (stream.lists_busy(), stream.lost_total()),
+            (Calls::new(1), 1)
+        );
         drain_midi(&list, &mut stream, &mut out, Samples::ZERO);
         assert_eq!(stream.lost_total(), 1, "a free list costs nothing");
     }

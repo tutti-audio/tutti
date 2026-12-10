@@ -12,7 +12,7 @@
 //! - `-` between two counts: an unsigned count has no safe `-`. A plain one
 //!   wraps in release, and a saturating operator hides the ordering bug that
 //!   produced it. The one real use, a count since a baseline reading, is
-//!   named: [`Chunks::saturating_sub`].
+//!   named: [`Chunks::saturating_sub`] and [`Calls::saturating_sub`].
 //! - `*` between two counts: a count squared is not a count.
 //! - `+` with a bare `u64`: the operand could be any count; the caller says
 //!   `new(n)`.
@@ -80,6 +80,17 @@ impl Chunks {
     #[must_use]
     pub const fn saturating_sub(self, earlier: Chunks) -> Chunks {
         Chunks(self.0.saturating_sub(earlier.0))
+    }
+}
+
+impl Calls {
+    /// Returns the calls counted since `earlier`, a reading of the same
+    /// running count: `self - earlier`, or zero when `earlier` is the later
+    /// one (the count was reset between the readings).
+    #[inline]
+    #[must_use]
+    pub const fn saturating_sub(self, earlier: Calls) -> Calls {
+        Calls(self.0.saturating_sub(earlier.0))
     }
 }
 
@@ -163,5 +174,8 @@ mod tests {
         );
         assert_eq!(Chunks::new(4).saturating_sub(Chunks::new(10)), Chunks::ZERO);
         assert_eq!(Chunks::new(7).saturating_sub(Chunks::ZERO), Chunks::new(7));
+        assert_eq!(Calls::new(10).saturating_sub(Calls::new(4)), Calls::new(6));
+        assert_eq!(Calls::new(4).saturating_sub(Calls::new(10)), Calls::ZERO);
+        assert_eq!(Calls::new(7).saturating_sub(Calls::ZERO), Calls::new(7));
     }
 }

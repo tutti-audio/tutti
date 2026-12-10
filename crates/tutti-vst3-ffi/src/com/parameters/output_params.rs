@@ -20,8 +20,8 @@ use crate::guard::{In, Out};
 use tutti_derive::OpaqueDebug;
 use tutti_graph_node::Offset;
 use tutti_plugin_types::{ParameterChanges, Window, replace_latest_by};
-use tutti_rt::{AudioThreadCell, CappedVec, PanicTally};
-use tutti_units::{Losses, Normalized, ParamId};
+use tutti_rt::{AudioThreadCell, CappedVec, PanicTally, TallyWriter, tally};
+use tutti_units::{Calls, Losses, Normalized, ParamId};
 use vst3::Steinberg::Vst::{
     IParamValueQueue, IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, kNoParamId,
 };
@@ -38,15 +38,15 @@ pub enum OutputRead {
     /// the list counted `busy` reads in [`busy`](OutputParameterChangesImpl::busy).
     Refused {
         /// The busy reads this call added to the list's count.
-        busy: u64,
+        busy: Calls,
     },
 }
 
 impl OutputRead {
     /// The busy reads this call added to the list's count: none when delivered.
-    pub fn busy(self) -> u64 {
+    pub fn busy(self) -> Calls {
         match self {
-            Self::Delivered => 0,
+            Self::Delivered => Calls::ZERO,
             Self::Refused { busy } => busy,
         }
     }
@@ -233,7 +233,7 @@ pub struct OutputParameterChangesImpl {
     refused: Lost,
     /// Calls the host skipped because a plugin thread held the list or one of
     /// its queues.
-    busy: Lost,
+    busy: TallyWriter<Calls>,
     /// Points `fill_changes` read whose stamp was outside its window.
     outside: Lost,
     /// Contains a panic in a method the plugin calls.
@@ -256,7 +256,7 @@ impl OutputParameterChangesImpl {
                 .map(|_| OutputParamValueQueue::with_room(room, panics.clone()))
                 .collect(),
             refused: Lost::new(),
-            busy: Lost::new(),
+            busy: tally::<Calls>().writer(),
             outside: Lost::new(),
             panics,
         })
@@ -271,17 +271,17 @@ impl OutputParameterChangesImpl {
     /// inside a call on the list; the list is left as it was.
     pub fn clear(&self) -> Result<(), Busy> {
         let Some(mut live) = self.live.try_borrow_mut() else {
-            self.busy.add(1);
+            self.busy.add(Calls::new(1));
             return Err(Busy);
         };
         *live = 0;
         Ok(())
     }
 
-    /// How many calls the host skipped because a plugin thread held the list
+    /// The calls the host skipped because a plugin thread held the list
     /// or one of its queues ([`clear`](Self::clear),
     /// [`fill_changes`](Self::fill_changes)).
-    pub fn busy(&self) -> u64 {
+    pub fn busy(&self) -> Calls {
         self.busy.get()
     }
 
@@ -328,13 +328,13 @@ impl OutputParameterChangesImpl {
         let mut outside = 0;
         let read = out.append_all_or_none(|out| {
             let Some(live) = self.live.try_borrow() else {
-                self.busy.add(1);
+                self.busy.add(Calls::new(1));
                 return None;
             };
             for queue in self.queues.iter().take(*live) {
                 let read = queue.append_to(out, |stamp| Self::place(window, stamp, &mut outside));
                 if read.is_none() {
-                    self.busy.add(1);
+                    self.busy.add(Calls::new(1));
                     return None;
                 }
             }
@@ -346,7 +346,9 @@ impl OutputParameterChangesImpl {
         }
         match read {
             Some(()) => OutputRead::Delivered,
-            None => OutputRead::Refused { busy: 1 },
+            None => OutputRead::Refused {
+                busy: Calls::new(1),
+            },
         }
     }
 

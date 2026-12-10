@@ -5,7 +5,9 @@ use super::{active_in, changes, note, silence, transport};
 use crate::spec::{self, Mode, Param};
 use crate::{Active, BLOCK, Format, Hosting, Kind, ParamTiming, Render, transcript};
 use tutti_graph_node::UmpAt;
-use tutti_plugin_types::{ParameterChanges, ProcessContext, TransportChange, TransportInfo};
+use tutti_plugin_types::{
+    ParameterChanges, ProcessContext, Processor, TransportChange, TransportInfo,
+};
 
 /// What the plugin was told of one transport: its call, offset, rolling and
 /// cycle state, tempo and beat.
@@ -35,8 +37,8 @@ fn scene_transports(scene: &spec::Scene) -> (TransportInfo, [TransportChange; 1]
 
 /// Renders a block over `scene` (and `ctx`'s other inputs) and asserts what the
 /// format's own means ([`spec::ChangeDelivery`]) told the plugin: the head's
-/// transport, then the change's, the second in a call of its own whose frames
-/// sum with the first's to the block's, or at its frame inside the one call.
+/// transport, then the change's, the second in a call of its own or at its
+/// frame inside the one call.
 /// Returns the plugin's transcript.
 fn render_scene<F: Format, H: Hosting<F>>(
     a: &mut Active<H::L>,
@@ -52,8 +54,15 @@ fn render_scene<F: Format, H: Hosting<F>>(
         .params(params);
     let out = a.render(&silence(BLOCK), BLOCK, &ctx);
     let t = transcript::<F, _>(&mut H::shell(a.controller_mut()));
-    let told: Vec<Heard> = t
-        .transports
+    // The block's head and its change come first; what follows is the calls that
+    // flush the Processor's latency, which carry no transport and so read as
+    // stopped.
+    let (block, flush) = t.transports.split_at(t.transports.len().min(2));
+    assert!(
+        flush.iter().all(|x| !x.playing),
+        "the flush's calls carry no transport: {flush:?}"
+    );
+    let told: Vec<Heard> = block
         .iter()
         .map(|x| (x.call, x.offset, x.playing, x.cycle, x.tempo, x.beat))
         .collect();
@@ -90,7 +99,14 @@ fn render_scene<F: Format, H: Hosting<F>>(
         "the block's transport, then the change's"
     );
     if F::SURFACE.change_delivery == spec::ChangeDelivery::PerPiece {
-        assert_eq!(t.frames, BLOCK as u64, "the pieces tile the block");
+        // The pieces tile the block: every frame the plugin was given is the
+        // block's or the flush's, which the latency and the chunk fix.
+        let processor = a.processor_shared();
+        let sent = BLOCK + processor.latency().get();
+        let flushed = processor
+            .chunk()
+            .map_or(sent, |chunk| sent.next_multiple_of(chunk.get()));
+        assert_eq!(t.frames, flushed as u64, "the pieces tile the block");
     }
     (out, t)
 }
@@ -152,7 +168,7 @@ pub fn a_loop_wrap_inside_a_block_is_told_at_its_frame<F: Format, H: Hosting<F>>
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: clap.event.note_on, tutti.transport.deliver#4
-pub fn events_after_a_transport_change_keep_their_frames<F: Format, H: Hosting<F, L = F::L>>() {
+pub fn events_after_a_transport_change_keep_their_frames<F: Format, H: Hosting<F>>() {
     const ON: usize = 40;
     const OFF: usize = 50;
     const POINT: i32 = 36;

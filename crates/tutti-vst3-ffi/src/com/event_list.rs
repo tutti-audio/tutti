@@ -15,7 +15,8 @@
 //! dropped whole and counted ([`EventList::sysex_dropped`]).
 
 use tutti_derive::OpaqueDebug;
-use tutti_rt::PanicTally;
+use tutti_rt::{PanicTally, TallyWriter, tally};
+use tutti_units::Calls;
 use vst3::Steinberg::{
     Vst::{IEventList, IEventListTrait},
     kInvalidArgument, kResultFalse, kResultOk, tresult,
@@ -221,7 +222,7 @@ pub struct EventList {
     inner: AudioThreadCell<Inner>,
     /// Calls the audio thread skipped because a plugin thread held the list
     /// ([`busy`](Self::busy)).
-    busy: Lost,
+    busy: TallyWriter<Calls>,
     counts: Counts,
     /// Contains a panic in a method the plugin calls.
     panics: PanicTally,
@@ -259,7 +260,7 @@ impl EventList {
         let counts = Counts::new();
         ComWrapper::new(Self {
             inner: AudioThreadCell::new(Inner::new(sysex, sysex_out_room, counts.clone())),
-            busy: Lost::new(),
+            busy: tally::<Calls>().writer(),
             counts,
             panics,
         })
@@ -271,7 +272,7 @@ impl EventList {
     /// the audio thread skips the block rather than wait or panic.
     pub fn try_begin(&self) -> Option<Staging<'_>> {
         let Some(mut inner) = self.inner.try_borrow_mut().map(Synced) else {
-            self.busy.add(1);
+            self.busy.add(Calls::new(1));
             return None;
         };
         inner.clear();
@@ -300,7 +301,7 @@ impl EventList {
             inner.clear();
             true
         } else {
-            self.busy.add(1);
+            self.busy.add(Calls::new(1));
             false
         }
     }
@@ -309,7 +310,7 @@ impl EventList {
     /// `None` (counted in [`busy`](Self::busy)) while the plugin is writing.
     pub fn try_with_events<R>(&self, read: impl FnOnce(&Staged<'_>) -> R) -> Option<R> {
         let Some(inner) = self.inner.try_borrow() else {
-            self.busy.add(1);
+            self.busy.add(Calls::new(1));
             return None;
         };
         Some(read(&Staged {
@@ -340,8 +341,8 @@ impl EventList {
         self.inner.borrow()
     }
 
-    /// How many calls the host skipped because a plugin thread held the list.
-    pub fn busy(&self) -> u64 {
+    /// The calls the host skipped because a plugin thread held the list.
+    pub fn busy(&self) -> Calls {
         self.busy.get()
     }
 
@@ -401,7 +402,7 @@ impl EventList {
             inner.sysex.reset();
             inner.sync();
         } else {
-            self.busy.add(1);
+            self.busy.add(Calls::new(1));
         }
     }
 

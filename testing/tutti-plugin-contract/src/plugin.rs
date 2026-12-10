@@ -3,6 +3,10 @@
 
 use std::path::PathBuf;
 
+use tutti_plugin_types::PluginFormat;
+
+use crate::Format;
+
 #[cfg(target_os = "macos")]
 pub use tutti_fixtures::au_bundle;
 pub use tutti_fixtures::{bundle_of, vst3_cpp_module, vst3_module};
@@ -17,4 +21,14 @@ pub fn library() -> PathBuf {
 #[must_use]
 pub fn clap() -> PathBuf {
     tutti_fixtures::publish_with_extension(&library(), "clap")
+}
+
+/// The shared plugin's file as a plugin server or an in-process load opens it for
+/// `F`: the bundle for VST3, the module otherwise.
+#[must_use]
+pub fn plugin_file<F: Format>() -> PathBuf {
+    match F::FORMAT {
+        PluginFormat::Vst3 => bundle_of(&F::module()),
+        _ => F::module(),
+    }
 }
