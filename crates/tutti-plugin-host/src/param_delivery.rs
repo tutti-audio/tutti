@@ -11,7 +11,7 @@
 //! # Capacity
 //!
 //! The plugin's parameter list is read once, when the client is loaded
-//! (`PluginClient::new`, which blocks on the plugin-server anyway), and
+//! (`PluginClient::open`, which blocks on the plugin-server anyway), and
 //! [`ParamDelivery::new`] sizes everything from it on the control thread:
 //! one slot per parameter, plus [`ParameterChanges::SPARE_QUEUES`] for
 //! addresses the list did not name (a plugin that grows a parameter later,

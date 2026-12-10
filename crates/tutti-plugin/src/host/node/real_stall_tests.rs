@@ -134,7 +134,7 @@ fn load_probe(
         "TUTTI_CLAP_PROBE_RELEASE_FILE",
         release.path().to_string_lossy().into_owned(),
     );
-    let client = PluginClient::new(
+    let client = PluginClient::open::<f32>(
         IpcConfig::new(),
         tutti_fixtures::executor(),
         &tutti_fixtures::detached_work(),
@@ -142,7 +142,9 @@ fn load_probe(
             tutti_fixtures::clap_probe(),
         )),
         SampleRate::of(SAMPLE_RATE),
+        None,
     )
+    .map(|(client, _)| client)
     .expect("load the reference CLAP plugin through a real plugin-server");
     let handle = client.handle();
     (client, handle)

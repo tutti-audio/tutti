@@ -1467,6 +1467,7 @@ fn a_served_restore_loads_the_preset_and_the_state_into_a_fresh_served_instance(
             origin: &tutti_plugin_types::PluginRef::file(tutti_fixtures::clap_probe()),
             format: PluginFormat::Clap,
             rate: SampleRate::of(SAMPLE_RATE),
+            width: tutti_buffers::FloatWidth::F32,
             restore: None,
         },
         None,

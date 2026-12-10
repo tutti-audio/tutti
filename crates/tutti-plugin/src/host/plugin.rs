@@ -248,14 +248,15 @@ impl Plugin {
         sample_rate: SampleRate,
         state: Option<&[u8]>,
     ) -> IpcResult<(Self, Option<Result<(), StateError>>)> {
-        let (client, restored) = PluginClient::open(
+        let (client, restored) = PluginClient::open::<f32>(
             audio.to_bridge_config(),
             executor,
             work,
             plugin,
             sample_rate,
             state,
-        )?;
+        )
+        .map_err(tutti_plugin_host::LoadError::into_bridge)?;
         let handle = client.handle();
         Ok((Self::from_subprocess(client, handle), restored))
     }
@@ -609,7 +610,7 @@ impl Rebind for InProcessRebind {
 /// where it came, whatever its buses are now).
 struct ServedRebind {
     rebinder: tutti_plugin_host::Rebinder<tutti_plugin_ipc::Ipc>,
-    fork: crate::host::node::fork::ServedFork,
+    fork: crate::host::node::fork::ServedFork<f32>,
 }
 
 impl Rebind for ServedRebind {
@@ -702,7 +703,7 @@ enum BoundPlaced {
     /// the node it replaces.
     ServedNode(
         Box<tutti_plugin_host::PluginNode<tutti_plugin_ipc::Ipc>>,
-        Box<crate::host::node::fork::ServedFork>,
+        Box<crate::host::node::fork::ServedFork<f32>>,
     ),
     /// Built only where a format feature is on.
     #[allow(dead_code)]
