@@ -289,8 +289,9 @@ impl OutputParameterChangesImpl {
     /// plugin's `addPoint` past a queue's room is [`Losses::evicted`] (the
     /// queue took the call and had no room), and each `addParameterData` or
     /// `addPoint` refused, past the queues or while a queue was held, is
-    /// [`Losses::refused`] (the list never took it). Zero while the plugin stays within the room the list was built
-    /// for. A stamp outside the block is no loss of this kind
+    /// [`Losses::refused`] (the list never took it). Zero while the plugin
+    /// stays within the room the list was built for. A stamp outside the
+    /// block is no loss of this kind
     /// ([`points_outside_block`](Self::points_outside_block)).
     pub fn points_dropped(&self) -> Losses {
         let evicted: u64 = self.queues.iter().map(|q| q.evicted.get()).sum();

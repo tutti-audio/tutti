@@ -158,9 +158,10 @@ impl OutputStaging {
 
     /// Appends the plugin's emitted events from the COM output lists to the
     /// return pools, each placed in the block through the call's `window`.
-    /// [`clear_emitted`](Self::clear_emitted) empties the pools once per block, so a block rendered in several calls collects
-    /// every call's events in order, and the losses of every call add up. The
-    /// pools keep their heap capacity, so this is allocation-free after warmup.
+    /// [`clear_emitted`](Self::clear_emitted) empties the pools once per
+    /// block, so a block rendered in several calls collects every call's
+    /// events in order, and the losses of every call add up. The pools keep
+    /// their heap capacity, so this is allocation-free after warmup.
     pub(super) fn drain_emitted(&mut self, window: Window) {
         drain_midi(
             &self.events,
