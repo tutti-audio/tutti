@@ -16,7 +16,7 @@
 //! where it can see the private internals, and the proof is the sequence cell's loom
 //! model (`tutti-rt/tests/seq_cell_loom.rs`).
 
-use std::path::PathBuf;
+use crate::probe::{read_capture, reset_probe};
 use std::sync::MutexGuard;
 use tutti_buffers::FloatWidth;
 use tutti_fixtures::main_thread;
@@ -26,7 +26,6 @@ use tutti_rt::Mutex;
 use tutti_plugin_types::{MaxBlock, Samples};
 use tutti_ump::MidiChannel;
 use tutti_vst2_host::{TimeSignature, TransportInfo, Vst2Loaded, Vst2ProcessContext};
-use tutti_vst2_test_plugin::ProcessCapture;
 
 use crate::active::{self, Active, ActiveExt};
 use tutti_fixtures::midi;
@@ -44,19 +43,19 @@ fn lock_probe() -> MutexGuard<'static, ()> {
     PROBE_LOCK.lock()
 }
 
-fn load_probe() -> (Active, PathBuf) {
+fn load_probe() -> Active {
     load_probe_inner(false)
 }
 
 /// As [`load_probe`], with `effFlagsCanDoubleReplacing` declared so the host
 /// takes the native f64 render path rather than the narrowing fallback.
-fn load_probe_f64() -> (Active, PathBuf) {
+fn load_probe_f64() -> Active {
     load_probe_inner(true)
 }
 
-fn load_probe_inner(declares_f64: bool) -> (Active, PathBuf) {
+fn load_probe_inner(declares_f64: bool) -> Active {
     let path = tutti_fixtures::vst2_probe().to_path_buf();
-    reset_probe(&path);
+    reset_probe();
     // SAFETY: callers hold `PROBE_LOCK`, so no other test thread is reading or
     // writing the environment concurrently.
     unsafe {
@@ -77,66 +76,7 @@ fn load_probe_inner(declares_f64: bool) -> (Active, PathBuf) {
     // The AEffect is built; clearing keeps the variable from outliving this load.
     // SAFETY: as above.
     unsafe { std::env::remove_var("TUTTI_VST2_PROBE_F64") };
-    (instance, path)
-}
-
-/// Re-open the image the host loaded and call one of the probe's exports.
-/// Must go through `dlopen`: the linked rlib is a separate image with separate
-/// statics, and only the cdylib's globals see the host's calls.
-fn probe_call<F, R>(path: &PathBuf, symbol: &[u8], f: F) -> R
-where
-    F: FnOnce(libloading::Symbol<'_, *mut std::ffi::c_void>) -> R,
-{
-    // SAFETY: the path is the cdylib this crate's dev-dependency built.
-    let lib = unsafe { libloading::Library::new(path) }
-        .unwrap_or_else(|e| panic!("re-open reference plugin at {path:?}: {e}"));
-    // SAFETY: the symbol names are the probe's `#[no_mangle]` exports.
-    let sym: libloading::Symbol<*mut std::ffi::c_void> =
-        unsafe { lib.get(symbol) }.unwrap_or_else(|e| {
-            panic!(
-                "probe missing symbol {}: {e}",
-                String::from_utf8_lossy(symbol)
-            )
-        });
-    let r = f(sym);
-
-    // Leak the handle, deliberately. The switches these helpers touch are
-    // `static`s inside the probe's image, and they only survive while that
-    // image stays mapped — dropping `lib` decrements the refcount that keeps it
-    // mapped. With no `Active` holding the probe open at that moment, the
-    // write is discarded with the unload and the next load maps a fresh image
-    // reading the default.
-    //
-    // Without the leak the lost write reads as flakiness, because it passes
-    // whenever another test's instance happens to keep the image resident.
-    std::mem::forget(lib);
-    r
-}
-
-fn reset_probe(path: &PathBuf) {
-    probe_call(path, b"tutti_vst2_probe_reset_capture\0", |sym| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: extern "C" fn() = unsafe { std::mem::transmute(*sym) };
-        f();
-    });
-    probe_call(path, b"tutti_vst2_probe_reset_switches\0", |sym| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: extern "C" fn() = unsafe { std::mem::transmute(*sym) };
-        f();
-    });
-}
-
-fn read_capture(path: &PathBuf) -> ProcessCapture {
-    let mut cap = ProcessCapture::empty();
-    probe_call(path, b"tutti_vst2_probe_capture\0", |sym| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: unsafe extern "C" fn(*mut ProcessCapture) -> bool =
-            unsafe { std::mem::transmute(*sym) };
-        // SAFETY: `f` is the probe's capture export; it writes one
-        // `ProcessCapture` through the pointer, and `cap` is a live local.
-        unsafe { f(&mut cap) }
-    });
-    cap
+    instance
 }
 
 fn playing_transport() -> TransportInfo {
@@ -172,7 +112,7 @@ fn drive_silent(inst: &mut Active, iters: usize, transport: &TransportInfo) {
 #[test]
 fn process_f32_with_transport_does_not_allocate() {
     let _guard = lock_probe();
-    let (mut inst, path) = load_probe();
+    let mut inst = load_probe();
     let transport = playing_transport();
 
     // Warm-up: grow the MIDI staging buffer and the pooled `midi_out` drain
@@ -185,7 +125,7 @@ fn process_f32_with_transport_does_not_allocate() {
 
     // The gate is vacuous unless the plugin actually ran and read the
     // transport back — a host that skipped `process` trivially never allocates.
-    let cap = read_capture(&path);
+    let cap = read_capture();
     assert!(cap.valid, "probe observed no render");
     assert!(
         cap.process_calls >= 256,
@@ -227,7 +167,7 @@ fn drive_silent_f64(inst: &mut Active, iters: usize, transport: &TransportInfo) 
 #[test]
 fn process_f64_does_not_allocate() {
     let _guard = lock_probe();
-    let (mut inst, path) = load_probe_f64();
+    let mut inst = load_probe_f64();
     assert!(
         inst.loaded().metadata().supports_f64,
         "the probe must declare f64 here, or this gates the narrowing \
@@ -241,7 +181,7 @@ fn process_f64_does_not_allocate() {
         drive_silent_f64(&mut inst, 256, &transport);
     });
 
-    let cap = read_capture(&path);
+    let cap = read_capture();
     assert!(cap.valid, "probe observed no render");
     assert!(
         cap.process_calls >= 256,
@@ -260,7 +200,7 @@ fn process_f64_does_not_allocate() {
 #[test]
 fn process_f32_with_midi_does_not_allocate() {
     let _guard = lock_probe();
-    let (mut inst, path) = load_probe();
+    let mut inst = load_probe();
     let transport = playing_transport();
 
     let mut out_l = [0.0f32; BLOCK];
@@ -301,7 +241,7 @@ fn process_f32_with_midi_does_not_allocate() {
         }
     });
 
-    let cap = read_capture(&path);
+    let cap = read_capture();
     assert!(cap.valid, "probe observed no render");
     assert!(
         cap.total_event_count >= 8,
@@ -321,23 +261,23 @@ fn process_f32_with_midi_does_not_allocate() {
 #[test]
 fn a_rejoin_suspends_once_and_an_activation_resumes_once() {
     let _guard = lock_probe();
-    let (inst, path) = load_probe();
+    let inst = load_probe();
 
     // An activation ends resumed: one resume, no suspend.
-    let base = read_capture(&path);
+    let base = read_capture();
     assert_eq!(base.resume_count, 1, "activate must resume exactly once");
     assert_eq!(base.suspend_count, 0, "activate should not leave a suspend");
     assert!(inst.loaded().is_active());
 
     let loaded = inst.deactivate();
     assert!(!loaded.is_active());
-    assert_eq!(read_capture(&path).suspend_count, 1, "one suspend");
-    assert_eq!(read_capture(&path).resume_count, 1);
+    assert_eq!(read_capture().suspend_count, 1, "one suspend");
+    assert_eq!(read_capture().resume_count, 1);
 
     // Dropping a rejoined plugin is not a second suspend.
     drop(loaded);
     assert_eq!(
-        read_capture(&path).suspend_count,
+        read_capture().suspend_count,
         1,
         "the drop of a suspended plugin reached the plugin"
     );
@@ -349,17 +289,13 @@ fn a_rejoin_suspends_once_and_an_activation_resumes_once() {
         tutti_fixtures::vst2_probe(),
     )
     .expect("the probe loads");
-    assert_eq!(
-        read_capture(&path).resume_count,
-        1,
-        "a load does not resume"
-    );
+    assert_eq!(read_capture().resume_count, 1, "a load does not resume");
     let inst = Active::activate(
         loaded,
         active::prepare_for(96_000.0, BLOCK, FloatWidth::F32),
     )
     .expect("the probe activates");
-    let cap = read_capture(&path);
+    let cap = read_capture();
     assert_eq!(cap.resume_count, 2);
     assert_eq!(
         cap.sample_rate, 96_000.0,
@@ -376,7 +312,7 @@ fn a_rejoin_suspends_once_and_an_activation_resumes_once() {
 fn a_prepare_with_no_block_cannot_be_built() {
     let _guard = lock_probe();
     let path = tutti_fixtures::vst2_probe().to_path_buf();
-    reset_probe(&path);
+    reset_probe();
     let loaded = Vst2Loaded::load(main_thread(), &tutti_fixtures::detached_work(), &path)
         .expect("the probe loads");
 
@@ -390,7 +326,7 @@ fn a_prepare_with_no_block_cannot_be_built() {
         active::prepare_for(SAMPLE_RATE, BLOCK, FloatWidth::F32),
     )
     .expect("the same plugin activates at a valid rate");
-    assert_eq!(read_capture(&path).resume_count, 1);
+    assert_eq!(read_capture().resume_count, 1);
     assert!(inst.loaded().is_active());
 }
 
@@ -400,12 +336,12 @@ fn a_prepare_with_no_block_cannot_be_built() {
 #[test]
 fn reconfigure_while_resumed_issues_one_balanced_pair() {
     let _guard = lock_probe();
-    let (mut inst, path) = load_probe();
+    let mut inst = load_probe();
 
     inst.set_sample_rate(96_000.0);
     inst.set_sample_rate(44_100.0);
 
-    let cap = read_capture(&path);
+    let cap = read_capture();
     assert_eq!(cap.suspend_count, 2, "one suspend per reconfigure");
     assert_eq!(
         cap.resume_count, 3,
@@ -429,7 +365,7 @@ fn reconfigure_while_resumed_issues_one_balanced_pair() {
 #[test]
 fn plugin_still_renders_after_repeated_reconfigure() {
     let _guard = lock_probe();
-    let (mut inst, path) = load_probe();
+    let mut inst = load_probe();
 
     inst.set_sample_rate(96_000.0);
     inst.set_sample_rate(SAMPLE_RATE);
@@ -438,7 +374,7 @@ fn plugin_still_renders_after_repeated_reconfigure() {
     let transport = playing_transport();
     drive_silent(&mut inst, 4, &transport);
 
-    let cap = read_capture(&path);
+    let cap = read_capture();
     assert!(
         cap.valid && cap.process_calls >= 4,
         "plugin stopped rendering after a reconfigure — the suspend/resume \

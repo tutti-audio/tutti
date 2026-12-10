@@ -152,9 +152,11 @@ statement binds the host's mapping of that format only (`00-conventions.md` §0.
 ## 8. Format text is ambiguous or silent
 
 1. *VST2.* The host answers the plugin's `audioMasterVersion` during the entry call,
-   with a null effect pointer (0 makes the plugin refuse), and the sample rate and block
-   size during `effOpen`, with the values the activation will use: the header lists the
-   opcodes and says nothing of when they are asked. (practice, not in the header)
+   with a null effect pointer (0 makes the plugin refuse). The sample rate and block size
+   asked during `effOpen` are placeholders (44.1 kHz, 512): the plugin is not yet
+   activated, and the figures it must use are sent by `effSetSampleRate` and
+   `effSetBlockSize` before every `effMainsChanged(1)`. The header lists the opcodes and
+   says nothing of when they are asked. (practice, not in the header)
    `load.amb#1`
 2. *VST2.* Plugins below version 2.4: the header says "Disable for Hosts to serve Plug-ins
    below VST 2.4" (`VST_FORCE_DEPRECATED`), so a host may serve them. Serving one is
@@ -167,7 +169,6 @@ statement binds the host's mapping of that format only (`00-conventions.md` §0.
 
 - CLAP: a module's entry and exit are reference-counted; their exclusion of every other call is
   unverified (`load.clap#5`).
-- VST2: the answers during the entry call and `effOpen` are unverified (`load.amb#1`).
 - The scan's probe loads every plugin of every format to read its widths
   (`PluginDescriptor.widths`), which `load.describe#2` forbids; a scan cannot show widths before a
   load. AU describe leaves out a unit the system

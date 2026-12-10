@@ -25,15 +25,16 @@ use std::sync::Arc;
 use tutti_au_ffi::property::{BypassEffect, ClassInfo, ClassInfoFromDocument, Latency};
 use tutti_au_ffi::{AuEditor, Element, HostCallbacks, Scope, TransportState, Unit};
 use tutti_plugin_types::{
-    AtomicRequestFlags, ChannelLayout, MainThreadMarker, MainWorkHandle, PluginDescriptor,
-    PluginError, PluginResult, StateError, StateUse, TransportInfo, check_state_len,
+    AtomicRequestFlags, AuComponentType, ChannelLayout, MainThreadMarker, MainWorkHandle,
+    PluginDescriptor, PluginError, PluginResult, StateError, StateUse, TransportInfo,
+    check_state_len,
 };
 use tutti_units::Seconds;
 use tutti_units::{SampleRate, Samples};
 
 use crate::bus::{self, AuChannelConfig, BusDirection};
 use crate::channel_layout::{self, AuLayoutTag};
-use crate::component::{AuComponentRef, AuType};
+use crate::component::AuComponentRef;
 use crate::control::describe;
 use crate::edits::ReportedEdits;
 use crate::error::Result;
@@ -506,8 +507,8 @@ impl AuLoaded {
         &self.last_latency
     }
 
-    /// High-level [`AuType`] this component was classified as.
-    pub fn au_type(&self) -> AuType {
+    /// High-level [`AuComponentType`] this component was classified as.
+    pub fn au_type(&self) -> AuComponentType {
         self.handle.au_type()
     }
 
@@ -763,7 +764,7 @@ impl AuLoaded {
     /// Returns [`AuError::OsStatus`](crate::AuError::OsStatus) with the AU's own status; the three seen in
     /// practice are `kAudioUnitErr_InvalidProperty` (no layout property at all),
     /// `kAudioUnitErr_PropertyNotInUse` (the property exists but no layout is
-    /// set — measured on AUSampler's output) and
+    /// set) and
     /// `kAudioUnitErr_InvalidElement` (no such bus). Deliberately not flattened
     /// into a default: picking a speaker order for a bus whose order is unknown
     /// is the bug this whole property exists to prevent. See
@@ -779,7 +780,7 @@ impl AuLoaded {
     /// The AU checks the tag's channel count against the width already configured
     /// on that bus and refuses any mismatch — so at the default stereo width
     /// every surround tag an AU advertises is rejected. Set the width first, via
-    /// [`new_with_config`](Self::new_with_config). The measured table is in
+    /// [`new_with_config`](Self::new_with_config). The accepted tags are in
     /// `channel_layout::set_layout_tag`, which also explains why this does not
     /// widen the format on the caller's behalf.
     ///
@@ -915,8 +916,8 @@ impl AuLoaded {
     /// yields a different and worse set.
     ///
     /// # Errors
-    /// `kAudioUnitErr_InvalidProperty` from the 26 of 52 units that do not
-    /// implement it — the common case, and a normal answer rather than a fault.
+    /// `kAudioUnitErr_InvalidProperty` from a unit that does not
+    /// implement it — a normal answer rather than a fault.
     /// Fall back to [`parameters`](Self::parameters).
     pub fn parameters_for_overview(&self) -> Result<Vec<identity::OverviewParameter>> {
         identity::parameters_for_overview(self.unit())
@@ -1116,9 +1117,8 @@ impl AuLoaded {
     /// # Errors
     /// Propagates the AU's refusal (`kAudioUnitErr_InvalidProperty`, -10879), so a
     /// caller treating this as best-effort should discard the `Result`
-    /// explicitly. See
-    /// `transport::set_presentation_latency` for the full measurement and for
-    /// why the refusal is not absorbed here.
+    /// explicitly. See the `set_presentation_latency` docs in this crate's
+    /// `macos/transport.rs` for the refusal and for why it is not absorbed here.
     pub fn set_presentation_latency(
         &self,
         direction: BusDirection,

@@ -115,28 +115,20 @@ fn every_new_clamped_passes_nan_and_saturates_infinity() {
     }
     check!(Mix, 0.0, 1.0, f64);
     check!(Feedback, 0.0, 0.99, f64);
-    check!(Resonance, 0.0, 1.0, f64);
     check!(Confidence, 0.0, 1.0, f64);
     check!(Correlation, -1.0, 1.0, f64);
     check!(StereoBalance, -1.0, 1.0, f64);
     check!(Velocity, 0.0, 1.0, f64);
-    check!(Elevation, -90.0, 90.0, f64);
     check!(StretchFactor, 0.25, 4.0, f64);
     // The unbounded side stays infinite.
-    check!(StereoWidth, 0.0, f64::INFINITY, f64);
     check!(CompressionRatio, 1.0, f64::INFINITY, f64);
     check!(Q, f64::MIN_POSITIVE, f64::INFINITY, f64);
-    // In-range values pass untouched, and -0.0 keeps its sign bit.
-    assert_eq!(StereoWidth::new_clamped(1.5), StereoWidth::new(1.5));
+    // In-range values pass untouched.
     assert_eq!(
         CompressionRatio::new_clamped(4.0),
         CompressionRatio::new(4.0)
     );
     assert_eq!(Q::new_clamped(0.7), Q::new(0.7));
-    assert_eq!(
-        StereoWidth::new_clamped(-0.0).get().to_bits(),
-        (-0.0f64).to_bits()
-    );
 }
 
 /// Tiny negatives are within rounding of a whole cycle below zero, and the

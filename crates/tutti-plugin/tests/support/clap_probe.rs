@@ -481,7 +481,7 @@ pub(crate) struct LoadedProbe {
 /// Spawn a `plugin-server`, load the reference CLAP plugin into it, and return
 /// the audio node.
 ///
-/// `TUTTI_PLUGIN_SERVER` rather than a `tutti_plugin_types::Locator`: `PluginClient::new` takes
+/// `TUTTI_PLUGIN_SERVER` rather than a `tutti_plugin_types::Locator`: `PluginClient::open` takes
 /// a `IpcConfig`, which carries no locator field, so the environment is the
 /// only lever a test has. It is set here rather than once per suite so the value
 /// is visible in the one place that depends on it.
@@ -500,7 +500,7 @@ pub(crate) fn load_probe_with(config: IpcConfig, sample_rate: f64) -> LoadedProb
     // SAFETY: `exclusive()` is held; see `ProbeEnv::set`.
     unsafe { std::env::set_var("TUTTI_PLUGIN_SERVER", plugin_server_path()) };
 
-    let client = PluginClient::new(
+    let client = PluginClient::open::<f32>(
         config,
         tutti_fixtures::executor(),
         &tutti_fixtures::detached_work(),
@@ -508,7 +508,9 @@ pub(crate) fn load_probe_with(config: IpcConfig, sample_rate: f64) -> LoadedProb
             tutti_fixtures::clap_probe(),
         )),
         SampleRate::of(sample_rate),
+        None,
     )
+    .map(|(client, _)| client)
     .expect("load the reference CLAP plugin through a real plugin-server");
     let handle = client.handle();
     LoadedProbe { client, handle }

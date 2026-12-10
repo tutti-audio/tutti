@@ -458,10 +458,9 @@ impl AuMidiOutput {
     ///
     /// # How the withdrawal is spelled
     ///
-    /// Not a null proc, which every unit refuses with -4 (measured on macOS
-    /// 15.6): a real proc with a null `userData`, so the callback written is
-    /// `au_midi_output_callback` with nothing to point at, which answers
-    /// `NOT_INSTALLED`.
+    /// Not a null proc, which units refuse with `-4`: a real proc with a null
+    /// `userData`, so the callback written is `au_midi_output_callback` with
+    /// nothing to point at, which answers `NOT_INSTALLED`.
     fn clear_callback(&mut self) -> Result<()> {
         let withdrawn = AuMidiOutputCallbackStruct {
             midi_output_callback: Some(au_midi_output_callback),
@@ -522,7 +521,8 @@ impl Drop for AuMidiOutput {
 /// after it reads the new `{proc, userData}`, even on an initialized unit. A
 /// render already in flight may still read the old pair, which is why `withdraw`
 /// needs the unit uninitialized, and `uninitialize` waits for such a render.
-/// Neither is documented by Apple; both hold for every unit measured.
+/// Neither is documented by Apple; the host relies on both, and withdraws only
+/// on an uninitialized unit so that no render can still read the old pair.
 ///
 /// `pktlist` must be null or a well-formed `MIDIPacketList` valid for the
 /// duration of the call.
@@ -747,8 +747,8 @@ const MAX_PACKET_PAYLOAD: u16 = 256;
 /// The architecture split is Apple's, and it is load-bearing in both directions:
 /// on arm64 `MIDIPacket` must be 4-byte aligned so the macro rounds up, and
 /// skipping that lands mid-header on every packet after the first whose payload
-/// length is not a multiple of 4 (measured: a 3-byte message ends at +17 and the
-/// next packet is at +20). On x86_64 packets are packed unaligned and rounding up
+/// length is not a multiple of 4 (a 3-byte message ends at +17 and the next
+/// packet is at +20). On x86_64 packets are packed unaligned and rounding up
 /// would *skip* bytes of the next packet's header.
 #[inline]
 fn next_packet(raw_next: *const u8) -> *const u8 {
@@ -855,8 +855,7 @@ mod tests {
     }
 
     /// The packet ABI the walk's arithmetic rests on, taken from the binding
-    /// rather than assumed. Verified against Apple's `MIDIServices.h` on macOS
-    /// 15.6: `timeStamp` (`MIDITimeStamp`, 8 bytes) then `length` (`UInt16`) then
+    /// rather than assumed. Per Apple's `MIDIServices.h`: `timeStamp` (`MIDITimeStamp`, 8 bytes) then `length` (`UInt16`) then
     /// `data`, with the list's `numPackets` first and `packet` at 4.
     #[test]
     fn the_packet_abi_is_what_the_walk_assumes() {

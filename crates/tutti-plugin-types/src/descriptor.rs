@@ -173,8 +173,8 @@ impl PluginDescriptor {
 /// host can match on the variant for format-specific decisions. For a
 /// cross-format answer use [`role`](Self::role).
 ///
-/// The inner types are self-contained mirrors rather than the format host
-/// crates' own enums, so a value deserializes regardless of which format
+/// The inner types live in this crate rather than in the format host
+/// crates, so a value deserializes regardless of which format
 /// features the reading side enabled.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -201,8 +201,7 @@ pub enum PluginClass {
     },
     /// Apple AudioUnit component type (`aufx`, `aumu`, `aumf`, `aumi`, …).
     Au {
-        /// The four-char component type, mirrored so this vocabulary needs no
-        /// `tutti-au-host` dependency.
+        /// The four-char component type, the one `tutti-au-host` uses.
         component_type: AuComponentType,
     },
 }
@@ -346,7 +345,7 @@ impl AuComponentType {
 
 /// An Audio Unit component type (`aufx`, `aumu`, …).
 ///
-/// A mirror of `tutti-au-host`'s native type, so this crate needs no AU
+/// The one type the AU host and the wire share, so this crate needs no AU
 /// dependency. [`Unknown`](Self::Unknown) carries the raw four-char code of a
 /// type this enum does not name.
 ///

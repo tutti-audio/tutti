@@ -85,6 +85,8 @@ pub struct LaunchSpec {
     pub origin: PluginRef,
     /// The format that opens it, as the first launch named it.
     pub format: PluginFormat,
+    /// The sample width the first launch asked for, which a reopen asks again.
+    pub width: FloatWidth,
     /// Loads the editor-only instance, as the first launch's did; `None`
     /// again for an editor in the server.
     pub load_editor: Option<EditorLoader>,
@@ -112,6 +114,7 @@ impl LaunchSpec {
                 origin: &self.origin,
                 format: self.format,
                 rate,
+                width: self.width,
                 restore: state.map(|state| Restore {
                     state,
                     state_use: StateUse::Duplicate,
@@ -530,7 +533,12 @@ impl Ipc {
         executor: &Executor,
     ) -> IpcResult<Launched> {
         let server = launch(&config, request, executor)?;
-        let LoadRequest { format, rate, .. } = *request;
+        let LoadRequest {
+            format,
+            rate,
+            width,
+            ..
+        } = *request;
         // The plugin the server opened, so a reopen and the editor instance
         // load that one, though the request chose none.
         let origin = &request.origin.identified(server.id.clone());
@@ -571,6 +579,7 @@ impl Ipc {
                 config,
                 origin: origin.clone(),
                 format,
+                width,
                 load_editor,
                 executor: executor.downgrade(),
             }),

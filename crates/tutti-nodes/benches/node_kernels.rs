@@ -246,7 +246,7 @@ fn ladder(c: &mut Criterion) {
                 LadderFilterNode::<f32>::from(
                     LadderFilterConfig::new(ChannelLayout::STEREO, LadderType::LP24)
                         .freq(Hz::new(1_000.0))
-                        .res(Resonance::new(0.7))
+                        .res(Resonance::of(0.7))
                         .saturation(saturation),
                 )
             },

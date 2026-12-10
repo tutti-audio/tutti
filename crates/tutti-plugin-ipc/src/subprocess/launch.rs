@@ -75,8 +75,8 @@ impl std::fmt::Debug for LaunchedServer {
     }
 }
 
-/// What a launch loads: the plugin, the format that opens it, the rate it
-/// starts at and the state it starts from.
+/// What a launch loads: the plugin, the format that opens it, the rate and
+/// sample width it starts at and the state it starts from.
 #[derive(Debug, Clone, Copy)]
 pub struct LoadRequest<'a> {
     /// The file and the plugin chosen in it.
@@ -85,6 +85,9 @@ pub struct LoadRequest<'a> {
     pub format: PluginFormat,
     /// The sample rate the plugin is activated at.
     pub rate: SampleRate,
+    /// The sample width the plugin is asked to process; the server replies
+    /// with the width it negotiated.
+    pub width: FloatWidth,
     /// The state to restore before the plugin is activated, if any.
     pub restore: Option<Restore<'a>>,
 }
@@ -158,6 +161,7 @@ pub(super) fn launch_with(
             origin: &origin,
             format,
             rate: sample_rate,
+            width: FloatWidth::F32,
             restore: None,
         },
         executor,
@@ -554,7 +558,7 @@ fn load_plugin(
         plugin: request.origin.id().cloned(),
         sample_rate: request.rate,
         block_size: config.max_buffer_size,
-        preferred_format: config.preferred_format,
+        preferred_format: request.width,
         state,
     };
     match launch.call(msg, load, load.saturating_mul(LOAD_CEILING_FACTOR))? {
@@ -753,7 +757,7 @@ mod tests {
     ///
     /// `process` is a bare [`Child`], whose `Drop` explicitly does *not* kill or
     /// reap — so any `?` between the spawn and `ProcessGuard`'s construction
-    /// (which happens much later, in `PluginClient::new`) would strand a
+    /// (which happens much later, in `PluginClient::open`) would strand a
     /// `plugin-server` with nothing holding it.
     /// It outlives the host and holds the plugin's device claim; a user retrying a failing plugin accumulates them.
     ///
@@ -900,6 +904,7 @@ mod tests {
                 origin: &origin,
                 format: PluginFormat::Clap,
                 rate: SampleRate::SR_48K,
+                width: FloatWidth::F32,
                 restore: Some(Restore {
                     state: &[0u8; 16],
                     state_use: StateUse::Project,
@@ -1595,6 +1600,7 @@ mod tests {
                 origin: &origin,
                 format: PluginFormat::Clap,
                 rate: SampleRate::SR_48K,
+                width: FloatWidth::F32,
                 restore: None,
             },
             tutti_fixtures::executor(),

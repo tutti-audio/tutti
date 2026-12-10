@@ -34,8 +34,8 @@
 //! cargo test -p tutti-au-host --test au_presets_bypass
 //! ```
 //!
-//! Measurements in the assertions below were taken on macOS 15.6 (Apple
-//! silicon) with a scratch probe; each threshold cites the number it came from.
+//! Each threshold in the assertions below is a pinned value, and its comment
+//! says what it pins.
 //! As in `au_conformance.rs`, a missing unit **fails** rather than skipping.
 
 #![cfg(target_os = "macos")]
@@ -68,9 +68,8 @@ const BLOCK: u32 = 512;
 /// The count is pinned per unit rather than merely checked non-empty because
 /// the realistic bug is a short walk — an off-by-one on `CFArrayGetCount`, or
 /// entries dropped by the `filter_map` on a null element — and any
-/// `assert!(!presets.is_empty())` would sail past all of those. Measured on
-/// macOS 15.6: AUDistortion 22, AUMatrixReverb 13, AUReverb2 13,
-/// AUDynamicsProcessor 6.
+/// `assert!(!presets.is_empty())` would sail past all of those. The pinned counts are AUDistortion 22, AUMatrixReverb 13,
+/// AUReverb2 13, AUDynamicsProcessor 6.
 ///
 /// Uniqueness matters because `number` is the AU's own selector, not a position:
 /// duplicate numbers would mean two rows of a preset menu that load the same
@@ -124,7 +123,7 @@ fn a_unit_with_presets_enumerates_all_of_them() {
 /// An AU that answers the FactoryPresets property with an OSStatus error means
 /// "I have no presets", and the host reports that as an empty vec.
 ///
-/// This is not a hypothetical shape: on macOS 15.6 AUDelay, AULowpass and
+/// This is not a hypothetical shape: AUDelay, AULowpass and
 /// AUNBandEQ all fail the read outright rather than returning an empty array.
 /// Treating that as a hard error would make three perfectly functional Apple
 /// effects un-hostable, and would push the same `unwrap_or_default` into every
@@ -213,7 +212,7 @@ fn every_factory_preset_loads_and_reads_back() {
 /// renderable rather than wedged, because a preset browser will hit this every
 /// time a saved project names a preset a newer plugin version dropped.
 ///
-/// Measured on macOS 15.6: AUDistortion rejects `9999`, `-1` and `12345` with
+/// AUDistortion rejects `9999`, `-1` and `12345` with
 /// `-10851` (`kAudioUnitErr_InvalidPropertyValue`). The assertion does not pin
 /// that specific status — a different AU may reasonably answer
 /// `kAudioUnitErr_InvalidProperty` — only that it is an `OsStatus` refusal
@@ -259,12 +258,12 @@ fn loading_a_nonexistent_preset_is_an_error_and_the_au_still_renders() {
 /// this drives the parameters away from the preset's values first and watches
 /// them return.
 ///
-/// Measured on macOS 15.6 with AUDistortion (16 parameters, 22 presets):
+/// With AUDistortion (16 parameters, 22 presets):
 /// slamming every parameter to its minimum moves **13 of 16** away from
 /// preset 0's values (the other 3 already sit at their minimum there), and
 /// reloading preset 0 restores **16 of 16**. Distinct presets differ from each
 /// other in 13–15 of the 16 parameters. The assertions below are written to
-/// those measurements: "at least half moved" for the slam to the minimum, and *exact*
+/// those pinned figures: "at least half moved" for the slam to the minimum, and *exact*
 /// restoration, because restoration is the property that must hold completely.
 #[test]
 fn loading_a_preset_changes_parameter_values() {
@@ -306,7 +305,7 @@ fn loading_a_preset_changes_parameter_values() {
     assert!(
         moved * 2 >= params.len(),
         "only {moved} of {} parameters moved away from preset {}'s values, so \
-         the restore below would be vacuous (measured: 13 of 16 move)",
+         the restore below would be vacuous",
         params.len(),
         presets[0].number
     );
@@ -429,7 +428,7 @@ fn bypass_round_trips_on_effects() {
 /// An instrument has no input to pass through, so it implements no bypass
 /// property — and the host must say so rather than pretend the call worked.
 ///
-/// Measured on macOS 15.6: AUSampler and DLSMusicDevice reject **both** the
+/// AUSampler and DLSMusicDevice reject **both** the
 /// read and the write with `-10879` (`kAudioUnitErr_InvalidProperty`). The
 /// write half is the one that matters: a `set_bypass` that absorbed the failure
 /// into `Ok(())` would leave a DAW showing a lit bypass button over an
@@ -469,7 +468,7 @@ fn bypass_on_an_instrument_is_an_error() {
 /// An AU that accepted `BypassEffect` and kept on processing would satisfy
 /// `bypass_round_trips_on_effects` completely. Only rendered audio can tell.
 ///
-/// Measured on macOS 15.6, one 512-frame block of a unit impulse through
+/// One 512-frame block of a unit impulse through
 /// AUDistortion at 48 kHz:
 ///
 /// | | peak | block energy | max |diff| vs input | non-zero tail |
@@ -480,7 +479,7 @@ fn bypass_on_an_instrument_is_an_error() {
 /// Bypass is **bit-exact** — the same held for AUDelay, AULowpass,
 /// AUDynamicsProcessor and AUMatrixReverb, all at max |diff| exactly 0.0. That
 /// is why the passthrough assertion below uses a tight `1e-6` rather than a
-/// tuned tolerance: the measurement said zero, so anything a tolerance would
+/// tuned tolerance: the pinned value is zero, so anything a tolerance would
 /// buy is slack the AU does not need.
 #[test]
 fn a_bypassed_effect_passes_audio_through_unchanged() {
@@ -490,7 +489,7 @@ fn a_bypassed_effect_passes_audio_through_unchanged() {
 
     let render_once = |bypass: bool| -> Vec<Vec<f32>> {
         // A fresh instance per case: AUDistortion has a 512-sample decay tail
-        // (measured: per-block energy 0.348 → 9.9e-6 → 6.0e-8 → 3.5e-10), so
+        // (per-block energy falls 0.348 → 9.9e-6 → 6.0e-8 → 3.5e-10), so
         // toggling bypass on one instance would leave the previous mode's tail
         // bleeding into the next block and the comparison would be measuring
         // the tail, not the bypass.
@@ -514,22 +513,22 @@ fn a_bypassed_effect_passes_audio_through_unchanged() {
             .fold(0.0f32, |m, (p, q)| m.max((p - q).abs()))
     };
 
-    // The bypassed render is the input, sample for sample. Measured: exactly 0.
+    // The bypassed render is the input, sample for sample. Exactly 0.
     let passthrough_error = max_diff(&bypassed, &input);
     assert!(
         passthrough_error <= 1e-6,
         "a bypassed AUDistortion diverged from its input by {passthrough_error} \
-         (measured on macOS 15.6: exactly 0.0)"
+         (expected exactly 0.0)"
     );
 
-    // The processed render is not. Measured: max |diff| 1.0, because the
+    // The processed render is not. Max |diff| 1.0, because the
     // distortion delays the impulse by one sample and scales it to 0.587.
     let processed_error = max_diff(&processed, &input);
     assert!(
         processed_error > 1e-3,
         "an un-bypassed AUDistortion produced its input back (max |diff| \
          {processed_error}) — either bypass is stuck on or the AU is not \
-         processing at all. Measured: 1.0."
+         processing at all."
     );
 
     // And the two renders differ from each other, which is the same fact stated
@@ -542,8 +541,8 @@ fn a_bypassed_effect_passes_audio_through_unchanged() {
     );
 
     // Peak is the coarse, shape-independent version of the same claim: the
-    // impulse survives bypass at unity (measured 1.000000) and is attenuated by
-    // the distortion (measured 0.587368).
+    // impulse survives bypass at unity (1.000000) and is attenuated by
+    // the distortion (0.587368).
     assert!(
         (peak(&bypassed) - 1.0).abs() <= 1e-6,
         "bypassed peak was {} — a unit impulse must survive bypass at unity",
@@ -562,7 +561,7 @@ fn a_bypassed_effect_passes_audio_through_unchanged() {
 /// `set_sample_rate` uninitializes and re-initializes under the hood, so a
 /// bypass that silently reset there would drop out of bypass the first time a
 /// user changed the project sample rate — an audible failure with no error
-/// anywhere. Measured on macOS 15.6: AUDistortion reports `true` before, during
+/// anywhere. AUDistortion reports `true` before, during
 /// (in the `Loaded` state) and after the cycle.
 #[test]
 fn bypass_survives_an_initialize_cycle() {

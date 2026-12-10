@@ -66,7 +66,7 @@ fn moving(bed: Bed) -> VbapPannerNode<f32> {
     assert_eq!(params.set(UnitParam::Spread, 0.2), Ok(()));
     let seat = noise(GRID, 1);
     render(&mut node, &seat, &[GRID]);
-    aim(&params, Azimuth::new(-120.0), Elevation::new(20.0));
+    aim(&params, Azimuth::new(-120.0), Elevation::of(20.0));
     assert_eq!(params.set(UnitParam::StereoWidth, 0.8), Ok(()));
     node
 }
@@ -125,7 +125,7 @@ fn a_reset_node_renders_what_a_fresh_one_does() {
     let mut fresh = prepared(vbap::<f32>(tutti_buffers::Bed::Surround51), RATE, 64);
     let params = fresh.param_set();
     assert_eq!(params.set(UnitParam::Spread, 0.2), Ok(()));
-    aim(&params, Azimuth::new(-120.0), Elevation::new(20.0));
+    aim(&params, Azimuth::new(-120.0), Elevation::of(20.0));
     assert_eq!(params.set(UnitParam::StereoWidth, 0.8), Ok(()));
     let want = bits(&render(&mut fresh, &input, &[64]));
     assert_eq!(bits(&render(&mut used, &input, &[64])), want);

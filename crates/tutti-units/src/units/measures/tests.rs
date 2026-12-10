@@ -89,7 +89,7 @@ fn correlation_derives_width_rather_than_storing_it() {
     );
     assert_eq!(
         Correlation::INVERTED.to_stereo_width(),
-        StereoWidth::new(2.0)
+        StereoWidth::of(2.0)
     );
 
     // Phase trouble is a named threshold, not a bare comparison at the

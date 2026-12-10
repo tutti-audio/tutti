@@ -491,13 +491,13 @@ fn taps_width_and_wet_follow_the_kernels_fold() {
     };
     let (a, b) = both(&n);
     assert!(close(a, l) && close(b, r));
-    n.width = StereoWidth::new(0.0);
+    n.width = StereoWidth::of(0.0);
     n.wet = Db::new(-6.0);
     let (a, b) = both(&n);
     let (mid, wet) = ((l + r) * 0.5, Db::new(-6.0).to_amplitude().get());
     assert!(close(a, mid * wet) && close(b, mid * wet));
     // A width above 1 raises the l1 gain by the width.
-    n.width = StereoWidth::new(2.0);
+    n.width = StereoWidth::of(2.0);
     n.wet = Db::UNITY;
     assert!((n.l1_norm() - 1.0).abs() < 1e-12);
 }

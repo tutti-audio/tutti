@@ -83,10 +83,11 @@ use crate::samples::Samples;
 pub use amounts::{
     Balance, BalanceOutOfRange, Bipolar, BipolarOutOfRange, BitDepth, BitDepthOutOfRange, Drive,
     Feedback, Mix, Pan, PanOutOfRange, Spread, SpreadOutOfRange, StereoWidth,
+    StereoWidthOutOfRange,
 };
 pub use angles::{
-    ArcDegrees, Azimuth, Direction, Elevation, Phase, PhaseIncrement, PhaseStep, Radians,
-    RunningPhase,
+    ArcDegrees, Azimuth, Direction, Elevation, ElevationOutOfRange, Phase, PhaseIncrement,
+    PhaseStep, Radians, RunningPhase,
 };
 pub use ballistics::Ballistics;
 pub use distance::{Metres, MetresOutOfRange, Speed, SpeedOutOfRange};
@@ -98,7 +99,7 @@ pub use modulation::{
 };
 pub use ratios::{
     Cents, CentsSpan, CentsSpanOutOfRange, CompressionRatio, HoldFactor, HoldFactorOutOfRange, Q,
-    Resonance, Semitones,
+    Resonance, ResonanceOutOfRange, Semitones,
 };
 pub use time::{
     CountInSeconds, CountInSecondsOutOfRange, Hz, SampleRate, SampleRateOutOfRange, Seconds,

@@ -457,7 +457,7 @@ fn each_node_declares_its_shape() {
         }),
         ("stereo_width", || {
             check(
-                StereoWidthNode::<f32>::from(StereoWidthConfig::new().width(StereoWidth::new(1.5))),
+                StereoWidthNode::<f32>::from(StereoWidthConfig::new().width(StereoWidth::of(1.5))),
                 Facts::default()
                     .io(2, 2)
                     .cost(Cost::Light)
@@ -532,7 +532,7 @@ fn each_node_declares_its_shape() {
                 LadderFilterNode::<f32>::from(
                     LadderFilterConfig::new(6u16, LadderType::LP24)
                         .freq(Hz::new(1000.0))
-                        .res(Resonance::new(0.3)),
+                        .res(Resonance::of(0.3)),
                 ),
                 Facts::default()
                     .io(6, 6)

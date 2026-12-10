@@ -4,7 +4,7 @@
 //! **No unit installed on this machine takes MIDI 2.0 through the host's
 //! activation.** `kAudioUnitProperty_AudioUnitMIDIProtocol` answers
 //! `kAudioUnitErr_InvalidProperty` (-10879) on AUSampler, AUMIDISynth and
-//! DLSMusicDevice, before and after `HostMIDIProtocol` is written (macOS 26.6);
+//! DLSMusicDevice, before and after `HostMIDIProtocol` is written;
 //! it is an AUv3 (`AUAudioUnit`) property, and no AUv3 instrument ships with
 //! the system. So `send_midi` takes the legacy path for every installed unit,
 //! and the UMP path of `send_midi` (its choice by protocol, its packet staging)

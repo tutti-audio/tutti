@@ -307,7 +307,8 @@ pub(crate) struct VoiceBank<F: SynthFloat> {
     coef: Vec<[V<F>; 3]>,
     coef_target: Vec<[V<F>; 3]>,
     cutoff_seen: Vec<Hz>,
-    res_seen: Vec<Resonance>,
+    /// The resonance each lane's filter was last aimed at; `None` until it is aimed.
+    res_seen: Vec<Option<Resonance>>,
 
     // Amplitude envelope.
     env: Vec<V<F>>,
@@ -482,10 +483,10 @@ impl<F: SynthFloat> VoiceBank<F> {
         self.z = vec![[zero; 4]; groups];
         self.coef = vec![[zero; 3]; groups];
         self.coef_target = vec![[zero; 3]; groups];
-        // NaN never compares within epsilon, so the first `set_filter` always
-        // computes coefficients.
+        // A NaN cutoff never compares within epsilon and a `None` resonance was never aimed,
+        // so the first `set_filter` always computes coefficients.
         self.cutoff_seen = vec![Hz::new(f64::NAN); lanes];
-        self.res_seen = vec![Resonance::new(f64::NAN); lanes];
+        self.res_seen = vec![None; lanes];
         self.env = vec![zero; groups];
         self.env_err = vec![zero; groups];
         self.env_slope = vec![zero; groups];
@@ -518,7 +519,7 @@ impl<F: SynthFloat> VoiceBank<F> {
         // The SVF's output mix depends on the tap and `Q`, not the rate, so
         // only the per-lane coefficients need recomputing.
         self.cutoff_seen.fill(Hz::new(f64::NAN));
-        self.res_seen.fill(Resonance::new(f64::NAN));
+        self.res_seen.fill(None);
     }
 
     /// Zero every lane's state: silence, idle envelopes, cleared filters.
@@ -548,7 +549,7 @@ impl<F: SynthFloat> VoiceBank<F> {
         self.gain.fill([zero; 2]);
         self.gain_target.fill([zero; 2]);
         self.cutoff_seen.fill(Hz::new(f64::NAN));
-        self.res_seen.fill(Resonance::new(f64::NAN));
+        self.res_seen.fill(None);
         self.stage.fill(EnvelopeStage::Idle);
         self.live.fill(false);
     }
@@ -574,7 +575,8 @@ impl<F: SynthFloat> VoiceBank<F> {
         resonance: Resonance,
     ) {
         let unchanged = (cutoff.get() - self.cutoff_seen[first].get()).abs() <= FREQ_EPS
-            && (resonance.get() - self.res_seen[first].get()).abs() <= RES_EPS;
+            && self.res_seen[first]
+                .is_some_and(|seen| (resonance.get() - seen.get()).abs() <= RES_EPS);
         if unchanged {
             return;
         }
@@ -591,7 +593,7 @@ impl<F: SynthFloat> VoiceBank<F> {
         };
         for lane in first..first + lanes {
             self.cutoff_seen[lane] = cutoff;
-            self.res_seen[lane] = resonance;
+            self.res_seen[lane] = Some(resonance);
             let (g, k) = Self::split(lane);
             for (i, c) in coef.into_iter().enumerate() {
                 self.coef_target[g][i].as_mut_slice()[k] = c;

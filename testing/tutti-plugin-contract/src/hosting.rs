@@ -10,6 +10,7 @@
 use std::borrow::BorrowMut;
 use std::sync::Arc;
 
+use tutti_buffers::FloatWidth;
 use tutti_fixtures::{
     HANG_GUARD, block_on, detached_work, executor, plugin_server, set_env, wait_until,
 };
@@ -158,6 +159,46 @@ impl<F: Format> Hosting<F> for InProcessRun {
 #[derive(Debug)]
 pub struct OutOfProcessRun;
 
+impl OutOfProcessRun {
+    /// [`load_hearing`](Hosting::load_hearing), launched asking the server for
+    /// `width` audio.
+    ///
+    /// # Panics
+    ///
+    /// When the server does not load the plugin.
+    pub fn load_hearing_at<F: Format>(width: FloatWidth) -> (Ipc, <Self as Hosting<F>>::Ear)
+    where
+        F::L: OutOfProcess,
+    {
+        let path = match F::FORMAT {
+            PluginFormat::Vst3 => bundle_of(&F::module()),
+            _ => F::module(),
+        };
+        set_env("TUTTI_PLUGIN_SERVER", plugin_server());
+        let Launched { ipc, .. } = Ipc::launch(
+            IpcConfig::new(),
+            &LoadRequest {
+                origin: &PluginRef::file(path),
+                format: F::FORMAT,
+                rate: SampleRate::of(RATE),
+                width,
+                restore: None,
+            },
+            Some(EditorLoader::new(no_editor, detached_work())),
+            executor(),
+        )
+        .unwrap_or_else(|e| panic!("{}: the server loads the plugin: {e:?}", F::NAME));
+        let heard = Arc::new(tutti_rt::Mutex::new(Vec::new()));
+        let sink = Arc::clone(&heard);
+        ipc.forward_events(Some(Arc::new(move |event| {
+            if let IpcEvent::ParameterChanged { edit } = event {
+                sink.lock().push(edit);
+            }
+        })));
+        (ipc, heard)
+    }
+}
+
 /// A served plugin through the bridge: its state calls are answered at the
 /// server's reply, which the shell waits for. `C` is a controller it owns (of
 /// a loaded plugin) or borrows (of an active one).
@@ -284,31 +325,7 @@ where
     }
 
     fn load_hearing() -> (Ipc, Self::Ear) {
-        let path = match F::FORMAT {
-            PluginFormat::Vst3 => bundle_of(&F::module()),
-            _ => F::module(),
-        };
-        set_env("TUTTI_PLUGIN_SERVER", plugin_server());
-        let Launched { ipc, .. } = Ipc::launch(
-            IpcConfig::new(),
-            &LoadRequest {
-                origin: &PluginRef::file(path),
-                format: F::FORMAT,
-                rate: SampleRate::of(RATE),
-                restore: None,
-            },
-            Some(EditorLoader::new(no_editor, detached_work())),
-            executor(),
-        )
-        .unwrap_or_else(|e| panic!("{}: the server loads the plugin: {e:?}", F::NAME));
-        let heard = Arc::new(tutti_rt::Mutex::new(Vec::new()));
-        let sink = Arc::clone(&heard);
-        ipc.forward_events(Some(Arc::new(move |event| {
-            if let IpcEvent::ParameterChanged { edit } = event {
-                sink.lock().push(edit);
-            }
-        })));
-        (ipc, heard)
+        Self::load_hearing_at::<F>(FloatWidth::F32)
     }
 
     fn loaded_shell(loaded: &mut Ipc) -> impl Shell + '_ {

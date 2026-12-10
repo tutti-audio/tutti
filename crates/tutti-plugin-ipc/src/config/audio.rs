@@ -3,16 +3,12 @@
 //! live and what a scan does is `tutti-plugin-db`'s `CatalogConfig`.
 
 use super::bridge::IpcConfig;
-use tutti_buffers::FloatWidth;
 use tutti_plugin_types::Timeouts;
 
 /// How a loaded plugin runs: the audio knobs lowered into each plugin
 /// subprocess's [`IpcConfig`].
 #[derive(Debug, Clone)]
 pub struct AudioConfig {
-    /// Preferred audio sample format.
-    pub format: FloatWidth,
-
     /// Largest block, in **frames** per channel, that will cross the bridge.
     ///
     /// Becomes [`IpcConfig::max_buffer_size`] and sizes the shared slab, so
@@ -32,7 +28,6 @@ pub struct AudioConfig {
 impl Default for AudioConfig {
     fn default() -> Self {
         Self {
-            format: FloatWidth::F32,
             buffer_size: 8192,
             timeouts: Timeouts::default(),
             protect_host_memory: false,
@@ -41,7 +36,7 @@ impl Default for AudioConfig {
 }
 
 impl AudioConfig {
-    /// Creates the default config: 32-bit float samples, 8192-frame blocks and
+    /// Creates the default config: 8192-frame blocks and
     /// the default [`Timeouts`] (a 5 s call).
     #[must_use]
     pub fn new() -> Self {
@@ -49,13 +44,6 @@ impl AudioConfig {
     }
 
     // --- chainable setters ---
-
-    /// Sets the sample format to request from each plugin.
-    #[must_use]
-    pub fn format(mut self, format: FloatWidth) -> Self {
-        self.format = format;
-        self
-    }
 
     /// Sets the maximum block size, in **frames** per channel.
     #[must_use]
@@ -84,7 +72,6 @@ impl AudioConfig {
     /// The bridge configuration a plugin loaded under this catalog config gets.
     pub fn to_bridge_config(&self) -> IpcConfig {
         IpcConfig {
-            preferred_format: self.format,
             max_buffer_size: self.buffer_size,
             timeouts: self.timeouts,
             protect_host_memory: self.protect_host_memory,

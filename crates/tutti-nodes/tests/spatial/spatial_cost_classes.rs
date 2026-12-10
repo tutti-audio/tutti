@@ -50,7 +50,7 @@ fn panner(k: u64) -> VbapPannerNode<f32> {
     aim(
         &node.param_set(),
         Azimuth::new(-30.0 + 4.0 * k as f64),
-        Elevation::new(0.0),
+        Elevation::of(0.0),
     );
     node
 }

@@ -512,7 +512,7 @@ fn a_plugin_wider_than_a_block_is_refused_at_load() {
         std::env::remove_var("TUTTI_VST2_PROBE_INPUTS");
         std::env::remove_var("TUTTI_VST2_PROBE_OUTPUTS");
     }
-    let Err(tutti_plugin_host::LoadClientError::Failed(IpcError::TooWide(wide))) = loaded else {
+    let Err(tutti_plugin_host::LoadError::Failed(IpcError::TooWide(wide))) = loaded else {
         panic!("a plugin of {WIDE} channels has no node");
     };
     assert_eq!(
@@ -805,7 +805,7 @@ fn a_plugin_without_64_bit_audio_fails_a_64_bit_load_and_returns_at_32() {
         &tutti_plugin_types::PluginRef::file(&path),
         SampleRate::of(SAMPLE_RATE),
     );
-    let Err(tutti_plugin_host::LoadClientError::Width(refused)) = loaded else {
+    let Err(tutti_plugin_host::LoadError::Width(refused)) = loaded else {
         panic!("a 32-bit plugin loads at 64-bit");
     };
     assert_eq!(refused.requested(), tutti_buffers::FloatWidth::F64);

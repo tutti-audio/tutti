@@ -116,7 +116,7 @@ impl Observed {
 ///
 /// This is the whole foundation: a host that gets one call, or two pre-renders,
 /// or a post-render before a pre-render, cannot meter or schedule correctly.
-/// Measured on macOS 15.6 against AUDelay: `pre=1 post=1`, order `12`, both
+/// On AUDelay: `pre=1 post=1`, order `12`, both
 /// halves reporting 512 frames for a 512-frame render.
 #[test]
 fn pre_and_post_render_both_fire_once_each_in_that_order() {
@@ -222,7 +222,7 @@ fn each_half_carries_its_own_phase_flag() {
 /// This is the property that makes the notify useful for metering: on post-render
 /// `ioData` holds what the AU actually produced. Apple documents the buffer list
 /// as nullable in general ("Can be null in the notification that input is
-/// available"), so this asserts the *measured* behaviour for the post half of a
+/// available"), so this asserts the pinned behaviour for the post half of a
 /// real effect render rather than assuming it.
 #[test]
 fn post_render_exposes_the_buffers_the_au_produced() {
@@ -489,7 +489,7 @@ fn a_panicking_callback_is_contained() {
 ///
 /// Scheduled from inside the pre-render notify, which is the only sanctioned
 /// place: the events apply to the render call in flight and to no other.
-/// Measured on macOS 15.6 against AUDynamicsProcessor — the readback lands
+/// On AUDynamicsProcessor — the readback lands
 /// exactly on the scheduled value.
 #[test]
 fn a_scheduled_immediate_change_takes_effect() {
@@ -606,14 +606,14 @@ fn a_batch_of_scheduled_events_is_accepted() {
 /// `kAudioUnitParameterFlag_CanRamp` is a **claim**, not a guarantee — and
 /// AUSpatialMixer is the proof.
 ///
-/// It is the only Apple unit on macOS 15.6 that advertises the flag (10 of its 12
+/// It is the only Apple unit that advertises the flag (10 of its 12
 /// parameters), and it does not honour a ramp. This renders the same block twice
 /// from freshly-opened units: once with a ramp scheduled across the parameter's
 /// whole range, once with the parameter merely pinned at the ramp's start value.
 /// A unit that ramps produces a rising envelope in the first case and a flat one
 /// in the second; AUSpatialMixer produces **identical** envelopes.
 ///
-/// Measured: `max|ramp − step|` is exactly `0.000000000` over 5 runs, while the
+/// `max|ramp − step|` is exactly `0.000000000` over 5 runs, while the
 /// parameter readback *does* land on the ramp's end value — so the endpoint is
 /// applied and the interpolation discarded. That is a step at the block
 /// boundary, i.e. the zipper artifact ramping exists to remove.
@@ -642,7 +642,7 @@ fn the_can_ramp_flag_is_a_claim_not_a_guarantee() {
         assert_eq!(
             (p.range.min, p.range.max),
             (lo, hi),
-            "the measured range is pinned so a changed parameter is caught"
+            "the range is pinned so a changed parameter is caught"
         );
     }
 
@@ -678,18 +678,18 @@ fn the_can_ramp_flag_is_a_claim_not_a_guarantee() {
     );
     assert!(
         diff < 1.0e-6,
-        "MEASURED BEHAVIOUR CHANGE: AUSpatialMixer advertises CanRamp on \
-         parameter {param_id} but was measured NOT to honour it (envelopes \
+        "BEHAVIOUR CHANGE: AUSpatialMixer advertises CanRamp on \
+         parameter {param_id} but is pinned NOT to honour it (envelopes \
          identical to 0.000000000 over 5 runs). It now differs by {diff}, which \
          means either the AU started ramping or this host started scheduling \
-         differently. Both are worth knowing — re-measure before relaxing this.\n\
+         differently. Both are worth knowing — re-pin before relaxing this.\n\
          ramp = {ramped:?}\nstep = {stepped:?}"
     );
 }
 
 /// `AudioUnitScheduleParameters` does **not** validate the parameter id.
 ///
-/// Measured on macOS 15.6: scheduling against id `999999` on AUDelay returns
+/// Scheduling against id `999999` on AUDelay returns
 /// `noErr`, as does a `Ramped` event on a parameter whose `CanRamp` flag is
 /// clear. Pinned because it is a trap: a host cannot use the status to discover
 /// whether an event will do anything, so anything built on "the AU rejected it,
@@ -718,8 +718,8 @@ fn scheduling_does_not_validate_the_parameter_id() {
     );
     assert!(
         result.is_ok(),
-        "MEASURED BEHAVIOUR CHANGE: AudioUnitScheduleParameters was measured to \
-         accept a nonexistent parameter id ({bogus}) with noErr on macOS 15.6. It \
+        "BEHAVIOUR CHANGE: AudioUnitScheduleParameters accepts a \
+         nonexistent parameter id ({bogus}) with noErr. It \
          now returns {result:?}. That is arguably better, but `schedule`'s docs \
          promise the opposite — update them."
     );
@@ -743,7 +743,7 @@ fn scheduling_does_not_validate_the_parameter_id() {
     );
     assert!(
         ramp_result.is_ok(),
-        "a ramp on a non-rampable parameter was measured to return noErr; got \
+        "a ramp on a non-rampable parameter is pinned to return noErr; got \
          {ramp_result:?}"
     );
 }

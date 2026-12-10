@@ -1,9 +1,8 @@
 //! Owned handle to an instantiated (but not necessarily initialized) AU.
 
 use tutti_au_ffi::{ComponentRef, Unit};
-use tutti_plugin_types::MainWorkHandle;
+use tutti_plugin_types::{AuComponentType, MainWorkHandle};
 
-use crate::component::AuType;
 use crate::error::{AuError, LoadStage, Result};
 use crate::fourcc_to_string;
 use coreaudio_sys as sys;
@@ -18,7 +17,7 @@ use coreaudio_sys::AudioComponentDescription;
 pub struct AuHandle {
     unit: Unit,
     component: ComponentRef,
-    au_type: AuType,
+    au_type: AuComponentType,
 }
 
 impl std::fmt::Debug for AuHandle {
@@ -57,8 +56,7 @@ impl AuHandle {
         // Refusing here rather than letting the call fail turns
         // `kAudioUnitErr_CannotDoInCurrentContext` (-10863) — which reads like
         // a transient condition worth retrying — into a statement about the
-        // component. Measured on macOS 15.6: of 138 installed components, 5 set
-        // the flag and all 5 return -10863 from the synchronous call.
+        // component.
         if desc.componentFlags & sys::kAudioComponentFlag_RequiresAsyncInstantiation != 0 {
             return Err(AuError::RequiresAsyncInstantiation);
         }
@@ -70,7 +68,7 @@ impl AuHandle {
                 e.to_string(),
             )
         })?;
-        let au_type = AuType::from_raw(desc.componentType);
+        let au_type = AuComponentType::from_code(desc.componentType);
 
         Ok(Self {
             unit,
@@ -90,7 +88,7 @@ impl AuHandle {
     }
 
     /// High-level type classification cached at creation time.
-    pub fn au_type(&self) -> AuType {
+    pub fn au_type(&self) -> AuComponentType {
         self.au_type
     }
 
