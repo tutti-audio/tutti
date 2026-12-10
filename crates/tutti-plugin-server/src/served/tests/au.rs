@@ -235,7 +235,7 @@ use tutti_plugin_types::{
 const SAMPLE_RATE: SampleRate = SampleRate::SR_44K1;
 /// The same rate as the raw `f64` the served load and the buffer take.
 const RATE: f64 = SAMPLE_RATE.get();
-/// The bundle every Apple unit is declared in.
+/// The bundle that declares the Apple units these tests load.
 const CORE_AUDIO: &str = "/System/Library/Components/CoreAudio.component";
 
 fn delay() -> AuInstance {
@@ -342,12 +342,20 @@ fn test_au_process_via_trait() {
 
 /// A served AUMultiChannelMixer reports its 8 stereo input elements as 8 buses
 /// (16 channels), and a 16-channel block feeds each element its own planes: with
-/// element 0 at DC 0.25 and element 1 at DC 0.5, the mixer at its unity defaults
-/// outputs their sum 0.75 (`process.au#8`).
+/// element 0 at DC 0.25, element 1 at DC 0.5 and the volumes of both and of the
+/// output written to 1, the mixer outputs their sum 0.75 (`process.au#8`).
+///
+/// The mixer ramps a volume it was just given over 25 ms (1103 frames at
+/// 44.1 kHz), so the block read is the last of 64, which starts at frame 4032.
 ///
 /// Spec: tutti.process.au#8
 #[test]
 fn a_served_mixer_answers_each_input_element_from_its_own_channels() {
+    use tutti_au_host::BusDirection;
+    use tutti_au_host::parameters::{self, ParamAddress};
+
+    /// `kMultiChannelMixerParam_Volume`.
+    const VOLUME: u32 = 0;
     const BLOCKS: usize = 64;
     const FRAMES: usize = 64;
     let mut au = AuInstance::load_with(
@@ -361,6 +369,16 @@ fn a_served_mixer_answers_each_input_element_from_its_own_channels() {
     let wiring = au.loaded();
     assert_eq!(wiring.inputs.len(), 8, "one bus per input element");
     assert_eq!(wiring.total_inputs(), 16, "eight stereo elements");
+
+    let unit = au.loaded_ref().expect("the unit is loaded").unit();
+    for (direction, element) in [
+        (BusDirection::Input, 0),
+        (BusDirection::Input, 1),
+        (BusDirection::Output, 0),
+    ] {
+        parameters::set_at(unit, ParamAddress::on_bus(direction, element), VOLUME, 1.0)
+            .expect("the mixer takes a volume");
+    }
 
     let mut input = vec![vec![0.0f32; FRAMES]; 16];
     input[0].fill(0.25);

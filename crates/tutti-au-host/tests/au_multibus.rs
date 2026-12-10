@@ -364,8 +364,7 @@ fn a_unit_wider_than_a_block_is_refused_at_load() {
 /// AUSpatialMixer initializes and has 32 mono input elements, so the load
 /// refuses it with the direction and the count: a plugin handed only some of
 /// its channels runs on another layout than it declared, so the width is
-/// refused, never narrowed. Raising the limit is the row
-/// `plugin-wider-than-sixteen`, which brings the unit back.
+/// refused, never narrowed. The unit is declared by `AudioDSP.component`.
 ///
 /// Spec: tutti.process.au#8
 #[test]
@@ -378,13 +377,15 @@ fn a_system_unit_wider_than_a_block_is_refused_at_load() {
         tutti_fixtures::main_thread(),
         &tutti_fixtures::detached_work(),
         &PluginRef::new(
-            "/System/Library/Components/CoreAudio.component",
+            "/System/Library/Components/AudioDSP.component",
             "au.aumx.3dem.appl".parse().expect("an AU id"),
         ),
         RATE,
     );
-    let Err(LoadError::Failed(IpcError::TooWide(wide))) = loaded else {
-        panic!("AUSpatialMixer has 32 input channels and no node");
+    let wide = match loaded {
+        Err(LoadError::Failed(IpcError::TooWide(wide))) => wide,
+        Err(other) => panic!("AUSpatialMixer is refused for another reason: {other:?}"),
+        Ok(_) => panic!("AUSpatialMixer loaded, with more input channels than a block serves"),
     };
     assert_eq!(
         wide,
