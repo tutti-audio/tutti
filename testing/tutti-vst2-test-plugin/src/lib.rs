@@ -38,6 +38,8 @@ pub mod capture;
 pub mod config;
 pub mod switches;
 
+use std::ptr;
+use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Arc, PoisonError};
 
 use num_traits::Float;
@@ -304,6 +306,41 @@ fn record_key(down: bool, keycode: KeyCode) -> bool {
 // The plugin
 // ---------------------------------------------------------------------------
 
+/// The latest `effProcessEvents` list the host sent, read again by the next
+/// render call (null when none is pending).
+static EVENTS_SEEN: AtomicPtr<api::Events> = AtomicPtr::new(ptr::null_mut());
+
+/// Event `i` of `events` as the capture records it, `None` for a null slot.
+///
+/// # Safety
+///
+/// `i < events.num_events` and the host's event memory is still valid.
+unsafe fn captured_event(events: &api::Events, i: usize) -> Option<CapturedEvent> {
+    // SAFETY: `Events` is a flexible-array header — declared
+    // `[*mut Event; 2]`, but the host allocates `num_events`
+    // entries contiguously after it, so reading
+    // `i < num_events` off the base is the defined access. No
+    // clamp: a host that lies about `num_events` is a finding,
+    // and clamping would hide it.
+    let ev_ptr = unsafe { *events.events.as_ptr().add(i) };
+    if ev_ptr.is_null() {
+        return None;
+    }
+    let ev = unsafe { &*ev_ptr };
+    let mut captured = CapturedEvent {
+        delta_frames: ev.delta_frames,
+        event_type: ev.event_type as i32,
+        flags: ev._flags,
+        ..CapturedEvent::default()
+    };
+    if matches!(ev.event_type, api::EventType::Midi) {
+        let midi = unsafe { &*(ev_ptr as *const api::MidiEvent) };
+        captured.midi_data = midi.midi_data;
+        captured.flags = midi.flags;
+    }
+    Some(captured)
+}
+
 struct ProbePlugin {
     host: HostCallback,
     config: ProbeConfig,
@@ -407,8 +444,10 @@ impl ProbePlugin {
         self.capture_process_level();
         let automation = self.host.get_automation_state() as i32;
         capture::with_capture(|cap| cap.automation_state = automation);
-        for _ in 0..switches::automate_burst() {
-            self.host.automate(0, 0.5);
+        self.reread_events();
+        let burst = switches::automate_burst();
+        for k in 0..burst {
+            self.host.automate(0, 0.5 * (k + 1) as f32 / burst as f32);
         }
 
         // A refused resume renders silence — see
@@ -419,6 +458,27 @@ impl ProbePlugin {
 }
 
 impl ProbePlugin {
+    /// Reads again, inside the render call, the events `effProcessEvents` just
+    /// delivered: the host keeps that memory valid until the call returns.
+    fn reread_events(&self) {
+        let seen = EVENTS_SEEN.swap(ptr::null_mut(), Ordering::SeqCst);
+        if seen.is_null() {
+            return;
+        }
+        // SAFETY: the host's list from the `effProcessEvents` that precedes
+        // this render call, valid until the call returns.
+        let events = unsafe { &*seen };
+        let n = events.num_events.max(0) as usize;
+        capture::with_capture(|cap| {
+            let stored = n.min(MAX_CAPTURED_EVENTS);
+            cap.events_reread = n as u32;
+            cap.events_reread_intact = (0..stored).all(|i| {
+                let again = unsafe { captured_event(events, i) }.unwrap_or_default();
+                again == cap.events[i]
+            });
+        });
+    }
+
     /// The DC [`config::state_dc`] adds for this instance's state, or `0.0`
     /// when [`ProbeConfig::state_dc`] is off. Read once per render call.
     fn state_dc(&self) -> f32 {
@@ -564,6 +624,21 @@ impl Plugin for ProbePlugin {
 
     fn init(&mut self) {
         capture::with_capture(|cap| cap.initialized = true);
+        // What the host answers a query made from inside `effOpen`.
+        if let (Some(callback), effect) = (self.host.raw_callback(), self.host.raw_effect()) {
+            // SAFETY: `audioMasterGetSampleRate` (16) and `GetBlockSize` (17)
+            // take no pointer.
+            let (rate, block) = unsafe {
+                (
+                    callback(effect, 16, 0, 0, std::ptr::null_mut(), 0.0),
+                    callback(effect, 17, 0, 0, std::ptr::null_mut(), 0.0),
+                )
+            };
+            capture::with_capture(|cap| {
+                cap.host_rate_in_open = rate as i64;
+                cap.host_block_in_open = block as i64;
+            });
+        }
         // A plugin that settles its pin and parameter counts in `effOpen`
         // (a shell plugin choosing which effect it is): the `AEffect` was built
         // with the construction-time counts, and this rewrites them.
@@ -614,7 +689,18 @@ impl Plugin for ProbePlugin {
     }
 
     fn resume(&mut self) {
-        capture::with_capture(|cap| cap.resume_count = cap.resume_count.saturating_add(1));
+        capture::with_capture(|cap| {
+            cap.resume_count = cap.resume_count.saturating_add(1);
+            cap.sample_rate_at_resume = cap.sample_rate;
+            cap.max_block_size_at_resume = cap.max_block_size;
+        });
+        let latency = switches::resume_latency();
+        let effect = self.host.raw_effect();
+        if latency != 0 && !effect.is_null() {
+            // SAFETY: the host holds the `AEffect` for as long as the plugin is
+            // loaded, and dispatches `effMainsChanged` on the thread that owns it.
+            unsafe { (*effect).initialDelay = latency };
+        }
         // `effMainsChanged` has no failure return, so a refusal is expressed
         // in behaviour: stay suspended, render silence. The count above still
         // increments, separating "host never resumed" from "plugin declined".
@@ -628,6 +714,7 @@ impl Plugin for ProbePlugin {
 
     fn suspend(&mut self) {
         capture::with_capture(|cap| cap.suspend_count = cap.suspend_count.saturating_add(1));
+        EVENTS_SEEN.store(ptr::null_mut(), Ordering::SeqCst);
         switches::set_resumed(false);
     }
 
@@ -669,6 +756,7 @@ impl Plugin for ProbePlugin {
 
     fn process_events(&mut self, events: &api::Events) {
         let n = events.num_events.max(0) as usize;
+        EVENTS_SEEN.store(ptr::from_ref(events).cast_mut(), Ordering::SeqCst);
         capture::with_capture(|cap| {
             cap.event_count = n as u32;
             cap.total_event_count = cap.total_event_count.saturating_add(n as u32);
@@ -677,29 +765,7 @@ impl Plugin for ProbePlugin {
                 *slot = CapturedEvent::default();
             }
             for (i, slot) in cap.events[..stored].iter_mut().enumerate() {
-                // SAFETY: `Events` is a flexible-array header — declared
-                // `[*mut Event; 2]`, but the host allocates `num_events`
-                // entries contiguously after it, so reading
-                // `i < num_events` off the base is the defined access. No
-                // clamp: a host that lies about `num_events` is a finding,
-                // and clamping would hide it.
-                let ev_ptr = unsafe { *events.events.as_ptr().add(i) };
-                if ev_ptr.is_null() {
-                    continue;
-                }
-                let ev = unsafe { &*ev_ptr };
-                let mut captured = CapturedEvent {
-                    delta_frames: ev.delta_frames,
-                    event_type: ev.event_type as i32,
-                    flags: ev._flags,
-                    ..CapturedEvent::default()
-                };
-                if matches!(ev.event_type, api::EventType::Midi) {
-                    let midi = unsafe { &*(ev_ptr as *const api::MidiEvent) };
-                    captured.midi_data = midi.midi_data;
-                    captured.flags = midi.flags;
-                }
-                *slot = captured;
+                *slot = unsafe { captured_event(events, i) }.unwrap_or_default();
             }
         });
     }

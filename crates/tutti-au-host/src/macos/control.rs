@@ -612,8 +612,7 @@ impl Control for AuLoaded {
     /// `[10, 22050]` Hz cutoff to describe `1.0` would answer `"1 Hz"`, a
     /// plausible string for a value the caller never named.
     ///
-    /// Measured on macOS 15.6: no Apple AU implements the property; third-party
-    /// AUs do.
+    /// A unit may not implement the property; the read is then `None`.
     fn parameter_text(
         &self,
         _main: MainThreadMarker,

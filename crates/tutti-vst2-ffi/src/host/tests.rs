@@ -688,6 +688,32 @@ fn nested_load_restores_the_outer_pointer() {
     assert!(LOAD_HOST.get().is_null());
 }
 
+/// A plugin asking `audioMasterVersion` from inside `main`, before it has an effect to
+/// name, is answered 2400, the VST 2.4 version.
+/// Spec: tutti.load.amb#1
+#[cfg(unix)]
+#[test]
+fn a_null_effect_asking_the_version_is_answered_2400() {
+    extern "C" fn version_main(callback: crate::api::HostCallbackProc) -> *mut AEffect {
+        // SAFETY: `callback` is `callback_wrapper`, which accepts a null effect while
+        // loading; opcode 1 is `audioMasterVersion`.
+        let answer = unsafe { callback(ptr::null_mut(), 1, 0, 0, ptr::null_mut(), 0.0) };
+        ANSWERED.set(answer);
+        ptr::null_mut()
+    }
+    let lib: Library = libloading::os::unix::Library::this().into();
+    let mut loader = PluginLoader {
+        main: version_main,
+        lib: Arc::new(lib),
+        link: Link {
+            host: Arc::new(IdHost(1)),
+            panics: tutti_fixtures::panic_tally(),
+        },
+    };
+    assert!(loader.call_main().is_null());
+    assert_eq!(ANSWERED.get(), 2400);
+}
+
 /// `main` leaves nothing behind on the loading thread: a callback after it returns, with
 /// no `reserved1` to go on, is answered `0`.
 #[cfg(unix)]

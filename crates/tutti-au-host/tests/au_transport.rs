@@ -83,14 +83,14 @@ const BLOCK: u32 = 512;
 
 // ------------------------------------------------------------------ tail time
 
-/// Every effect that reports a tail must report the measured value.
+/// Every effect that reports a tail must report the pinned value.
 ///
 /// Exact values, not merely "non-zero" — see [`TAIL_EFFECTS`] for why: the
 /// failure mode is reading a neighbouring `Float64` global property (Latency is
 /// id 12, TailTime is 20), and a latency read also returns a plausible non-zero
 /// float. The pinned pairs disagree with the latency column wherever it matters.
 #[test]
-fn effects_report_their_measured_tail_time() {
+fn effects_report_their_pinned_tail_time() {
     let _g = AU_LOCK.lock();
     for (unit, expected) in TAIL_EFFECTS {
         let au = unit.open(RATE, BLOCK);
@@ -111,7 +111,7 @@ fn effects_report_their_measured_tail_time() {
         let tolerance = (expected * 1e-4).max(1e-6);
         assert!(
             (tail.get() - expected).abs() <= tolerance,
-            "{}: expected tail {expected}s (measured on macOS 15.6), got {}s",
+            "{}: expected tail {expected}s (pinned), got {}s",
             unit.label,
             tail.get()
         );
@@ -141,7 +141,7 @@ fn a_reverb_tail_is_large_and_distinct_from_its_latency() {
         latency,
         Samples::ZERO,
         "AUMatrixReverb reports no latency; if this changed, the \
-         tail-vs-latency contrast below needs re-measuring"
+         tail-vs-latency contrast below needs re-pinning"
     );
     // The two properties are genuinely different numbers, which is the whole
     // point of reading tail separately.
@@ -173,7 +173,7 @@ fn a_unit_with_both_latency_and_tail_reports_them_separately() {
         latency,
         Samples::new(256),
         "AUDynamicsProcessor's 256-sample lookahead is what makes this test's \
-         tail-vs-latency contrast meaningful; re-measure if it moved"
+         tail-vs-latency contrast meaningful; re-pin if it moved"
     );
     let tail_samples = tail.to_samples_ceil(RATE);
     // `ceil(0.2 * 48000) = 9600`: the AU's `Float64` 0.2 times 48000 is
@@ -223,7 +223,7 @@ fn zero_tail_and_absent_tail_are_different_answers() {
         assert_eq!(
             tail.get(),
             0.0,
-            "{}: measured to report exactly zero tail",
+            "{}: pinned to report exactly zero tail",
             unit.label
         );
     }
@@ -272,7 +272,7 @@ fn tail_time_is_readable_before_initialize() {
 
 /// The property must be accepted across every unit class.
 ///
-/// Measured: all ~35 Apple units accept the write, including the many that never
+/// All ~35 Apple units accept the write, including the many that never
 /// call back. So this asserts the host's struct is *acceptable* to AudioToolbox
 /// — a wrong `size_of` or a malformed struct is rejected here with
 /// `kAudioUnitErr_InvalidPropertyValue`, which is the failure this catches.

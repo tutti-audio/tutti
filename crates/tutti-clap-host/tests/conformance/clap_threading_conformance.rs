@@ -46,8 +46,9 @@ use tracing::Level;
 
 use tutti_clap_host::{ClapLoaded, ClapProcessContext};
 use tutti_clap_test_plugin::{
-    CMD_LOG_ALL_SEVERITIES, CMD_REGISTER_TIMER, CMD_REQUEST_PROCESS, CMD_REQUEST_RESTART,
-    CMD_UNREGISTER_TIMER, CMD_UNREGISTER_TIMER_IN_DEACTIVATE, Site, ThreadCapture,
+    CMD_LOG_ALL_SEVERITIES, CMD_REGISTER_TIMER, CMD_REGISTER_TIMER_IN_ON_TIMER,
+    CMD_REQUEST_PROCESS, CMD_REQUEST_RESTART, CMD_UNREGISTER_TIMER,
+    CMD_UNREGISTER_TIMER_IN_DEACTIVATE, CMD_UNREGISTER_TIMER_IN_ON_TIMER, Site, ThreadCapture,
 };
 use tutti_plugin_types::Driven;
 
@@ -860,4 +861,97 @@ fn a_timer_unregistered_from_deactivate_is_accepted_and_does_not_fire_after() {
         before,
         "`on_timer` ran after the plugin unregistered its timer"
     );
+}
+
+/// Registers a timer through the plugin and returns its id: the plugin's
+/// `register_timer` runs in `on_main_thread`, which the `process` it asks for
+/// reaches.
+fn register_timer_from_on_main_thread(probe: &Probe, inst: &mut Active<f32>) -> u32 {
+    probe.command(CMD_REGISTER_TIMER);
+    drive_block(inst, 64, &ClapProcessContext::default());
+    assert!(callback_requested(inst.loaded_mut()));
+    inst.loaded_mut().on_main_thread(main_thread());
+    let cap = probe.capture();
+    assert!(cap.timer_registered, "host register_timer() returned false");
+    cap.timer_id
+}
+
+/// **A timer the plugin registers from inside `on_timer`, while the host is
+/// firing another, is accepted and fires on a later pass; the host does not
+/// deadlock on its timer table.** The pass that fires the first timer takes
+/// its due list before any callback and fires with no lock held, so the
+/// plugin's `register_timer` from the callback finds the table free: the
+/// second timer is not in that pass (the pass fires one) and is in the next
+/// (the first timer and the second fire: two). A call into the host
+/// afterwards (`on_main_thread`) returns, which shows nothing is left locked.
+///
+/// Drives the path `poll_timers` takes (`fire_due_timers`); the production
+/// per-block pump (`collect_due_timers`, then `fire_timer`) takes the same
+/// table in the same two steps and is not driven here. The inner timer's own
+/// fire count is the one thing the capture adds: the visits of `on_timer`
+/// cannot tell which timer fired.
+/// Spec: tutti.fund.context#11
+#[test]
+fn a_timer_registered_from_on_timer_is_accepted_and_fires_on_a_later_pass() {
+    let probe = Probe::acquire();
+    let mut inst = probe.activate();
+    let outer = register_timer_from_on_main_thread(&probe, &mut inst);
+
+    probe.command(CMD_REGISTER_TIMER_IN_ON_TIMER);
+    assert_eq!(inst.loaded_mut().poll_timers(main_thread()), 1);
+    let cap = probe.capture();
+    assert!(
+        cap.timer_ext_present && cap.inner_timer_id != 0,
+        "the host must accept `register_timer` from inside `on_timer` and write an id"
+    );
+    assert_ne!(cap.inner_timer_id, outer, "each timer has its own id");
+    assert_eq!(
+        cap.inner_timer_fires, 0,
+        "a timer registered during a pass is not in that pass"
+    );
+
+    assert_eq!(
+        inst.loaded_mut().poll_timers(main_thread()),
+        2,
+        "the next pass fires the first timer and the one it registered"
+    );
+    let cap = probe.capture();
+    assert_eq!(cap.inner_timer_fires, 1, "the inner timer fired once");
+    assert_eq!(cap.sites[Site::OnTimer as usize].visits, 3);
+
+    inst.loaded_mut().on_main_thread(main_thread());
+}
+
+/// **A timer the plugin unregisters from inside its own `on_timer` is
+/// accepted and never fires again; the host does not deadlock on its timer
+/// table.** The unregister runs in the callback, where the pass holds no
+/// lock on the table, so the host takes it and the next pass finds the timer
+/// gone. A call into the host afterwards (`on_main_thread`) returns.
+///
+/// Drives the path `poll_timers` takes (`fire_due_timers`); the production
+/// per-block pump (`collect_due_timers`, then `fire_timer`) is not driven here.
+/// Spec: tutti.fund.context#11
+#[test]
+fn a_timer_unregistered_from_its_own_on_timer_is_accepted_and_does_not_fire_again() {
+    let probe = Probe::acquire();
+    let mut inst = probe.activate();
+    register_timer_from_on_main_thread(&probe, &mut inst);
+
+    probe.command(CMD_UNREGISTER_TIMER_IN_ON_TIMER);
+    assert_eq!(inst.loaded_mut().poll_timers(main_thread()), 1);
+    let cap = probe.capture();
+    assert!(
+        cap.timer_unregistered,
+        "the host refused `unregister_timer` from inside the timer's `on_timer`"
+    );
+    assert_eq!(cap.sites[Site::OnTimer as usize].visits, 1);
+
+    assert_eq!(
+        inst.loaded_mut().poll_timers(main_thread()),
+        0,
+        "the timer unregistered in its callback must not fire again"
+    );
+    assert_eq!(probe.capture().sites[Site::OnTimer as usize].visits, 1);
+
+    inst.loaded_mut().on_main_thread(main_thread());
 }

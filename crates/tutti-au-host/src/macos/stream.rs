@@ -110,9 +110,8 @@ impl StreamConfig {
     /// The requested width is sent **as asked** — there is no stereo floor here.
     /// That is what makes the return value meaningful: a floor would turn a mono
     /// request into an accurate-looking `Stereo`, indistinguishable from a
-    /// genuine refusal. Measured on macOS 15.6, 12 of 15 Apple units accept a
-    /// 1-channel format and initialize at it; the 3 that refuse report `-10868`
-    /// and keep their own width, which is what this returns.
+    /// genuine refusal. A unit that refuses the format reports `-10868` and keeps
+    /// its own width, which is what this returns.
     ///
     /// The **sample rate**, unlike the channel layout, is NOT best-effort.
     /// A channel-count rejection is recoverable — resize the scratch and carry
@@ -146,10 +145,9 @@ impl StreamConfig {
             // invisible, because the effective layout handed back was an accurate
             // description of a format the caller never asked for.
             //
-            // Removing the floor is safe precisely because of that read-back: the
-            // units measured to refuse a narrowing (AUMatrixReverb and
-            // DLSMusicDevice both refuse mono with -10868,
-            // `kAudioUnitErr_FormatNotSupported`) keep their own width, which is
+            // Removing the floor is safe precisely because of that read-back: a
+            // unit that refuses a narrowing (`kAudioUnitErr_FormatNotSupported`,
+            // -10868) keeps its own width, which is
             // what gets returned and what `RenderScratch` is then sized from. The
             // floor was a default, never a guard; the default now lives in
             // `AuLoaded::new`, which is the one caller that has to invent a width.

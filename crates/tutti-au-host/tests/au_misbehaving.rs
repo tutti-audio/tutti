@@ -38,7 +38,6 @@
 //! cargo test -p tutti-au-host --test au_misbehaving
 //! ```
 //!
-//! Behaviours asserted below were measured on macOS 15.6 (Apple silicon).
 
 #![cfg(target_os = "macos")]
 
@@ -237,8 +236,8 @@ fn a_lied_about_latency_does_not_destabilise_the_host() {
 /// from "this plugin would not say", and the two want different answers: the
 /// first needs no PDC, the second is a plugin worth warning about.
 ///
-/// Nothing in the real corpus reaches this path — measured on macOS 15.6, all
-/// 29 registered units answer and none refuses — which is precisely why the
+/// Nothing in the real corpus reaches this path — every
+/// registered unit answers and none refuses — which is precisely why the
 /// swallowing survived. Only a probe can produce the refusal.
 ///
 /// Note what is asserted: an `Err`, not a specific value. The point is that the

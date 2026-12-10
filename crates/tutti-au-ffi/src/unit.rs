@@ -201,8 +201,8 @@ impl Unit {
     ///
     /// Control side only. A failed call leaves the unit uninitialized (a refused
     /// `AudioUnitInitialize` leaves it so), which is what lets a withdrawal free;
-    /// an AU that took its callbacks before refusing would break that, and none
-    /// measured does.
+    /// an AU that took its callbacks before refusing would break that, so the host
+    /// relies on units not doing so.
     ///
     /// # Errors
     /// The `OSStatus` of the call, or `kAudioUnitErr_CannotDoInCurrentContext`

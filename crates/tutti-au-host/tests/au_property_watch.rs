@@ -64,8 +64,8 @@ const BLOCK: u32 = 64;
 const RATE: tutti_units::SampleRate = tutti_units::SampleRate::SR_48K;
 
 /// The guard on waiting for a notification: it only fails one that never
-/// comes. `au_api_surface.rs` measured first arrival at 202–216 ms against Apple
-/// units, the listener's own 200 ms `NOTIFICATION_INTERVAL` plus delivery.
+/// comes. The first event arrives after the listener's own 200 ms
+/// `NOTIFICATION_INTERVAL`, so a loaded machine is nowhere near it.
 const SETTLE: Duration = Duration::from_secs(60);
 
 /// An observation window: how long the log is watched for an event that must

@@ -36,6 +36,9 @@ use clap_sys::ext::params::{
 };
 use clap_sys::ext::state::{CLAP_EXT_STATE, clap_plugin_state};
 use clap_sys::ext::tail::{CLAP_EXT_TAIL, clap_plugin_tail};
+use clap_sys::ext::thread_pool::{
+    CLAP_EXT_THREAD_POOL, clap_host_thread_pool, clap_plugin_thread_pool,
+};
 use clap_sys::factory::plugin_factory::{CLAP_PLUGIN_FACTORY_ID, clap_plugin_factory};
 use clap_sys::fixedpoint::CLAP_BEATTIME_FACTOR;
 use clap_sys::host::clap_host;
@@ -80,6 +83,25 @@ unsafe fn log_lines(me: &Inst) {
     for _ in 0..count {
         unsafe { log(me.host, CLAP_LOG_WARNING, core::LOG_LINE.as_ptr()) };
     }
+}
+
+/// Asks the host's `clap.thread-pool` for `tasks` runs of `exec` and answers
+/// whether it ran them (`pool`'s module docs). Called from a state load, so
+/// outside any `process` call.
+unsafe fn request_pool(me: &Inst, tasks: u32) -> bool {
+    // SAFETY, for this function's `unsafe` blocks: the host outlives the plugin and answers `get_extension` for any extension id; the extension it returns is its own table.
+    let Some(host) = (unsafe { me.host.as_ref() }) else {
+        return false;
+    };
+    let Some(get_extension) = host.get_extension else {
+        return false;
+    };
+    let table = unsafe { get_extension(me.host, CLAP_EXT_THREAD_POOL.as_ptr()) }
+        as *const clap_host_thread_pool;
+    let Some(request) = (unsafe { table.as_ref() }).and_then(|t| t.request_exec) else {
+        return false;
+    };
+    unsafe { request(me.host, tasks) }
 }
 
 unsafe fn inst<'a>(p: *const clap_plugin) -> &'a Inst {
@@ -624,6 +646,12 @@ unsafe extern "C" fn state_load(p: *const clap_plugin, s: *const clap_istream) -
     }
     let plugin = unsafe { inst(p) };
     let loaded = plugin.core.load(&bytes).is_ok();
+    if loaded {
+        // SAFETY: `plugin` is this file's `Inst`, and the host outlives it.
+        plugin
+            .core
+            .pool_on_load(|tasks| unsafe { request_pool(plugin, tasks) });
+    }
     if loaded && plugin.core.notice() == core::NOTICE_ON_LOAD {
         // SAFETY: the host outlives the plugin, and `request_callback` is
         // callable from any thread.
@@ -762,6 +790,15 @@ unsafe extern "C" fn process(
     CLAP_PROCESS_CONTINUE
 }
 
+static THREAD_POOL: clap_plugin_thread_pool = clap_plugin_thread_pool {
+    exec: Some(pool_exec),
+};
+
+unsafe extern "C" fn pool_exec(p: *const clap_plugin, _task_index: u32) {
+    // SAFETY: as `latency_get`.
+    unsafe { inst(p) }.core.note_pool_exec();
+}
+
 unsafe extern "C" fn get_extension(_p: *const clap_plugin, id: *const c_char) -> *const c_void {
     if id.is_null() {
         return ptr::null();
@@ -784,6 +821,8 @@ unsafe extern "C" fn get_extension(_p: *const clap_plugin, id: *const c_char) ->
         &|| &STATE as *const _ as *const c_void
     } else if id == CLAP_EXT_PARAM_INDICATION || id == CLAP_EXT_PARAM_INDICATION_COMPAT {
         &|| &PARAM_INDICATION as *const _ as *const c_void
+    } else if id == CLAP_EXT_THREAD_POOL {
+        &|| &THREAD_POOL as *const _ as *const c_void
     } else {
         return ptr::null();
     };

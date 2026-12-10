@@ -8,7 +8,7 @@ enum control_handle::PluginStatus
 enum listeners::PluginSignal
 enum liveness::LivenessVerdict
 enum loader::ClientOverError
-enum loader::LoadClientError
+enum loader::LoadError
 enum node::rebind::RebindError
 enum node::rebind::Settlement
 fn control_handle::PluginHandle::announce_render_mode
@@ -124,7 +124,7 @@ fn liveness::Liveness::verdict
 fn liveness::Liveness::window
 fn liveness::Liveness::with_window
 fn loader::ClientOverError::into_bridge
-fn loader::LoadClientError::into_bridge
+fn loader::LoadError::into_bridge
 fn loader::client_over
 fn loader::load_client
 fn loader::load_client_restoring

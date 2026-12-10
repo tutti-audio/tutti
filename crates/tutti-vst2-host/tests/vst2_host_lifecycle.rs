@@ -37,12 +37,14 @@ use tutti_vst2_host::{
     ArrangementError, Negotiation, Samples, TimeSignature, TransportInfo, Vst2Loaded,
     Vst2ProcessContext,
 };
-use tutti_vst2_test_plugin::ProcessCapture;
 
 #[path = "support/active.rs"]
 mod active;
+#[path = "support/probe.rs"]
+mod probe;
 
 use active::{Active, ActiveExt};
+use probe::{call_void, probe_call, read_capture, reset_probe, set_switch_i32, trace};
 use tutti_fixtures::midi;
 
 const SAMPLE_RATE: f64 = 48_000.0;
@@ -80,91 +82,13 @@ fn clear_probe_env() {
     }
 }
 
-/// Call one of the probe's exports through `dlopen`: the linked rlib is a
-/// separate image with separate statics, and only the cdylib's globals see the
-/// host's calls. The handle is leaked so the image stays mapped and the write
-/// survives (see the other suites' notes).
-fn probe_call<F, R>(symbol: &[u8], f: F) -> R
-where
-    F: FnOnce(libloading::Symbol<'_, *mut std::ffi::c_void>) -> R,
-{
-    let path = tutti_fixtures::vst2_probe();
-    // SAFETY: the path is the cdylib this crate's dev-dependency built.
-    let lib = unsafe { libloading::Library::new(path) }
-        .unwrap_or_else(|e| panic!("re-open reference plugin at {path:?}: {e}"));
-    // SAFETY: the symbol names are the probe's `#[no_mangle]` exports.
-    let sym: libloading::Symbol<*mut std::ffi::c_void> =
-        unsafe { lib.get(symbol) }.unwrap_or_else(|e| {
-            panic!(
-                "probe missing symbol {}: {e}",
-                String::from_utf8_lossy(symbol)
-            )
-        });
-    let r = f(sym);
-    std::mem::forget(lib);
-    r
-}
-
-fn call_void(symbol: &[u8]) {
-    probe_call(symbol, |sym| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: extern "C" fn() = unsafe { std::mem::transmute(*sym) };
-        f();
-    });
-}
-
-fn reset_probe() {
-    call_void(b"tutti_vst2_probe_reset_capture\0");
-    call_void(b"tutti_vst2_probe_reset_switches\0");
-}
-
-fn read_capture() -> ProcessCapture {
-    let mut cap = ProcessCapture::empty();
-    probe_call(b"tutti_vst2_probe_capture\0", |sym| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: unsafe extern "C" fn(*mut ProcessCapture) -> bool =
-            unsafe { std::mem::transmute(*sym) };
-        // SAFETY: `f` is the probe's capture export; it writes one
-        // `ProcessCapture` through the pointer, and `cap` is a live local.
-        unsafe { f(&mut cap) }
-    });
-    cap
-}
-
-/// The lifecycle trace as `(opcode, value)`, oldest first.
-fn trace() -> Vec<(i32, i32)> {
-    let len = probe_call(b"tutti_vst2_probe_trace_len\0", |sym| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: extern "C" fn() -> u32 = unsafe { std::mem::transmute(*sym) };
-        f()
-    });
-    (0..len)
-        .map(|i| {
-            let packed = probe_call(b"tutti_vst2_probe_trace_at\0", |sym| {
-                // SAFETY: the probe exports this symbol with exactly this signature.
-                let f: extern "C" fn(u32) -> i64 = unsafe { std::mem::transmute(*sym) };
-                f(i)
-            });
-            ((packed >> 32) as i32, packed as i32)
-        })
-        .collect()
-}
-
 fn clear_trace() {
     call_void(b"tutti_vst2_probe_reset_trace\0");
 }
 
-fn set_late_latency(samples: i32) {
-    probe_call(b"tutti_vst2_probe_set_late_latency\0", |sym| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: extern "C" fn(i32) = unsafe { std::mem::transmute(*sym) };
-        f(samples);
-    });
-}
-
 fn load(block: usize) -> Active {
     reset_probe();
-    set_late_latency(0);
+    set_switch_i32(b"tutti_vst2_probe_set_late_latency\0", 0);
     let instance = Active::load(tutti_fixtures::vst2_probe(), SAMPLE_RATE, block)
         .unwrap_or_else(|e| panic!("the probe must load: {e:?}"));
     // The AEffect is built; clearing keeps a variable from outliving its load.
@@ -342,13 +266,13 @@ fn an_io_change_is_answered_and_re_read() {
 #[test]
 fn a_rate_change_that_moves_latency_is_read() {
     let _guard = lock_probe();
-    set_late_latency(0);
+    set_switch_i32(b"tutti_vst2_probe_set_late_latency\0", 0);
     let mut instance = load(512);
     assert_eq!(
         instance.controller_mut().driven().latency(main_thread()),
         Samples::new(0)
     );
-    set_late_latency(1537);
+    set_switch_i32(b"tutti_vst2_probe_set_late_latency\0", 1537);
     instance.set_sample_rate(96_000.0);
 
     assert_eq!(
@@ -365,13 +289,13 @@ fn a_rate_change_that_moves_latency_is_read() {
         "the plugin did not report an I/O change"
     );
 
-    set_late_latency(0);
+    set_switch_i32(b"tutti_vst2_probe_set_late_latency\0", 0);
     instance.set_sample_rate(44_100.0);
     assert_eq!(
         instance.controller_mut().driven().latency(main_thread()),
         Samples::new(0)
     );
-    set_late_latency(0);
+    set_switch_i32(b"tutti_vst2_probe_set_late_latency\0", 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -560,6 +484,83 @@ fn an_editor_gesture_is_reported_in_order() {
             ParamEdit::End(id),
         ]
     );
+}
+
+/// A burst of `audioMasterAutomate` calls from `process` is reported as bare, ungrouped
+/// changes, in the order the plugin made them: no begin and no end around them, since the
+/// plugin opened no gesture.
+/// Spec: tutti.params.edit#4
+#[test]
+fn automation_from_process_is_reported_as_bare_changes_in_send_order() {
+    let _guard = lock_probe();
+    let mut instance = load(BLOCK);
+    let mut drained = Vec::new();
+    instance
+        .loaded_mut()
+        .take_reported_edits(main_thread(), &mut drained);
+    drained.clear();
+
+    // The probe's report `k` of 4 carries `0.5 * (k + 1) / 4`.
+    probe_call(b"tutti_vst2_probe_set_automate_burst\0", |sym| {
+        // SAFETY: the probe exports this symbol with exactly this signature.
+        let f: extern "C" fn(u32) = unsafe { std::mem::transmute(*sym) };
+        f(4);
+    });
+    render_f32(&mut instance, BLOCK, &[], None, 0.0);
+    reset_probe();
+
+    instance
+        .loaded_mut()
+        .take_reported_edits(main_thread(), &mut drained);
+    let id = ParamId::new(0);
+    assert_eq!(
+        drained,
+        [0.125, 0.25, 0.375, 0.5].map(|v| ParamEdit::change(id, Normalized::of(v)))
+    );
+}
+
+/// **The plugin can read the events `effProcessEvents` delivered again, inside
+/// `processReplacing`.** The host's event memory stays valid and unchanged until the
+/// render call returns: the probe reads both events again from the list it was handed and
+/// finds them as it first saw them.
+/// Spec: tutti.process.amb#4
+#[test]
+fn process_events_memory_is_intact_inside_the_render_call() {
+    let _guard = lock_probe();
+    let mut instance = load(BLOCK);
+    let at = |frame: usize, note: u8| {
+        (
+            Offset::of(Samples::new(frame), Samples::new(BLOCK)),
+            midi::note_on(MidiChannel::FIRST, note, 0x4000),
+        )
+    };
+    render_f32(&mut instance, BLOCK, &[at(3, 60), at(9, 62)], None, 0.0);
+
+    let cap = read_capture();
+    assert_eq!(cap.event_count, 2);
+    assert_eq!(cap.events_reread, 2, "the render call re-read both events");
+    assert!(
+        cap.events_reread_intact,
+        "an event changed between `effProcessEvents` and the end of the render call"
+    );
+}
+
+/// **A plugin that asks for the rate and block size in `effOpen` is answered the
+/// placeholders (44.1 kHz, 512), and is sent the activation's before it is turned on.**
+/// The probe loads for 48 kHz and a block of 64: what it was answered inside `effOpen`
+/// is neither, and by `effMainsChanged(1)` `effSetSampleRate` and `effSetBlockSize` had
+/// told it the figures it must use.
+/// Spec: tutti.load.amb#1
+#[test]
+fn the_open_figures_are_placeholders_and_the_activations_arrive_before_resume() {
+    let _guard = lock_probe();
+    let _instance = load(BLOCK);
+
+    let cap = read_capture();
+    assert_eq!(cap.host_rate_in_open, 44_100, "the placeholder rate");
+    assert_eq!(cap.host_block_in_open, 512, "the placeholder block");
+    assert_eq!(cap.sample_rate_at_resume, SAMPLE_RATE as f32);
+    assert_eq!(cap.max_block_size_at_resume, BLOCK as i64);
 }
 
 // ---------------------------------------------------------------------------

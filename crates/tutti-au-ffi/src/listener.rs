@@ -776,7 +776,7 @@ mod tests {
         assert_eq!(
             std::mem::size_of::<AudioUnitEvent>(),
             32,
-            "C reports sizeof(AudioUnitEvent) == 32 on macOS 15.6 arm64"
+            "C reports sizeof(AudioUnitEvent) == 32"
         );
         assert_eq!(
             std::mem::align_of::<AudioUnitEvent>(),

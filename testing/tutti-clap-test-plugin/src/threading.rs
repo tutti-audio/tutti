@@ -132,6 +132,11 @@ pub struct ThreadCapture {
     pub last_fired_timer_id: u32,
     /// Whether the host offered `clap.timer-support` when the plugin asked.
     pub timer_ext_present: bool,
+    /// Timer id the host handed back from the `register_timer` the plugin made
+    /// from inside `on_timer` ([`CMD_REGISTER_TIMER_IN_ON_TIMER`]), or 0.
+    pub inner_timer_id: u32,
+    /// How many times the host fired `inner_timer_id` since the last reset.
+    pub inner_timer_fires: u32,
     /// Whether the host offered `clap.log` when the plugin asked.
     pub log_ext_present: bool,
     /// How many log lines the plugin has emitted since the last reset.
@@ -193,6 +198,8 @@ struct ThreadGlobals {
     timer_unregistered: AtomicBool,
     last_fired_timer_id: AtomicU32,
     timer_ext_present: AtomicBool,
+    inner_timer_id: AtomicU32,
+    inner_timer_fires: AtomicU32,
     log_ext_present: AtomicBool,
     log_emitted: AtomicU32,
     /// Latched command word; see [`crate::threading::tutti_test_plugin_thread_command`].
@@ -216,6 +223,8 @@ static THREADING: ThreadGlobals = ThreadGlobals {
     timer_unregistered: AtomicBool::new(false),
     last_fired_timer_id: AtomicU32::new(0),
     timer_ext_present: AtomicBool::new(false),
+    inner_timer_id: AtomicU32::new(0),
+    inner_timer_fires: AtomicU32::new(0),
     log_ext_present: AtomicBool::new(false),
     log_emitted: AtomicU32::new(0),
     command: AtomicU32::new(CMD_NONE),
@@ -255,6 +264,12 @@ pub const CMD_UNREGISTER_TIMER_IN_DEACTIVATE: u32 = 6;
 pub const CMD_REGISTER_FD: u32 = 7;
 /// Unregister the pipe's read end, from `on_main_thread`.
 pub const CMD_UNREGISTER_FD: u32 = 8;
+/// Register a second `period_ms = 0` timer, from inside `on_timer`
+/// (`[main-thread]`): the host must accept it while it is firing the first.
+pub const CMD_REGISTER_TIMER_IN_ON_TIMER: u32 = 9;
+/// Unregister the timer being fired, from inside its own `on_timer`: the host
+/// must accept it, and the timer must not fire again.
+pub const CMD_UNREGISTER_TIMER_IN_ON_TIMER: u32 = 10;
 
 /// Latch a command for the plugin to run at its next legal call site, and
 /// return the previous one. `CMD_NONE` clears.
@@ -282,6 +297,8 @@ pub unsafe extern "C" fn tutti_test_plugin_thread_capture(out: *mut ThreadCaptur
         timer_unregistered: THREADING.timer_unregistered.load(Ordering::Acquire),
         last_fired_timer_id: THREADING.last_fired_timer_id.load(Ordering::Acquire),
         timer_ext_present: THREADING.timer_ext_present.load(Ordering::Acquire),
+        inner_timer_id: THREADING.inner_timer_id.load(Ordering::Acquire),
+        inner_timer_fires: THREADING.inner_timer_fires.load(Ordering::Acquire),
         log_ext_present: THREADING.log_ext_present.load(Ordering::Acquire),
         log_emitted: THREADING.log_emitted.load(Ordering::Acquire),
         ..ThreadCapture::default()
@@ -308,6 +325,8 @@ pub extern "C" fn tutti_test_plugin_thread_reset() {
     THREADING.timer_registered.store(false, Ordering::Release);
     THREADING.timer_unregistered.store(false, Ordering::Release);
     THREADING.last_fired_timer_id.store(0, Ordering::Release);
+    THREADING.inner_timer_id.store(0, Ordering::Release);
+    THREADING.inner_timer_fires.store(0, Ordering::Release);
     THREADING.log_emitted.store(0, Ordering::Release);
     THREADING.command.store(CMD_NONE, Ordering::Release);
     fds::reset();
@@ -372,6 +391,7 @@ pub unsafe fn run_pending_command(site: Site, host: *const clap_host) {
         | CMD_UNREGISTER_FD => site == Site::OnMainThread,
         CMD_REQUEST_RESTART | CMD_REQUEST_PROCESS => site == Site::Process,
         CMD_UNREGISTER_TIMER_IN_DEACTIVATE => site == Site::Deactivate,
+        CMD_REGISTER_TIMER_IN_ON_TIMER | CMD_UNREGISTER_TIMER_IN_ON_TIMER => site == Site::OnTimer,
         _ => false,
     };
     if !legal {
@@ -389,9 +409,10 @@ pub unsafe fn run_pending_command(site: Site, host: *const clap_host) {
 
     match cmd {
         CMD_REGISTER_TIMER => unsafe { register_timer(host) },
-        CMD_UNREGISTER_TIMER | CMD_UNREGISTER_TIMER_IN_DEACTIVATE => unsafe {
-            unregister_timer(host)
-        },
+        CMD_REGISTER_TIMER_IN_ON_TIMER => unsafe { register_inner_timer(host) },
+        CMD_UNREGISTER_TIMER
+        | CMD_UNREGISTER_TIMER_IN_DEACTIVATE
+        | CMD_UNREGISTER_TIMER_IN_ON_TIMER => unsafe { unregister_timer(host) },
         CMD_LOG_ALL_SEVERITIES => unsafe { log_all_severities(host) },
         CMD_REGISTER_FD => unsafe { fds::register(host) },
         CMD_UNREGISTER_FD => unsafe { fds::unregister(host) },
@@ -471,9 +492,15 @@ unsafe extern "C" fn plugin_on_timer(plugin: *const clap_plugin, timer_id: u32) 
     // arguments valid per the CLAP ABI.
     let host = unsafe { crate::plugin_host(plugin) };
     unsafe { record_thread_roles(Site::OnTimer, host) };
+    if timer_id == THREADING.inner_timer_id.load(Ordering::Acquire) {
+        THREADING.inner_timer_fires.fetch_add(1, Ordering::AcqRel);
+    }
+    unsafe { run_pending_command(Site::OnTimer, host) };
 }
 
-unsafe fn register_timer(host: *const clap_host) {
+/// Asks the host for a timer, noting whether it offers `clap.timer-support`:
+/// whether it accepted, and the id it wrote.
+unsafe fn host_register_timer(host: *const clap_host) -> Option<(bool, u32)> {
     // SAFETY: `host` is the live `clap_host` the plugin was given.
     let Some(ts) = (unsafe {
         host_ext::<clap_sys::ext::timer_support::clap_host_timer_support>(
@@ -482,17 +509,29 @@ unsafe fn register_timer(host: *const clap_host) {
         )
     }) else {
         THREADING.timer_ext_present.store(false, Ordering::Release);
-        return;
+        return None;
     };
     THREADING.timer_ext_present.store(true, Ordering::Release);
-    let Some(register) = ts.register_timer else {
-        return;
-    };
+    let register = ts.register_timer?;
     let mut id: u32 = 0;
     // Period 0 unless a test set one: due on every host poll.
     let ok = unsafe { register(host, TIMER_PERIOD_MS.load(Ordering::SeqCst), &mut id) };
-    THREADING.timer_id.store(id, Ordering::Release);
-    THREADING.timer_registered.store(ok, Ordering::Release);
+    Some((ok, id))
+}
+
+unsafe fn register_timer(host: *const clap_host) {
+    if let Some((ok, id)) = unsafe { host_register_timer(host) } {
+        THREADING.timer_id.store(id, Ordering::Release);
+        THREADING.timer_registered.store(ok, Ordering::Release);
+    }
+}
+
+/// Registers the timer [`CMD_REGISTER_TIMER_IN_ON_TIMER`] asks for, whose id
+/// and fires are counted apart from the first timer's.
+unsafe fn register_inner_timer(host: *const clap_host) {
+    if let Some((_, id)) = unsafe { host_register_timer(host) } {
+        THREADING.inner_timer_id.store(id, Ordering::Release);
+    }
 }
 
 unsafe fn unregister_timer(host: *const clap_host) {

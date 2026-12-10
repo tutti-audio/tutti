@@ -12,13 +12,13 @@
 //!   matters because **no unit on this system says `0`**, so a host that flattened
 //!   the refusal would publish a census that is pure fiction.
 //! - **Render quality** round-trips over its whole documented range where
-//!   supported, is an error where not, and — the part that took measuring — is
+//!   supported, is an error where not, and is
 //!   range-checked *host-side* because three of the four units that implement it
 //!   accept 999 with `noErr` and read 999 straight back.
 //! - **`AudioUnitProcess`** renders correct audio, is bit-identical to
 //!   `AudioUnitRender` on the same input, refuses an oversized block before the AU
 //!   ever sees it, and does not allocate in steady state.
-//! - **`AudioUnitProcessMultiple`** — measured, and the measurement is the
+//! - **`AudioUnitProcessMultiple`** — pinned as unimplemented, and that is the
 //!   finding. See `process_multiple_is_unimplemented_across_the_corpus`.
 //!
 //! ## The headline: there is no working AU sidechain on this machine
@@ -33,7 +33,7 @@
 //!
 //! The tests below assert that state of affairs rather than skipping it. If a
 //! future macOS or a newly installed plugin implements the selector, the
-//! corresponding test **fails** and says so — which is the only way a measured
+//! corresponding test **fails** and says so — which is the only way a pinned
 //! absence stays honest.
 //!
 //! ## The no-alloc tests
@@ -191,7 +191,7 @@ fn a_unit_without_the_offline_property_reports_the_refusal() {
 /// of exactly 0.0: a "peak is small" assertion alone cannot tell silence from
 /// garbage, and a "peak is large" one cannot tell audio from infinity.
 ///
-/// Measured on macOS 15.6: neither instrument audibly changes under the flag.
+/// Neither instrument audibly changes under the flag.
 /// AUSampler peaks at 0.2466 and DLSMusicDevice at 0.0953 over 16 blocks of a
 /// held middle C, identical with the flag set and clear. The assertion is
 /// therefore "still renders, still finite, still non-silent", not "sounds
@@ -247,7 +247,7 @@ fn an_offline_flagged_unit_still_renders() {
 // -------------------------------------------------------- in-place processing
 
 /// Every unit that advertises in-place processing must report the value
-/// `corpus.rs` measured.
+/// `corpus.rs` pins.
 ///
 /// The *value* is asserted, not merely that the read succeeded, because the
 /// property is a one-bit capability claim and the bit is its entire content. It
@@ -276,7 +276,7 @@ fn in_place_capability_is_read_faithfully() {
     assert_eq!(
         advertised.len(),
         WITH_IN_PLACE.len(),
-        "every unit in WITH_IN_PLACE must have been probed"
+        "every unit in WITH_IN_PLACE must have been advertised"
     );
 }
 
@@ -311,7 +311,7 @@ fn nothing_reports_in_place_as_forbidden() {
     }
     assert!(
         says_no.is_empty(),
-        "no unit was measured to report InPlaceProcessing = 0; if {says_no:?} now \
+        "no unit was pinned to report InPlaceProcessing = 0; if {says_no:?} now \
          does, `offline::supports_in_place`'s justification for propagating the \
          refusal rather than flattening it to `false` needs revisiting"
     );
@@ -320,7 +320,7 @@ fn nothing_reports_in_place_as_forbidden() {
 // ------------------------------------------------------------ render quality
 
 /// Render quality must round-trip across its whole documented range on every
-/// unit that implements it, and the measured default must hold.
+/// unit that implements it, and the pinned default must hold.
 ///
 /// The range is walked rather than sampled at one value: a setter that wrote a
 /// constant, or a getter that returned the last value the *host* wrote rather
@@ -517,12 +517,12 @@ fn the_push_path_renders_audio() {
 
         // 0.5 in; every unit here either passes level through or attenuates, so a
         // floor well below the input catches "rendered nothing" without pinning
-        // any unit's gain. Measured peaks ranged 0.25 (AUMultibandCompressor) to
+        // any unit's gain. Peaks range 0.25 (AUMultibandCompressor) to
         // 0.63 (AUDistortion) at this input.
         assert!(
             max > 0.05,
             "{}: the push path produced effectively nothing (peak {max}) from a \
-             0.5-amplitude sine; measured peaks on this corpus are 0.25..0.63",
+             0.5-amplitude sine; pinned peaks on this corpus are 0.25..0.63",
             unit.label
         );
         // And it must not be wildly hotter than the input either — an AU fed its
@@ -544,7 +544,7 @@ fn the_push_path_renders_audio() {
 /// timestamps and frame counts are all right. A path that merely "produced
 /// plausible audio" could still be off by a block, a channel, or a sample.
 ///
-/// Measured bit-exact on AUDelay: peaks `0.35350975`, `0.35353398`, `0.35354853`,
+/// Bit-exact on AUDelay: peaks `0.35350975`, `0.35353398`, `0.35354853`,
 /// … identical across 8 blocks from both paths. So the comparison is written as
 /// exact equality rather than with a tolerance — a tolerance here would hide
 /// exactly the drift the test is for. Two separate instances are used, each
@@ -582,7 +582,7 @@ fn the_push_path_matches_the_pull_path_sample_for_sample() {
         assert_eq!(
             push_out, pull_out,
             "block {blk}: AudioUnitProcess and AudioUnitRender must produce \
-             identical audio from identical input — they were measured bit-exact, \
+             identical audio from identical input — they are pinned bit-exact, \
              so any difference is a wiring bug in the push path, not tolerance"
         );
         assert!(all_finite(&push_out), "block {blk}: non-finite output");
@@ -591,7 +591,7 @@ fn the_push_path_matches_the_pull_path_sample_for_sample() {
 
 /// An oversized block must be refused by the *host*, before the AU is asked.
 ///
-/// The AU also refuses — measured `kAudioUnitErr_TooManyFramesToProcess`
+/// The AU also refuses — a unit answers `kAudioUnitErr_TooManyFramesToProcess`
 /// (-10874) for a 4×-block render on AUDelay — but only after being handed an
 /// `AudioBufferList` whose `mDataByteSize` claims storage the host never
 /// allocated. So the guard has to fire first, and the assertion checks *which*
@@ -715,8 +715,8 @@ fn units_without_a_push_path_report_unimplemented() {
 /// `AudioUnitProcessMultiple` is not implemented by anything in the corpus except
 /// AUReverb2 — and therefore **there is no working AU sidechain on this machine**.
 ///
-/// Asserted rather than skipped, because a measured absence that is not pinned
-/// silently becomes a measured presence the day the platform changes, and a host
+/// Asserted rather than skipped, because an absence that is not pinned
+/// silently becomes a presence the day the platform changes, and a host
 /// that had quietly stopped exercising the path would not find out. Every unit
 /// listed answers `unimpErr`; if one starts implementing the selector this fails
 /// and names it, which is the correct outcome — a sidechain would then be
@@ -794,7 +794,7 @@ fn a_real_multi_element_unit_still_refuses_process_multiple() {
                 ..
             }) => {}
             other => panic!(
-                "{} has {elements} input elements and was measured to refuse \
+                "{} has {elements} input elements and was pinned to refuse \
                  AudioUnitProcessMultiple with unimpErr for {lists} input list(s) — \
                  got {other:?}. If it now accepts them, the absence of an AU \
                  sidechain path is no longer a platform fact.",
@@ -815,7 +815,7 @@ fn a_real_multi_element_unit_still_refuses_process_multiple() {
 ///
 /// The `mDataByteSize` readback is the second half. Sample values alone cannot
 /// distinguish "wrote 512 frames" from "wrote 64 frames, the rest of which were
-/// near zero"; the size the AU reports back can. Measured 256 bytes for a
+/// near zero"; the size the AU reports back can. 256 bytes for a
 /// 64-frame stereo render, i.e. the full `frames * 4` per channel.
 #[test]
 fn the_one_unit_that_implements_process_multiple_renders_through_it() {
@@ -867,12 +867,12 @@ fn the_one_unit_that_implements_process_multiple_renders_through_it() {
         );
     }
 
-    // Measured ~0.497 out of a 0.5 input over 8 blocks — the reverb is near
+    // About 0.497 out of a 0.5 input over 8 blocks — the reverb is near
     // unity at this setting. The bounds are wide enough not to pin its gain and
     // tight enough to catch a dead render or a runaway one.
     assert!(
         (0.05..4.0).contains(&max),
-        "{}: peak {max} from a 0.5-amplitude sine; measured ~0.497",
+        "{}: peak {max} from a 0.5-amplitude sine; pinned ~0.497",
         unit.label
     );
 

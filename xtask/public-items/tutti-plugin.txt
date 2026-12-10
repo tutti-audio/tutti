@@ -22,7 +22,6 @@ fn host::node::PluginClient::handle
 fn host::node::PluginClient::inputs
 fn host::node::PluginClient::is_crashed
 fn host::node::PluginClient::loaded
-fn host::node::PluginClient::new
 fn host::node::PluginClient::open
 fn host::node::PluginClient::outputs
 fn host::node::PluginClient::plugin

@@ -81,7 +81,6 @@ pub(crate) fn check_protocol_version(got: u32) -> tutti_plugin_types::IpcResult<
     }
 }
 
-pub(crate) use envelope::default_format;
 pub use envelope::{
     ApplyOutcome, AttachedRequest, AudioReply, AudioRequest, BlockWrites, CloseEditor,
     ControlFrame, ControlReply, ControlRequest, CurrentPreset, EditorOpened, EditorSized,

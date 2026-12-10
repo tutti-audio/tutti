@@ -280,17 +280,23 @@ impl ClapProcessor {
         self.scratch.out_param_points_dropped
     }
 
-    /// Output events the plugin pushed past their room, each refused: the
-    /// plugin's `try_push` returned `false` rather than the host growing its
-    /// list on the audio thread. The rooms are separate: 256 events other
+    /// Output events the plugin pushed that were refused (its `try_push`
+    /// returned `false`), counted over this instance's life.
+    ///
+    /// Refused for time order: an event at or past the end of the block, or
+    /// earlier than one already kept in the block (a note end is exempt and
+    /// moves no mark).
+    ///
+    /// Refused for room: an event past its room, rather than the host growing
+    /// its list on the audio thread. The rooms are separate: 256 events other
     /// than parameter values (notes, MIDI, expressions), so a parameter flood
     /// never refuses a note-off, and every parameter's points for a block of
     /// the block size it was activated for. Past the parameter room
     /// a value for one of the plugin's own parameters is not refused but kept
     /// as that parameter's latest (the points it displaces are counted in
     /// [`output_param_points_dropped`](Self::output_param_points_dropped));
-    /// one for an unknown id is refused. Counted over this instance's life;
-    /// zero while the plugin stays within its rooms.
+    /// one for an unknown id is refused. Zero while the plugin stays within
+    /// its rooms and the block's time order.
     pub fn output_events_refused(&self) -> u64 {
         self.scratch.output_events.events_refused()
     }
@@ -405,7 +411,7 @@ impl ClapProcessor {
         self.scratch.input_events.clamp_times(num_samples);
         self.scratch.input_events.sort_by_time();
 
-        self.scratch.output_events.clear();
+        self.scratch.output_events.begin_block(num_samples);
 
         self.do_process(audio, num_samples, transport, helpers, drained)
     }

@@ -81,7 +81,7 @@ fn no_choice_loads_the_first_audio_unit_and_never_an_afil_entry() {
     )
     .expect("the first unit loads");
     // CoreAudio.component's array opens with `afil MooV appl`, then
-    // `aufx nbeq appl` (measured, macOS 15.6).
+    // `aufx nbeq appl`.
     assert_eq!(loaded.origin().id(), Some(&id("au.aufx.nbeq.appl")));
 }
 

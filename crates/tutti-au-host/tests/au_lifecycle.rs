@@ -382,7 +382,7 @@ fn set_sample_rate_ok_means_the_au_really_moved() {
 /// imply the AU's own ASBD agrees.
 ///
 /// CAVEAT on what this can prove locally: Apple's AUDelay accepts *every*
-/// rate offered to it — probed here at 0.5 Hz, 1 Hz, 8 kHz, 48 kHz, 192 kHz
+/// rate offered to it — exercised here at 0.5 Hz, 1 Hz, 8 kHz, 48 kHz, 192 kHz
 /// and 1 MHz, all reported back verbatim. So no installed AU on this machine
 /// drives the *rejection* branch, and this test cannot fail by deleting the
 /// `check_sample_rate` call site. The rejection logic itself is pinned by
