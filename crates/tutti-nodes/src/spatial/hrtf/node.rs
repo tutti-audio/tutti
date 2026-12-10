@@ -200,11 +200,13 @@ impl<F: FftFloat> Node<F> for HrtfBinauralNode<F> {
             self.declared_param::<{ UnitParam::Elevation as u16 }, _>(&io)
                 .last_frame(),
         ]);
+        // A non-finite cell is dropped (`Mix::from_raw` would read it as `WET`), so the
+        // blend holds the last finite one.
         let blend = Mix::clamped(
             self.good.blend.block(
                 self.declared_param::<{ UnitParam::Wet as u16 }, _>(&io)
                     .last_frame(),
-                self.cells.blend.load().get(),
+                self.cells.blend.load_raw(),
             ),
         );
         let size = io.frames();

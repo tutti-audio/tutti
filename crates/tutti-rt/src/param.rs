@@ -116,6 +116,17 @@ impl<U: Unit<Raw = f64>> Param<U> {
         U::from_raw(self.inner.load(Ordering::Acquire))
     }
 
+    /// Loads the cell's raw `f64` with `Acquire` ordering, whatever was written: a node that
+    /// holds its last finite value reads it here, where [`load`](Self::load) has already
+    /// mapped a non-finite raw into the unit.
+    ///
+    /// Audio-thread safe: no clone, no allocation.
+    #[inline]
+    #[must_use]
+    pub fn load_raw(&self) -> f64 {
+        self.inner.load(Ordering::Acquire)
+    }
+
     /// Stores a new value with `Release` ordering.
     ///
     /// Audio-thread safe; every holder of the cell sees it.

@@ -252,26 +252,21 @@ fn dry_and_wet_leave_together_at_every_blend() {
     }
 }
 
-/// A blend cell written NaN reads as the unit's neutral, `WET`, never as NaN output, and
-/// the next finite write is taken: the dry mono at blend 0 is the impulse itself, one step
-/// late.
+/// A blend cell written NaN renders as the blend it replaced, never as NaN output.
 #[test]
-fn a_nan_blend_cell_reads_wet_and_does_not_stick() {
-    use tutti_dsp::{HRTF_LATENCY as LATENCY, HRTF_STEP as STEP};
+fn a_nan_blend_holds_the_last_one() {
     let mut node = make_node();
     let set = node.param_set();
     aim(&set, Azimuth::new(90.0), Elevation::LEVEL);
+    node.cells.blend.store(Mix::of(0.5));
+    let (l0, _) = impulse_response(&mut node, 0, 4 * tutti_dsp::HRTF_STEP);
     crate::testing::write_cell(&set, UnitParam::Wet, f64::NAN);
-    assert_eq!(node.cells.blend.load(), Mix::WET);
-    let (l, r) = impulse_response(&mut node, 0, 4 * STEP);
+    let (l, r) = impulse_response(&mut node, 0, 4 * tutti_dsp::HRTF_STEP);
     assert!(
         l.iter().chain(&r).all(|s| s.is_finite()),
         "NaN blend reached the output"
     );
-    node.cells.blend.store(Mix::DRY);
-    Node::reset(&mut node);
-    let (l, r) = impulse_response(&mut node, 0, 4 * STEP);
-    assert!((l[LATENCY] - 1.0).abs() < 1e-6 && (r[LATENCY] - 1.0).abs() < 1e-6);
+    assert_eq!(l, l0, "the blend should have held at 0.5");
 }
 
 /// Same contract as the VBAP panner's: `reset` clears the streaming
