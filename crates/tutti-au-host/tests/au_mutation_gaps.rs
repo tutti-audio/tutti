@@ -6,7 +6,7 @@
 //!
 //! ## What is deliberately *not* here
 //!
-//! Six survivors were measured to be unfalsifiable on this machine, and a test
+//! Six survivors are unfalsifiable on this machine, and a test
 //! that cannot fail is worse than no test. Four are unfalsifiable because the
 //! installed AUs never exhibit the distinguishing behaviour; two are
 //! unfalsifiable *in kind*, being races that no sampling schedule can exhaust —
@@ -24,7 +24,7 @@
 //!
 //! * **A non-fatal sample-rate read-back.** The `?` in `StreamConfig::apply`
 //!   only fires for an AU that keeps a rate other than the one requested.
-//!   Probed at 8 k, 22.05 k, 44.1 k, 96 k, 192 k, 1 MHz and **7 Hz** across 12
+//!   Probed at 8 k, 22.05 k, 44.1 k, 96 k, 192 k, 1 MHz and **7 Hz** across the
 //!   units: every unit echoed every rate back verbatim. The guard is unreachable
 //!   without a probe AU that lies about its rate.
 //!
@@ -40,7 +40,7 @@
 //!   input width, and no installed unit does that: every corpus effect is 2-in,
 //!   the instruments are 0-in with `input_elements == 0`, and AUSpatialMixer
 //!   (1-in / 2-out, the one unit where the two counts differ) already renders
-//!   silence for channel 1 with the over-allocation in place — measured. So the
+//!   silence for channel 1 with the over-allocation in place. So the
 //!   line is dead weight rather than a fix, and its comment overstates it.
 //!
 //! Races, which are unfalsifiable in kind rather than for want of a plugin:
@@ -93,7 +93,7 @@ const BLOCK: u32 = 512;
 /// it indexes an empty `Vec`.
 ///
 /// The reachable shape, and why this is not a synthetic worry: an **instrument**
-/// has zero input buses. Measured on macOS 15.6, AUSampler reports 0 in / 1 out
+/// has zero input buses: AUSampler reports 0 in / 1 out
 /// and DLSMusicDevice 0 in / 2 out. A host that sizes its `PushScratch` honestly
 /// — from [`Au::bus_count`], which is exactly what `PushScratch::new`'s
 /// docs instruct — therefore hands `process_push` a zero-input scratch for every
@@ -174,7 +174,7 @@ fn push_refuses_a_scratch_with_no_input_bus() {
 /// succeeded is a survivor of this crate's suites — and provably cannot be
 /// caught here, because the two answers coincide on all 54 instantiable units.
 ///
-/// This test pins that *measurement* rather than the behaviour: it fails if the
+/// This test pins that coincidence rather than the behaviour: it fails if the
 /// machine ever grows an AU where the two disagree, at which point a real
 /// assertion becomes possible and the survivor becomes closeable. It deliberately
 /// does not assert which inference is used — that would be the tautology this

@@ -636,10 +636,10 @@ fn param_automation_denormalizes_and_reads_back_normalized() {
 /// The display seam denormalizes before asking the AU, and reports the AU's
 /// silence as `None` rather than inventing a label.
 ///
-/// **This asserts an absence, and that is the honest measurement.** No Apple
-/// AU on macOS 15.6 implements `ParameterStringFromValue` (probed in
-/// `tutti-au-host`'s `au_param_display` suite, which pins the same thing one
-/// layer down), so no Apple fixture can demonstrate a *string* coming back.
+/// **This asserts an absence.** The Apple fixtures do not implement
+/// `ParameterStringFromValue` (`tutti-au-host`'s `au_param_display` suite pins
+/// the same thing one layer down), so no Apple fixture can demonstrate a
+/// *string* coming back.
 /// What is still worth pinning here is that the seam asks about the **right
 /// value**: the write path and the text path must denormalize identically,
 /// so a third-party AU answering for a `[10, 22050]` Hz cutoff does not
@@ -680,7 +680,7 @@ fn au_parameter_text_denormalizes_and_reports_absence_honestly() {
             .parameter_text(main, target.id(), Normalized::of(1.0)),
         None,
         "param {} ('{}'): no Apple AU implements ParameterStringFromValue. \
-             A Some() here means macOS gained the property: re-measure and \
+             A Some() here means macOS gained the property: re-pin and \
              tighten this into a real round-trip rather than relaxing it.",
         target.id(),
         target.name(),

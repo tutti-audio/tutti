@@ -9,6 +9,8 @@
 
 #[path = "../support/active.rs"]
 mod active;
+#[path = "../support/probe.rs"]
+mod probe;
 
 // `assert_no_alloc` is inert unless `RtAllocCheck` is the global allocator. It
 // does nothing outside an `assert_no_alloc` closure, so the other tests here are

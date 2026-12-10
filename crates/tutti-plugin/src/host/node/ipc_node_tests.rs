@@ -477,6 +477,7 @@ fn a_served_plugin_reopens_and_restores_off_the_main_thread() {
             origin: &PluginRef::file(tutti_fixtures::clap_probe()),
             format: tutti_plugin_types::PluginFormat::Clap,
             rate: SR,
+            width: tutti_buffers::FloatWidth::F32,
             restore: None,
         },
         Some(tutti_plugin_ipc::EditorLoader::new(
@@ -543,6 +544,7 @@ fn a_chosen_plugin_is_the_one_a_reopen_loads() {
             origin: &PluginRef::new(tutti_fixtures::clap_probe(), PluginId::Clap(second.into())),
             format: tutti_plugin_types::PluginFormat::Clap,
             rate: SR,
+            width: tutti_buffers::FloatWidth::F32,
             restore: None,
         },
         Some(tutti_plugin_ipc::EditorLoader::new(

@@ -166,7 +166,10 @@
 //! transfer too, into a second instance in this process from the same
 //! library (`tutti-plugin-host`'s `fork` module).
 
+use std::marker::PhantomData;
 use std::sync::{Arc, Weak};
+
+use tutti_buffers::Float;
 
 use tutti_graph_node::{ForkBuild, ForkCause, ForkFaultKind, ForkHealth, ForkSource, Forked};
 use tutti_units::{Latency, SampleRate};
@@ -236,7 +239,7 @@ impl ForkHealth for ForkWatch {
 /// it alive, so a source held by an editor does not outlive the plugin it
 /// forks.
 #[derive(Clone)]
-pub(crate) struct ServedFork {
+pub(crate) struct ServedFork<F: Float> {
     /// The live bridge — asked for the state, nothing else. Weak: once every
     /// node and handle on the live instance is gone, a fork answers
     /// [`PluginForkError::LiveGone`] at once instead of queueing a save on a
@@ -257,16 +260,19 @@ pub(crate) struct ServedFork {
     /// The live plugin's lifecycle, which the render mode it runs in is read
     /// from.
     live: tutti_plugin_host::LiveView<tutti_plugin_ipc::Ipc>,
+    /// The width of the graph the live node is in, which the fork is built for.
+    width: PhantomData<fn() -> F>,
 }
 
-impl ServedFork {
-    pub(crate) fn of(client: &PluginClient<Bound>) -> Self {
+impl<F: Float> ServedFork<F> {
+    pub(crate) fn of(client: &PluginClient<Bound<F>>) -> Self {
         Self::reading(client, client.state.tempo.clone())
     }
 
-    /// A source over any client, its fork lending the map through `tempo`.
+    /// A source over a client of width `F`, its fork lending the map through `tempo`.
     fn reading<S>(client: &PluginClient<S>, tempo: tutti_timeline::TempoReader) -> Self {
         Self {
+            width: PhantomData,
             tempo,
             bridge: Arc::downgrade(&client.bridge),
             origin: client.origin.clone(),
@@ -278,8 +284,8 @@ impl ServedFork {
 
     /// The five steps in the module docs, in order: the gather, then the build,
     /// blocking this thread for both.
-    fn instance(&self, mode: RenderMode) -> Result<PluginClient<Bound>, PluginForkError> {
-        self.capture(mode)?.build()
+    fn instance(&self, mode: RenderMode) -> Result<PluginClient<Bound<F>>, PluginForkError> {
+        self.capture(mode)?.build::<F>()
     }
 
     /// Step 1's asks, queued, and everything else the fork reads of the live
@@ -405,7 +411,7 @@ impl Capture {
     /// Awaits the asks, then steps 2 to 5 of the module docs: the slow part (a
     /// `plugin-server` launch and a state load), free to run off the control
     /// thread.
-    fn build(mut self) -> Result<PluginClient<Bound>, PluginForkError> {
+    fn build<F: Float>(mut self) -> Result<PluginClient<Bound<F>>, PluginForkError> {
         let (snapshot, pending) = self.snapshot()?;
         let path = self.origin.origin.path().to_path_buf();
         // The state goes in with the launch: the server restores it and then
@@ -440,10 +446,11 @@ impl Capture {
         // plan. The wait for each chunk is the node's: its switch goes to the
         // node below, and the node's `prepare` is its only writer.
         let (wait, switch) = ipc.watch();
-        let mut fork = PluginClient::over(ipc).map_err(|source| PluginForkError::Load {
-            path: path.clone(),
-            source,
-        })?;
+        let mut fork =
+            PluginClient::<Unbound<F>>::over(ipc).map_err(|source| PluginForkError::Load {
+                path: path.clone(),
+                source,
+            })?;
         self.sources.install(&fork.controls);
         fork.fork_watch = Some(Arc::new(ForkWatch {
             controls: fork.controls.clone(),
@@ -482,7 +489,7 @@ impl Capture {
 
 /// The fork as the graph inserts it: boxed bare, so it carries no fork
 /// source of its own, with its health probe.
-fn forked(fork: PluginClient<Bound>) -> Forked {
+fn forked<F: Float>(fork: PluginClient<Bound<F>>) -> Forked<F> {
     let health = fork.fork_health();
     let forked = Forked::new(fork.state.node);
     match health {
@@ -491,8 +498,8 @@ fn forked(fork: PluginClient<Bound>) -> Forked {
     }
 }
 
-impl ForkSource for ServedFork {
-    fn fork(&self, mode: RenderMode) -> Result<Forked, ForkCause> {
+impl<F: Float> ForkSource<F> for ServedFork<F> {
+    fn fork(&self, mode: RenderMode) -> Result<Forked<F>, ForkCause> {
         self.instance(mode).map(forked).map_err(ForkCause::new)
     }
 
@@ -500,15 +507,15 @@ impl ForkSource for ServedFork {
     /// and meter read, at the gather, which never waits for a reply; the
     /// answers are awaited by the build, with the `plugin-server` launch and
     /// the state load (half a second or more), on whichever thread runs it.
-    fn gather(&self, mode: RenderMode) -> Result<ForkBuild, ForkCause> {
+    fn gather(&self, mode: RenderMode) -> Result<ForkBuild<F>, ForkCause> {
         let capture = self.capture(mode).map_err(ForkCause::new)?;
         Ok(ForkBuild::deferred(move || {
-            capture.build().map(forked).map_err(ForkCause::new)
+            capture.build::<F>().map(forked).map_err(ForkCause::new)
         }))
     }
 }
 
-impl PluginClient<Unbound> {
+impl<F: Float> PluginClient<Unbound<F>> {
     /// [`PluginClient::fork_instance`] of a client that is not bound: the fork
     /// is bound to `tempo`, the project's tempo map, since an unbound client
     /// has no reader to clone. The fork is a bound node.
@@ -519,12 +526,12 @@ impl PluginClient<Unbound> {
     pub fn fork_instance(
         &self,
         tempo: tutti_timeline::TempoReader,
-    ) -> Result<PluginClient<Bound>, PluginForkError> {
-        ServedFork::reading(self, tempo).instance(RenderMode::Realtime)
+    ) -> Result<PluginClient<Bound<F>>, PluginForkError> {
+        ServedFork::<F>::reading(self, tempo).instance(RenderMode::Realtime)
     }
 }
 
-impl PluginClient<Bound> {
+impl<F: Float> PluginClient<Bound<F>> {
     /// Creates a fresh instance of this plugin carrying this one's saved state,
     /// bound and ready to insert.
     ///
@@ -556,7 +563,7 @@ impl PluginClient<Bound> {
     /// instance is gone or would not save its state, the new instance failed
     /// to load, it turned out to be a different plugin, or it refused the
     /// state. A partly started fork is shut down before this returns.
-    pub fn fork_instance(&self) -> Result<PluginClient<Bound>, PluginForkError> {
+    pub fn fork_instance(&self) -> Result<PluginClient<Bound<F>>, PluginForkError> {
         ServedFork::of(self).instance(RenderMode::Realtime)
     }
 
@@ -581,6 +588,7 @@ mod tests {
         PRESET, STATE, Said, decode_held, rig, rig_control_held, rig_control_stalling,
     };
     use std::time::Duration;
+    use tutti_buffers::FloatWidth;
     use tutti_plugin_ipc::ControlRequest;
     use tutti_plugin_ipc::{IpcConfig, ServerWatch};
     use tutti_plugin_types::PluginTail;
@@ -626,7 +634,7 @@ mod tests {
     fn source_over(
         rig: crate::testing::Rig,
     ) -> (
-        ServedFork,
+        ServedFork<f32>,
         tutti_plugin_host::InProcessClient<tutti_plugin_ipc::Ipc>,
         crate::testing::Threads,
     ) {
@@ -637,7 +645,7 @@ mod tests {
     /// A [`source_over`] with what the hold's test reads: what the server was
     /// sent, and the controller that ticks the host's writes out.
     struct Wired {
-        source: ServedFork,
+        source: ServedFork<f32>,
         client: tutti_plugin_host::InProcessClient<tutti_plugin_ipc::Ipc>,
         threads: crate::testing::Threads,
         record: crate::testing::Record,
@@ -649,6 +657,7 @@ mod tests {
             config: IpcConfig::new(),
             origin: PluginRef::file("test.vst3"),
             format: PluginFormat::Vst3,
+            width: FloatWidth::F32,
             load_editor: None,
             executor: tutti_platform::Executor::new().downgrade(),
         };
@@ -686,6 +695,7 @@ mod tests {
             controls,
             tempo: tempo(4.0),
             live: client.live_view(),
+            width: PhantomData,
         };
         Wired {
             source,

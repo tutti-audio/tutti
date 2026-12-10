@@ -15,20 +15,15 @@ use super::real_stall_tests::plugin_server_path;
 /// The probe's applied gain (`GAIN_PARAM_ID` in the plugin).
 const GAIN: ParamId = ParamId::new(77);
 
-/// **Every call a handle makes is answered by the real plugin**: the parameter
-/// catalog, a value, its text and the parse of that text, the state, the render
-/// mode and the automation advisory, with the plugin alive after them.
-#[test]
-fn the_served_calls_are_answered_by_the_real_plugin() {
-    let _lock = machine_lock();
-    let mut env = tutti_fixtures::ScopedEnv::new();
-    env.set("TUTTI_PLUGIN_SERVER", plugin_server_path());
+/// The reference CLAP plugin, launched at 32-bit in a real `plugin-server`.
+fn launched_probe() -> Ipc {
     let Launched { ipc, .. } = Ipc::launch(
         IpcConfig::new(),
         &tutti_plugin_ipc::LoadRequest {
             origin: &tutti_plugin_types::PluginRef::file(tutti_fixtures::clap_probe()),
             format: tutti_plugin_types::PluginFormat::Clap,
             rate: SampleRate::SR_48K,
+            width: tutti_buffers::FloatWidth::F32,
             restore: None,
         },
         Some(tutti_plugin_ipc::EditorLoader::new(
@@ -38,6 +33,18 @@ fn the_served_calls_are_answered_by_the_real_plugin() {
         tutti_fixtures::executor(),
     )
     .expect("the probe launches in a real plugin-server");
+    ipc
+}
+
+/// **Every call a handle makes is answered by the real plugin**: the parameter
+/// catalog, a value, its text and the parse of that text, the state, the render
+/// mode and the automation advisory, with the plugin alive after them.
+#[test]
+fn the_served_calls_are_answered_by_the_real_plugin() {
+    let _lock = machine_lock();
+    let mut env = tutti_fixtures::ScopedEnv::new();
+    env.set("TUTTI_PLUGIN_SERVER", plugin_server_path());
+    let ipc = launched_probe();
     let main = main_thread();
     let mut control = ipc.controller();
     let any = ipc.controller();
@@ -92,21 +99,7 @@ fn a_live_served_load_reaches_the_plugin_in_the_context_it_names() {
     let mut env = tutti_fixtures::ScopedEnv::new();
     env.set("TUTTI_PLUGIN_SERVER", plugin_server_path());
     env.set("TUTTI_CLAP_PROBE_LOAD_ONLY_CONTEXT", "2");
-    let Launched { ipc, .. } = Ipc::launch(
-        IpcConfig::new(),
-        &tutti_plugin_ipc::LoadRequest {
-            origin: &tutti_plugin_types::PluginRef::file(tutti_fixtures::clap_probe()),
-            format: tutti_plugin_types::PluginFormat::Clap,
-            rate: SampleRate::SR_48K,
-            restore: None,
-        },
-        Some(tutti_plugin_ipc::EditorLoader::new(
-            crate::format::gui::load_gui_instance,
-            tutti_fixtures::detached_work(),
-        )),
-        tutti_fixtures::executor(),
-    )
-    .expect("the probe launches in a real plugin-server");
+    let ipc = launched_probe();
     let audio = ipc.bridge().audio();
     let copy = futures_lite::future::block_on(ipc.controller().save_state(StateUse::Duplicate))
         .expect("answered")
@@ -145,6 +138,7 @@ fn a_client_with_no_editor_loader_asks_the_real_server_for_its_editor() {
             origin: &tutti_plugin_types::PluginRef::file(tutti_fixtures::clap_probe()),
             format: tutti_plugin_types::PluginFormat::Clap,
             rate: SampleRate::SR_48K,
+            width: tutti_buffers::FloatWidth::F32,
             restore: None,
         },
         None,
@@ -186,21 +180,7 @@ fn a_served_bypass_write_is_lost_when_the_link_is_dead() {
     let _lock = machine_lock();
     let mut env = tutti_fixtures::ScopedEnv::new();
     env.set("TUTTI_PLUGIN_SERVER", plugin_server_path());
-    let Launched { ipc, .. } = Ipc::launch(
-        IpcConfig::new(),
-        &tutti_plugin_ipc::LoadRequest {
-            origin: &tutti_plugin_types::PluginRef::file(tutti_fixtures::clap_probe()),
-            format: tutti_plugin_types::PluginFormat::Clap,
-            rate: SampleRate::SR_48K,
-            restore: None,
-        },
-        Some(tutti_plugin_ipc::EditorLoader::new(
-            crate::format::gui::load_gui_instance,
-            tutti_fixtures::detached_work(),
-        )),
-        tutti_fixtures::executor(),
-    )
-    .expect("the probe launches in a real plugin-server");
+    let ipc = launched_probe();
     let any = ipc.controller();
     let bypass = || {
         tutti_plugin_types::BypassWrite::of_write(
@@ -240,6 +220,7 @@ fn a_normal_teardown_leaves_the_forks_watch_alive() {
             origin: &tutti_plugin_types::PluginRef::file(tutti_fixtures::clap_probe()),
             format: tutti_plugin_types::PluginFormat::Clap,
             rate: SampleRate::SR_48K,
+            width: tutti_buffers::FloatWidth::F32,
             restore: None,
         },
         None,
@@ -266,21 +247,7 @@ fn a_served_read_and_save_after_a_write_state_it_pending() {
     let _lock = machine_lock();
     let mut env = tutti_fixtures::ScopedEnv::new();
     env.set("TUTTI_PLUGIN_SERVER", plugin_server_path());
-    let Launched { ipc, .. } = Ipc::launch(
-        IpcConfig::new(),
-        &tutti_plugin_ipc::LoadRequest {
-            origin: &tutti_plugin_types::PluginRef::file(tutti_fixtures::clap_probe()),
-            format: tutti_plugin_types::PluginFormat::Clap,
-            rate: SampleRate::SR_48K,
-            restore: None,
-        },
-        Some(tutti_plugin_ipc::EditorLoader::new(
-            crate::format::gui::load_gui_instance,
-            tutti_fixtures::detached_work(),
-        )),
-        tutti_fixtures::executor(),
-    )
-    .expect("the probe launches in a real plugin-server");
+    let ipc = launched_probe();
     let any = ipc.controller();
 
     let own = futures_lite::future::block_on(any.parameter_value(GAIN))

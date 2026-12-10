@@ -18,7 +18,7 @@
 //!
 //! Applying a preset means handing the AU an opaque `data` blob it casts to its
 //! own internal state struct. That is an untrusted-input path, and the host is
-//! the *only* guard on it. Measured on macOS 15.6, in two steps:
+//! the *only* guard on it. Two steps pin it:
 //!
 //! * AUDistortion's `ClassInfo` offered to AUDelay verbatim is refused (-10851),
 //!   by all seven units tried — the four Apple ones plus TDR Nova, TAL Reverb 4
@@ -154,7 +154,7 @@ fn assert_still_renders(au: &mut crate::support::au::Au, context: &str) {
 /// `load_preset_file` that did nothing whatsoever would still leave the parameter
 /// at the saved value and pass.
 ///
-/// Measured on macOS 15.6: AUDelay's "Delay Time" (id 1) sits at 1.0 on a fresh
+/// AUDelay's "Delay Time" (id 1) sits at 1.0 on a fresh
 /// instance and takes both 0.75 and 0.05, so the three values are distinct and the
 /// restore is unambiguous.
 #[test]
@@ -330,9 +330,9 @@ fn metadata_can_be_read_without_applying_anything() {
 
 /// A preset saved from a different AU must be **refused**, not applied.
 ///
-/// The reason this matters is measured, not theoretical — see the module docs. The
-/// AU validates the identity keys and not the blob, so a mislabelled file reaches
-/// its internal state struct intact. This host is the layer that has to compare.
+/// See the module docs. The identity keys are all the host can compare, so
+/// without this check a mislabelled file reaches the AU's internal state struct
+/// intact. This host is the layer that has to compare.
 ///
 /// Both directions are checked (a delay preset offered to a distortion and the
 /// reverse) so the refusal cannot be an artefact of one unit's blob happening to
@@ -388,8 +388,7 @@ fn a_preset_from_a_different_au_is_refused() {
             ),
             Ok(id) => panic!(
                 "{label}: ACCEPTED a preset belonging to {id:?}. This is the \
-                 corruption path the module exists to close — measured on macOS \
-                 15.6, an AU handed a foreign blob under its own identity adopts \
+                 corruption path the module exists to close — an AU handed a foreign blob under its own identity adopts \
                  garbage parameter values (AUDelay took a 0.5 Hz lowpass cutoff \
                  where it had 15 kHz)."
             ),
@@ -634,7 +633,7 @@ fn a_missing_file_is_an_io_error_not_a_format_error() {
 /// other program could read; only parsing a file written by someone else can rule
 /// that out.
 ///
-/// Measured on macOS 15.6: 55 Apple-authored `.aupreset` files live under
+/// 55 Apple-authored `.aupreset` files live under
 /// `/System/Library/Audio/Tunings/**/AU/` bearing `aumx`/`3dem`/`appl`, i.e.
 /// AUSpatialMixer — which `auval -v aumx 3dem appl` passes. Their dictionaries
 /// carry the same six keys this host writes plus a `data` blob, and AUSpatialMixer
@@ -657,7 +656,7 @@ fn an_apple_authored_preset_file_loads_and_applies() {
     let Some(preset) = find_apple_preset_for(&SPATIAL_MIXER) else {
         panic!(
             "no Apple-authored .aupreset found for AUSpatialMixer under {:?}. \
-             55 such files were measured on macOS 15.6; their absence retires \
+             55 such files ship with the OS; their absence retires \
              this suite's only interoperability evidence, so it is reported \
              rather than skipped. If the OS genuinely no longer ships them, \
              replace this with a checked-in fixture authored by another host.",
@@ -731,7 +730,7 @@ fn a_preset_crosses_between_two_instances() {
         writer.get_parameter(target.id).unwrap()
     };
 
-    // A brand-new instance, which starts at the factory default (1.0, measured) —
+    // A brand-new instance, which starts at the factory default (1.0) —
     // so the restore below moves it.
     let mut reader = DELAY.open(RATE, BLOCK);
     let params = reader.get_parameter_list();
@@ -761,7 +760,7 @@ fn a_preset_crosses_between_two_instances() {
 ///
 /// Apple's header requires a host restoring a *document* to try property 50 first
 /// and fall back to `ClassInfo` when the AU errors or does not implement it.
-/// Measured on macOS 15.6: **every** unit probed answers 50 with
+/// The corpus units answer 50 with
 /// `kAudioUnitErr_InvalidProperty` (-10879) — AUDelay, AUDistortion,
 /// AUMatrixReverb, AUSpatialMixer, AULowpass. So the fallback is the live path,
 /// and what must be proved is that the try-first does not break it: an
@@ -790,7 +789,7 @@ fn a_project_state_round_trips_through_the_documented_fallback() {
     au.load_for(main_thread(), &blob, StateUse::Project)
         .unwrap_or_else(|e| {
             panic!(
-                "the Project load failed: {e}. Every unit measured refuses \
+                "the Project load failed: {e}. Every corpus unit refuses \
              ClassInfoFromDocument (-10879), so this must have fallen back to \
              ClassInfo — propagating the refusal would break every project load."
             )

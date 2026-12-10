@@ -13,29 +13,25 @@
 //! file format. Two things separate them: the identity keys must be populated
 //! from the AU's own component description, not from anything the caller
 //! supplies (an AU may omit them from its `ClassInfo`, and a file without them
-//! cannot later be validated); and loading must validate them — the measurement
-//! below is why.
+//! cannot later be validated); and loading must validate them — the AU's own
+//! check is not enough.
 //!
-//! ## The validation, and the measurement that dictates it
+//! ## The validation
 //!
 //! Feeding one AU's `ClassInfo` to a different AU is an untrusted-input path: the
 //! `data` value is an opaque blob the AU casts to its own internal state struct.
-//! Measured on macOS 15.6, in two steps that give opposite answers:
+//! The host's own check, [`AuError::PresetIdentityMismatch`], is what stands
+//! between a mislabelled file and corrupt plugin state:
 //!
-//! * Handing **AUDistortion's** dictionary to **AUDelay** verbatim is *refused*
-//!   with `kAudioUnitErr_InvalidPropertyValue` (-10851). Every unit tried refused
-//!   it: the four Apple units plus TDR Nova, TAL Reverb 4 and TAL-NoiseMaker. So
-//!   an AU does appear to check.
-//! * But it is checking the **identity keys, not the blob**. Relabelling
-//!   AUDistortion's dictionary with AUDelay's `type`/`subtype`/`manufacturer` and
-//!   handing it back made AUDelay **accept it** and adopt garbage: Dry/Wet Mix
-//!   4.6 (of 100), Delay Time 9.73 s, Lowpass Cutoff **0.5 Hz** where it had been
-//!   15000. Audibly, a silent plugin the user cannot explain.
+//! * A dictionary whose identity keys name a different AU is refused before it
+//!   reaches the AU.
+//! * The identity keys are all the host can compare, not the blob. A dictionary
+//!   relabelled with the AU's own `type`/`subtype`/`manufacturer` passes the
+//!   check, and an AU may adopt garbage parameter values from it: audibly, a
+//!   silent plugin the user cannot explain.
 //!
-//! So the AU trusts the identity keys it is handed and does not re-derive them
-//! from the blob: **the host is the only thing standing between a mislabelled
-//! file and corrupt plugin state**. Validation here is not redundant with the
-//! AU's own check; it is the layer the AU's check delegates to.
+//! So the host does not rely on the AU to re-derive the identity from the blob:
+//! validation here is the layer that decides whether a file may be applied.
 //!
 //! ## What "matches" means
 //!
@@ -195,8 +191,7 @@ pub(crate) fn save_preset_file(
 
     // Rebuild the dictionary with the identity keys forced to the AU's real
     // description and `name` set to the caller's. Any identity keys already in
-    // the AU's ClassInfo are dropped in favour of these: measured on macOS 15.6
-    // every Apple unit does include them and they agree, but a unit that reported
+    // the AU's ClassInfo are dropped in favour of these: a unit that reported
     // a stale or wrong triple would otherwise write an unloadable file.
     let overrides: [(&str, i64); 4] = [
         (KEY_TYPE, i64::from(desc.componentType)),
@@ -233,7 +228,7 @@ pub(crate) fn save_preset_file(
 ///   or an identity key missing.
 /// * [`AuError::PresetIdentityMismatch`] — the file belongs to a different AU.
 ///   This is the case the module exists for: applying it would hand the AU another
-///   plugin's blob under its own label, which is measured to succeed and produce
+///   plugin's blob under its own label, which the AU accepts and turns into
 ///   garbage parameters. The AU is left untouched and is still renderable.
 /// * [`AuError::OsStatus`] — the AU itself rejected a correctly-identified
 ///   dictionary (a genuinely corrupt `data` blob, or a version it will not read).

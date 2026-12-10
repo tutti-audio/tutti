@@ -4,12 +4,12 @@
 //! host **writes** to tell a plugin how far downstream the listener is, one it
 //! **reads** to learn which parameters a meta-parameter silently moves.
 //!
-//! # The corpus cannot witness either, and that is the headline measurement
+//! # The corpus cannot witness either
 //!
-//! Probed on macOS 15.6 across **all 39 instantiable registered units** — the 35
-//! Apple Audio Units plus TDR Nova, TAL Reverb 4 and TAL-NoiseMaker:
+//! Across every instantiable registered unit (the Apple Audio Units plus TDR
+//! Nova, TAL Reverb 4 and TAL-NoiseMaker):
 //!
-//! * `PresentationLatency`: **0 of 39 accept it.** Every one answers
+//! * `PresentationLatency`: **no unit accepts it.** Every one answers
 //!   `kAudioUnitErr_InvalidProperty` (-10879), and the refusal survives every
 //!   spelling tried — input scope and output scope and global, before and after
 //!   `AudioUnitInitialize`, at `Float64` and at `Float32` width.
@@ -17,7 +17,7 @@
 //!   present-but-unwritable, so the refusal is honest: these units do not
 //!   implement it, they are not rejecting a malformed write.
 //!
-//! * `DependentParameters`: **0 of 39 answer it** — at the global scope, and at
+//! * `DependentParameters`: **no unit answers it** — at the global scope, and at
 //!   the address of each of the **28 parameters that carry a meta flag**
 //!   (AUNBandEQ's 8 per-band "Type" controls, AUGraphicEQ's "Number of Bands",
 //!   AUPitch's 9, AURoundTripAAC's 3, AURogerBeep's "Sensitivity", AUNewPitch's
@@ -166,7 +166,7 @@ fn a_zero_presentation_latency_is_still_written() {
 /// Every registered AU on this machine refuses the property, and the host
 /// reports that refusal rather than absorbing it.
 ///
-/// The measurement is in the module docs: 0 of 39 accept it. This pins the
+/// No corpus unit accepts it (see the module docs). This pins the
 /// *host's* half — that the refusal reaches the caller as an `Err` carrying the
 /// AU's own status. A host that flattened it to `Ok(())` would leave every
 /// caller's error handling unreachable.
@@ -178,8 +178,8 @@ fn every_corpus_unit_refuses_presentation_latency_and_the_refusal_is_reported() 
         let err = au
             .set_presentation_latency(BusDirection::Output, 0, Seconds::new(0.01))
             .expect_err(&format!(
-                "{} accepted PresentationLatency — the corpus measurement in this \
-                 module's docs (0 of 39) no longer holds and must be re-taken",
+                "{} accepted PresentationLatency — the module docs' claim that no \
+                 unit accepts it no longer holds; update them and this test",
                 unit.label
             ));
         match err {
@@ -366,7 +366,7 @@ fn the_corpus_publishes_meta_parameters_that_name_no_dependents() {
     assert_eq!(
         metas.len(),
         8,
-        "AUNBandEQ published {} meta-flagged parameters, measured 8 on macOS 15.6",
+        "AUNBandEQ published {} meta-flagged parameters, expected 8",
         metas.len()
     );
 
@@ -375,7 +375,8 @@ fn the_corpus_publishes_meta_parameters_that_name_no_dependents() {
             au.dependent_parameters(p.id),
             None,
             "AUNBandEQ parameter {} ('{}') answered DependentParameters — the \
-             measurement in this module's docs (0 of 39) no longer holds",
+             module docs' claim that no unit answers it no longer holds; update \
+             them and this test",
             p.id,
             p.name
         );

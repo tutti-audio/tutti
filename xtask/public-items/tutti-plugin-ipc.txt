@@ -61,7 +61,6 @@ fn client::plugin_bridge::PluginBridge::new
 fn client::plugin_bridge::PluginBridge::set_automation_state_rt
 fn client::plugin_bridge::PluginBridge::set_parameter_value
 fn config::audio::AudioConfig::buffer_size
-fn config::audio::AudioConfig::format
 fn config::audio::AudioConfig::new
 fn config::audio::AudioConfig::protect_host_memory
 fn config::audio::AudioConfig::timeouts

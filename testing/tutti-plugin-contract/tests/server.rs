@@ -11,7 +11,7 @@
 use std::path::PathBuf;
 use tutti_fixtures::{block_on, main_thread};
 
-use tutti_buffers::FloatWidth;
+use tutti_buffers::{Float, FloatWidth};
 use tutti_plugin::PluginClient;
 use tutti_plugin_contract::spec::{self, Mode, Param};
 use tutti_plugin_contract::{
@@ -59,17 +59,30 @@ where
     .unwrap_or_else(|_| panic!("{}: loads", F::NAME))
 }
 
-fn through_server<F: Format>(path: PathBuf) {
+/// A client over `path` served by a plugin server, to join a graph of width `W`.
+fn served_client<F: Format, W: Float>(path: PathBuf) -> PluginClient<tutti_plugin::Unbound<W>> {
     // SAFETY: set before any thread of this test reads it.
     unsafe { std::env::set_var("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server()) };
-    let client = PluginClient::new(
+    PluginClient::open::<W>(
         IpcConfig::new(),
         tutti_fixtures::executor(),
         &tutti_fixtures::detached_work(),
         &tutti_plugin_db::Loadable::uncatalogued(tutti_plugin_types::PluginRef::file(path)),
-        tutti_plugin_types::SampleRate::SR_48K,
+        SampleRate::SR_48K,
+        None,
     )
-    .unwrap_or_else(|e| panic!("{}: the server loads the plugin: {e:?}", F::NAME));
+    .map(|(client, _)| client)
+    .unwrap_or_else(|e| {
+        panic!(
+            "{}: the server loads the plugin at {:?}: {e:?}",
+            F::NAME,
+            W::WIDTH
+        )
+    })
+}
+
+fn through_server<F: Format>(path: PathBuf) {
+    let client = served_client::<F, f32>(path);
     let handle = client.handle();
     let pid = handle.server_pid().expect("the plugin lives in a server");
     assert_ne!(pid, std::process::id(), "a process other than this one");
@@ -492,6 +505,54 @@ fn vst3_cpp_read_only_write_on_the_realtime_route_is_not_applied() {
     a_read_only_write_on_the_realtime_route_is_not_applied::<Vst3Cpp>();
 }
 
+/// **A served client at 64-bit audio loads, and its fork reloads at 64-bit**:
+/// the fork's launch asks the width the live one asked, so the server negotiates
+/// it again and the fork's node is a 64-bit one (a reload at 32-bit is refused
+/// with the width, which fails the fork).
+fn a_served_f64_client_forks_at_f64<F: Format>(path: PathBuf) {
+    let client = served_client::<F, f64>(path);
+    client
+        .fork_instance(tutti_fixtures::tempo())
+        .unwrap_or_else(|e| panic!("{}: the fork reloads at 64-bit: {e:?}", F::NAME));
+}
+
+#[test]
+fn clap_served_client_at_f64_forks_at_f64() {
+    a_served_f64_client_forks_at_f64::<Clap>(clap_path());
+}
+
+#[test]
+fn vst3_served_client_at_f64_forks_at_f64() {
+    a_served_f64_client_forks_at_f64::<Vst3>(bundle_of(&vst3_module()));
+}
+
+#[test]
+fn clap_served_launch_at_f64_carries_f64_blocks() {
+    assert_eq!(
+        tutti_plugin_contract::a_served_launch_at_f64_carries_f64_blocks::<Clap>(),
+        FloatWidth::F64,
+        "a relaunch asks for the width again"
+    );
+}
+
+#[test]
+fn vst3_served_launch_at_f64_carries_f64_blocks() {
+    assert_eq!(
+        tutti_plugin_contract::a_served_launch_at_f64_carries_f64_blocks::<Vst3>(),
+        FloatWidth::F64,
+        "a relaunch asks for the width again"
+    );
+}
+
+#[test]
+fn vst3_cpp_served_launch_at_f64_carries_f64_blocks() {
+    assert_eq!(
+        tutti_plugin_contract::a_served_launch_at_f64_carries_f64_blocks::<Vst3Cpp>(),
+        FloatWidth::F64,
+        "a relaunch asks for the width again"
+    );
+}
+
 #[test]
 fn clap_value_keeps_its_f64_width_across_the_process_boundary() {
     a_served_value_keeps_its_f64_width::<Clap>();
@@ -593,16 +654,7 @@ mod node_midi_map {
     }
 
     fn unpumped<F: Format>(path: PathBuf) {
-        // SAFETY: set before any thread of this test reads it.
-        unsafe { std::env::set_var("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server()) };
-        let client = PluginClient::new(
-            IpcConfig::new(),
-            tutti_fixtures::executor(),
-            &tutti_fixtures::detached_work(),
-            &tutti_plugin_db::Loadable::uncatalogued(tutti_plugin_types::PluginRef::file(path)),
-            SampleRate::SR_48K,
-        )
-        .unwrap_or_else(|e| panic!("{}: the server loads the plugin: {e:?}", F::NAME));
+        let client = served_client::<F, f32>(path);
         let handle = client.handle();
         // The live node, then a fork of it: neither is ever pumped, so the
         // table is the load-time wiring's.
@@ -636,20 +688,6 @@ mod node_midi_map {
         );
     }
 
-    /// A client over `path` served by a plugin server.
-    fn served_client<F: Format>(path: PathBuf) -> PluginClient<tutti_plugin::Unbound> {
-        // SAFETY: set before any thread of this test reads it.
-        unsafe { std::env::set_var("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server()) };
-        PluginClient::new(
-            IpcConfig::new(),
-            tutti_fixtures::executor(),
-            &tutti_fixtures::detached_work(),
-            &tutti_plugin_db::Loadable::uncatalogued(tutti_plugin_types::PluginRef::file(path)),
-            SampleRate::SR_48K,
-        )
-        .unwrap_or_else(|e| panic!("{}: the server loads the plugin: {e:?}", F::NAME))
-    }
-
     /// What the plugin recorded of `aux`: the points it was handed.
     fn aux_points<F: Format>(handle: &PluginHandle) -> Vec<f64> {
         let state = saved(handle).bytes;
@@ -673,7 +711,7 @@ mod node_midi_map {
     /// app's entry, served: the app's map written to the node's translation, the
     /// controller driven through a graph.
     fn served_app_points<F: Format>(path: PathBuf) -> Vec<f64> {
-        let client = served_client::<F>(path);
+        let client = served_client::<F, f32>(path);
         let handle = client.handle();
         client
             .controls()
@@ -876,7 +914,7 @@ mod node_midi_map {
 
     /// The node over the plugin served, in a graph.
     fn served_rig<F: Format>(path: PathBuf) -> Rig {
-        let client = served_client::<F>(path);
+        let client = served_client::<F, f32>(path);
         let handle = client.handle();
         let translation = client.controls().midi_translation().clone();
         translation.install();
@@ -993,7 +1031,7 @@ mod node_midi_map {
     /// through the fork's own translation.
     #[test]
     fn a_served_fork_translates_the_app_entries_on_its_own_node() {
-        let client = served_client::<Vst3>(bundle_of(&vst3_module()));
+        let client = served_client::<Vst3, f32>(bundle_of(&vst3_module()));
         let entry = tutti_plugin_types::MidiAssignment {
             channel: Some(tutti_ump::MidiChannel::of(2)),
             source: tutti_plugin_types::MidiSource::ControlChange(tutti_ump::U7::of(21)),
@@ -1300,16 +1338,7 @@ mod faults {
     }
 
     fn through_a_server<F: Format>(path: PathBuf) -> Hosted {
-        // SAFETY: set before any thread of this test reads it.
-        unsafe { std::env::set_var("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server()) };
-        let client = PluginClient::new(
-            IpcConfig::new(),
-            tutti_fixtures::executor(),
-            &tutti_fixtures::detached_work(),
-            &tutti_plugin_db::Loadable::uncatalogued(tutti_plugin_types::PluginRef::file(path)),
-            SampleRate::SR_48K,
-        )
-        .unwrap_or_else(|e| panic!("{}: the server loads the plugin: {e:?}", F::NAME));
+        let client = served_client::<F, f32>(path);
         let bound = client.bind(tutti_fixtures::tempo());
         let controls = bound.controls();
         let unit = Direct::boxed(bound.into_node().0, SampleRate::SR_48K, BLOCK)
@@ -1412,16 +1441,7 @@ mod lines {
     }
 
     fn served<F: Format>(path: PathBuf, lines: u32) -> Hosted {
-        // SAFETY: set before any thread of this test reads it.
-        unsafe { std::env::set_var("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server()) };
-        let client = PluginClient::new(
-            IpcConfig::new(),
-            tutti_fixtures::executor(),
-            &tutti_fixtures::detached_work(),
-            &tutti_plugin_db::Loadable::uncatalogued(tutti_plugin_types::PluginRef::file(path)),
-            SampleRate::SR_48K,
-        )
-        .unwrap_or_else(|e| panic!("{}: the server loads the plugin: {e:?}", F::NAME));
+        let client = served_client::<F, f32>(path);
         let handle = client.handle();
         with_lines::<F>(&handle, lines);
         let bound = client.bind(tutti_fixtures::tempo());

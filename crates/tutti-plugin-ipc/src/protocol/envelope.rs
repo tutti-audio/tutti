@@ -34,11 +34,6 @@ use tutti_units::Normalized;
 use tutti_units::ParamId;
 use tutti_units::SampleRate;
 
-/// The format a configuration that names none asks for: 32-bit, which every plugin processes.
-pub(crate) fn default_format() -> FloatWidth {
-    FloatWidth::F32
-}
-
 /// A state staged for the next load: what [`ControlRequest::LoadPlugin`] declares
 /// it is restoring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

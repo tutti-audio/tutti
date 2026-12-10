@@ -56,8 +56,7 @@ impl AuHandle {
         // Refusing here rather than letting the call fail turns
         // `kAudioUnitErr_CannotDoInCurrentContext` (-10863) — which reads like
         // a transient condition worth retrying — into a statement about the
-        // component. Measured on macOS 15.6: of 138 installed components, 5 set
-        // the flag and all 5 return -10863 from the synchronous call.
+        // component.
         if desc.componentFlags & sys::kAudioComponentFlag_RequiresAsyncInstantiation != 0 {
             return Err(AuError::RequiresAsyncInstantiation);
         }

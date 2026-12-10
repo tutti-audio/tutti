@@ -40,20 +40,20 @@
 //! ## `watch_property` CAN be driven from the host side
 //!
 //! The module docs for [`listener`] frame property changes as coming from the
-//! plugin's own UI, which a test cannot drive. Measured on macOS 15.6, that is
+//! plugin's own UI, which a test cannot drive. That is
 //! only half true: AudioToolbox posts `kAudioUnitEvent_PropertyChange` for
 //! property writes the **host** makes through `AudioUnitSetProperty` as well.
-//! Verified over 10 trials per case, every trial identical:
+//! Both calls post the event:
 //!
-//! | host call | property posted | first event at |
-//! |---|---|---|
-//! | `Au::set_bypass` | `kAudioUnitProperty_BypassEffect` (21) | 202–216 ms |
-//! | `Au::load_factory_preset` | `kAudioUnitProperty_PresentPreset` (36) | 204–214 ms |
+//! | host call | property posted |
+//! |---|---|
+//! | `Au::set_bypass` | `kAudioUnitProperty_BypassEffect` (21) |
+//! | `Au::load_factory_preset` | `kAudioUnitProperty_PresentPreset` (36) |
 //!
-//! Those latencies track [`AuParameterListener`]'s 200 ms notification interval,
-//! so [`SETTLE`] is set well above them.
+//! The first event arrives after [`AuParameterListener`]'s 200 ms notification
+//! interval, so [`SETTLE`] is set well above it.
 //!
-//! Two host calls that do **not** post an event, also measured: `get_state` +
+//! Two host calls that do **not** post an event: `get_state` +
 //! `set_state` (no `kAudioUnitProperty_ClassInfo` event in 1.5 s), and
 //! `set_render_quality`. Neither is asserted as a *negative* below, because
 //! "AudioToolbox chose not to post" is not a contract of this crate.
@@ -67,8 +67,8 @@
 //!   is covered; what is not covered is that an AU editor emits at all, which is
 //!   the AU's behaviour rather than this crate's.
 //! * **A non-global registration scope.** [`watch_property`] takes an
-//!   [`EventAddress`], and registering on the input scope was measured to still
-//!   deliver a **global-scope** event (`scope: 0`) for a global-scope property
+//!   [`EventAddress`], and registering on the input scope still
+//!   delivers a **global-scope** event (`scope: 0`) for a global-scope property
 //!   write. So the address argument is passed through to AudioToolbox but does
 //!   not filter delivery on the one property this can be driven with. Recorded
 //!   here rather than asserted: it is AudioToolbox's dispatch rule, not ours.
@@ -141,9 +141,8 @@ const RATE: tutti_units::SampleRate = tutti_units::SampleRate::SR_48K;
 const BLOCK: u32 = 512;
 
 /// The guard on waiting for a property notification: it only fails one that
-/// never comes. The first event was measured arriving at 202–216 ms across 25
-/// trials (the listener's notification interval is 200 ms), so a loaded machine
-/// is nowhere near it.
+/// never comes. The first event arrives after the listener's 200 ms
+/// notification interval, so a loaded machine is nowhere near it.
 const SETTLE: Duration = Duration::from_secs(60);
 
 /// An observation window: how long the log is watched for an event that must
@@ -247,9 +246,7 @@ fn property_ids(events: &[AuEvent]) -> Vec<u32> {
 /// event tag is the only thing that says which name applies. A decode that read
 /// the wrong union member would still deliver an event, carrying garbage.
 ///
-/// Measured on macOS 15.6 over 10 trials, identical every trial: `set_bypass`
-/// posts exactly one `kAudioUnitProperty_BypassEffect` (21) event, first arrival
-/// 202–216 ms.
+/// `set_bypass` posts exactly one `kAudioUnitProperty_BypassEffect` (21) event.
 #[test]
 fn a_host_property_write_reaches_a_property_listener() {
     let _g = AU_LOCK.lock();
@@ -266,8 +263,8 @@ fn a_host_property_write_reaches_a_property_listener() {
 
     assert!(
         log.wait_for_at_least(1),
-        "no PropertyChanged arrived within {SETTLE:?} — measured first arrival is \
-         202-216 ms, so this is a dead notification path, not a slow one"
+        "no PropertyChanged arrived within {SETTLE:?} — the first arrival is due \
+         after the 200 ms interval, so this is a dead notification path, not a slow one"
     );
     let ids = property_ids(&log.snapshot());
     assert!(
@@ -291,7 +288,7 @@ fn a_host_property_write_reaches_a_property_listener() {
 /// to re-run plugin delay compensation would re-run it on every bypass toggle and
 /// every preset change, rebuilding its graph continuously.
 ///
-/// Measured over 5 trials: 0 events in 1.2 s, every trial.
+/// No event arrives within the settle window.
 #[test]
 fn a_property_listener_does_not_receive_properties_it_did_not_watch() {
     let _g = AU_LOCK.lock();
@@ -354,7 +351,7 @@ fn a_property_listener_does_not_receive_properties_it_did_not_watch() {
 /// union member, would deliver two indistinguishable events and a host would
 /// mirror bypass state onto its preset menu.
 ///
-/// Measured on macOS 15.6, AUDistortion, 10 trials: `load_factory_preset(5)`
+/// AUDistortion: `load_factory_preset(5)`
 /// posts exactly one `PresentPreset` (36); `set_bypass` posts one
 /// `BypassEffect` (21).
 #[test]
@@ -409,7 +406,7 @@ fn two_watched_properties_arrive_under_their_own_ids() {
 
 /// Registration must not be mistaken for a capability check.
 ///
-/// `watch_property` returns the AU's own status, and AudioToolbox was measured to
+/// `watch_property` returns the AU's own status, and AudioToolbox was pinned to
 /// accept **every** property id including `u32::MAX` and ids no AU declares. So a
 /// host cannot use a successful registration to decide whether a property exists,
 /// and — the reason this is a test rather than a doc note — a delivery test that
@@ -429,7 +426,7 @@ fn registration_never_refuses_a_property_id() {
     for id in [0u32, 999_999, u32::MAX] {
         assert!(
             listener.watch_property(id, EventAddress::GLOBAL).is_ok(),
-            "AudioToolbox was measured to accept property id {id}; a refusal here \
+            "AudioToolbox is expected to accept property id {id}; a refusal here \
              is a real behaviour change, not a bug in this test"
         );
     }
@@ -460,8 +457,7 @@ fn registration_never_refuses_a_property_id() {
 /// registration that points at a freed closure, and the next property change on
 /// that AU — which the host itself can cause, as the tests above show — calls it.
 ///
-/// 40 post-teardown property writes were measured to deliver 0 events across 5
-/// trials. A passing run is evidence of no *delivery*, not a proof of no UB; the
+/// Post-teardown property writes deliver no events. A passing run is evidence of no *delivery*, not a proof of no UB; the
 /// same trade `au_notification.rs::a_dropped_listener_stops_delivering` makes.
 ///
 /// ## Why the pre-teardown traffic is drained before the drop
@@ -550,7 +546,7 @@ fn a_dropped_property_listener_stops_delivering() {
 /// invisible: every enum parameter in every AU would silently render as bare
 /// floats.
 ///
-/// Measured on macOS 15.6, AUNBandEQ parameter 2000 ("Type"): 11 labels at the
+/// AUNBandEQ parameter 2000 ("Type"): 11 labels at the
 /// global scope, **0** at the input scope and 0 at the output scope. That
 /// asymmetry is what makes the assertion load-bearing.
 #[test]
@@ -599,7 +595,7 @@ fn value_strings_at_is_answered_only_on_the_global_scope() {
 /// nothing. A 41-parameter EQ or a 400-parameter synth would render as one flat
 /// alphabetical list and no test would notice.
 ///
-/// Measured on macOS 15.6, AUDistortion: clumps 1..=7 all named on the global
+/// AUDistortion: clumps 1..=7 all named on the global
 /// scope (`Delay`, `Ring Modulation`, `Decimation`, `Cubic Polynomial`,
 /// `Soft Clip`, `Filter`, `Mix`), and **none** named on the input or output scope.
 #[test]
@@ -608,7 +604,7 @@ fn clump_name_at_is_answered_only_on_the_global_scope() {
     let au = DISTORTION.open(RATE, BLOCK);
     let unit = au.unit().clone();
 
-    // The full measured table, so a shifted or truncated read is caught rather
+    // The full pinned table, so a shifted or truncated read is caught rather
     // than merely a read that returns nothing.
     let expected = [
         (1u32, "Delay"),
@@ -660,8 +656,8 @@ fn clump_name_at_is_answered_only_on_the_global_scope() {
 /// The string↔value conversions report absence at *every* address, and the
 /// `_at` forms agree with their wrappers.
 ///
-/// `au_param_display.rs` pins the measured absence at the global scope: no Apple
-/// AU on macOS 15.6 implements `ParameterStringFromValue` or
+/// `au_param_display.rs` pins the absence at the global scope: no Apple
+/// AU implements `ParameterStringFromValue` or
 /// `ParameterValueFromString`. This extends that to the per-element forms, which
 /// are what a mixer strip UI would call, and asserts the honest `None` rather
 /// than a fabricated success — relaxing it to "either works or doesn't" would
@@ -678,12 +674,12 @@ fn clump_name_at_is_answered_only_on_the_global_scope() {
 /// `status != NO_ERR || !outValue.is_finite()` and on Apple's units the *status*
 /// arm always fires first — the sentinel is never reached. Proving it needs an AU
 /// that answers the property, and none exists on this machine (see the module
-/// docs' measured-absence table). Recorded here rather than left as an implied
+/// docs' absence table). Recorded here rather than left as an implied
 /// claim: the assertions below pin the `None`, not the mechanism that produces it.
 ///
 /// Subject: AUMultiChannelMixer, whose 8 input elements each carry a 7-parameter
 /// strip (ids 0 `Gain`, 1 `Enable`, 2 `Pan`, plus 4 metering pseudo-parameters),
-/// measured on macOS 15.6. Every `(scope, element, id, value)` combination below
+/// Every `(scope, element, id, value)` combination below
 /// returned `None`.
 #[test]
 fn the_at_string_conversions_report_absence_rather_than_fabricating_zero() {
@@ -732,7 +728,7 @@ fn the_at_string_conversions_report_absence_rather_than_fabricating_zero() {
                     None,
                     "AUMultiChannelMixer does not implement \
                      ParameterValueFromString; {label} id {id} text {text:?} \
-                     answered something. If it is `Some`, re-measure before \
+                     answered something. If it is `Some`, re-pin before \
                      relaxing this — a value fabricated from a failed parse is \
                      what gets committed to the user's preset."
                 );
@@ -761,7 +757,7 @@ fn the_at_string_conversions_report_absence_rather_than_fabricating_zero() {
 /// 4000) overlap its element indices (0..=7) — so element 1 and parameter id 1
 /// are both live, and confusing them is representable.
 ///
-/// Measured on macOS 15.6: the input strip is identical on every element (ids
+/// The input strip is identical on every element (ids
 /// `[0, 1, 1000, 2000, 3000, 4000, 2]`, 7 parameters), and the output element
 /// carries a different set of 5 — so a read that collapsed the scope would report
 /// the wrong arity.
@@ -889,8 +885,8 @@ fn a_fresh_transport_state_is_stopped() {
 /// `stream_count` that counted only the `Some` entries would under-report, and a
 /// host routing by index would send stream 3's notes to stream 2.
 ///
-/// A unit test rather than a corpus test because **no AU on this machine
-/// publishes the property** — measured: 0 of 138 components, at any scope,
+/// A unit test rather than a corpus test because **no Apple component
+/// publishes the property** at any scope,
 /// initialized or not (see `au_midi_out.rs::no_installed_au_publishes_midi_output_info`).
 /// A hand-built value is the only way to exercise the accessor at all, and it is
 /// honest about that.
@@ -938,8 +934,8 @@ fn stream_count_is_the_length_of_the_name_list_including_unnamed_slots() {
 /// directly on this path, so a null slipping through turns every "unit is
 /// missing" diagnostic into a crash inside AudioToolbox.
 ///
-/// `zzzz`/`zzzz` was measured absent on macOS 15.6, which is unsurprising but is
-/// the measurement the assertion rests on.
+/// `zzzz`/`zzzz` is absent, which is unsurprising but is
+/// what the assertion rests on.
 #[test]
 fn find_component_reports_absence_as_a_named_error() {
     let _g = AU_LOCK.lock();
@@ -965,7 +961,7 @@ fn find_component_reports_absence_as_a_named_error() {
 /// unrelated plugin on the system. `support/corpus.rs` matches on subtype **and**
 /// manufacturer for the same reason.
 ///
-/// Measured on macOS 15.6: the all-zero description matches every component
+/// The all-zero description matches every component
 /// (about 138 registered).
 #[test]
 fn a_wildcard_is_no_key_and_is_listed_by_all_matching() {

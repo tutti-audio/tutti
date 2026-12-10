@@ -28,12 +28,14 @@
 //! for, so this file asserts on the refcount directly and leaves nothing to
 //! scheduling.
 
-use std::path::PathBuf;
 use std::sync::MutexGuard;
 use tutti_rt::Mutex;
 
 #[path = "support/active.rs"]
 mod active;
+#[path = "support/probe.rs"]
+mod probe;
+use probe::probe_call;
 
 use active::{Active, ActiveExt};
 
@@ -48,46 +50,18 @@ fn lock_probe() -> MutexGuard<'static, ()> {
     PROBE_LOCK.lock()
 }
 
-/// Re-open the image the host loaded and call one of the probe's exported
-/// control functions, **leaking the handle**.
-///
-/// The leak is the subject of this file, not an accident. It is the same
-/// `std::mem::forget` the seven existing probe helpers perform, and
-/// [`a_switch_written_through_a_leaked_handle_survives_the_hosts_load`] is what
-/// asserts it buys something.
-///
-/// Going through `dlopen` at all is required — the linked rlib is a different
-/// image with its own statics, and only the cdylib's globals see the host's
-/// calls.
-fn probe_call_keeping_image<R>(path: &PathBuf, symbol: &[u8], f: impl FnOnce(*mut ()) -> R) -> R {
-    // SAFETY: the path is the cdylib this crate's dev-dependency built.
-    let lib = unsafe { libloading::Library::new(path) }
-        .unwrap_or_else(|e| panic!("re-open reference plugin at {path:?}: {e}"));
-    // SAFETY: symbol names are the probe's `#[no_mangle]` exports.
-    let sym: libloading::Symbol<*mut std::ffi::c_void> =
-        unsafe { lib.get(symbol) }.unwrap_or_else(|e| {
-            panic!(
-                "probe missing symbol {}: {e}",
-                String::from_utf8_lossy(symbol)
-            )
-        });
-    let r = f(*sym as *mut ());
-    std::mem::forget(lib);
-    r
-}
-
-fn close_count(path: &PathBuf) -> u32 {
-    probe_call_keeping_image(path, b"tutti_vst2_probe_close_count\0", |sym| {
+fn close_count() -> u32 {
+    probe_call(b"tutti_vst2_probe_close_count\0", |sym| {
         // SAFETY: the probe exports this as `extern "C" fn() -> u32`.
-        let f: extern "C" fn() -> u32 = unsafe { std::mem::transmute(sym) };
+        let f: extern "C" fn() -> u32 = unsafe { std::mem::transmute(*sym) };
         f()
     })
 }
 
-fn reset_close_count(path: &PathBuf) {
-    probe_call_keeping_image(path, b"tutti_vst2_probe_reset_close_count\0", |sym| {
+fn reset_close_count() {
+    probe_call(b"tutti_vst2_probe_reset_close_count\0", |sym| {
         // SAFETY: the probe exports this as `extern "C" fn()`.
-        let f: extern "C" fn() = unsafe { std::mem::transmute(sym) };
+        let f: extern "C" fn() = unsafe { std::mem::transmute(*sym) };
         f();
     });
 }
@@ -110,9 +84,9 @@ fn dropping_an_instance_dispatches_eff_close_while_the_module_stays_mapped() {
     let _guard = lock_probe();
     let path = tutti_fixtures::vst2_probe().to_path_buf();
 
-    reset_close_count(&path);
+    reset_close_count();
     assert_eq!(
-        close_count(&path),
+        close_count(),
         0,
         "the reset must be observable, or every assertion below is vacuous — a \
          reset that landed in a different image than the host loads would leave \
@@ -122,7 +96,7 @@ fn dropping_an_instance_dispatches_eff_close_while_the_module_stays_mapped() {
     let instance = Active::load(&path, SAMPLE_RATE, BLOCK)
         .unwrap_or_else(|e| panic!("host failed to load reference plugin at {path:?}: {e:?}"));
     assert_eq!(
-        close_count(&path),
+        close_count(),
         0,
         "a live instance must not have been closed"
     );
@@ -130,7 +104,7 @@ fn dropping_an_instance_dispatches_eff_close_while_the_module_stays_mapped() {
     drop(instance);
 
     assert_eq!(
-        close_count(&path),
+        close_count(),
         1,
         "dropping an `Active` must dispatch effClose exactly once, and the \
          module must still be mapped afterwards to report it. 0 means either \
@@ -155,18 +129,18 @@ fn the_module_survives_an_instance_lifetime_and_a_reload() {
     let _guard = lock_probe();
     let path = tutti_fixtures::vst2_probe().to_path_buf();
 
-    reset_close_count(&path);
+    reset_close_count();
 
     drop(
         Active::load(&path, SAMPLE_RATE, BLOCK)
             .unwrap_or_else(|e| panic!("first load failed: {e:?}")),
     );
-    assert_eq!(close_count(&path), 1, "the first instance was closed");
+    assert_eq!(close_count(), 1, "the first instance was closed");
 
     let second = Active::load(&path, SAMPLE_RATE, BLOCK)
         .unwrap_or_else(|e| panic!("second load failed: {e:?}"));
     assert_eq!(
-        close_count(&path),
+        close_count(),
         1,
         "the second load must map the SAME image, which still remembers the \
          first close. A 0 here means the module was unloaded when the first \
@@ -176,7 +150,7 @@ fn the_module_survives_an_instance_lifetime_and_a_reload() {
 
     drop(second);
     assert_eq!(
-        close_count(&path),
+        close_count(),
         2,
         "and the second instance closes too, into that same surviving image"
     );
@@ -213,7 +187,7 @@ fn a_switch_written_through_a_leaked_handle_survives_the_hosts_load() {
     let _guard = lock_probe();
     let path = tutti_fixtures::vst2_probe().to_path_buf();
 
-    reset_close_count(&path);
+    reset_close_count();
 
     // Write through a leaked handle, then have the HOST map the image and
     // dispatch into it. If the write had gone to an image that was subsequently
@@ -222,7 +196,7 @@ fn a_switch_written_through_a_leaked_handle_survives_the_hosts_load() {
     drop(Active::load(&path, SAMPLE_RATE, BLOCK).unwrap_or_else(|e| panic!("load failed: {e:?}")));
 
     assert_eq!(
-        close_count(&path),
+        close_count(),
         1,
         "the reset, the host's load, the close and this read must all reach ONE          image. Any other count means a write went to an image that did not          survive to receive the host's dispatch — the failure the          `std::mem::forget(lib)` in every probe helper prevents"
     );
