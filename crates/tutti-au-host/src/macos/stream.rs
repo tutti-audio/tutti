@@ -1,7 +1,7 @@
 //! Stream-format configuration (sample rate, block size, channel layout).
 
 use tutti_au_ffi::property::{MaximumFramesPerSlice, SampleRate, StreamFormat};
-use tutti_au_ffi::{Element, Scope};
+use tutti_au_ffi::{Element, Error, Scope, Status};
 use tutti_plugin_types::ChannelLayout;
 
 use crate::bus::BusDirection;
@@ -161,16 +161,19 @@ impl StreamConfig {
                     requested.count() as u32,
                 );
                 let _ = unit.set::<StreamFormat>(Scope::INPUT, element, &in_asbd);
-                // Read back what the AU actually accepted for this element; one
-                // that will not say keeps the width asked for.
+                // Read back what the AU actually accepted for this element. The
+                // unit saying the element does not exist ends the list (a unit
+                // with fewer elements than requested, or none, accepts only its
+                // own); any other failed read keeps the width asked for.
                 let in_accepted = unit.get::<StreamFormat>(Scope::INPUT, element);
-                if let Ok(asbd) = in_accepted.as_ref() {
-                    self.check_sample_rate("input", asbd.mSampleRate)?;
+                match in_accepted.as_ref() {
+                    Err(Error::Os(e)) if e.code() == Status::InvalidElement => break,
+                    Ok(asbd) => {
+                        self.check_sample_rate("input", asbd.mSampleRate)?;
+                        effective_inputs.push(accepted_layout("input", asbd.mChannelsPerFrame)?);
+                    }
+                    Err(_) => effective_inputs.push(requested),
                 }
-                effective_inputs.push(match in_accepted.as_ref() {
-                    Ok(asbd) => accepted_layout("input", asbd.mChannelsPerFrame)?,
-                    Err(_) => requested,
-                });
             }
 
             AuBusLayout {

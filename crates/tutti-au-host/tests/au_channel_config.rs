@@ -256,6 +256,45 @@ fn a_mono_request_reaches_every_input_element_and_each_is_read_back() {
     assert_eq!(au.num_inputs(), 8, "eight mono elements are eight channels");
 }
 
+/// A request for eight input elements on a unit with fewer is cut at the unit's
+/// own: the element it says does not exist (`kAudioUnitErr_InvalidElement`) ends
+/// the accepted list, so the stored layout, the buses and the input count hold
+/// the real elements and never the requested ones. A one-element effect keeps
+/// one; an instrument, with no input element, keeps none and still renders.
+///
+/// Spec: tutti.process.au#8
+#[test]
+fn an_input_request_past_the_units_elements_keeps_only_the_real_ones() {
+    use tutti_graph_node::Offset;
+
+    let _g = AU_LOCK.lock();
+    let effect = DELAY.require();
+    let au = Au::new_with_config(effect.component, config_at(ChannelLayout::STEREO, 8))
+        .expect("the effect takes stereo");
+    assert_eq!(au.config().channels.inputs, vec![ChannelLayout::STEREO]);
+    assert_eq!(au.num_inputs(), 2);
+
+    let instrument = DLS_SYNTH.require();
+    let mut au = Au::new_with_config(instrument.component, config_at(ChannelLayout::STEREO, 8))
+        .expect("an instrument with no input element loads");
+    assert_eq!(au.config().channels.inputs, Vec::new());
+    assert_eq!(au.num_inputs(), 0);
+    au.initialize().expect("the instrument initializes");
+    au.send_midi(&[(
+        Offset::ZERO,
+        tutti_fixtures::midi::note_on(tutti_ump::MidiChannel::FIRST, 60, 0xC000),
+    )]);
+    let channels = au.num_outputs() as usize;
+    let mut loudest = 0.0f32;
+    for _ in 0..20 {
+        let mut output = silence(channels, BLOCK as usize);
+        render(&mut au, &[], &mut output, BLOCK).expect("the instrument renders");
+        assert!(all_finite(&output), "output must stay finite");
+        loudest = loudest.max(peak(&output));
+    }
+    assert!(loudest > 1e-3, "a note on produced no audio ({loudest})");
+}
+
 /// `new` must keep its stereo default, because the `tutti-plugin-server` loader
 /// calls it and a silent narrowing there would change every existing host's
 /// channel count.

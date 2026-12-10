@@ -66,6 +66,8 @@ tutti-platform = { path = "../tutti-platform" }
 # The raw calls the tests build beside the safe API.
 tutti-au-ffi = { path = "../tutti-au-ffi", features = ["testing"] }
 tutti-shared-plugin = { path = "../../testing/tutti-shared-plugin" }
+# `load_client`: the load path a unit wider than a block is refused on.
+tutti-plugin-host = { path = "../tutti-plugin-host" }
 # The probe AU and a few tests build CoreFoundation objects of their own.
 core-foundation = "0.10"
 

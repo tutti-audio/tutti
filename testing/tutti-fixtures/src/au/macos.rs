@@ -1,6 +1,6 @@
 //! The shared plugin as an Audio Unit (feature `au`, macOS).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn shared_library() -> PathBuf {
     crate::cdylib("tutti_shared_plugin", "tutti-shared-plugin")
@@ -23,33 +23,56 @@ fn shared_library() -> PathBuf {
 pub fn au_bundle() -> PathBuf {
     use tutti_shared_plugin::{AU_MANUFACTURER, AU_NAME, AU_SUBTYPE, AU_TYPE, AU_VERSION};
     tutti_shared_plugin::register_au();
+    declare_au(
+        &shared_library().with_extension("component"),
+        [AU_TYPE, AU_SUBTYPE, AU_MANUFACTURER],
+        AU_NAME,
+        AU_VERSION,
+    );
+    shared_library().with_extension("component")
+}
+
+/// Writes the `.component` directory at `bundle` declaring one Audio Unit of
+/// the given `[type, subtype, manufacturer]` codes, and returns it. The bundle
+/// holds only that declaration: the unit is found in the registry by its codes,
+/// so a unit registered in this process is the one a load of the bundle opens.
+///
+/// # Panics
+///
+/// When the bundle cannot be written.
+pub fn declare_au(
+    bundle: &Path,
+    [component_type, subtype, manufacturer]: [[u8; 4]; 3],
+    name: &str,
+    version: u32,
+) -> PathBuf {
     let code = |c: [u8; 4]| String::from_utf8(c.to_vec()).expect("an ASCII code");
     let plist = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIdentifier</key><string>dev.tutti.shared-plugin-au</string>
+  <key>CFBundleIdentifier</key><string>dev.tutti.fixture.{id}</string>
   <key>CFBundlePackageType</key><string>BNDL</string>
-  <key>CFBundleName</key><string>tutti-shared-plugin</string>
+  <key>CFBundleName</key><string>{name}</string>
   <key>AudioComponents</key>
   <array>
     <dict>
       <key>type</key><string>{}</string>
       <key>subtype</key><string>{}</string>
       <key>manufacturer</key><string>{}</string>
-      <key>name</key><string>{AU_NAME}</string>
-      <key>version</key><integer>{AU_VERSION}</integer>
+      <key>name</key><string>{name}</string>
+      <key>version</key><integer>{version}</integer>
     </dict>
   </array>
 </dict>
 </plist>
 "#,
-        code(AU_TYPE),
-        code(AU_SUBTYPE),
-        code(AU_MANUFACTURER),
+        code(component_type),
+        code(subtype),
+        code(manufacturer),
+        id = code(subtype).trim(),
     );
-    let bundle = shared_library().with_extension("component");
     let contents = bundle.join("Contents");
     std::fs::create_dir_all(&contents).expect("bundle directory");
     // Staged under this process's own name and renamed in, so a process that
@@ -57,7 +80,7 @@ pub fn au_bundle() -> PathBuf {
     let staging = contents.join(format!(".stage{}", std::process::id()));
     std::fs::write(&staging, plist).expect("stage the Info.plist");
     std::fs::rename(&staging, contents.join("Info.plist")).expect("place the Info.plist");
-    bundle
+    bundle.to_path_buf()
 }
 
 #[allow(

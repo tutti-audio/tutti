@@ -163,6 +163,13 @@ impl Guarded for RenderScratch {
 }
 
 impl RenderScratch {
+    /// How many input elements the scratch stages: the one count the callback
+    /// is installed on.
+    fn element_count(&self) -> u32 {
+        // The element list is built from a unit's element count, a u32.
+        self.elements.len() as u32
+    }
+
     pub(crate) fn new(layout: &BusLayout, block_size: u32, panics: PanicTally) -> Self {
         let (refused, refused_pulls) = counter::<Losses>();
         let out_ch = layout.outputs.count() as usize;
@@ -299,8 +306,6 @@ pub struct Renderer {
     /// from exactly those.
     installed_elements: u32,
     block_size: u32,
-    /// How many input elements the callback serves (`BusLayout::inputs`).
-    input_elements: u32,
 }
 
 impl std::fmt::Debug for Renderer {
@@ -327,7 +332,6 @@ impl Renderer {
             callback_installs: std::sync::atomic::AtomicU32::new(0),
             installed_elements: 0,
             block_size,
-            input_elements: layout.inputs.len() as u32,
         }
     }
 
@@ -359,7 +363,8 @@ impl Renderer {
             inputProc: Some(au_input_render_callback),
             inputProcRefCon: self.scratch.as_ptr().cast::<c_void>(),
         };
-        for element in 0..self.input_elements {
+        let elements = Self::scratch_mut(&mut self.scratch).element_count();
+        for element in 0..elements {
             self.unit
                 .set::<SetRenderCallback>(Scope::INPUT, Element(element), &callback)?;
             self.installed_elements = self.installed_elements.max(element + 1);

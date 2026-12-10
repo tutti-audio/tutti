@@ -51,6 +51,7 @@ use support::corpus::{
     DLS_SYNTH, EFFECTS, INSTRUMENTS, MATRIX_MIXER, MIXERS, MULTI_CHANNEL_MIXER, MULTI_SPLITTER,
     SAMPLER, all_finite, peak, render, silence,
 };
+use support::probe_au::{Misbehaviour, PROBE_MANUFACTURER, WIDE_INPUT_ELEMENTS};
 
 use coreaudio_sys::kAudioUnitErr_InvalidElement;
 use tutti_au_host::parameters::{self, ParamAddress};
@@ -293,9 +294,9 @@ fn a_mixer_reports_each_input_element_as_a_bus() {
 /// shared width check, which every format's load runs. AUMatrixMixer has 64
 /// input elements, so its wiring is over the limit.
 ///
-/// The load path itself is not exercised: no corpus unit both initializes and
-/// has more than 16 input channels (AUMatrixMixer never initializes as this
-/// host configures it), so the pin is on the wiring the shared check reads.
+/// This pins the wiring the shared check reads, on a unit that never
+/// initializes as this host configures it; the load path is exercised by
+/// `a_unit_wider_than_a_block_is_refused_at_load`.
 ///
 /// Spec: tutti.ports.model#1
 #[test]
@@ -311,6 +312,52 @@ fn a_unit_with_more_input_channels_than_a_block_is_too_wide() {
         }) => assert!(channels > MAX_BLOCK_CHANNELS, "{channels} input channels"),
         other => panic!("a 64-element mixer is wider than a block, got {other:?}"),
     }
+}
+
+/// An Audio Unit that initializes and owns more input channels than a block
+/// serves is refused by the load itself, by name: nine stereo input elements
+/// are eighteen input channels, and the shared check on the unit's wiring
+/// reports the direction and the count. The unit is the probe, registered in
+/// this process and found through a bundle that declares its key, the way an
+/// installed unit is.
+///
+/// Spec: tutti.process.au#8
+#[test]
+fn a_unit_wider_than_a_block_is_refused_at_load() {
+    use tutti_plugin_host::{LoadError, load_client};
+    use tutti_plugin_types::{IpcError, PluginRef};
+
+    let _g = AU_LOCK.lock();
+    let probe = Misbehaviour::WideInput;
+    probe.require();
+    let bundle = tutti_fixtures::declare_au(
+        &std::env::current_exe()
+            .expect("the test binary's path")
+            .with_extension("component"),
+        [
+            *b"aufx",
+            *probe.sub_type(),
+            PROBE_MANUFACTURER.to_be_bytes(),
+        ],
+        probe.label(),
+        0x0001_0000,
+    );
+    let loaded = load_client::<tutti_au_host::AuLoaded, f32>(
+        tutti_fixtures::main_thread(),
+        &tutti_fixtures::detached_work(),
+        &PluginRef::file(&bundle),
+        RATE,
+    );
+    let Err(LoadError::Failed(IpcError::TooWide(wide))) = loaded else {
+        panic!("a unit of {WIDE_INPUT_ELEMENTS} stereo input elements has no node");
+    };
+    assert_eq!(
+        wide,
+        PluginTooWide {
+            direction: "input",
+            channels: 2 * WIDE_INPUT_ELEMENTS as usize,
+        }
+    );
 }
 
 /// Mixers are the wide case: many input buses, sometimes several output buses.

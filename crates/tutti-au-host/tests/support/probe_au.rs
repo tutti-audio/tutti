@@ -77,6 +77,10 @@ pub(crate) const LIED_LATENCY_SAMPLES: u32 = 9_001;
 /// indexes bus properties up to 64 against a unit whose array holds one.
 pub(crate) const LYING_ELEMENT_COUNT: u32 = 64;
 
+/// How many stereo input elements a [`Misbehaviour::WideInput`] probe owns:
+/// eighteen channels in all, past the sixteen a block serves.
+pub(crate) const WIDE_INPUT_ELEMENTS: u32 = 9;
+
 /// The constant sample a well-behaved probe render writes into every output
 /// channel.
 ///
@@ -554,6 +558,10 @@ pub(crate) enum Misbehaviour {
     /// does not exist (the over-reporter's answer), so a host may not read it as
     /// the end of the element list.
     FailsInputElementFormat,
+    /// Owns [`WIDE_INPUT_ELEMENTS`] stereo input elements, reports that count
+    /// and states each one's format, and initializes: a unit wider than a block
+    /// serves, which no installed unit is that also initializes.
+    WideInput,
 }
 
 impl Misbehaviour {
@@ -578,6 +586,7 @@ impl Misbehaviour {
             Self::RaggedDependentParameters => b"prdp",
             Self::RefusesHostCallbacks => b"prhc",
             Self::FailsInputElementFormat => b"pief",
+            Self::WideInput => b"pwid",
         }
     }
 
@@ -599,6 +608,7 @@ impl Misbehaviour {
             Self::RaggedDependentParameters => "probe with a ragged dependents array",
             Self::RefusesHostCallbacks => "probe that refuses host callbacks",
             Self::FailsInputElementFormat => "probe that fails an input element's format",
+            Self::WideInput => "probe with more input channels than a block serves",
         }
     }
 
@@ -620,6 +630,7 @@ impl Misbehaviour {
         Misbehaviour::RaggedDependentParameters,
         Misbehaviour::RefusesHostCallbacks,
         Misbehaviour::FailsInputElementFormat,
+        Misbehaviour::WideInput,
     ];
 
     /// Register this probe (once per process) and return its component info.
@@ -895,6 +906,16 @@ fn dependents_byte_size(behaviour: Misbehaviour) -> u32 {
     }
 }
 
+/// How many elements the probe really owns on `scope`: one, except the input
+/// scope of [`Misbehaviour::WideInput`]. `ElementCount` may claim more.
+fn owned_elements(behaviour: Misbehaviour, scope: u32) -> u32 {
+    if behaviour == Misbehaviour::WideInput && scope == sys::kAudioUnitScope_Input {
+        WIDE_INPUT_ELEMENTS
+    } else {
+        1
+    }
+}
+
 /// Whether `behaviour` refuses to state the format of `(scope, elem)` with a
 /// status other than `InvalidElement`: input element 1 of
 /// [`Misbehaviour::FailsInputElementFormat`].
@@ -925,7 +946,7 @@ unsafe extern "C" fn probe_get_property_info(
                     return ERR_FORMAT_NOT_SUPPORTED;
                 }
                 if (scope == sys::kAudioUnitScope_Input || scope == sys::kAudioUnitScope_Output)
-                    && elem > 0
+                    && elem >= owned_elements(p.behaviour, scope)
                 {
                     return ERR_INVALID_ELEMENT;
                 }
@@ -1035,7 +1056,7 @@ unsafe extern "C" fn probe_get_property(
                     return ERR_FORMAT_NOT_SUPPORTED;
                 }
                 if (scope == sys::kAudioUnitScope_Input || scope == sys::kAudioUnitScope_Output)
-                    && elem > 0
+                    && elem >= owned_elements(p.behaviour, scope)
                 {
                     return ERR_INVALID_ELEMENT;
                 }
@@ -1049,7 +1070,7 @@ unsafe extern "C" fn probe_get_property(
                     {
                         2
                     }
-                    _ => 1,
+                    behaviour => owned_elements(behaviour, scope),
                 };
                 unsafe { write_property(data, io_size, n) }
             }
@@ -1896,6 +1917,7 @@ probe_factories! {
     factory_ragged_dependents => Misbehaviour::RaggedDependentParameters,
     factory_refuses_host_callbacks => Misbehaviour::RefusesHostCallbacks,
     factory_fails_input_element_format => Misbehaviour::FailsInputElementFormat,
+    factory_wide_input => Misbehaviour::WideInput,
 }
 
 unsafe extern "C" {

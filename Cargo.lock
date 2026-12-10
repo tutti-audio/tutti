@@ -2597,6 +2597,7 @@ dependencies = [
  "tutti-midi-protocol",
  "tutti-music",
  "tutti-platform",
+ "tutti-plugin-host",
  "tutti-plugin-types",
  "tutti-rt",
  "tutti-shared-plugin",
