@@ -37,18 +37,11 @@ fn a_prepended_point_without_room_is_counted_not_grown_into() {
     assert_eq!(list.points_dropped(), 2, "no queue left for 11");
     drop(staging);
 
-    let mut out = ParameterChanges::reserved(4, 4);
-    assert!(read_back(&list, &mut out, Samples::ZERO));
+    let view = plugin_view(&list);
     let points = |id: u32| -> Vec<(i32, f64)> {
-        out.queues
-            .iter()
-            .find(|q| q.param_id == ParamId::new(id))
-            .map(|q| {
-                q.points
-                    .iter()
-                    .map(|p| (i32::try_from(p.sample_offset.get()).unwrap(), p.value.get()))
-                    .collect()
-            })
+        view.iter()
+            .find(|(queue, _)| *queue == id)
+            .map(|(_, points)| points.clone())
             .unwrap_or_default()
     };
     assert_eq!(
@@ -58,36 +51,6 @@ fn a_prepended_point_without_room_is_counted_not_grown_into() {
     );
     assert_eq!(points(9), [(0, 0.4)]);
     assert!(points(11).is_empty());
-}
-
-/// What the plugin's list holds, appended to `out` with each point `start`
-/// frames later; `false`, counted in `busy`, with `out` as it was while a
-/// plugin thread holds the list or a queue.
-fn read_back(list: &ParameterChangesImpl, out: &mut ParameterChanges, start: Samples) -> bool {
-    let start = u32::try_from(start.get()).unwrap_or(u32::MAX);
-    out.append_all_or_none(|out| {
-        let Some(inner) = list.inner.try_borrow() else {
-            list.count_busy();
-            return None;
-        };
-        for queue in list.queues.iter().take(inner.live) {
-            let Some(state) = queue.try_stage() else {
-                list.count_busy();
-                return None;
-            };
-            let param_id = state.param_id();
-            drop(state);
-            for (offset, value) in plugin_reads(queue) {
-                let at = Offset::clamped(
-                    u32::try_from(offset).unwrap_or(0).saturating_add(start),
-                    Samples::new(i32::MAX as usize),
-                );
-                out.add_change(param_id, at, Normalized::of(value));
-            }
-        }
-        Some(())
-    })
-    .is_some()
 }
 
 /// A list of `queues` queues of `points` each, with no pool: the
@@ -125,9 +88,7 @@ fn a_refill_leaves_out_the_parameter_it_refuses() {
         .refill_where(&changes, Window::default(), |id| id != ParamId::new(1))
         .unwrap();
     assert_eq!(list.points_dropped(), 2, "the refused queue's points");
-    let mut out = ParameterChanges::reserved(4, 4);
-    assert!(read_back(&list, &mut out, Samples::ZERO));
-    let ids: Vec<u32> = out.queues.iter().map(|q| q.param_id.get()).collect();
+    let ids: Vec<u32> = plugin_view(&list).iter().map(|(id, _)| *id).collect();
     assert_eq!(ids, [0, 2], "parameter 1 never reaches the list");
 }
 
@@ -534,8 +495,8 @@ fn a_refill_past_the_lists_queues_drops_them_counted() {
 /// **A plugin thread still inside a parameter queue or the list when the host
 /// stages the next block is refused and counted, never a panic**: the host
 /// reached the queues with panicking borrows, so a plugin worker still reading
-/// a queue panicked the audio thread. Every staging call and the read of the
-/// plugin's output answer `Busy` / `false` / `None` and add to
+/// a queue panicked the audio thread. Every staging call answers `Busy` / `None`
+/// and adds to
 /// [`busy`](ParameterChangesImpl::busy).
 ///
 /// A refill while the queue is held answers `Busy`; it does not panic with
@@ -562,20 +523,6 @@ fn staging_while_a_plugin_holds_a_queue_or_the_list_is_refused_and_counted() {
         );
         assert_eq!(list.busy(), 2, "so is the prepend");
     }
-    // The plugin's output: a live queue the host reads while a plugin thread holds it.
-    list.begin()
-        .refill(&changes_with(2, 1), Window::default())
-        .unwrap();
-    {
-        let _plugin_in_getpoint = list.hold_queue_as_plugin(0);
-        let mut out = ParameterChanges::reserved(2, 4);
-        assert!(
-            !read_back(&list, &mut out, Samples::ZERO),
-            "the read is refused"
-        );
-        assert!(out.is_empty(), "and leaves nothing half read");
-    }
-    assert_eq!(list.busy(), 3, "the refused read is counted");
     // Released: the next block stages whole.
     let mut staging = list.begin();
     assert_eq!(
@@ -583,11 +530,11 @@ fn staging_while_a_plugin_holds_a_queue_or_the_list_is_refused_and_counted() {
         Ok(())
     );
     drop(staging);
-    assert_eq!(list.busy(), 3, "and counts nothing");
+    assert_eq!(list.busy(), 2, "and counts nothing");
 
     let _plugin_in_getparameterdata = list.inner.borrow();
     assert!(list.try_begin().is_none(), "a held list is not staged");
-    assert_eq!(list.busy(), 4);
+    assert_eq!(list.busy(), 3);
 }
 
 /// A queue that lent a block and is held by a plugin thread keeps the block
@@ -615,10 +562,11 @@ fn a_held_queue_keeps_its_lent_block_until_released() {
 /// and each point of a block lands in exactly one window.** Parameter 7 has a
 /// point at each of frames 0, 31, 32 and 47; parameter 8 has one at frame 3. The
 /// window 32..48 holds the points at 32 and 47 and no queue for parameter 8, and
-/// nothing is counted dropped for the points other windows hold. What the plugin
-/// writes back is appended `start` frames later, after the earlier call's.
+/// nothing is counted dropped for the points other windows hold. The plugin reads
+/// the window's frames relative to its start; the window 0..32 then holds the
+/// points at 0 and 31.
 #[test]
-fn a_refill_takes_the_points_of_its_window_and_a_drain_appends_after_the_one_before() {
+fn a_refill_takes_the_points_of_its_window() {
     let mut changes = ParameterChanges::reserved(2, 4);
     for frame in [0, 31, 32, 47] {
         changes.add_change(ParamId::new(7u32), at_frame(frame), unit_value(0.5));
@@ -636,14 +584,14 @@ fn a_refill_takes_the_points_of_its_window_and_a_drain_appends_after_the_one_bef
         "no queue for the parameter with no point here"
     );
     assert_eq!(list.points_dropped(), 0);
-    let mut out = ParameterChanges::reserved(2, 8);
-    assert!(read_back(&list, &mut out, Samples::ZERO));
-    let frames: Vec<u32> = out.queues[0]
-        .points
-        .iter()
-        .map(|p| p.sample_offset.get())
-        .collect();
-    assert_eq!(frames, [0, 15]);
+    let frames = |list: &ComWrapper<ParameterChangesImpl>| -> Vec<i32> {
+        plugin_view(list)[0]
+            .1
+            .iter()
+            .map(|&(frame, _)| frame)
+            .collect()
+    };
+    assert_eq!(frames(&list), [0, 15]);
 
     list.begin()
         .refill(
@@ -654,65 +602,11 @@ fn a_refill_takes_the_points_of_its_window_and_a_drain_appends_after_the_one_bef
             },
         )
         .unwrap();
-    assert!(read_back(&list, &mut out, Samples::new(32)));
-    let frames: Vec<u32> = out.queues[0]
-        .points
-        .iter()
-        .map(|p| p.sample_offset.get())
-        .collect();
     assert_eq!(
-        frames,
-        [0, 15, 32, 63],
-        "the second call's, after the first's, a block on"
+        frames(&list),
+        [0, 31],
+        "the refill judges the points against its own window"
     );
-}
-
-/// **A refused read yields nothing from its call, and keeps the calls before it**
-/// (a busy list never reports both a delivery and a loss): the piece before read
-/// parameter 7's two points; this call reads parameter 7's third point and then
-/// meets parameter 8's queue held by a plugin thread. Parameter 7 is back to its
-/// two points, parameter 8 has none, and the refusal is counted once.
-#[test]
-fn a_refused_read_leaves_the_points_of_the_calls_before_it() {
-    let mut changes = ParameterChanges::reserved(2, 4);
-    for frame in [0, 5, 40] {
-        changes.add_change(ParamId::new(7u32), at_frame(frame), unit_value(0.5));
-    }
-    changes.add_change(ParamId::new(8u32), at_frame(41), unit_value(0.25));
-    let list = unpooled(2, 4);
-    let mut out = ParameterChanges::reserved(2, 8);
-    let early = Window {
-        start: Samples::ZERO,
-        len: Samples::new(32),
-    };
-    list.begin().refill(&changes, early).unwrap();
-    assert!(read_back(&list, &mut out, Samples::ZERO));
-    let frames = |out: &ParameterChanges, id: u32| -> Vec<u32> {
-        out.queue(ParamId::new(id))
-            .map(|q| q.points.iter().map(|p| p.sample_offset.get()).collect())
-            .unwrap_or_default()
-    };
-    assert_eq!(frames(&out, 7), [0, 5]);
-
-    let late = Window {
-        start: Samples::new(32),
-        len: Samples::new(32),
-    };
-    list.begin().refill(&changes, late).unwrap();
-    {
-        let _plugin_in_getpoint = list.hold_queue_as_plugin(1);
-        assert!(!read_back(&list, &mut out, Samples::new(32)));
-    }
-    assert_eq!(frames(&out, 7), [0, 5], "parameter 7's read was undone");
-    assert_eq!(
-        frames(&out, 8),
-        Vec::<u32>::new(),
-        "parameter 8 has nothing"
-    );
-    assert_eq!(list.busy(), 1);
-    assert!(read_back(&list, &mut out, Samples::new(32)), "released");
-    assert_eq!(frames(&out, 7), [0, 5, 40], "the third point, a block on");
-    assert_eq!(frames(&out, 8), [41]);
 }
 
 /// **A point at a frame the block does not have is counted once**, by the block,
