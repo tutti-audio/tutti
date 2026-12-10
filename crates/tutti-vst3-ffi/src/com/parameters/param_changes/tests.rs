@@ -1,5 +1,5 @@
 use super::*;
-use tutti_units::Samples;
+use tutti_units::{Calls, Samples};
 
 use super::super::MIN_POINT_ROOM;
 use super::super::param_queue::tests::plugin_reads;
@@ -505,7 +505,7 @@ fn staging_while_a_plugin_holds_a_queue_or_the_list_is_refused_and_counted() {
     list.begin()
         .refill(&changes_with(2, 1), Window::default())
         .unwrap();
-    assert_eq!(list.busy(), 0);
+    assert_eq!(list.busy(), Calls::ZERO);
 
     {
         let _plugin_in_getpoint = list.hold_queue_as_plugin(0);
@@ -514,12 +514,12 @@ fn staging_while_a_plugin_holds_a_queue_or_the_list_is_refused_and_counted() {
             staging.refill(&changes_with(2, 1), Window::default()),
             Err(Busy)
         );
-        assert_eq!(list.busy(), 1, "the refill is counted");
+        assert_eq!(list.busy(), Calls::new(1), "the refill is counted");
         assert_eq!(
             staging.prepend(ParamId::new(99), Normalized::of(0.5)),
             Err(Busy)
         );
-        assert_eq!(list.busy(), 2, "so is the prepend");
+        assert_eq!(list.busy(), Calls::new(2), "so is the prepend");
     }
     // Released: the next block stages whole.
     let mut staging = list.begin();
@@ -528,11 +528,11 @@ fn staging_while_a_plugin_holds_a_queue_or_the_list_is_refused_and_counted() {
         Ok(())
     );
     drop(staging);
-    assert_eq!(list.busy(), 2, "and counts nothing");
+    assert_eq!(list.busy(), Calls::new(2), "and counts nothing");
 
     let _plugin_in_getparameterdata = list.inner.borrow();
     assert!(list.try_begin().is_none(), "a held list is not staged");
-    assert_eq!(list.busy(), 3);
+    assert_eq!(list.busy(), Calls::new(3));
 }
 
 /// A queue that lent a block and is held by a plugin thread keeps the block
@@ -548,7 +548,7 @@ fn a_held_queue_keeps_its_lent_block_until_released() {
     {
         let _held = list.hold_queue_as_plugin(0);
         assert!(list.try_begin().is_none());
-        assert_eq!(list.busy(), 1);
+        assert_eq!(list.busy(), Calls::new(1));
     }
     drop(list.begin());
     assert_eq!(list.point_storage(), storage, "no block was lost");

@@ -15,7 +15,7 @@ use tutti_plugin_types::{
 };
 use tutti_rt::{Generation, TallyWriter, tally};
 use tutti_units::ParamId;
-use tutti_units::{Losses, Normalized};
+use tutti_units::{Calls, Losses, Normalized};
 use tutti_units::{SampleRate, Samples};
 
 use crate::events::{InputEvents, OutputStream, Stager, drain_midi};
@@ -102,8 +102,8 @@ pub(super) struct OutputStaging {
     pub(super) emitted_lost: usize,
     /// The output lists a plugin thread held when the host read them, in the
     /// block just drained, and the stream's count already told.
-    pub(super) emitted_busy: usize,
-    pub(super) busy_told: u64,
+    pub(super) emitted_busy: Calls,
+    pub(super) busy_told: Calls,
     pub(super) emitted_param_changes: ParameterChanges,
 }
 
@@ -112,7 +112,7 @@ pub(super) struct OutputStaging {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Told {
     lost: u64,
-    busy: u64,
+    busy: Calls,
 }
 
 impl OutputStaging {
@@ -143,7 +143,7 @@ impl OutputStaging {
     pub(super) fn clear_emitted(&mut self) {
         self.emitted_midi.clear();
         self.emitted_lost = 0;
-        self.emitted_busy = 0;
+        self.emitted_busy = Calls::ZERO;
         self.emitted_param_changes.clear();
     }
 
@@ -182,9 +182,7 @@ impl OutputStaging {
             .param_changes
             .fill_changes(&mut self.emitted_param_changes, window)
             .busy();
-        self.emitted_busy = self
-            .emitted_busy
-            .saturating_add(usize::try_from(held).unwrap_or(usize::MAX));
+        self.emitted_busy += held;
     }
 }
 
@@ -826,7 +824,7 @@ impl<T: Vst3Sample> Vst3Processor<T> {
     /// `getPoint`, `addPoint`, ...) when the audio thread needed it. Zero for
     /// a plugin that keeps to the threading rules; the host never waits on
     /// the plugin.
-    pub fn lists_busy(&self) -> u64 {
+    pub fn lists_busy(&self) -> Calls {
         self.audio.input.events.busy()
             + self.audio.output.events.busy()
             + self.audio.input.param_changes.busy()
@@ -1191,9 +1189,11 @@ impl<T: Vst3Sample> Vst3Processor<T> {
         ) {
             Ok(output) => {
                 copy_process_output(output, out);
+                // `fault` counts every fault kind in one bare integer, so the
+                // unit stops here.
                 out.fault(
                     tutti_plugin_types::PluginFault::OutputListBusy,
-                    self.audio.output.emitted_busy,
+                    usize::try_from(self.audio.output.emitted_busy.get()).unwrap_or(usize::MAX),
                 );
                 // Changes of parameters the activation never declared, which
                 // the lane refused (a flush's too, which has no output).
@@ -1399,8 +1399,8 @@ mod tests {
             emitted_stream: Box::new(OutputStream::new()),
             lost_told: 0,
             emitted_lost: 0,
-            emitted_busy: 0,
-            busy_told: 0,
+            emitted_busy: Calls::ZERO,
+            busy_told: Calls::ZERO,
             emitted_param_changes: ParameterChanges::reserved(1, MIN_POINT_ROOM),
         }
     }
@@ -1458,23 +1458,27 @@ mod tests {
         }
         plugin_emits(&out, 65);
         out.drain_emitted(window(8, 8));
-        assert_eq!((out.emitted_lost, out.emitted_busy), (2, 1));
+        assert_eq!((out.emitted_lost, out.emitted_busy), (2, Calls::new(1)));
 
         out.discard_emitted(told);
         assert!(out.emitted_midi.is_empty());
-        assert_eq!((out.emitted_lost, out.emitted_busy), (0, 0));
+        assert_eq!((out.emitted_lost, out.emitted_busy), (0, Calls::ZERO));
 
         out.clear_emitted();
         assert!(out.events.clear());
         out.drain_emitted(window(0, 8));
         assert_eq!(
             (out.emitted_lost, out.emitted_busy),
-            (2, 1),
+            (2, Calls::new(1)),
             "the next block reports the stream's losses of the failed one"
         );
         out.clear_emitted();
         out.drain_emitted(window(0, 8));
-        assert_eq!((out.emitted_lost, out.emitted_busy), (0, 0), "once");
+        assert_eq!(
+            (out.emitted_lost, out.emitted_busy),
+            (0, Calls::ZERO),
+            "once"
+        );
     }
 
     /// **A point the plugin emits in a call lands on the block frame of its
@@ -1539,8 +1543,8 @@ mod tests {
         plugin_writes_a_point(&out, 7, 3);
         out.drain_emitted(window(0, 8));
         out.drain_emitted(window(8, 8));
-        assert_eq!(out.emitted_busy, 0);
-        assert_eq!(out.param_changes.busy(), 0);
+        assert_eq!(out.emitted_busy, Calls::ZERO);
+        assert_eq!(out.param_changes.busy(), Calls::ZERO);
         assert_eq!(
             out.emitted_param_changes
                 .queue(ParamId::new(7u32))

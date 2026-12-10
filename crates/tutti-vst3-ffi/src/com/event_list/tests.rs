@@ -603,7 +603,7 @@ fn a_list_in_use_by_the_plugin_is_skipped_and_counted() {
         let _plugin_reading = list.inner.borrow();
         assert!(list.try_begin().is_none());
         assert!(!list.clear());
-        assert_eq!(list.busy(), 2);
+        assert_eq!(list.busy(), Calls::new(2));
     }
     let staging = list.try_begin().expect("free again");
     assert!(list.try_with_events(|_| ()).is_none());
