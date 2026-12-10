@@ -300,8 +300,8 @@ mod tests {
         assert_eq!(ours.as_words(), &theirs[..n]);
     }
 
-    /// **The resolver finds the symbol by its name** on this macOS (26.6, well
-    /// past 12): a misspelt name would find nothing and fail here.
+    /// **The resolver finds the symbol by its name** on every macOS from 12
+    /// on: a misspelt name would find nothing and fail here.
     #[test]
     fn the_event_list_function_is_found() {
         assert!(event_list_available());

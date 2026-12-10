@@ -174,7 +174,7 @@ fn push_refuses_a_scratch_with_no_input_bus() {
 /// succeeded is a survivor of this crate's suites — and provably cannot be
 /// caught here, because the two answers coincide on all 54 instantiable units.
 ///
-/// This test pins that *measurement* rather than the behaviour: it fails if the
+/// This test pins that coincidence rather than the behaviour: it fails if the
 /// machine ever grows an AU where the two disagree, at which point a real
 /// assertion becomes possible and the survivor becomes closeable. It deliberately
 /// does not assert which inference is used — that would be the tautology this

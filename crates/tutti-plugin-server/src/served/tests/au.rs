@@ -680,7 +680,7 @@ fn au_parameter_text_denormalizes_and_reports_absence_honestly() {
             .parameter_text(main, target.id(), Normalized::of(1.0)),
         None,
         "param {} ('{}'): no Apple AU implements ParameterStringFromValue. \
-             A Some() here means macOS gained the property: re-measure and \
+             A Some() here means macOS gained the property: re-pin and \
              tighten this into a real round-trip rather than relaxing it.",
         target.id(),
         target.name(),

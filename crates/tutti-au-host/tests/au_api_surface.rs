@@ -426,7 +426,7 @@ fn registration_never_refuses_a_property_id() {
     for id in [0u32, 999_999, u32::MAX] {
         assert!(
             listener.watch_property(id, EventAddress::GLOBAL).is_ok(),
-            "AudioToolbox was pinned to accept property id {id}; a refusal here \
+            "AudioToolbox is expected to accept property id {id}; a refusal here \
              is a real behaviour change, not a bug in this test"
         );
     }
@@ -728,7 +728,7 @@ fn the_at_string_conversions_report_absence_rather_than_fabricating_zero() {
                     None,
                     "AUMultiChannelMixer does not implement \
                      ParameterValueFromString; {label} id {id} text {text:?} \
-                     answered something. If it is `Some`, re-measure before \
+                     answered something. If it is `Some`, re-pin before \
                      relaxing this — a value fabricated from a failed parse is \
                      what gets committed to the user's preset."
                 );
@@ -935,7 +935,7 @@ fn stream_count_is_the_length_of_the_name_list_including_unnamed_slots() {
 /// missing" diagnostic into a crash inside AudioToolbox.
 ///
 /// `zzzz`/`zzzz` is absent, which is unsurprising but is
-/// the measurement the assertion rests on.
+/// what the assertion rests on.
 #[test]
 fn find_component_reports_absence_as_a_named_error() {
     let _g = AU_LOCK.lock();

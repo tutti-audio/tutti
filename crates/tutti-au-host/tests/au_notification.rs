@@ -566,7 +566,7 @@ fn reset_clears_a_reverb_tail() {
 /// block is small but non-zero; AUReverb2 emits true silence. A change in either
 /// direction — AUReverb2 growing a residual, or AUMatrixReverb's residual
 /// ballooning — means the reset semantics moved and the ratio threshold above
-/// needs re-measuring rather than relaxing.
+/// needs re-pinning rather than relaxing.
 #[test]
 fn the_reset_residual_is_zero_for_reverb2_and_small_for_matrix_reverb() {
     let _g = AU_LOCK.lock();

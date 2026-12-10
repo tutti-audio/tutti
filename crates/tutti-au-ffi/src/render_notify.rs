@@ -225,9 +225,9 @@ impl ParamEvent {
 /// currently rendering, which is live by construction.
 ///
 /// # Errors
-/// Returns `Error::Os` if the AU
-/// refuses the call. Note what this does **not** tell you: a nonexistent parameter id and a `Ramped` event on a parameter with
-/// `CanRamp` clear both return `noErr`. `Ok(())` means the AU accepted the
+/// Returns `Error::Os` if the AU refuses the call. Note what this does **not**
+/// tell you: a nonexistent parameter id and a `Ramped` event on a parameter
+/// with `CanRamp` clear both return `noErr`. `Ok(())` means the AU accepted the
 /// call, not that the event will change any audio.
 pub fn schedule(
     unit: &RenderUnit,

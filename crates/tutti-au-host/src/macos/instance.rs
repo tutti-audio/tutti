@@ -1117,9 +1117,8 @@ impl AuLoaded {
     /// # Errors
     /// Propagates the AU's refusal (`kAudioUnitErr_InvalidProperty`, -10879), so a
     /// caller treating this as best-effort should discard the `Result`
-    /// explicitly. See
-    /// `transport::set_presentation_latency` for the full measurement and for
-    /// why the refusal is not absorbed here.
+    /// explicitly. See the `set_presentation_latency` docs in this crate's
+    /// `macos/transport.rs` for the refusal and for why it is not absorbed here.
     pub fn set_presentation_latency(
         &self,
         direction: BusDirection,

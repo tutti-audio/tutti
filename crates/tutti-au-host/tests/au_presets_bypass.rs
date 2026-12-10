@@ -263,7 +263,7 @@ fn loading_a_nonexistent_preset_is_an_error_and_the_au_still_renders() {
 /// preset 0's values (the other 3 already sit at their minimum there), and
 /// reloading preset 0 restores **16 of 16**. Distinct presets differ from each
 /// other in 13–15 of the 16 parameters. The assertions below are written to
-/// those measurements: "at least half moved" for the slam to the minimum, and *exact*
+/// those pinned figures: "at least half moved" for the slam to the minimum, and *exact*
 /// restoration, because restoration is the property that must hold completely.
 #[test]
 fn loading_a_preset_changes_parameter_values() {
@@ -479,7 +479,7 @@ fn bypass_on_an_instrument_is_an_error() {
 /// Bypass is **bit-exact** — the same held for AUDelay, AULowpass,
 /// AUDynamicsProcessor and AUMatrixReverb, all at max |diff| exactly 0.0. That
 /// is why the passthrough assertion below uses a tight `1e-6` rather than a
-/// tuned tolerance: the measurement said zero, so anything a tolerance would
+/// tuned tolerance: the pinned value is zero, so anything a tolerance would
 /// buy is slack the AU does not need.
 #[test]
 fn a_bypassed_effect_passes_audio_through_unchanged() {
@@ -528,7 +528,7 @@ fn a_bypassed_effect_passes_audio_through_unchanged() {
         processed_error > 1e-3,
         "an un-bypassed AUDistortion produced its input back (max |diff| \
          {processed_error}) — either bypass is stuck on or the AU is not \
-         processing at all. 1.0."
+         processing at all."
     );
 
     // And the two renders differ from each other, which is the same fact stated

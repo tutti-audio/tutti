@@ -401,8 +401,8 @@ impl TransportState {
 
     /// Builds the `HostCallbackInfo` that points AudioToolbox at this state.
     ///
-    /// Both transport procs are filled. See the module docs for the measurement
-    /// that makes filling both mandatory rather than belt-and-braces.
+    /// Both transport procs are filled: the v1 `beat_and_tempo` and the v2
+    /// `musical_time_location`, so an AU gets the transport whichever it calls.
     pub(crate) fn callback_info(&self) -> HostCallbackInfo {
         HostCallbackInfo {
             host_user_data: self as *const Self as *mut c_void,

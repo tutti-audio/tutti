@@ -12,7 +12,7 @@
 //!   matters because **no unit on this system says `0`**, so a host that flattened
 //!   the refusal would publish a census that is pure fiction.
 //! - **Render quality** round-trips over its whole documented range where
-//!   supported, is an error where not, and — the part that took measuring — is
+//!   supported, is an error where not, and is
 //!   range-checked *host-side* because three of the four units that implement it
 //!   accept 999 with `noErr` and read 999 straight back.
 //! - **`AudioUnitProcess`** renders correct audio, is bit-identical to

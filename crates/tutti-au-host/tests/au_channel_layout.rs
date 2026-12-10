@@ -94,7 +94,7 @@ fn assert_status<T: std::fmt::Debug>(result: Result<T, AuError>, want: i32, what
 /// by `units_without_layout_tags_report_an_empty_list`.
 /// Spec: au.prop.SupportedChannelLayoutTags
 #[test]
-fn published_layout_tags_are_exactly_what_was_measured() {
+fn published_layout_tags_are_exactly_the_pinned_set() {
     let _g = AU_LOCK.lock();
     for (unit, is_output, expected) in LAYOUT_TAG_UNITS {
         let au = unit.open_uninitialized(RATE, BLOCK);
@@ -313,7 +313,7 @@ fn a_supported_layout_at_the_matching_width_is_accepted_and_sticks() {
         let (mut au, accepted_width) = open_at_output_width(unit, RATE, BLOCK, *width);
         assert_eq!(
             accepted_width, *width,
-            "{}: the AU was pinned to accept a {width}-channel output; without \
+            "{}: the AU is expected to accept a {width}-channel output; without \
              that width the layout assertion below is meaningless",
             unit.label
         );
@@ -448,7 +448,7 @@ fn the_same_advertised_tag_is_refused_at_stereo_and_accepted_when_widened() {
     let (mut quad, w) = open_at_output_width(unit, RATE, BLOCK, 4);
     assert_eq!(
         w, 4,
-        "{}: the AU was pinned to accept a 4-channel output",
+        "{}: the AU is expected to accept a 4-channel output",
         unit.label
     );
     quad.set_layout_tag(BusDirection::Output, 0, AuLayoutTag::Quadraphonic)
@@ -694,7 +694,7 @@ fn repeated_element_name_reads_do_not_move_the_retain_count() {
     // show it in the count — but any *over*-release deallocates a live object, and
     // the read after that either faults or comes back different. So a stable name
     // across 200 reads is the observable for the over-release direction, and
-    // `midi_out`/`channel_layout` unit tests plus the measurement recorded above
+    // `midi_out`/`channel_layout` unit tests plus the pinned tables above
     // cover the under-release direction.
     for i in 0..200 {
         let got = au.element_name(dir, element).unwrap_or_else(|e| {
@@ -739,7 +739,7 @@ fn the_element_name_copy_rule_is_observed_by_retain_count() {
 
     for (dir, is_output) in [(BusDirection::Input, false), (BusDirection::Output, true)] {
         // An immortal count cannot move, so the check below would pass against a
-        // leaking host: the string must be mortal for the measurement to mean
+        // leaking host: the string must be mortal for the check to mean
         // anything.
         let first =
             tutti_fixtures::element_name_retain_count(au.unit().as_raw().cast(), is_output, 0)

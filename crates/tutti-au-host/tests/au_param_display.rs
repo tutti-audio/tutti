@@ -27,7 +27,7 @@
 //! as the honest `None`, not as a success — see
 //! `the_string_conversions_report_absence_rather_than_fabricating`. Relaxing that
 //! into "either works or doesn't" would make it unfalsifiable; the absence is the
-//! measurement, and it is what a third-party AU's behaviour will be compared
+//! pinned reading, and it is what a third-party AU's behaviour will be compared
 //! against.
 //!
 //! ## Running
@@ -122,7 +122,7 @@ fn value_strings_are_not_gated_on_the_flag_that_under_reports() {
     assert!(
         !type_param.values_have_strings,
         "AUNBandEQ param 2000 was pinned to leave ValuesHaveStrings CLEAR. If \
-         this now reports true, re-measure — but the read below must not become \
+         this now reports true, re-pin — but the read below must not become \
          conditional on it either way."
     );
     let strings = parameters::value_strings(au.unit(), 2000);

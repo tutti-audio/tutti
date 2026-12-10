@@ -166,7 +166,7 @@ fn a_zero_presentation_latency_is_still_written() {
 /// Every registered AU on this machine refuses the property, and the host
 /// reports that refusal rather than absorbing it.
 ///
-/// The measurement is in the module docs: 0 of 39 accept it. This pins the
+/// No corpus unit accepts it (see the module docs). This pins the
 /// *host's* half — that the refusal reaches the caller as an `Err` carrying the
 /// AU's own status. A host that flattened it to `Ok(())` would leave every
 /// caller's error handling unreachable.
@@ -178,8 +178,8 @@ fn every_corpus_unit_refuses_presentation_latency_and_the_refusal_is_reported() 
         let err = au
             .set_presentation_latency(BusDirection::Output, 0, Seconds::new(0.01))
             .expect_err(&format!(
-                "{} accepted PresentationLatency — the corpus measurement in this \
-                 module's docs (0 of 39) no longer holds and must be re-taken",
+                "{} accepted PresentationLatency — the module docs' claim that no \
+                 unit accepts it no longer holds; update them and this test",
                 unit.label
             ));
         match err {
@@ -375,7 +375,8 @@ fn the_corpus_publishes_meta_parameters_that_name_no_dependents() {
             au.dependent_parameters(p.id),
             None,
             "AUNBandEQ parameter {} ('{}') answered DependentParameters — the \
-             measurement in this module's docs (0 of 39) no longer holds",
+             module docs' claim that no unit answers it no longer holds; update \
+             them and this test",
             p.id,
             p.name
         );

@@ -197,7 +197,7 @@ pub(crate) const PRESET_EFFECTS: &[(AuRef, usize)] = &[
 /// one of these ever grew presets the count assertion would catch it.
 pub(crate) const PRESETLESS_EFFECTS: &[AuRef] = &[DELAY, LOWPASS, N_BAND_EQ];
 
-/// Units measured to advertise a Cocoa view, with the frame size
+/// Units that advertise a Cocoa view, with the frame size
 /// each one reported. Sizes are recorded so a host that starts inventing
 /// geometry (returning its requested 800x600 rather than the view's own frame)
 /// is caught, not merely a host that returns something non-zero.
@@ -210,7 +210,7 @@ pub(crate) const WITH_COCOA_VIEW: &[(AuRef, u32, u32)] = &[
     (DLS_SYNTH, 518, 243),
 ];
 
-/// Units measured to advertise no Cocoa view at all.
+/// Units that advertise no Cocoa view at all.
 pub(crate) const WITHOUT_COCOA_VIEW: &[AuRef] = &[MATRIX_REVERB, NO_VIEW_SAMPLE_DELAY];
 
 /// Every instrument in the corpus.
@@ -239,7 +239,7 @@ pub(crate) const TAIL_EFFECTS: &[(AuRef, f32)] = &[
     (LOWPASS, 0.001),
 ];
 
-/// Effects measured to report a tail of exactly zero.
+/// Effects that report a tail of exactly zero.
 ///
 /// The counterweight to [`TAIL_EFFECTS`]: a genuine zero tail is a different
 /// fact from an instrument's refusal to answer at all, and naming one is what
@@ -247,7 +247,7 @@ pub(crate) const TAIL_EFFECTS: &[(AuRef, f32)] = &[
 /// tail of every unit whose tail it could not read.
 pub(crate) const NO_TAIL_EFFECTS: &[AuRef] = &[NO_VIEW_SAMPLE_DELAY];
 
-/// Units measured to reject `kAudioUnitProperty_TailTime` outright with
+/// Units that reject `kAudioUnitProperty_TailTime` outright with
 /// `kAudioUnitErr_InvalidProperty` (-10879).
 ///
 /// Every Apple instrument, mixer and generator does. Named here so the host's
@@ -298,7 +298,7 @@ pub(crate) fn all_finite(buffers: &[Vec<f32>]) -> bool {
     buffers.iter().flat_map(|c| c.iter()).all(|s| s.is_finite())
 }
 
-/// Units measured to **accept** a 1-channel stream format on every scope they
+/// Units that **accept** a 1-channel stream format on every scope they
 /// have, and to `AudioUnitInitialize` at it.
 ///
 /// By setting a mono float32 ASBD and reading it back:
@@ -312,7 +312,7 @@ pub(crate) fn all_finite(buffers: &[Vec<f32>]) -> bool {
 /// `a_quad_request_is_honoured_where_the_au_takes_it` relies on.
 pub(crate) const ACCEPTS_MONO: &[AuRef] = &[DELAY, N_BAND_EQ, LOWPASS, DYNAMICS, SAMPLER];
 
-/// Units measured to **refuse** a 1-channel output format and keep their own
+/// Units that **refuse** a 1-channel output format and keep their own
 /// width.
 ///
 /// Setting a mono output ASBD returns `-10868`
@@ -325,7 +325,7 @@ pub(crate) const ACCEPTS_MONO: &[AuRef] = &[DELAY, N_BAND_EQ, LOWPASS, DYNAMICS,
 /// on its input, so it is also the corpus's asymmetric-layout case.
 pub(crate) const REFUSES_MONO: &[AuRef] = &[MATRIX_REVERB, DLS_SYNTH];
 
-/// Parameters measured to publish `kAudioUnitProperty_ParameterValueStrings`,
+/// Parameters that publish `kAudioUnitProperty_ParameterValueStrings`,
 /// as `(unit, parameter id, count, first label, last label)`.
 ///
 /// The count and end labels are pinned, not merely "non-empty", because the
@@ -337,7 +337,7 @@ pub(crate) const REFUSES_MONO: &[AuRef] = &[MATRIX_REVERB, DLS_SYNTH];
 pub(crate) const VALUE_STRING_PARAMS: &[(AuRef, u32, usize, &str, &str)] =
     &[(N_BAND_EQ, 2000, 11, "Parametric", "Resonant High Shelf")];
 
-/// Effects measured to group their parameters, paired with the number of distinct
+/// Effects that group their parameters, paired with the number of distinct
 /// clumps **claimed by at least one parameter**.
 ///
 /// The group counts are pinned so a host that started reporting
@@ -354,7 +354,7 @@ pub(crate) const VALUE_STRING_PARAMS: &[(AuRef, u32, usize, &str, &str)] =
 /// from.
 pub(crate) const CLUMPED_EFFECTS: &[(AuRef, usize)] = &[(DISTORTION, 6), (MATRIX_REVERB, 4)];
 
-/// Units measured to publish `kAudioUnitParameterFlag_MeterReadOnly` parameters,
+/// Units that publish `kAudioUnitParameterFlag_MeterReadOnly` parameters,
 /// with the count each advertises.
 ///
 /// These are *readings*, not controls: AUSampler's "Output Amp 0/1" and
@@ -370,7 +370,7 @@ pub(crate) const METER_PARAM_UNITS: &[(AuRef, usize)] = &[(MULTIBAND_COMPRESSOR,
 /// among Apple's effects, and 6 parameter clumps.
 pub(crate) const MULTIBAND_COMPRESSOR: AuRef = AuRef::effect("AUMultibandCompressor", b"mcmp");
 
-/// AUSpatialMixer — in the corpus for two independent reasons, both measured.
+/// AUSpatialMixer — in the corpus for two independent reasons.
 ///
 /// **1. The only corpus unit macOS ships real `.aupreset` *files* for** — 55
 /// Apple-authored files under `/System/Library/Audio/Tunings/**/AU/`
@@ -401,8 +401,8 @@ pub(crate) const SPATIAL_MIXER: AuRef = AuRef::mixer("AUSpatialMixer", b"3dem");
 /// scans.
 ///
 /// Deliberately NOT `/Library/Audio/Presets/`, the AU-documented user/
-/// third-party location: measured to **not exist** on this machine (no
-/// `.aupreset` anywhere under `/Library/Audio` or `~/Library/Audio`), because
+/// third-party location: it holds no
+/// `.aupreset` under `/Library/Audio` or `~/Library/Audio`, because
 /// Apple's units ship presets as in-bundle factory presets, not loose files.
 /// The Tunings tree is where the loose Apple `.aupreset` files actually are.
 pub(crate) const APPLE_PRESET_DIRS: &[&str] = &[
@@ -463,7 +463,7 @@ fn walk_aupresets(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 
 /// `AUSpatialMixer`'s `global reverb gain` — the rampable-but-not-ramped subject.
 ///
-/// `(parameter id, range min, range max)`, measured.
+/// Each entry is `(parameter id, range min, range max)`.
 pub(crate) const SPATIAL_MIXER_RAMP_PARAM: (u32, f32, f32) = (9, -40.0, 40.0);
 
 /// Per-segment peak envelope: splits each channel-0 block into `segments` equal
@@ -490,7 +490,7 @@ pub(crate) fn envelope(buffer: &[f32], segments: usize) -> Vec<f32> {
 // `ACCEPTS_MONO` gives: a test that asks the AU what it supports and then asserts
 // agreement with itself passes no matter what the host does.
 
-/// Units measured to implement `kAudioUnitProperty_OfflineRender`.
+/// Units that implement `kAudioUnitProperty_OfflineRender`.
 ///
 /// **Only the instruments.** Every Apple effect and mixer refuses the property
 /// with `kAudioUnitErr_InvalidProperty` (-10879) — for the read, write, and
@@ -501,7 +501,7 @@ pub(crate) fn envelope(buffer: &[f32], segments: usize) -> Vec<f32> {
 /// to propagate that refusal as an error rather than flatten it to `false`.
 pub(crate) const WITH_OFFLINE_RENDER: &[AuRef] = &[SAMPLER, DLS_SYNTH];
 
-/// Units measured to refuse `kAudioUnitProperty_OfflineRender` outright.
+/// Units that refuse `kAudioUnitProperty_OfflineRender` outright.
 pub(crate) const WITHOUT_OFFLINE_RENDER: &[AuRef] = &[
     DELAY,
     DYNAMICS,
@@ -512,7 +512,7 @@ pub(crate) const WITHOUT_OFFLINE_RENDER: &[AuRef] = &[
     MULTI_CHANNEL_MIXER,
 ];
 
-/// Units measured to advertise `kAudioUnitProperty_InPlaceProcessing`, with the
+/// Units that advertise `kAudioUnitProperty_InPlaceProcessing`, with the
 /// value each reports.
 ///
 /// The value is pinned rather than merely "the read succeeded" because the
@@ -530,7 +530,7 @@ pub(crate) const WITH_IN_PLACE: &[(AuRef, bool)] = &[
     (MULTIBAND_COMPRESSOR, true),
 ];
 
-/// Units measured to refuse `kAudioUnitProperty_InPlaceProcessing` (-10879).
+/// Units that refuse `kAudioUnitProperty_InPlaceProcessing` (-10879).
 ///
 /// Note AUNBandEQ and both reverbs are here while every other effect is in
 /// [`WITH_IN_PLACE`]: the split does not follow unit type, so a host cannot infer
@@ -544,7 +544,7 @@ pub(crate) const WITHOUT_IN_PLACE: &[AuRef] = &[
     MULTI_CHANNEL_MIXER,
 ];
 
-/// Units measured to implement `kAudioUnitProperty_RenderQuality`, paired with
+/// Units that implement `kAudioUnitProperty_RenderQuality`, paired with
 /// the default value each reports on a fresh instance.
 ///
 /// The defaults are pinned because they are not uniform — AUDistortion and
@@ -558,7 +558,7 @@ pub(crate) const WITH_RENDER_QUALITY: &[(AuRef, u32)] = &[
     (MULTI_CHANNEL_MIXER, 64),
 ];
 
-/// Units measured to refuse `kAudioUnitProperty_RenderQuality` (-10879).
+/// Units that refuse `kAudioUnitProperty_RenderQuality` (-10879).
 pub(crate) const WITHOUT_RENDER_QUALITY: &[AuRef] = &[
     DELAY,
     DYNAMICS,
@@ -569,7 +569,7 @@ pub(crate) const WITHOUT_RENDER_QUALITY: &[AuRef] = &[
     SAMPLER,
 ];
 
-/// The one unit measured to **enforce** the documented 0–127 render-quality
+/// The one unit that **enforces** the documented 0–127 render-quality
 /// range: it answers `paramErr` (-50) for anything above 127 and keeps its
 /// previous value.
 ///
@@ -585,7 +585,7 @@ pub(crate) const ENFORCES_RENDER_QUALITY_RANGE: AuRef = DISTORTION;
 /// render-quality value above 127.
 pub(crate) const PARAM_ERR: i32 = -50;
 
-/// Units measured to implement the `AudioUnitProcess` push-render selector
+/// Units that implement the `AudioUnitProcess` push-render selector
 /// (`noErr`, and audio comes out).
 ///
 /// 6 of the 9 corpus effects. AUMatrixReverb and AUReverb2 do not, nor does any
@@ -600,7 +600,7 @@ pub(crate) const WITH_PUSH_RENDER: &[AuRef] = &[
     MULTIBAND_COMPRESSOR,
 ];
 
-/// Units measured to answer `unimpErr` to `AudioUnitProcess`.
+/// Units that answer `unimpErr` to `AudioUnitProcess`.
 ///
 /// The component manager's "selector not implemented", not a render failure.
 /// Named so the host's refusal path is exercised against a real refusal rather
@@ -678,7 +678,7 @@ pub(crate) const ROUND_TRIP_AAC: AuRef = AuRef::effect("AURoundTripAAC", b"raac"
 /// on [`SAMPLER`] are not resting on one AU's table.
 pub(crate) const MIDI_SYNTH: AuRef = AuRef::instrument("AUMIDISynth", b"msyn");
 
-/// Units measured to publish `kAudioUnitProperty_SupportedChannelLayoutTags`, as
+/// Units that publish `kAudioUnitProperty_SupportedChannelLayoutTags`, as
 /// `(unit, direction-is-output, expected tags)`.
 ///
 /// At 48 kHz / 512 frames, in the `Loaded` state. The
@@ -751,7 +751,7 @@ pub(crate) const LAYOUT_TAG_UNITS: &[(AuRef, bool, &[AuLayoutTag])] = &[
     ),
 ];
 
-/// Units measured to publish the duplicate-entry table, with the duplicate.
+/// Units that publish the duplicate-entry table, with the duplicate.
 ///
 /// Split out from [`LAYOUT_TAG_UNITS`] because AUNewPitch's 12-entry list is the
 /// one row whose point is the *duplicate*, and burying it among the others would
@@ -775,7 +775,7 @@ pub(crate) const DUPLICATE_TAG_UNIT: (AuRef, &[AuLayoutTag]) = (
     ],
 );
 
-/// Units measured to refuse `SupportedChannelLayoutTags` outright with
+/// Units that refuse `SupportedChannelLayoutTags` outright with
 /// `kAudioUnitErr_InvalidProperty` (-10879) on **both** scopes.
 ///
 /// The counterweight to [`LAYOUT_TAG_UNITS`]: the host absorbs the refusal into an
@@ -784,7 +784,7 @@ pub(crate) const DUPLICATE_TAG_UNIT: (AuRef, &[AuLayoutTag]) = (
 /// assertion catches it.
 pub(crate) const NO_LAYOUT_TAG_UNITS: &[AuRef] = &[DELAY, N_BAND_EQ, LOWPASS, MATRIX_MIXER];
 
-/// `(unit, is_output, configured width, tag)` triples measured to be **accepted**
+/// `(unit, is_output, configured width, tag)` triples that are **accepted**
 /// by `AudioUnitSetProperty(AudioChannelLayout)`.
 ///
 /// The width is load-bearing and is why it is in the tuple: the AU checks the
@@ -799,7 +799,7 @@ pub(crate) const ACCEPTED_LAYOUT_SETS: &[(AuRef, bool, u16, AuLayoutTag)] = &[
     (SAMPLER, true, 1, AuLayoutTag::Mono),
 ];
 
-/// `(unit, is_output, configured width, tag)` triples measured to be **refused**
+/// `(unit, is_output, configured width, tag)` triples that are **refused**
 /// with `kAudioUnitErr_InvalidPropertyValue` (-10851).
 ///
 /// Two distinct reasons are represented, and both matter:
@@ -820,7 +820,7 @@ pub(crate) const REFUSED_LAYOUT_SETS: &[(AuRef, bool, u16, AuLayoutTag)] = &[
     (SAMPLER, true, 2, AuLayoutTag::Quadraphonic),
 ];
 
-/// Units measured to report a **current** `AudioChannelLayout`, with the tag each
+/// Units that report a **current** `AudioChannelLayout`, with the tag each
 /// reports on a freshly-instantiated stereo instance.
 ///
 /// Every one reports `Stereo`, which is not a tautology worth skipping: the point
@@ -835,7 +835,7 @@ pub(crate) const CURRENT_LAYOUT_UNITS: &[(AuRef, bool, AuLayoutTag)] = &[
     (SPATIAL_MIXER, true, AuLayoutTag::Stereo),
 ];
 
-/// Units measured to answer `kAudioUnitProperty_AudioChannelLayout` with
+/// Units that answer `kAudioUnitProperty_AudioChannelLayout` with
 /// `kAudioUnitErr_PropertyNotInUse` (-10851) — the property exists, no value set.
 ///
 /// AUSampler's output is the case Apple's header describes ("Requesting the value
@@ -847,11 +847,11 @@ pub(crate) const CURRENT_LAYOUT_UNITS: &[(AuRef, bool, AuLayoutTag)] = &[
 /// order the host cannot back up.
 pub(crate) const LAYOUT_NOT_IN_USE_UNITS: &[(AuRef, bool)] = &[(SAMPLER, true)];
 
-/// Units measured to have **no** channel-layout property on either scope
+/// Units that have **no** channel-layout property on either scope
 /// (`kAudioUnitErr_InvalidProperty`, -10879).
 pub(crate) const NO_LAYOUT_UNITS: &[AuRef] = &[DELAY, N_BAND_EQ, LOWPASS, MATRIX_MIXER];
 
-/// `(unit, is_output, element, name)` quadruples measured to publish an element
+/// `(unit, is_output, element, name)` quadruples that publish an element
 /// name.
 ///
 /// **Apple's mixers are not here, and that is the finding.** AUMultiChannelMixer
@@ -866,7 +866,7 @@ pub(crate) const NAMED_ELEMENTS_APPLE_ONLY: &[(AuRef, bool, u32, &str)] = &[
     (DLS_SYNTH, true, 1, "unused"),
 ];
 
-/// `(unit, is_output, element)` pairs measured to answer -10850
+/// `(unit, is_output, element)` pairs that answer -10850
 /// (`PropertyNotInUse`) — a **real** bus the AU gave no name.
 ///
 /// Distinct from [`OUT_OF_RANGE_ELEMENTS`], which is -10877. That split is the
@@ -882,7 +882,7 @@ pub(crate) const UNNAMED_ELEMENTS: &[(AuRef, bool, u32)] = &[
     (MATRIX_MIXER, true, 0),
 ];
 
-/// `(unit, is_output, element)` pairs measured to answer -10877
+/// `(unit, is_output, element)` pairs that answer -10877
 /// (`InvalidElement`) — no such bus.
 ///
 /// Each index is exactly **one past** the unit's real bus count, which is what

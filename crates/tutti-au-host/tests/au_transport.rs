@@ -90,7 +90,7 @@ const BLOCK: u32 = 512;
 /// id 12, TailTime is 20), and a latency read also returns a plausible non-zero
 /// float. The pinned pairs disagree with the latency column wherever it matters.
 #[test]
-fn effects_report_their_measured_tail_time() {
+fn effects_report_their_pinned_tail_time() {
     let _g = AU_LOCK.lock();
     for (unit, expected) in TAIL_EFFECTS {
         let au = unit.open(RATE, BLOCK);
@@ -141,7 +141,7 @@ fn a_reverb_tail_is_large_and_distinct_from_its_latency() {
         latency,
         Samples::ZERO,
         "AUMatrixReverb reports no latency; if this changed, the \
-         tail-vs-latency contrast below needs re-measuring"
+         tail-vs-latency contrast below needs re-pinning"
     );
     // The two properties are genuinely different numbers, which is the whole
     // point of reading tail separately.
@@ -173,7 +173,7 @@ fn a_unit_with_both_latency_and_tail_reports_them_separately() {
         latency,
         Samples::new(256),
         "AUDynamicsProcessor's 256-sample lookahead is what makes this test's \
-         tail-vs-latency contrast meaningful; re-measure if it moved"
+         tail-vs-latency contrast meaningful; re-pin if it moved"
     );
     let tail_samples = tail.to_samples_ceil(RATE);
     // `ceil(0.2 * 48000) = 9600`: the AU's `Float64` 0.2 times 48000 is

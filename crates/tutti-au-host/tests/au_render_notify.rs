@@ -682,7 +682,7 @@ fn the_can_ramp_flag_is_a_claim_not_a_guarantee() {
          parameter {param_id} but is pinned NOT to honour it (envelopes \
          identical to 0.000000000 over 5 runs). It now differs by {diff}, which \
          means either the AU started ramping or this host started scheduling \
-         differently. Both are worth knowing — re-measure before relaxing this.\n\
+         differently. Both are worth knowing — re-pin before relaxing this.\n\
          ramp = {ramped:?}\nstep = {stepped:?}"
     );
 }
