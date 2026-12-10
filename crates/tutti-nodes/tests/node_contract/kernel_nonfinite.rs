@@ -297,8 +297,8 @@ fn rows() -> Vec<(&'static str, Box<dyn Node>)> {
             "freeverb",
             Box::new(FreeverbNode::<f32>::from(FreeverbConfig::new().controls(
                 FreeverbControls {
-                    room: Mix::new(0.9),
-                    damp: Mix::new(0.2),
+                    room: Mix::of(0.9),
+                    damp: Mix::of(0.2),
                 },
             ))),
         ),

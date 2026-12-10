@@ -51,8 +51,8 @@ fn every_control_designs_a_stable_network() {
     for &x in &nasty {
         let c = FdnControls {
             decay: [Seconds::new(x); 3],
-            size: Mix::new(x),
-            diffusion: Mix::new(x),
+            size: Mix::clamped(x),
+            diffusion: Mix::clamped(x),
             pre_delay: Seconds::new(x),
             modulation: Bipolar::clamped(x),
             rate: Hz::new(x),
@@ -91,16 +91,16 @@ fn a_shimmer_layout_designs_a_stable_network_that_never_freezes() {
 fn diffusion_is_the_reflection_vector() {
     let d = FdnLayout::default();
     assert_eq!(
-        fdn_of(&design_of(&d, &with(|c| c.diffusion = Mix::new(0.0)))).matrix,
+        fdn_of(&design_of(&d, &with(|c| c.diffusion = Mix::of(0.0)))).matrix,
         Matrix::Diagonal
     );
     assert_eq!(
-        fdn_of(&design_of(&d, &with(|c| c.diffusion = Mix::new(1.0)))).matrix,
+        fdn_of(&design_of(&d, &with(|c| c.diffusion = Mix::of(1.0)))).matrix,
         Matrix::Householder
     );
     let mut last_axis = f64::INFINITY;
     for diffusion in [0.1, 0.25, 0.5, 0.75, 0.9] {
-        let n = design_of(&d, &with(|c| c.diffusion = Mix::new(diffusion)));
+        let n = design_of(&d, &with(|c| c.diffusion = Mix::clamped(diffusion)));
         let Matrix::Reflection(v) = &fdn_of(&n).matrix else {
             panic!("a reflection at {diffusion}")
         };
@@ -152,7 +152,7 @@ fn lengths_are_whole_frames_that_grow_with_size_and_rate() {
     let d = FdnLayout::default();
     let mut last = vec![0.0f64; 8];
     for size in [0.0, 0.3, 0.6, 1.0] {
-        let n = design_of(&d, &with(|c| c.size = Mix::new(size)));
+        let n = design_of(&d, &with(|c| c.size = Mix::clamped(size)));
         let lengths: Vec<f64> = fdn_of(&n).lines.iter().map(|l| l.length.get()).collect();
         assert!(lengths.iter().all(|l| l.fract() == 0.0), "{lengths:?}");
         assert!(lengths.iter().zip(&last).all(|(a, b)| a > b));
@@ -222,8 +222,8 @@ fn the_capacity_dominates_where_rounding_matters() {
     for k in 1..100 {
         let c = FdnControls {
             decay: [d.max_decay; 3],
-            size: Mix::new(1.0),
-            diffusion: Mix::new(f64::from(k) / 100.0),
+            size: Mix::of(1.0),
+            diffusion: Mix::clamped(f64::from(k) / 100.0),
             pre_delay: MAX_PRE_DELAY,
             modulation: Bipolar::of(1.0),
             ..FdnControls::DEFAULT

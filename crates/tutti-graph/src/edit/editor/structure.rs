@@ -84,7 +84,7 @@ fn a_value_control_leaves_the_structure_and_the_commit_sends_nothing() {
         .expect("the edge exists");
     ed.set_mode(NodeKey(2), NodeMode::Bypassed)
         .expect("a gain bypasses");
-    ed.set_mix(NodeKey(2), Mix::new(0.5)).expect("a gain mixes");
+    ed.set_mix(NodeKey(2), Mix::of(0.5)).expect("a gain mixes");
     assert_eq!(ed.structure.moves, structure);
     assert!(!ed.edited(), "a value control needs no commit");
     assert!(!sends(&mut ed), "a value moved, and nothing compiled");

@@ -621,7 +621,7 @@ impl<F: Float> Node<F> for TestNode<F> {
                     if f.is_multiple_of(period) {
                         let ramp = tutti_graph_node::ParamRamp::new(
                             tutti_units::ParamKey::<tutti_units::Mix>::WET.at(u8::MAX),
-                            tutti_units::Mix::new(driver_value(f, period) * 2.0),
+                            tutti_units::Mix::clamped(driver_value(f, period) * 2.0),
                             Samples::new(0),
                         );
                         let _ = io

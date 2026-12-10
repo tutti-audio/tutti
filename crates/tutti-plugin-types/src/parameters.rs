@@ -536,7 +536,7 @@ impl ParameterInfo {
     /// let wet = ParameterInfo::new(ParamId::new(1), "Wet")
     ///     .with_plain_range(0.0, 100.0, 50.0)
     ///     .with_measures(Some(ParamUnit::Percent));
-    /// assert_eq!(wet.typed::<Mix>(25.0), Some(Mix::new(0.25)));
+    /// assert_eq!(wet.typed::<Mix>(25.0), Some(Mix::of(0.25)));
     /// assert_eq!(wet.typed::<Seconds>(25.0), None);
     /// ```
     #[must_use]

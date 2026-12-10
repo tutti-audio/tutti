@@ -186,7 +186,7 @@ fn delay_line_reports_zero_latency_and_its_dry_path_is_immediate() {
     );
 
     let echo = 24_000; // 0.5 s at 48 kHz
-    let out = mixed_impulse_response(node, echo + 16, Mix::new(0.5_f64));
+    let out = mixed_impulse_response(node, echo + 16, Mix::of(0.5_f64));
     assert_eq!(
         onsets(&out[0]),
         vec![0, echo],
@@ -214,7 +214,7 @@ fn stereo_delay_line_reports_zero_latency_and_its_dry_path_is_immediate() {
         "a musical delay is not latency"
     );
 
-    let out = mixed_impulse_response(node, 24_016, Mix::new(0.5_f64));
+    let out = mixed_impulse_response(node, 24_016, Mix::of(0.5_f64));
     assert_eq!(
         onsets(&out[0]),
         vec![0, 12_000],
@@ -245,7 +245,7 @@ fn chorus_and_flanger_report_zero_latency_and_their_dry_path_is_immediate() {
             Latency::ZERO,
             "{name}: base delay is not latency"
         );
-        let out = mixed_impulse_response(node, 256, Mix::new(0.5_f64));
+        let out = mixed_impulse_response(node, 256, Mix::of(0.5_f64));
         for (c, ch) in out.iter().enumerate() {
             assert!(
                 (ch[0] - 0.5).abs() < 1e-6,
@@ -280,7 +280,7 @@ fn a_delay_insert_adds_no_compensation_to_the_other_paths() {
         }),
     );
     let (echo, _) = g.add_with_controls(echo);
-    g.mix(echo, Mix::new(0.5_f64));
+    g.mix(echo, Mix::of(0.5_f64));
     let (chorus, _) = g.add_with_controls(ModDelayNode::<f32>::from(ModDelayConfig::chorus(
         ChannelTopology::STEREO,
     )));
@@ -370,7 +370,7 @@ fn pitch_shifter_dry_and_wet_leave_together_at_the_reported_latency() {
     for mix in [0.0_f64, 0.5, 1.0] {
         let node = PitchShifterNode::<f32>::from(PitchShifterConfig::new(1u16));
         let latency = declared(&prepared(node.clone(), SR, BLOCK)).samples().get();
-        let out = mixed_impulse_response(node, latency + 256, Mix::new(mix));
+        let out = mixed_impulse_response(node, latency + 256, Mix::clamped(mix));
         // The impulse is 1.0 at the unity COLA sum, to the transforms' rounding; the bound is
         // `4 * 2 log2(2048) eps` of `f32`.
         let bound = 4.0 * 2.0 * 11.0 * f64::from(f32::EPSILON);
@@ -408,7 +408,7 @@ mod convolver {
                 "mix {mix}"
             );
 
-            let out = mixed_impulse_response(node, latency * 3, Mix::new(mix));
+            let out = mixed_impulse_response(node, latency * 3, Mix::clamped(mix));
             assert_eq!(
                 onsets(&out[0]),
                 vec![latency],
@@ -548,7 +548,7 @@ mod convolver {
                     "{name} mix {mix}"
                 );
 
-                let out = mixed_impulse_response(node, latency * 3, Mix::new(mix));
+                let out = mixed_impulse_response(node, latency * 3, Mix::clamped(mix));
                 for (c, ch) in out.iter().enumerate() {
                     assert_eq!(
                         onsets(ch),

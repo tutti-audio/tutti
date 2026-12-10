@@ -154,7 +154,7 @@ fn the_loop_gain_is_below_one_and_the_response_is_bounded_for_every_config() {
                 let c = SpringControls {
                     decay: Seconds::new(decay),
                     tone: Hz::new(tone),
-                    dispersion: Mix::new(dispersion),
+                    dispersion: Mix::clamped(dispersion),
                 };
                 let g = spring.loop_gain(&c).get();
                 assert!(g > 0.0 && g <= 0.99, "{c:?}: {g}");
@@ -213,7 +213,7 @@ fn the_reported_tail_covers_the_ring_out_of_the_worst_inputs() {
     let at = |decay: f64, tone: f64, dispersion: f64| SpringControls {
         decay: Seconds::new(decay),
         tone: Hz::new(tone),
-        dispersion: Mix::new(dispersion),
+        dispersion: Mix::clamped(dispersion),
     };
     let cases: Vec<(&str, SpringLayout, SpringControls, &[SampleRate])> = vec![
         (
@@ -416,7 +416,7 @@ fn the_render_is_the_same_at_every_block_split() {
     let moved = SpringControls {
         decay: Seconds::new(0.7),
         tone: Hz::new(900.0),
-        dispersion: Mix::new(0.3),
+        dispersion: Mix::of(0.3),
     };
     let run = |block: usize| {
         let mut spring = SpringReverb::<f64>::new(ChannelLayout::MONO, RATE, layout(8, 0.02));

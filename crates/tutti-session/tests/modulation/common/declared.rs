@@ -215,7 +215,7 @@ pub struct Hum {
 pub struct HumConfig {
     #[param(Cutoff, default = Hz::new(1_000.0))]
     cutoff: Hz,
-    #[param(Wet, default = Mix::new(1.0))]
+    #[param(Wet, default = Mix::of(1.0))]
     wet: [Mix; 2],
 }
 

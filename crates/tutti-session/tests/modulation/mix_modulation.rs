@@ -77,7 +77,7 @@ fn a_route_onto_a_mix_modulates_around_the_base_the_mix_target_writes() {
     s.patch(rig(0, None)).unwrap();
     settle(&mut s);
     let node = s.key::<HalveConfig>(&"halve").unwrap();
-    s.set(node.mix().to(Mix::new(0.25))).expect("a node");
+    s.set(node.mix().to(Mix::of(0.25))).expect("a node");
     settle(&mut s);
     figure(&mut s, 0.25, "the base, before any route");
 
@@ -85,12 +85,12 @@ fn a_route_onto_a_mix_modulates_around_the_base_the_mix_target_writes() {
     settle(&mut s);
     figure(&mut s, 0.5, "the base plus the route's offset");
 
-    s.set(node.mix().to(Mix::new(0.5))).expect("a node");
+    s.set(node.mix().to(Mix::of(0.5))).expect("a node");
     settle(&mut s);
     figure(&mut s, 0.75, "the base moved while routed");
     assert_eq!(
         s.get(node.mix()).unwrap(),
-        Mix::new(0.5),
+        Mix::of(0.5),
         "the base, not the lane"
     );
 
@@ -99,12 +99,12 @@ fn a_route_onto_a_mix_modulates_around_the_base_the_mix_target_writes() {
     figure(&mut s, 0.25, "the macro declared at another value");
 
     s.patch(rig(0, Some((0.5, 0.5)))).unwrap();
-    s.set(node.mix().to(Mix::new(0.875))).expect("a node");
+    s.set(node.mix().to(Mix::of(0.875))).expect("a node");
     settle(&mut s);
     figure(&mut s, 1.0, "clamped to the blend");
     assert_eq!(
         s.get(node.mix()).unwrap(),
-        Mix::new(0.875),
+        Mix::of(0.875),
         "the knob is the mix"
     );
 
@@ -123,14 +123,14 @@ fn a_swapped_node_keeps_its_mix_route() {
     s.patch(rig(0, Some((0.5, 0.5)))).unwrap();
     settle(&mut s);
     let node = s.key::<HalveConfig>(&"halve").unwrap();
-    s.set(node.mix().to(Mix::new(0.25))).expect("a node");
+    s.set(node.mix().to(Mix::of(0.25))).expect("a node");
     settle(&mut s);
     figure(&mut s, 0.5, "before the swap");
 
     let patched = s.patch(rig(1, Some((0.5, 0.5)))).unwrap();
     assert_eq!(patched.rebuilt.len(), 1, "the node is swapped");
     let node = s.key::<HalveConfig>(&"halve").unwrap();
-    s.set(node.mix().to(Mix::new(0.25))).expect("a node");
+    s.set(node.mix().to(Mix::of(0.25))).expect("a node");
     settle(&mut s);
     figure(&mut s, 0.5, "after the swap");
 }
@@ -180,7 +180,7 @@ fn a_route_onto_the_mix_of_a_node_with_no_pass_is_a_problem() {
     let key = s.key::<SpreadConfig>(&"spread").unwrap();
     assert!(
         matches!(
-            s.set(key.mix().to(Mix::new(0.5))).unwrap_err().kind,
+            s.set(key.mix().to(Mix::of(0.5))).unwrap_err().kind,
             ValueErrorKind::Refused(SetRefusal::Unplaced(_))
         ),
         "the mix target refuses the same mix"

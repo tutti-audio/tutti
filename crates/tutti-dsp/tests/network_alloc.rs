@@ -30,8 +30,10 @@ fn freeverb_retargets_and_renders_without_allocating() {
         let (mut left, mut right) = (vec![0.0f32; 64], vec![0.0f32; 64]);
         for block in 0..64u32 {
             let c = FreeverbControls {
-                room: Mix::new([f64::from(block % 8) / 7.0, f64::NAN, 9.0][(block % 3) as usize]),
-                damp: Mix::new(
+                room: Mix::clamped(
+                    [f64::from(block % 8) / 7.0, f64::NAN, 9.0][(block % 3) as usize],
+                ),
+                damp: Mix::clamped(
                     [f64::from((block / 8) % 8) / 7.0, f64::INFINITY, -2.0]
                         [(block % 5 % 3) as usize],
                 ),
@@ -79,8 +81,8 @@ fn the_fdn_retargets_and_renders_without_allocating() {
                 Seconds::new(1.0 + k),
                 Seconds::new(0.5 + 3.0 * k),
             ],
-            size: Mix::new(k),
-            diffusion: Mix::new(1.0 - k),
+            size: Mix::clamped(k),
+            diffusion: Mix::clamped(1.0 - k),
             pre_delay: Seconds::new(0.05 * k),
             modulation: Bipolar::of(k),
             rate: Hz::new(0.1 + k),

@@ -18,26 +18,35 @@ use super::*;
 // through the stability bound; `Drive` declines it because it is never
 // multiplied onto a signal at all.
 
-unit! {
-    /// A blend position between two signals, `0..1`: `0` is all of the first
-    /// signal (the input, as it was before the node: the "dry" end), `1` all of
-    /// the second (the node's output: the "wet" end). In between is
-    /// `first * (1 - mix) + second * mix`, a linear interpolation.
-    ///
-    /// What the graph holds per node is this blend of the node's output with
-    /// its own input delayed by the node's declared latency
-    /// (`Editor::set_mix` of `tutti-graph`).
-    ///
-    /// A *position on a scale*, not a magnitude — which is why it does not
-    /// scale: half of a 50% blend is not a meaningful quantity, and
-    /// `mix * 0.5` reads like it dims the wet signal when it actually moves
-    /// the crossfade point.
-    ///
-    /// It is also a position on a `0..1` scale among a node's own settings,
-    /// not only between dry and wet (a reverb's diffusion or size, which each
-    /// algorithm maps onto its scale).
-    pub struct Mix(f64): Unit, Ordered, Bounded;
-}
+/// A blend position between two signals, `0..=1`: `0` is all of the first
+/// signal (the input, as it was before the node: the "dry" end), `1` all of
+/// the second (the node's output: the "wet" end). In between is
+/// `first * (1 - mix) + second * mix`, a linear interpolation.
+///
+/// What the graph holds per node is this blend of the node's output with
+/// its own input delayed by the node's declared latency
+/// (`Editor::set_mix` of `tutti-graph`).
+///
+/// A *position on a scale*, not a magnitude — which is why it does not
+/// scale: half of a 50% blend is not a meaningful quantity, and
+/// `mix * 0.5` reads like it dims the wet signal when it actually moves
+/// the crossfade point.
+///
+/// It is also a position on a `0..=1` scale among a node's own settings,
+/// not only between dry and wet (a reverb's diffusion or size, which each
+/// algorithm maps onto its scale).
+///
+/// **Range-checked**: [`new`](Self::new) refuses NaN, the infinities and
+/// anything outside `0..=1`, and so do `TryFrom<f64>` and serde.
+/// [`of`](Self::of) is for a literal. [`Unit::from_raw`] is the one saturating
+/// constructor, since a parameter cell holds any float: a NaN reads
+/// [`WET`](Self::WET), the default.
+#[repr(transparent)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = MixOutOfRange, min = 0.0, max = 1.0, neutral = 1.0)]
+pub struct Mix(f64);
 // NOT `Scalable` / `Additive`: see the type doc. Two blends
 // summing to 1.4 is off the end of the crossfade.
 
@@ -45,18 +54,11 @@ impl Mix {
     /// All of the first signal and none of the second: the input as it was
     /// before the node (a graph node at `DRY` writes its aligned input, what a
     /// bypass writes) and none of the node's output. The studio's "dry".
-    pub const DRY: Mix = Mix(0.0);
+    pub const DRY: Mix = Mix::MIN;
     /// All of the second signal and none of the first: the node's output and
     /// none of the input (a graph node at `WET` is the node as it is, with
     /// nothing blended). The studio's "wet".
-    pub const WET: Mix = Mix(1.0);
-
-    /// Constrain into `0..=1`.
-    #[inline]
-    #[must_use]
-    pub fn new_clamped(v: f64) -> Mix {
-        Mix(v).clamp(Self::DRY, Self::WET)
-    }
+    pub const WET: Mix = Mix::MAX;
 }
 
 /// Position on the left/right axis, `-1..1`. `-1` is hard left, `0`

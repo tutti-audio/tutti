@@ -13,8 +13,8 @@ const RATE: SampleRate = SampleRate::SR_44K1;
 
 fn controls(room: f64, damp: f64) -> FreeverbControls {
     FreeverbControls {
-        room: Mix::new(room),
-        damp: Mix::new(damp),
+        room: Mix::clamped(room),
+        damp: Mix::clamped(damp),
     }
 }
 

@@ -187,7 +187,7 @@ impl<F: Float> GranularNode<F> {
             driven: ParamInput<'_, F>,
             good: &mut LastGood<f64>,
         ) -> U {
-            U::from_raw(good.block(driven.last_frame(), cell.load().to_raw()))
+            U::from_raw(good.block(driven.last_frame(), cell.load_raw()))
         }
         let density = value(
             &self.cells.density,

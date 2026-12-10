@@ -52,7 +52,6 @@ use tutti_units::{Frame, Mix, Samples};
 
 use crate::edit::editor::{CommitError, Editor};
 use crate::exec::Executor;
-use crate::model::mode::NodeMix;
 use crate::model::param_cells::{MixIn, ParamIn};
 use crate::model::spec::{EventEdge, EventInputPort, EventOutputPort, GraphSpec};
 use crate::model::values::GraphValues;
@@ -319,11 +318,9 @@ impl<F: Float> GraphBuilder<F> {
     ///
     /// # Panics
     ///
-    /// If `node` is not in the builder, or `mix` is NaN or outside `0..=1`
-    /// (make one with [`Mix::new_clamped`]).
+    /// If `node` is not in the builder.
     pub fn mix(&mut self, node: NodeKey, mix: Mix) -> &mut Self {
         self.check_node(node);
-        assert!(NodeMix::is_sound(mix), "a mix is finite and in 0..=1");
         self.values.set_mix(node, mix);
         self
     }

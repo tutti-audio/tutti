@@ -6,10 +6,10 @@ use tutti_units::{LineRange, Mix};
 fn trajectory() -> Trajectory<Mix> {
     let mut e = Trajectory::new();
     e.add_breakpoint(
-        Breakpoint::new(Beat::new(1.0), Mix::new(0.2)).law(Law::PowerIn(Exponent::of(2.0))),
+        Breakpoint::new(Beat::new(1.0), Mix::of(0.2)).law(Law::PowerIn(Exponent::of(2.0))),
     );
-    e.add_breakpoint(Breakpoint::new(Beat::new(2.0), Mix::new(0.8)));
-    e.add_breakpoint(Breakpoint::new(Beat::new(3.0), Mix::new(0.4)));
+    e.add_breakpoint(Breakpoint::new(Beat::new(2.0), Mix::of(0.8)));
+    e.add_breakpoint(Breakpoint::new(Beat::new(3.0), Mix::of(0.4)));
     e
 }
 
@@ -57,13 +57,13 @@ fn trajectory_pieces_are_its_breakpoints() {
 fn a_bent_piece_is_no_segment() {
     assert!(
         trajectory()
-            .with_range(LineRange::new(Mix::new(0.0), Mix::new(0.5)).unwrap())
+            .with_range(LineRange::new(Mix::of(0.0), Mix::of(0.5)).unwrap())
             .segment_at(Beat::new(1.5))
             .is_none()
     );
     assert!(
         trajectory()
-            .with_range(LineRange::new(Mix::new(0.0), Mix::new(1.0)).unwrap())
+            .with_range(LineRange::new(Mix::of(0.0), Mix::of(1.0)).unwrap())
             .segment_at(Beat::new(1.5))
             .is_some()
     );

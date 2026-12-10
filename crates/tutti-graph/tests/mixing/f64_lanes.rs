@@ -349,7 +349,7 @@ fn an_f64_mix_ramps_in_f64() {
     exec.apply_pending();
     let first = block(&mut exec, &mut ed);
     assert_eq!(first[FRAMES - 1], 2.0 * FINE, "wet");
-    ed.set_mix(LANE, Mix::new(0.25)).expect("a mix");
+    ed.set_mix(LANE, Mix::of(0.25)).expect("a mix");
     let second = block(&mut exec, &mut ed);
     for (k, &v) in second.iter().enumerate() {
         let m = 1.0 + (0.25 - 1.0) * ((k + 1) as f64 / FRAMES as f64);

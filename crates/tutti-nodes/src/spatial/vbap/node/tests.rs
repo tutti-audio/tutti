@@ -730,3 +730,57 @@ fn vbap<F: tutti_buffers::Float>(bed: tutti_buffers::Bed) -> crate::VbapPannerNo
     let bed = tutti_dsp::BedLayout::try_from(bed).expect("a bed with speakers to pan between");
     crate::VbapPannerNode::from(crate::VbapPannerConfig::new(bed))
 }
+
+/// A spread, width or elevation cell written NaN leaves the node at the value it held: each
+/// speaker carries the layout's gains for the held 0.6, 3.0 and 30 degrees, a pair of virtual
+/// sources 45 degrees (3.0 times 15) either side of the bearing.
+#[test]
+fn a_nan_spread_width_or_elevation_holds_the_last_one() {
+    let bed = Bed::Surround514;
+    let (azimuth, elevation, spread) = (20.0, Elevation::of(30.0), Spread::of(0.6));
+    let speakers = speaker_of_channel(bed);
+    let layout = SpeakerLayout::try_from(bed).unwrap();
+    let source = |offset: f64| {
+        let mut gains = vec![Gain::SILENT; speakers.iter().flatten().count()];
+        layout
+            .gains_into(
+                Azimuth::new(azimuth + offset),
+                elevation,
+                spread,
+                &mut gains,
+            )
+            .unwrap();
+        gains
+    };
+    let (a, b) = (source(-45.0), source(45.0));
+
+    for param in [
+        UnitParam::Spread,
+        UnitParam::StereoWidth,
+        UnitParam::Elevation,
+    ] {
+        let mut panner = prep(vbap::<f32>(bed));
+        let set = panner.param_set();
+        aim(&set, Azimuth::new(azimuth), elevation);
+        panner.cells.spread.store(spread);
+        panner.cells.width.store(StereoWidth::of(3.0));
+        let one = [1.0f32; 64];
+        let planes = [&one[..], &one[..]];
+        let mut block = || drive(&mut panner, RATE, Planes::new(&planes).unwrap(), &[]);
+        block();
+        crate::testing::write_cell(&set, param, f64::NAN);
+        // Past the 50 ms ramp, so a placement that moved has arrived.
+        let mut last = Vec::new();
+        for _ in 0..(RATE.get() as usize / 10).div_ceil(64) {
+            last = block();
+        }
+        for (ch, (out, speaker)) in last.iter().zip(&speakers).enumerate() {
+            let want = speaker.map_or(0.0, |s| a[s].get() + b[s].get());
+            assert!(
+                (f64::from(out[63]) - want).abs() < 1e-5,
+                "{param:?}, channel {ch}: {}, want {want}",
+                out[63]
+            );
+        }
+    }
+}

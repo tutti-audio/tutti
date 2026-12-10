@@ -312,7 +312,7 @@ mod tests {
         let controls = FdnNodeControls::<ShimmerLayout> {
             network: FdnControls {
                 decay: [Seconds::new(2.0); 3],
-                diffusion: Mix::new(0.0),
+                diffusion: Mix::of(0.0),
                 modulation: Bipolar::of(0.0),
                 ..FdnControls::DEFAULT
             },

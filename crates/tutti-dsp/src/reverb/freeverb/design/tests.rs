@@ -4,8 +4,8 @@ use super::*;
 
 fn controls(room: f64, damp: f64) -> FreeverbControls {
     FreeverbControls {
-        room: Mix::new(room),
-        damp: Mix::new(damp),
+        room: Mix::clamped(room),
+        damp: Mix::clamped(damp),
     }
 }
 
@@ -24,23 +24,15 @@ fn the_scalings_are_freeverbs() {
     assert!((controls(1.0, 1.0).damping() - 0.4).abs() < 1e-15);
 }
 
-/// A control outside `0..1` is clamped and one that is not finite is the General MIDI
-/// value, so every control gives a loop under the stable bound.
+/// Every control a [`Mix`] can hold gives a loop under the stable bound, whatever `from_raw`
+/// was handed: a value past an end lands on it.
 #[test]
-fn a_hostile_control_is_made_safe() {
-    let gm = FreeverbControls::GENERAL_MIDI;
-    assert_eq!(controls(f64::NAN, f64::INFINITY).feedback(), gm.feedback());
-    assert_eq!(controls(f64::NAN, f64::NAN).damping(), gm.damping());
+fn every_control_is_within_the_stable_loop() {
     assert_eq!(
         controls(9.0, -2.0).feedback(),
         controls(1.0, 0.0).feedback()
     );
     assert_eq!(controls(9.0, -2.0).damping(), 0.0);
-    assert_eq!(
-        controls(f64::INFINITY, 0.0).feedback(),
-        gm.feedback(),
-        "not a number: General MIDI"
-    );
     for room in [
         -1e30f64,
         -1.0,

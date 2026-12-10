@@ -108,8 +108,8 @@ impl FdnControls {
     /// FDN starts from.
     pub const DEFAULT: FdnControls = FdnControls {
         decay: [Seconds::new(2.0), Seconds::new(2.4), Seconds::new(1.2)],
-        size: Mix::new(0.5),
-        diffusion: Mix::new(0.8),
+        size: Mix::of(0.5),
+        diffusion: Mix::of(0.8),
         pre_delay: Seconds::ZERO,
         modulation: Bipolar::of(0.3),
         rate: Hz::new(0.5),
@@ -225,8 +225,8 @@ impl FdnLayout {
         } else {
             rt60
         };
-        let size = c.size.finite_or(d.size).get().clamp(0.0, 1.0);
-        let diffusion = c.diffusion.finite_or(d.diffusion).get().clamp(0.0, 1.0);
+        let size = c.size.get();
+        let diffusion = c.diffusion.get();
         let pre = c
             .pre_delay
             .finite_or(Seconds::ZERO)
@@ -348,8 +348,8 @@ impl FdnLayout {
     pub(crate) fn capacity(&self, rate: SampleRate, loop_delay: Samples) -> NetworkCapacity {
         let worst = FdnControls {
             decay: [self.max_decay; 3],
-            size: Mix::new(1.0),
-            diffusion: Mix::new(1.0),
+            size: Mix::of(1.0),
+            diffusion: Mix::of(1.0),
             pre_delay: MAX_PRE_DELAY,
             modulation: Bipolar::of(1.0),
             ..FdnControls::DEFAULT

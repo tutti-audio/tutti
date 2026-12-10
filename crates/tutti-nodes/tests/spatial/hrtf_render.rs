@@ -23,7 +23,7 @@ use tutti_graph_node::{Node, ParamNode, Prepare};
 use tutti_node_contract::{drive, prepared};
 use tutti_nodes::HrtfBinauralNode;
 use tutti_nodes::testing::aim;
-use tutti_units::{Azimuth, Direction, Elevation, SampleRate, Samples, Tail};
+use tutti_units::{Azimuth, Direction, Elevation, SampleRate, Samples, Tail, UnitParam};
 
 const RATE: u32 = 48_000;
 /// The convolution step (`tutti_dsp::HRTF_STEP`).
@@ -178,6 +178,15 @@ fn ir_of(
     len: usize,
 ) -> (Vec<f32>, Vec<f32>) {
     tutti_nodes::testing::aim(&node.param_set(), aim.azimuth, aim.elevation);
+    ir_at_the_cells(node, rate, len)
+}
+
+/// [`ir_of`] at whatever the node's cells hold now.
+fn ir_at_the_cells(
+    node: &mut HrtfBinauralNode<f32>,
+    rate: u32,
+    len: usize,
+) -> (Vec<f32>, Vec<f32>) {
     Node::reset(node);
     let latency = node.shape().latency.samples().get();
     let lead = STEP + 100;
@@ -223,23 +232,51 @@ fn an_impulse_at_a_vertex_comes_out_as_that_vertexs_hrir() {
     let response = mirrored_response(&verts, LEN);
     let bytes = sphere_bytes(RATE, LEN, &verts, &faces, &response);
     let mut node = node(&bytes, RATE);
-    let fft_len = (STEP + LEN - 1).next_power_of_two() as f32;
     for (v, &vertex) in verts.iter().enumerate() {
-        let (left, right) = ir_of(&mut node, bearing_of(vertex), RATE, LEN);
-        for (ear, got) in [(0, &left), (1, &right)] {
-            let want = response(v, ear);
-            let tol = 8.0 * f32::EPSILON * fft_len.log2() * energy(&want).sqrt();
-            let worst = got
-                .iter()
-                .zip(&want)
-                .map(|(g, w)| (g - w).abs())
-                .fold(0.0f32, f32::max);
-            assert!(
-                worst <= tol,
-                "vertex {v} ear {ear}: off the HRIR by {worst}, tolerance {tol}"
-            );
-        }
+        let got = ir_of(&mut node, bearing_of(vertex), RATE, LEN);
+        assert_is_hrir(&got, &response, v, LEN);
     }
+}
+
+/// `got`'s ears are vertex `v`'s HRIR within the FFT's round-off (see the vertex test).
+fn assert_is_hrir(
+    (left, right): &(Vec<f32>, Vec<f32>),
+    response: &impl Fn(usize, usize) -> Vec<f32>,
+    v: usize,
+    len: usize,
+) {
+    let fft_len = (STEP + len - 1).next_power_of_two() as f32;
+    for (ear, got) in [(0, left), (1, right)] {
+        let want = response(v, ear);
+        let tol = 8.0 * f32::EPSILON * fft_len.log2() * energy(&want).sqrt();
+        let worst = got
+            .iter()
+            .zip(&want)
+            .map(|(g, w)| (g - w).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            worst <= tol,
+            "vertex {v} ear {ear}: off the HRIR by {worst}, tolerance {tol}"
+        );
+    }
+}
+
+/// A NaN written to the elevation cell leaves the placement at the last finite elevation: a
+/// vertex 58 degrees up still comes out as that vertex's HRIR, not the level one's.
+#[test]
+fn a_nan_elevation_holds_the_last_finite_one() {
+    const LEN: usize = 200;
+    let (verts, faces) = icosahedron();
+    let response = mirrored_response(&verts, LEN);
+    let bytes = sphere_bytes(RATE, LEN, &verts, &faces, &response);
+    let mut node = node(&bytes, RATE);
+    let v = 0;
+    let at = bearing_of(verts[v]);
+    assert!(at.elevation.get() > 30.0, "the vertex is well above level");
+    let _ = ir_of(&mut node, at, RATE, LEN);
+    tutti_nodes::testing::write_cell(&node.param_set(), UnitParam::Elevation, f64::NAN);
+    let got = ir_at_the_cells(&mut node, RATE, LEN);
+    assert_is_hrir(&got, &response, v, LEN);
 }
 
 /// On a left/right-symmetric sphere, straight ahead blends two median-plane

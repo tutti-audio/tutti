@@ -12,8 +12,8 @@ use std::sync::atomic::Ordering;
 use tutti_graph_node::{DeclaredUnit, ParamSet, ParamValue, SetError};
 use tutti_rt::{Param, ParamCell};
 use tutti_units::{
-    Balance, BitDepth, Elevation, Feedback, HoldFactor, Hz, Normalized, Pan, Resonance, Spread,
-    StereoWidth, UnitAddr, UnitParam,
+    Balance, BitDepth, Elevation, Feedback, HoldFactor, Hz, Mix, Normalized, Pan, Resonance,
+    Spread, StereoWidth, UnitAddr, UnitParam,
 };
 
 /// A set of one param, declared in `U`, holding `initial`; and its cell.
@@ -115,6 +115,13 @@ fn a_feedback_refuses_what_is_outside_zero_to_the_stable_bound() {
         [0.0, Feedback::MAX_STABLE.get()],
         [-0.001, 1.0],
     );
+}
+
+/// A reverb's size or diffusion cell holds a `Mix`: both ends land, a value past one or a
+/// non-finite one does not.
+#[test]
+fn a_mix_refuses_what_is_outside_zero_to_one() {
+    assert_range_refused::<Mix>(UnitParam::Diffusion, 0.5, [0.0, 1.0], [-0.001, 1.001]);
 }
 
 /// The ladder's `Q` cell holds a `Resonance`.

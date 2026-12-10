@@ -339,7 +339,7 @@ fn a_source_that_goes_is_declicked_to_the_base() {
     let held = (driver_value(0, 1 << 20) * 2.0).clamp(0.0, 1.0);
 
     let mut harness = Harness::new(BLOCK);
-    harness.start_mix(key(2), Mix::new(base));
+    harness.start_mix(key(2), Mix::clamped(base));
     harness.switch(&rig.graph(), &rig.kinds);
     let (got, x) = run(&mut harness, 0, 2);
     for (n, &g) in got.iter().enumerate() {
@@ -380,7 +380,7 @@ fn a_driven_lane_survives_a_commit_that_keeps_its_node() {
     );
     let held = (driver_value(0, 1 << 20) * 2.0).clamp(0.0, 1.0);
     let mut harness = Harness::new(BLOCK);
-    harness.start_mix(key(2), Mix::new(0.25));
+    harness.start_mix(key(2), Mix::of(0.25));
     harness.switch(&rig.graph(), &rig.kinds);
     for round in 0..3 {
         let input = input_signal(0, BLOCK);
@@ -480,7 +480,7 @@ fn a_late_lane_delays_the_audio_to_the_node() {
 #[test]
 fn an_early_lane_is_delayed_to_the_node() {
     let mut rig = Rig::new(plain(), 0, Some(latent_dc(1.0, 48)));
-    rig.base = Some(Mix::new(0.25));
+    rig.base = Some(Mix::of(0.25));
     let plan = plan_of(&rig);
     assert_eq!(
         event_delay_of(
@@ -705,7 +705,7 @@ fn solo() -> (Editor, tutti_graph::Executor) {
     ))
     .unwrap();
     ed.wire_declared_outputs(vec![out(1)]).unwrap();
-    ed.set_mix(key(1), Mix::new(0.25)).expect("a node");
+    ed.set_mix(key(1), Mix::of(0.25)).expect("a node");
     ed.commit().expect("commits");
     exec.apply_pending();
     ed.collect();
@@ -735,7 +735,7 @@ fn the_mix_cell_is_the_one_writer() {
     let knob = ed.mix_cell(key(1)).expect("a placed unit has a cell");
     block(&mut exec, &input);
     knob.store(0.75, Ordering::Release);
-    assert_eq!(ed.mix(key(1)), Mix::new(0.75), "the cell is the mix");
+    assert_eq!(ed.mix(key(1)), Mix::of(0.75), "the cell is the mix");
     // Ramp block, then steady.
     block(&mut exec, &input);
     let o = block(&mut exec, &input);
@@ -756,12 +756,12 @@ fn the_mix_cell_is_the_one_writer() {
         ed.commit().expect("commits");
         exec.apply_pending();
         ed.collect();
-        assert_eq!(ed.mix(key(1)), Mix::new(0.75));
+        assert_eq!(ed.mix(key(1)), Mix::of(0.75));
     }
     // `set_mix` is the same writer.
-    ed.set_mix(key(1), Mix::new(0.5)).expect("a node");
+    ed.set_mix(key(1), Mix::of(0.5)).expect("a node");
     assert_eq!(knob.load(Ordering::Acquire), 0.5);
-    ed.set_mix(key(1), Mix::new(0.25)).expect("a node");
+    ed.set_mix(key(1), Mix::of(0.25)).expect("a node");
     knob.store(0.875, Ordering::Release);
     // A fork starts at the base the cell holds.
     let (fed, mut fexec) = ed
@@ -770,7 +770,7 @@ fn the_mix_cell_is_the_one_writer() {
             prepare(BLOCK).with_render_mode(RenderMode::Offline),
         )
         .expect("forks");
-    assert_eq!(fed.mix(key(1)), Mix::new(0.875));
+    assert_eq!(fed.mix(key(1)), Mix::of(0.875));
     let o = block(&mut fexec, &input);
     for n in 0..BLOCK {
         assert_eq!(

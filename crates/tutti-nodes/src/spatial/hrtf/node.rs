@@ -124,7 +124,8 @@ impl<F: FftFloat> From<HrtfBinauralConfig> for HrtfBinauralNode<F> {
 impl<F: FftFloat> HrtfBinauralNode<F> {
     /// The position cells, read once (`driven` is the block's azimuth and
     /// elevation where a control signal drives them): a non-finite coordinate held at
-    /// the last finite one, the bearing wrapped and the height clamped.
+    /// the last finite one (the elevation cell is read raw, as its unit would saturate NaN
+    /// before the hold sees it), the bearing wrapped and the height clamped.
     #[inline]
     fn placement(&mut self, [azimuth, elevation]: [Option<f64>; 2]) -> Direction {
         let azimuth = self
@@ -134,7 +135,7 @@ impl<F: FftFloat> HrtfBinauralNode<F> {
         let elevation = self
             .good
             .elevation
-            .block(elevation, self.cells.elevation.load().get());
+            .block(elevation, self.cells.elevation.load_raw());
         Direction::new(Azimuth::new(azimuth).wrap(), Elevation::clamped(elevation))
     }
 }
@@ -200,12 +201,12 @@ impl<F: FftFloat> Node<F> for HrtfBinauralNode<F> {
             self.declared_param::<{ UnitParam::Elevation as u16 }, _>(&io)
                 .last_frame(),
         ]);
-        // `Mix::new_clamped` passes a NaN through, so the blend is held too.
-        let blend = Mix::new(
+        // The blend cell is read raw (see `last_good`).
+        let blend = Mix::clamped(
             self.good.blend.block(
                 self.declared_param::<{ UnitParam::Wet as u16 }, _>(&io)
                     .last_frame(),
-                self.cells.blend.load().get(),
+                self.cells.blend.load_raw(),
             ),
         );
         let size = io.frames();

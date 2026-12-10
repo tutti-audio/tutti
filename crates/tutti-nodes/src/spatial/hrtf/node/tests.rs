@@ -238,7 +238,7 @@ fn dry_and_wet_leave_together_at_every_blend() {
     for blend in [0.0_f64, 0.5, 1.0] {
         let mut node = make_node();
         aim(&node.param_set(), Azimuth::new(90.0), Elevation::LEVEL);
-        node.cells.blend.store(Mix::new(blend));
+        node.cells.blend.store(Mix::clamped(blend));
         Node::reset(&mut node);
         let at = 100;
         let (l, r) = impulse_response(&mut node, at, at + 2 * STEP);
@@ -252,15 +252,15 @@ fn dry_and_wet_leave_together_at_every_blend() {
     }
 }
 
-/// A blend that is NaN (`Mix::new_clamped` passes a NaN through) renders as
-/// the blend it replaced, never as NaN output.
+/// A blend cell written NaN renders as the blend it replaced, never as NaN output.
 #[test]
 fn a_nan_blend_holds_the_last_one() {
     let mut node = make_node();
-    aim(&node.param_set(), Azimuth::new(90.0), Elevation::LEVEL);
-    node.cells.blend.store(Mix::new(0.5));
+    let set = node.param_set();
+    aim(&set, Azimuth::new(90.0), Elevation::LEVEL);
+    node.cells.blend.store(Mix::of(0.5));
     let (l0, _) = impulse_response(&mut node, 0, 4 * tutti_dsp::HRTF_STEP);
-    node.cells.blend.store(Mix::new(f64::NAN));
+    crate::testing::write_cell(&set, UnitParam::Wet, f64::NAN);
     let (l, r) = impulse_response(&mut node, 0, 4 * tutti_dsp::HRTF_STEP);
     assert!(
         l.iter().chain(&r).all(|s| s.is_finite()),
@@ -277,7 +277,7 @@ fn a_nan_blend_holds_the_last_one() {
 fn reset_keeps_the_authored_placement() {
     let mut node = make_node();
     aim(&node.param_set(), Azimuth::new(45.0), Elevation::of(10.0));
-    node.cells.blend.store(Mix::new(0.4));
+    node.cells.blend.store(Mix::of(0.4));
 
     Node::reset(&mut node);
 
@@ -406,7 +406,7 @@ fn the_renderer_declares_its_params() {
     let node = make_node();
     node.cells.azimuth.store(Azimuth::new(10.0));
     node.cells.elevation.store(Elevation::of(20.0));
-    node.cells.blend.store(Mix::new(0.3));
+    node.cells.blend.store(Mix::of(0.3));
     assert_eq!(
         node.shape().params.as_slice(),
         &[UnitParam::Azimuth, UnitParam::Elevation, UnitParam::Wet,][..]

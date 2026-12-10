@@ -209,6 +209,40 @@ fn a_reset_node_renders_as_a_fresh_one() {
     assert!(a.iter().flatten().flatten().any(|&s| s != 0.0));
 }
 
+/// A non-finite write to any cell before the first block never reaches the sound: the node
+/// reads each as a finite value, so an impulse still gives silence until the earliest output tap
+/// (block 6, as for the default controls), a sounding block 6, and finite output throughout.
+#[test]
+fn a_non_finite_write_never_reaches_the_sound() {
+    let mut rig = Rig::new(PlateReverbConfig::new());
+    let set = rig.node.param_set();
+    for addr in set.params().collect::<Vec<_>>() {
+        tutti_nodes::testing::write_cell(&set, addr, f64::NAN);
+    }
+    let mut blocks = vec![rig.block(&impulse())];
+    blocks.extend((1..40).map(|_| rig.silent()));
+    assert!(
+        blocks
+            .iter()
+            .flat_map(|d| &d.audio)
+            .flatten()
+            .all(|s| s.is_finite()),
+        "the output stays finite"
+    );
+    assert!(
+        blocks[..6]
+            .iter()
+            .flat_map(|d| &d.audio)
+            .flatten()
+            .all(|&s| s == 0.0),
+        "no sound before frame 429"
+    );
+    assert!(
+        blocks[6].audio.iter().flatten().any(|&s| s != 0.0),
+        "the first sound is in block 6"
+    );
+}
+
 /// A moved cell lands on the 32-frame grid and the bank's ramps are on the stream's chunks,
 /// not a block's: a move mid-stream gives the same render in blocks of 1, 16, 64 and 128 as in
 /// one block of 1024, and the move is heard.
@@ -224,7 +258,7 @@ fn a_moved_cell_lands_on_the_grid_whatever_the_blocks() {
             if moved && i * block == 1_024 {
                 assert_eq!(set.set(UnitParam::Decay, 5.0), Ok(()));
                 assert_eq!(set.set(UnitParam::Damping, 0.6), Ok(()));
-                assert_eq!(set.set(UnitParam::Diffusion, Mix::new(0.2).get()), Ok(()));
+                assert_eq!(set.set(UnitParam::Diffusion, Mix::of(0.2).get()), Ok(()));
             }
             for (o, y) in out.iter_mut().zip(drive(
                 &mut n,

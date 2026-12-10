@@ -593,7 +593,7 @@ fn fdn_retarget_rising(c: &mut Criterion) {
     let mut g = c.benchmark_group("reverb");
     g.bench_function("fdn_retarget_rising", |b| {
         b.iter(|| {
-            controls.size = tutti_units::Mix::new(sizes.next().unwrap_or(0.5));
+            controls.size = tutti_units::Mix::clamped(sizes.next().unwrap_or(0.5));
             bank.retarget(&mut ramps, black_box(&controls), &FreezeControls::DEFAULT);
         })
     });

@@ -28,7 +28,7 @@ fn each_mix_reaches_the_running_node() {
     r.s.set(r.halve.mix().to(Mix::DRY)).unwrap();
     assert!(all_are(&r.settled(), A), "DRY is the aligned input");
 
-    r.s.set(r.halve.mix().to(Mix::new(0.5))).unwrap();
+    r.s.set(r.halve.mix().to(Mix::of(0.5))).unwrap();
     assert!(
         all_are(&r.settled(), A * 0.5 * 0.5 + A * (1.0 - 0.5)),
         "one half is the blend"
@@ -43,7 +43,7 @@ fn each_mix_reaches_the_running_node() {
 #[test]
 fn the_mode_wins_over_the_mix() {
     let mut r = rig();
-    r.s.set(r.halve.mix().to(Mix::new(0.5))).unwrap();
+    r.s.set(r.halve.mix().to(Mix::of(0.5))).unwrap();
     r.s.set(r.halve.mode().to(NodeMode::Bypassed)).unwrap();
     // The mode's fade is 256 frames: more blocks than a mix needs.
     for _ in 0..6 {
@@ -63,8 +63,8 @@ fn the_mode_wins_over_the_mix() {
 fn mix_reads_back_what_was_set() {
     let mut r = rig();
     assert_eq!(r.s.get(r.halve.mix()).unwrap(), Mix::WET);
-    r.s.set(r.halve.mix().to(Mix::new(0.25))).unwrap();
-    assert_eq!(r.s.get(r.halve.mix()).unwrap(), Mix::new(0.25));
+    r.s.set(r.halve.mix().to(Mix::of(0.25))).unwrap();
+    assert_eq!(r.s.get(r.halve.mix()).unwrap(), Mix::of(0.25));
     r.s.set(r.halve.mix().to(Mix::DRY)).unwrap();
     assert_eq!(r.s.get(r.halve.mix()).unwrap(), Mix::DRY);
     let _ = r.settled();
@@ -84,23 +84,12 @@ fn a_mix_is_not_an_edit() {
     let _ = r.settled();
 }
 
-/// A node that is no longer in the graph is refused (set and read alike); a
-/// mix off the scale (NaN, negative, above one) is refused and changes
-/// nothing.
+/// A node that is no longer in the graph is refused (set and read alike).
 #[test]
-fn a_removed_node_and_a_bad_mix_are_refused() {
+fn a_removed_node_is_refused() {
     let mut r = rig();
-    r.s.set(r.halve.mix().to(Mix::new(0.5))).unwrap();
-    for (bad, why) in [
-        (f64::NAN, SetRefusal::NotFinite),
-        (f64::INFINITY, SetRefusal::NotFinite),
-        (-0.5, SetRefusal::OutOfRange),
-        (1.5, SetRefusal::OutOfRange),
-    ] {
-        let refused = r.s.set(r.halve.mix().to(Mix::new(bad))).unwrap_err();
-        assert_eq!(refused.kind, ValueErrorKind::Refused(why), "{bad}");
-    }
-    assert_eq!(r.s.get(r.halve.mix()).unwrap(), Mix::new(0.5));
+    r.s.set(r.halve.mix().to(Mix::of(0.5))).unwrap();
+    assert_eq!(r.s.get(r.halve.mix()).unwrap(), Mix::of(0.5));
 
     r.s.remove(r.halve).unwrap();
     let refused = r.s.set(r.halve.mix().to(Mix::DRY)).unwrap_err();
@@ -120,7 +109,7 @@ fn a_refused_replace_keeps_the_last_plan_until_the_mix_or_mode_is_set_back() {
             r.s.set(r.halve.mode().to(NodeMode::Bypassed)).unwrap();
             A
         } else {
-            r.s.set(r.halve.mix().to(Mix::new(0.5))).unwrap();
+            r.s.set(r.halve.mix().to(Mix::of(0.5))).unwrap();
             A * 0.5 * 0.5 + A * 0.5
         };
         for _ in 0..6 {
@@ -194,7 +183,7 @@ fn a_node_with_no_pass_refuses_a_bypass_and_a_blend_and_lands_nothing() {
     );
     assert_eq!(s.get(q.mode()).unwrap(), NodeMode::Active, "nothing landed");
 
-    let refused = s.set(q.mix().to(Mix::new(0.5))).unwrap_err();
+    let refused = s.set(q.mix().to(Mix::of(0.5))).unwrap_err();
     assert!(matches!(
         refused.kind,
         ValueErrorKind::Refused(SetRefusal::Unplaced(_))

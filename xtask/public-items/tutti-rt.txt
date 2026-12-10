@@ -160,6 +160,7 @@ fn param::Param::cell
 fn param::Param::detach
 fn param::Param::handle
 fn param::Param::load
+fn param::Param::load_raw
 fn param::Param::new
 fn param::Param::ptr_eq
 fn param::Param::store

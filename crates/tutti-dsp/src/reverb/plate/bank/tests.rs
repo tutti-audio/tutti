@@ -16,7 +16,7 @@ use tutti_buffers::InputOutput;
 fn still(decay: f64) -> PlateControls {
     PlateControls {
         decay: Seconds::new(decay),
-        damping: Mix::new(0.0),
+        damping: Mix::of(0.0),
         modulation: Bipolar::of(0.0),
         ..PlateControls::DEFAULT
     }
@@ -95,7 +95,7 @@ fn rt60_t30(curve: &[f64], rate: SampleRate) -> f64 {
 /// Every lattice a plain delay, no modulation, no damping.
 fn pure(decay: f64) -> PlateControls {
     PlateControls {
-        diffusion: Mix::new(0.0),
+        diffusion: Mix::of(0.0),
         ..still(decay)
     }
 }
@@ -198,9 +198,9 @@ fn the_tail_covers_the_response_falling_under_the_floor() {
             (8.0, 0.5, 20_000.0, 0.0, 0.0),
         ] {
             let c = PlateControls {
-                damping: Mix::new(damping),
+                damping: Mix::clamped(damping),
                 bandwidth: Hz::new(bandwidth),
-                diffusion: Mix::new(diffusion),
+                diffusion: Mix::clamped(diffusion),
                 pre_delay: Seconds::new(pre),
                 ..still(decay)
             };
@@ -246,7 +246,7 @@ fn the_reported_tail_covers_the_ring_out_of_the_worst_inputs() {
     // 22.05 kHz only (the tank's lines scale with the rate).
     let long = PlateControls {
         decay: Seconds::new(0.5),
-        damping: Mix::new(0.0),
+        damping: Mix::of(0.0),
         pre_delay: MAX_PRE_DELAY,
         modulation: Bipolar::of(0.5),
         ..PlateControls::DEFAULT
@@ -268,7 +268,7 @@ fn the_reported_tail_covers_the_ring_out_of_the_worst_inputs() {
         (
             "longest, plain delays",
             PlateControls {
-                diffusion: Mix::new(0.0),
+                diffusion: Mix::of(0.0),
                 modulation: Bipolar::of(0.0),
                 pre_delay: Seconds::new(0.0),
                 ..long
@@ -277,7 +277,7 @@ fn the_reported_tail_covers_the_ring_out_of_the_worst_inputs() {
         (
             "longest, damping 0.999, bandwidth 10 Hz",
             PlateControls {
-                damping: Mix::new(0.999),
+                damping: Mix::of(0.999),
                 bandwidth: Hz::new(10.0),
                 ..long
             },
@@ -293,8 +293,8 @@ fn the_reported_tail_covers_the_ring_out_of_the_worst_inputs() {
         (
             "plain delays, damping 0.999",
             PlateControls {
-                damping: Mix::new(0.999),
-                diffusion: Mix::new(0.0),
+                damping: Mix::of(0.999),
+                diffusion: Mix::of(0.0),
                 modulation: Bipolar::of(0.0),
                 ..long
             },
@@ -458,7 +458,7 @@ fn the_modulated_delays_sweep_the_papers_excursion_in_quadrature() {
     let a = 16.0 * fs / 29_761.0;
     let scaled = |n: u32| (f64::from(n) * fs / 29_761.0).round();
     let c = PlateControls {
-        diffusion: Mix::new(0.0),
+        diffusion: Mix::of(0.0),
         modulation: Bipolar::of(1.0),
         bandwidth: Hz::new(1.0e9),
         ..still(2.0)
@@ -562,7 +562,7 @@ fn an_f64_plate_is_linear() {
     let (a, b) = (1.0 / 3.0, -std::f64::consts::PI / 7.0);
     let mix: Vec<f64> = x.iter().zip(&y).map(|(x, y)| a * x + b * y).collect();
     let controls = PlateControls {
-        damping: Mix::new(0.3),
+        damping: Mix::of(0.3),
         ..still(1.5)
     };
     let render = |input: &[f64]| {
@@ -678,7 +678,7 @@ fn the_damping_complement_keeps_its_relative_precision_near_the_largest_pole() {
     for step in 0..=90 {
         let damp = 0.99 + 0.0001 * f64::from(step);
         let controls = PlateControls {
-            damping: Mix::new(damp),
+            damping: Mix::clamped(damp),
             ..PlateControls::DEFAULT
         };
         let (_, ramps) = at_rest(SampleRate::SR_48K, &controls);

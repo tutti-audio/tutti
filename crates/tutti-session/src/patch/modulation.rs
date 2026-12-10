@@ -187,7 +187,7 @@ pub(crate) mod sealed {
         pub fn whole(&self) -> Option<ParamRange> {
             match self {
                 Self::Param { .. } | Self::Gain(_) => None,
-                Self::Mix(_) => LineRange::new(Mix::new(0.0), Mix::new(1.0)).map(Into::into),
+                Self::Mix(_) => LineRange::new(Mix::of(0.0), Mix::of(1.0)).map(Into::into),
                 #[cfg(feature = "plugin")]
                 Self::Plugin { .. } => {
                     LineRange::new(Normalized::of(0.0), Normalized::of(1.0)).map(Into::into)
