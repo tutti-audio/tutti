@@ -34,8 +34,8 @@
 //! cargo test -p tutti-au-host --test au_presets_bypass
 //! ```
 //!
-//! Measurements in the assertions below were taken (Apple
-//! silicon) with a scratch probe; each threshold cites the number it came from.
+//! Each threshold in the assertions below is a pinned value, and its comment
+//! says what it pins.
 //! As in `au_conformance.rs`, a missing unit **fails** rather than skipping.
 
 #![cfg(target_os = "macos")]

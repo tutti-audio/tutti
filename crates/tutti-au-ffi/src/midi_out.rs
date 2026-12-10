@@ -521,9 +521,8 @@ impl Drop for AuMidiOutput {
 /// after it reads the new `{proc, userData}`, even on an initialized unit. A
 /// render already in flight may still read the old pair, which is why `withdraw`
 /// needs the unit uninitialized, and `uninitialize` waits for such a render.
-/// Neither is documented by Apple; the host relies on both and handles the
-/// opposite (a render still reading the old pair) by requiring an uninitialized
-/// unit to withdraw.
+/// Neither is documented by Apple; the host relies on both, and withdraws only
+/// on an uninitialized unit so that no render can still read the old pair.
 ///
 /// `pktlist` must be null or a well-formed `MIDIPacketList` valid for the
 /// duration of the call.

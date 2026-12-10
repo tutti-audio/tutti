@@ -85,7 +85,7 @@ pub(crate) fn tail_time(unit: &Unit) -> crate::error::Result<Seconds> {
 ///
 /// # Errors
 /// Returns [`AuError::OsStatus`](crate::error::AuError::OsStatus) when the AU
-/// does not implement the property, which is nearly every AU: it answers
+/// does not implement the property, which every corpus unit does not: each answers
 /// `kAudioUnitErr_InvalidProperty` (-10879) for both scopes, at both `Float64`
 /// and `Float32` width, and `AudioUnitGetPropertyInfo` reports the property as
 /// absent rather than as present-but-unwritable. So no corpus unit can witness a

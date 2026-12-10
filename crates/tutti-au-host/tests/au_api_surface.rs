@@ -263,8 +263,8 @@ fn a_host_property_write_reaches_a_property_listener() {
 
     assert!(
         log.wait_for_at_least(1),
-        "no PropertyChanged arrived within {SETTLE:?} — first arrival is pinned as \
-         202-216 ms, so this is a dead notification path, not a slow one"
+        "no PropertyChanged arrived within {SETTLE:?} — the first arrival is due \
+         after the 200 ms interval, so this is a dead notification path, not a slow one"
     );
     let ids = property_ids(&log.snapshot());
     assert!(
