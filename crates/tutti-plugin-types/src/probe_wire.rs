@@ -1,8 +1,8 @@
 //! The probe's result file: the wire between `tutti-plugin-probe` and the host
 //! that spawned it.
 //!
-//! The probe writes its outcome to `<result>.tmp` and renames it to `<result>`,
-//! so the final path holds nothing or a whole result, never a prefix of one. The
+//! The probe writes its outcome to a temporary beside `<result>` and renames it to
+//! `<result>`, so the final path holds nothing or a whole result, never a prefix of one. The
 //! payload is framed (a magic, a length, the bytes) as well, so a file that is
 //! cut short some other way is refused rather than decoded as far as it goes.
 //!
@@ -11,9 +11,8 @@
 //! process, not from the file.
 
 use crate::{Listing, ProbeRefusal, ResultError, UnmeasuredPlugin};
-use std::ffi::OsString;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Leads every result file: [`TAG`], then the format version.
 const TAG: [u8; 4] = *b"TPRB";
@@ -130,46 +129,25 @@ pub(crate) fn decode_result(bytes: &[u8]) -> Result<ProbeOutcome, ResultError> {
     }
 }
 
-/// Where `write_result` stages `result` before it renames it into place.
-pub(crate) fn result_tmp_path(result: &Path) -> PathBuf {
-    let mut name: OsString = result.as_os_str().to_owned();
-    name.push(".tmp");
-    PathBuf::from(name)
-}
-
-/// Writes `outcome` to `result`: to `<result>.tmp` first, flushed to disk, then
+/// Writes `outcome` to `result`: to a temporary beside it first, flushed to disk, then
 /// renamed over `result`, so a reader sees all of it or none.
 ///
-/// The staging file is made with `create_new`, so a file or a symlink already at
-/// that name is an error and is never written through; the host gives the probe
-/// a directory of its own for that reason.
+/// The temporary has a random name and is created new, so a file or symlink planted
+/// beside the result is never written through; a symlink at `result` is replaced, not
+/// followed. A failure removes the temporary.
 ///
 /// # Errors
 ///
-/// Any I/O error from the write or the rename (the staging file is removed
-/// unless it was not ours to begin with, `AlreadyExists`).
+/// Any I/O error from the write or the rename; a directory at `result` fails the rename.
 pub fn write_result(result: &Path, outcome: &ProbeOutcome) -> io::Result<()> {
-    let tmp = result_tmp_path(result);
-    let staged = (|| {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)?;
-        file.write_all(&encode_result(outcome))?;
-        file.sync_all()
-    })();
-    let moved = staged.and_then(|()| std::fs::rename(&tmp, result));
-    if moved
-        .as_ref()
-        .is_err_and(|e| e.kind() != io::ErrorKind::AlreadyExists)
-    {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    moved
+    let mut file = tutti_platform::temp_beside(result)?;
+    file.write_all(&encode_result(outcome))?;
+    file.as_file().sync_all()?;
+    file.persist(result)?;
+    Ok(())
 }
 
-/// The outcome at `result`, or `None` if the probe left no file there. The
-/// staging file is never looked at.
+/// The outcome at `result`, or `None` if the probe left no file there.
 ///
 /// # Errors
 ///
@@ -216,21 +194,6 @@ mod tests {
         described_as(Cacheability::Cacheable)
     }
 
-    /// A file already at the staging name is refused, never written through
-    /// (the symlink a neighbour planted in a shared directory), and is left alone.
-    #[cfg(unix)]
-    #[test]
-    fn a_planted_staging_file_is_refused() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("result");
-        let victim = dir.path().join("victim");
-        std::fs::write(&victim, b"mine").unwrap();
-        std::os::unix::fs::symlink(&victim, result_tmp_path(&path)).unwrap();
-        let err = write_result(&path, &described()).expect_err("must refuse");
-        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(std::fs::read(&victim).unwrap(), b"mine");
-    }
-
     /// Both outcomes survive the file, and a listing keeps which of the two
     /// cacheabilities the plugin said.
     ///
@@ -249,14 +212,47 @@ mod tests {
         }
     }
 
-    /// No file is `None`, and the staging file is not a result.
+    /// No file is `None`, and a file beside the result path is not a result.
     #[test]
     fn only_the_final_path_is_a_result() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("result");
         assert_eq!(read_result(&path), Ok(None));
-        std::fs::write(result_tmp_path(&path), encode_result(&described())).unwrap();
-        assert_eq!(read_result(&path), Ok(None), "a staged result is not one");
+        std::fs::write(dir.path().join("result.tmp"), encode_result(&described())).unwrap();
+        assert_eq!(
+            read_result(&path),
+            Ok(None),
+            "a file beside the result is not one"
+        );
+    }
+
+    #[cfg(unix)]
+    mod unix {
+        use super::*;
+
+        /// A symlink at the result path is replaced, never written through.
+        #[test]
+        fn a_symlink_at_the_result_is_replaced_and_its_target_left_alone() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("result");
+            let victim = dir.path().join("victim");
+            std::fs::write(&victim, b"mine").unwrap();
+            std::os::unix::fs::symlink(&victim, &path).unwrap();
+            write_result(&path, &described()).unwrap();
+            assert_eq!(std::fs::read(&victim).unwrap(), b"mine");
+            assert_eq!(read_result(&path).unwrap(), Some(described()));
+        }
+    }
+
+    /// A directory at the result path makes the write fail and leaves no temporary.
+    #[test]
+    fn a_directory_at_the_result_fails_the_write_and_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("result");
+        std::fs::create_dir(&path).unwrap();
+        write_result(&path, &described()).expect_err("a directory is not replaced");
+        let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        assert_eq!(left.len(), 1, "only the directory remains");
     }
 
     /// Every proper prefix of a result is refused, none decodes.

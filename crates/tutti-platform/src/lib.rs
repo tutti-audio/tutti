@@ -50,6 +50,9 @@
 //!   [`StagedFile`] that syncs, closes and renames on `commit`, keeping the file in a
 //!   [`StagedCommitError`] if that fails; [`InPlace`] opens a file at its path from the
 //!   start, which nothing removes. The path implementations fail at `open` on the web.
+//! - [`temp_beside`] — the [`NamedTempFile`] in a target's directory that every atomic
+//!   replace of a file writes, syncs and persists: random name, the umask's mode, removed
+//!   on drop.
 //! - [`Deadline`] — when a wait's time is up, a rule over [`Instant`]s its caller
 //!   takes: it reads no clock.
 //! - [`with_no_denormals`] — runs a closure with subnormals flushed to zero and
@@ -105,7 +108,7 @@ mod thread;
 
 pub use asset::{
     Asset, FileStamp, Identity, InPlace, Open, ReadSeek, Staged, StagedCommitError, StagedFile,
-    StagedKeep, WriteTarget,
+    StagedKeep, WriteTarget, temp_beside,
 };
 pub use clock::{instant_of_monotonic_ns, monotonic_ns, monotonic_ns_of, sleep_until_ns};
 pub use current_thread::{
@@ -116,4 +119,5 @@ pub use deadline::Deadline;
 #[cfg(not(loom))]
 pub use executor::*;
 pub use instant::Instant;
+pub use tempfile::NamedTempFile;
 pub use thread::{Panicked, StopToken, ThreadHandle, panic_message, spawn_named};

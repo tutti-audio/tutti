@@ -83,7 +83,6 @@ pub(super) const ALLOW: &[(&str, usize, &str)] = &[
         2,
         PLUGINS,
     ),
-    ("crates/tutti-plugin-types/src/probe_wire.rs", 1, PLUGINS),
     ("crates/tutti-plugin-db/src/catalog.rs", 1, PLUGINS),
     ("crates/tutti-plugin/src/host/placement.rs", 1, PLUGINS),
     (
