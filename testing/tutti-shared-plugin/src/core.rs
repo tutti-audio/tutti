@@ -29,7 +29,7 @@
 //!
 //! Tail 8191 in every mode, unless the state's tail nibble (the low nibble of the
 //! fourth byte of the mode word, `mode | editor << 8 | notice << 16 | (tail |
-//! rings << 4) << 24`) selects the infinite marker (`TAIL_INFINITE`) or a finite
+//! rings << 4) << 24`; bit 31 is the pool) selects the infinite marker (`TAIL_INFINITE`) or a finite
 //! 61 s (`TAIL_PAST_CAP`). That is what the plugin **reports**. A parameter event
 //! moves `level` or `aux` at its sample offset.
 //!
@@ -113,7 +113,7 @@
 //!
 //!
 //! What the plugin **does** with its tail, for the probe that measures one:
-//! the high nibble of the fourth byte, `RINGS_*`. With it
+//! bits 28 to 30 of the mode word (the low three bits of the fourth byte's high nibble), `RINGS_*`. With it
 //! non-zero the plugin ignores its mode and the `tag` (a probe subject has no DC
 //! offset to settle past) and renders a ring: any frame with a non-zero input
 //! on any channel starts it, at age 0; at an age from `onset` to `onset + length`

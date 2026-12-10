@@ -197,7 +197,7 @@ pub(crate) fn select_tail<F: Format, S: Shell + ?Sized>(c: &mut S, tail: u32) {
 }
 
 /// The state of a fresh plugin of format `F` with its ring behaviour and tail
-/// behaviour selected (the high and low nibbles of the fourth byte of the mode
+/// behaviour selected (bits 28 to 30 and the low nibble of the fourth byte of the mode
 /// word), as the format's own `save_state` writes it: what a probe given
 /// `--state` is told to load. Nothing is loaded into a plugin here.
 ///
