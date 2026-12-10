@@ -13,5 +13,6 @@ mod support;
 #[global_allocator]
 static A: tutti_fixtures::RtAllocCheck = tutti_fixtures::RtAllocCheck;
 
+mod au_input_elements;
 mod au_offline;
 mod au_process_no_alloc;

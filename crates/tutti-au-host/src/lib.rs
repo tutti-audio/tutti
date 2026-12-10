@@ -30,7 +30,7 @@
 //!   `component::enumerate_components_of_type` (macOS); its type is a
 //!   `tutti_plugin_types::AuComponentType`.
 //! - `StreamConfig` / `AuBusLayout`: the sample rate, block size and channel
-//!   layout to instantiate with.
+//!   layout (one width per input element, and the output) to instantiate with.
 //! - `AuParameterListener`: parameter and property change notifications.
 //! - `AuPreset`, `AuPresetIdentity` and `read_preset_metadata`: factory presets
 //!   and `.aupreset` files (the interchange format Logic, Live, Reaper and

@@ -16,13 +16,13 @@ use dpi::{LogicalSize, Size};
 use tutti_au_ffi::{AuEditor, Scope};
 use tutti_plugin_types::features::probed;
 use tutti_plugin_types::{
-    AuComponentType, BypassWrite, ContentScale, Control, Driven, EditPasses, EditorCapabilities,
-    EditorError, EditorPresence, EditorWindow, Features, FourCc, HostGates, MainThreadMarker,
-    MidiMapApplied, OwnBypass, ParamEdit, ParamFlags, ParamGroup, ParamMapping, ParamSteps,
-    ParamWriteError, ParameterInfo, PluginBus, PluginBuses, PluginClass, PluginDescriptor,
-    PluginError, PluginId, PluginParamRange, PluginPreset, PluginResult, PluginTail, PluginVersion,
-    PluginWiring, PresetError, PresetId, RenderModeSupport, Request, RescanScope, StateUse,
-    WindowHandle, Wraps, Writes, taken,
+    AuComponentType, BusRole, BypassWrite, ContentScale, Control, Driven, EditPasses,
+    EditorCapabilities, EditorError, EditorPresence, EditorWindow, Features, FourCc, HostGates,
+    MainThreadMarker, MidiMapApplied, OwnBypass, ParamEdit, ParamFlags, ParamGroup, ParamMapping,
+    ParamSteps, ParamWriteError, ParameterInfo, PluginBus, PluginBuses, PluginClass,
+    PluginDescriptor, PluginError, PluginId, PluginParamRange, PluginPreset, PluginResult,
+    PluginTail, PluginVersion, PluginWiring, PresetError, PresetId, RenderModeSupport, Request,
+    RescanScope, StateUse, WindowHandle, Wraps, Writes, taken,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -128,32 +128,43 @@ fn au_selector(id: &PresetId) -> Option<i32> {
 }
 
 impl AuLoaded {
-    /// One direction's buses: AU's element 0 read as its one main bus (an AU
-    /// marks no element a sidechain, and this host reads no other element).
-    /// Its placement is the AU's own layout tag; `topology_of` declines the tags
-    /// that name a processing relationship rather than speaker placement
-    /// (MidSide, MatrixStereo, ambisonics), which arrive here as `None`.
+    /// One direction's buses: every AU element, in element order, element 0 the
+    /// main bus and the rest aux (an AU marks no element a sidechain; the flat
+    /// input planes are cut at these widths, in this order). Each is placed from
+    /// its own element's layout tag; `topology_of` declines the tags that name a
+    /// processing relationship rather than speaker placement (MidSide,
+    /// MatrixStereo, ambisonics), which arrive here as unplaced.
     ///
-    /// The width is the layout the stream configuration holds, which was checked
-    /// when it was applied: no read of the unit, and nothing that can fail.
+    /// The widths are the layouts the stream configuration holds, which were
+    /// checked when it was applied: no read of the unit's formats, and nothing
+    /// that can fail. An element with no channels is no bus.
     pub(crate) fn buses(&self, direction: BusDirection) -> PluginBuses {
-        let layout = self.configured_layout(direction);
-        let placement = self
-            .layout_tag(direction, 0)
-            .ok()
-            .and_then(crate::topology::topology_of);
-        PluginBus::single(layout)
-            .into_iter()
-            .map(|bus| match &placement {
-                Some(topology) => bus.placed(*topology),
-                None => bus,
+        let layouts = self.configured_layouts(direction);
+        (0u32..)
+            .zip(layouts)
+            .filter(|(_, layout)| layout.count() > 0)
+            .map(|(element, layout)| {
+                let role = if element == 0 {
+                    BusRole::Main
+                } else {
+                    BusRole::Aux
+                };
+                let bus = PluginBus::new(layout, role);
+                match self
+                    .layout_tag(direction, element)
+                    .ok()
+                    .and_then(crate::topology::topology_of)
+                {
+                    Some(topology) => bus.placed(topology),
+                    None => bus,
+                }
             })
             .collect()
     }
 
     /// The capabilities this unit has, as the shared vocabulary names them.
     ///
-    /// This AUv2 host is f32-only, single-bus, with a Cocoa editor, latency
+    /// This AUv2 host is f32-only, with a Cocoa editor, latency
     /// read-back and MIDI *input*. MIDI output, f64 and host-driven editor
     /// resize are not offered.
     pub(crate) fn features(&self) -> Features {

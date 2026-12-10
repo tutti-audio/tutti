@@ -25,11 +25,13 @@
 #![deny(clippy::undocumented_unsafe_blocks, clippy::missing_safety_doc)]
 #![warn(unsafe_op_in_unsafe_fn)]
 
+mod aligned;
 mod bundle;
 mod callback;
 mod cf;
 mod component;
 mod editor;
+mod element_scratch;
 mod error;
 mod event_list;
 mod listener;

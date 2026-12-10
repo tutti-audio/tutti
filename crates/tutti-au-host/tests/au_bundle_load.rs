@@ -1,8 +1,8 @@
 //! `AuLoaded::load` resolves a bundle path to the unit the bundle declares, by
 //! exact component description, and refuses what is not a bundle.
 //!
-//! The bundle is `CoreAudio.component`, which declares every Apple unit (and a
-//! non-unit `afil` first), so these need nothing installed beyond macOS.
+//! The bundle is `CoreAudio.component`, which declares many of Apple's units (and
+//! a non-unit `afil` first), so these need nothing installed beyond macOS.
 
 #![cfg(target_os = "macos")]
 

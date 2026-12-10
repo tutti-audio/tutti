@@ -160,7 +160,6 @@ impl AuLoaded {
         let channels = AuBusLayout {
             inputs: probed.inputs,
             outputs: ChannelLayout::from(probed.outputs.count().max(2)),
-            input_elements: probed.input_elements,
         };
         Self::with_layout(
             handle,
@@ -327,8 +326,8 @@ impl AuLoaded {
         if sample_rate == self.config.sample_rate && block_size == self.config.block_size {
             return Ok(());
         }
-        let previous = self.config;
-        let mut next = previous;
+        let previous = self.config.clone();
+        let mut next = previous.clone();
         next.sample_rate = sample_rate;
         next.block_size = block_size;
         // Re-apply and capture the effective layout the AU accepts at the new
@@ -512,25 +511,29 @@ impl AuLoaded {
         self.handle.au_type()
     }
 
-    /// Configured input channel count (`0` for generators / instruments, which
-    /// have no input bus).
+    /// Configured input channel count, summed over the input elements (`0` for
+    /// generators / instruments, which have none): the width of the flat input
+    /// planes the processor takes.
     pub fn num_inputs(&self) -> u32 {
-        self.configured_layout(BusDirection::Input).count() as u32
+        self.configured_layouts(BusDirection::Input)
+            .iter()
+            .map(|layout| layout.count() as u32)
+            .sum()
     }
 
     /// Configured output channel count.
     pub fn num_outputs(&self) -> u32 {
-        self.configured_layout(BusDirection::Output).count() as u32
+        self.config.channels.outputs.count() as u32
     }
 
-    /// The channel layout of bus 0 on `direction` as configured, empty for the
-    /// input of a unit with no input bus.
-    pub(crate) fn configured_layout(&self, direction: BusDirection) -> ChannelLayout {
-        let channels = self.config.channels;
+    /// The channel layout of each bus on `direction` as configured, in element
+    /// order: every input element, none for a unit with no input bus; the one
+    /// output.
+    pub(crate) fn configured_layouts(&self, direction: BusDirection) -> Vec<ChannelLayout> {
+        let channels = &self.config.channels;
         match direction {
-            BusDirection::Input if channels.input_elements > 0 => channels.inputs,
-            BusDirection::Input => ChannelLayout::EMPTY,
-            BusDirection::Output => channels.outputs,
+            BusDirection::Input => channels.inputs.clone(),
+            BusDirection::Output => vec![channels.outputs],
         }
     }
 
@@ -723,7 +726,7 @@ impl AuLoaded {
     /// The channel layout of bus `bus` on `direction`.
     ///
     /// Unlike [`num_inputs`](Self::num_inputs) / [`num_outputs`](Self::num_outputs),
-    /// which report the layout the host *configured* on bus 0, this asks the AU
+    /// which report the layouts the host *configured*, this asks the AU
     /// what a specific bus is running right now.
     ///
     /// # Errors

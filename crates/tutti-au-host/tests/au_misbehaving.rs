@@ -464,14 +464,43 @@ fn an_over_reported_element_count_does_not_crash_the_host() {
 ///
 /// Separate from the walk above because the failure mode differs: a host that
 /// sized its render scratch from the *claimed* count would allocate for 64 buses
-/// and mis-address bus 0, so rendering is what catches it.
+/// and mis-address bus 0, so rendering is what catches it. The unit answers
+/// `kAudioUnitErr_InvalidElement` past its one real element, which ends the
+/// element list there: the host reports the readable prefix as its one input
+/// bus, never a fabricated aux bus.
+///
+/// Spec: tutti.process.au#8
 #[test]
 fn an_over_reporting_au_still_renders_bus_zero() {
     let mut au = Misbehaviour::OverReportsElementCount.open_initialized(RATE, BLOCK);
+    let wiring = tutti_plugin_types::Driven::wiring(&*au, tutti_fixtures::main_thread());
+    assert_eq!(wiring.inputs.len(), 1, "the readable prefix of 64 claims");
     for _ in 0..8 {
         let (result, out) = render_fresh(&mut au);
         result.expect("bus 0 must still render");
         assert!(all_finite(&out), "output must stay finite");
+    }
+}
+
+/// An input element the unit reports whose format it will not state, with a
+/// status other than `kAudioUnitErr_InvalidElement`, refuses the load by name:
+/// the element and the status are in the error, and no shorter element list is
+/// made up. (`InvalidElement` is the unit saying the element does not exist,
+/// which the over-reporter above answers.)
+///
+/// Spec: tutti.process.au#8
+#[test]
+fn an_input_element_whose_format_cannot_be_read_refuses_the_load() {
+    match Misbehaviour::FailsInputElementFormat.try_open(RATE, BLOCK) {
+        Err(tutti_au_host::AuError::ElementFormatUnreadable {
+            scope: "input",
+            element: 1,
+            code: coreaudio_sys::kAudioUnitErr_FormatNotSupported,
+        }) => {}
+        other => panic!(
+            "expected the load refused naming input element 1, got {:?}",
+            other.map(|_| ())
+        ),
     }
 }
 
@@ -659,6 +688,11 @@ fn a_garbage_factory_presets_array_does_not_crash_the_walk() {
 #[test]
 fn every_probe_loads_and_drops_cleanly() {
     for &behaviour in Misbehaviour::ALL {
+        // A probe that refuses the load by name is the point of its own test
+        // (`an_input_element_whose_format_cannot_be_read_refuses_the_load`).
+        if behaviour == Misbehaviour::FailsInputElementFormat {
+            continue;
+        }
         let mut au = behaviour.open(RATE, BLOCK);
         // Ignored deliberately: refusal is the point of some of these.
         let _ = au.initialize();

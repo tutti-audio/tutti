@@ -2037,7 +2037,7 @@ mod tests {
         let mut unit = Au::load();
         set_pulls::<Au, _>(&mut unit, spec::PULLS_PAST_SLOTS);
         let state = unit.save_project().expect("the unit saves");
-        let (_served, state_error, seat) = crate::served::load(
+        let (_served, state_error, seat, helpers) = crate::served::load(
             tutti_fixtures::main_thread(),
             &tutti_fixtures::detached_work(),
             &plugin,
@@ -2051,7 +2051,10 @@ mod tests {
         )
         .expect("the shared AU loads as the server loads it");
         assert!(state_error.is_none(), "the pull state was restored");
-        let (_link, mut side, mut host) = seated_end(seat);
+        let (mut link, mut side, mut host) = seated_end(seat);
+        // The helpers the load lends the lane, as the server hands them over.
+        link.tell(ToRender::Helpers(helpers));
+        side.drain();
         // The Processor the activation lent comes to the render side at its
         // poll between blocks; a block before it renders silence.
         side.poll_seat();

@@ -204,4 +204,4 @@ statement binds the host's mapping of that format only (`00-conventions.md` §0.
   (`process.block#9`).
 - CLAP: the steady time restarts at zero at a stop (`process.amb#2`).
 - AU: the sample time does not advance across a skipped block and restarts at 0 at every reset (`process.au#6`).
-- AU: Missing (work to do, follow-up row `au-input-elements`): the host stages input element 0 only, so a pull on another element is answered with flagged silence (`process.au#1`, `#3`).
+- AU: the host reports every input element as a bus, stages each element's own channels and answers each element's pulls from them (`process.au#1`, `#8`), and a pull on an element the unit does not have is answered with flagged silence (`process.au#3`); a unit whose elements total more than a block serves is refused at load (`PluginTooWide`), as the system's AUSpatialMixer (32 input channels) is until the width limit rises (row `plugin-wider-than-sixteen`). Tested by `AUMultiChannelMixer` in `tests/render/au_input_elements.rs` and, for the refusal, `a_unit_wider_than_a_block_is_refused_at_load` and `a_system_unit_wider_than_a_block_is_refused_at_load` in `tests/au_multibus.rs`.
