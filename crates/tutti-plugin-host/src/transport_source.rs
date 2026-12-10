@@ -458,7 +458,7 @@ mod tests {
 
     /// A constant tempo map.
     fn constant(bpm: f64) -> TempoMap {
-        TempoMap::constant(Bpm::of(bpm)).expect("a tempo")
+        TempoMap::constant(Bpm::of(bpm))
     }
 
     fn at(i: usize, len: usize) -> Offset {

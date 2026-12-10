@@ -78,9 +78,9 @@ fn a_late_rate_answer_does_not_silence_an_offline_fork() {
         format!("{SLOW_RATE}:{ACTIVATE_MS}"),
     );
     let fork = live
-        .fork_instance(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-        )
+        .fork_instance(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+            120.0,
+        )))
         .expect("the probe forks");
     let bridge = fork.bridge();
     let health = fork.fork_health().expect("a fork has a health probe");

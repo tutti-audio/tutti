@@ -219,7 +219,7 @@ fn the_setup_is_sent_after_the_executor_applied_the_wiring() {
 fn track() -> LoadedTrack {
     LoadedTrack {
         events: Arc::new(headed_clip()),
-        tempo: Arc::new(TempoMap::constant(Bpm::of(120.0)).expect("a tempo")),
+        tempo: Arc::new(TempoMap::constant(Bpm::of(120.0))),
         meter: Arc::new(ProjectMeter::new(MeterMap::default())),
     }
 }

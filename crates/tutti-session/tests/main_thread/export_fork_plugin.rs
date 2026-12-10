@@ -305,7 +305,7 @@ fn instrument_at(rate: f64, hosting: Hosting) {
 
     let timeline = Arc::new(OfflineTimeline::new(&OfflineTimelineConfig {
         start_beat: Beat::new(0.0),
-        tempo_map: Arc::new(tutti_tempo::TempoMap::constant(Bpm::of(90.0)).expect("a tempo")),
+        tempo_map: Arc::new(tutti_tempo::TempoMap::constant(Bpm::of(90.0))),
         sample_rate: SampleRate::of(rate),
         loop_range: None,
     }));

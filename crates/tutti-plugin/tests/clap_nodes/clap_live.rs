@@ -169,10 +169,11 @@ fn run_live(
         .insert(
             key,
             "plugin",
-            probe.client.bind(
-                tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0))
-                    .expect("a tempo"),
-            ),
+            probe
+                .client
+                .bind(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+                    120.0,
+                ))),
         )
         .controls;
     for port in 0..inputs {

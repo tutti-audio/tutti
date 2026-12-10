@@ -33,13 +33,14 @@ pub(crate) struct Cursor(usize);
 
 impl TempoMap {
     /// One tempo from beat 0 on.
-    ///
-    /// # Errors
-    ///
-    /// [`TempoError::Unrepresentable`] when `tempo` is so small that a beat's
-    /// rate underflows.
-    pub fn constant(tempo: Bpm) -> Result<Self, TempoError> {
-        Self::new([TempoPoint::step(Beat::new(0.0), tempo)])
+    #[allow(
+        clippy::missing_panics_doc,
+        reason = "a Bpm is at least the smallest normal f64, so one step from beat 0 always builds"
+    )]
+    pub fn constant(tempo: Bpm) -> Self {
+        Self::new([TempoPoint::step(Beat::new(0.0), tempo)]).expect(
+            "a Bpm is at least the smallest normal f64, so one step from beat 0 is representable",
+        )
     }
 
     /// A [`TempoMapBuilder`] that starts at `first` from beat 0, for a map
@@ -113,8 +114,6 @@ impl TempoMap {
                 if !(sum + comp).is_finite() {
                     return Err(TempoError::Unrepresentable(i));
                 }
-            } else if !(s.r0.is_finite() && s.r0 > 0.0) {
-                return Err(TempoError::Unrepresentable(i));
             }
             segs.push(s);
         }
@@ -170,7 +169,7 @@ impl TempoMap {
         }
         let kept = points.partition_point(|p| p.beat < beat);
         let Some(first) = points[..kept].first() else {
-            return Self::constant(tempo).map(Some);
+            return Ok(Some(Self::constant(tempo)));
         };
         let mut builder = Self::builder(first.tempo);
         for pair in points[..kept].windows(2) {

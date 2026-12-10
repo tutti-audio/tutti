@@ -484,7 +484,7 @@ fn a_tempo_set_while_following_lands_in_the_base_and_not_yet_in_force() {
     let live = crate::tempo::effective(&s);
 
     let tempo = s.transport_handle().tempo();
-    let written = Arc::new(TempoMap::constant(Bpm::of(90.0)).unwrap());
+    let written = Arc::new(TempoMap::constant(Bpm::of(90.0)));
     assert_eq!(s.set(tempo.to(Arc::clone(&written))), Ok(()));
     assert!(
         Arc::ptr_eq(&s.get(tempo).unwrap(), &written),

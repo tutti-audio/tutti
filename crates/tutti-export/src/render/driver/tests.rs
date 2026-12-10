@@ -236,7 +236,7 @@ fn the_clock_advances_exactly_once_per_frame_and_never_ahead() {
 
     let timeline = OfflineTimeline::new(&OfflineTimelineConfig {
         start_beat: Beat::new(start_beat),
-        tempo_map: Arc::new(TempoMap::constant(Bpm::of(120.0)).expect("a tempo")),
+        tempo_map: Arc::new(TempoMap::constant(Bpm::of(120.0))),
         sample_rate: RATE,
         loop_range: None,
     });

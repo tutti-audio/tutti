@@ -157,7 +157,7 @@ fn live_graph(start: Beat) -> Run {
 fn offline_graph(start: Beat) -> Run {
     let timeline = OfflineTimeline::new(&OfflineTimelineConfig {
         start_beat: Beat::new(0.0),
-        tempo_map: Arc::new(TempoMap::constant(TEMPO).expect("a tempo")),
+        tempo_map: Arc::new(TempoMap::constant(TEMPO)),
         sample_rate: SampleRate::of(SR),
         loop_range: None,
     });

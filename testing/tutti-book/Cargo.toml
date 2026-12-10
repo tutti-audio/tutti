@@ -20,3 +20,7 @@ tutti-fixtures = { path = "../tutti-fixtures" }
 [[example]]
 name = "getting_started"
 test = true
+
+[[example]]
+name = "units"
+test = true

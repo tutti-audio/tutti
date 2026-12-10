@@ -81,8 +81,7 @@ fn in_process_the_next_block_after_a_request_from_another_thread_runs_the_plugin
         SampleRate::of(SAMPLE_RATE),
     )
     .expect("the reference plugin loads in process");
-    let tempo =
-        tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo");
+    let tempo = tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0));
     let rebinder = client.rebinder(tempo.clone());
     let node = client.bind(tempo);
     let (mut renderer, _controls) = one_plugin_graph(node, 2);
@@ -132,8 +131,7 @@ fn served_a_request_while_parked_wakes_the_node() {
         .request_process_file(&request);
     let probe = load_probe(SAMPLE_RATE);
     let outputs = probe.client.outputs();
-    let tempo =
-        tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo");
+    let tempo = tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0));
     let bound = probe.client.bind(tempo);
     let rebinder = bound.rebinder();
     let (mut renderer, controls) = one_plugin_graph(bound, outputs);

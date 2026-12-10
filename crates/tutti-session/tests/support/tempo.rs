@@ -8,7 +8,7 @@ use tutti_units::Bpm;
 /// Writes `bpm` as the project's tempo and updates the session, which
 /// publishes it: one step, from the next block.
 pub(crate) fn set_tempo(session: &mut Session, bpm: Bpm) -> Result<(), ValueError<&'static str>> {
-    let map = TempoMap::constant(bpm).expect("a test tempo is a map");
+    let map = TempoMap::constant(bpm);
     session.set(session.transport_handle().tempo().to(map))?;
     let _published = session.update();
     Ok(())

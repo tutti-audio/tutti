@@ -132,8 +132,7 @@ fn a_live_engine_tells_the_plugin_the_maps_seconds_through_seek_wrap_and_stop() 
 fn a_constant_tempo_is_told_the_beats_seconds_at_that_tempo() {
     let _lock = lock_probe();
     reset_probe();
-    let (engine, transport, handle) =
-        engine_over(TempoMap::constant(Bpm::of(93.0)).expect("a tempo"));
+    let (engine, transport, handle) = engine_over(TempoMap::constant(Bpm::of(93.0)));
     transport
         .motion()
         .send(MotionCommand::play_from(Beat::new(5.0)))

@@ -184,9 +184,7 @@ fn blocks_adopting_published_tempo_meter_and_loop_do_not_allocate() {
     let mut s = offline();
     let handle = s.transport_handle();
     s.set((
-        handle
-            .tempo()
-            .to(TempoMap::constant(Bpm::of(90.0)).unwrap()),
+        handle.tempo().to(TempoMap::constant(Bpm::of(90.0))),
         handle.meter().to(Arc::new(MeterMap::new([MeterChange::new(
             Beat::new(0.0),
             TimeSignature::of(3, 4),

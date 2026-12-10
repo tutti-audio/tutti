@@ -44,8 +44,7 @@ fn a_tempo_map_written_is_the_map_read_back() {
         "the engine's map is the one written"
     );
 
-    s.set(tempo.to(TempoMap::constant(Bpm::of(90.0)).unwrap()))
-        .unwrap();
+    s.set(tempo.to(TempoMap::constant(Bpm::of(90.0)))).unwrap();
     assert_eq!(s.get(tempo).unwrap().constant_tempo(), Some(Bpm::of(90.0)));
 }
 
