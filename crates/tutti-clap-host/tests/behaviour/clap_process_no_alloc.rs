@@ -962,10 +962,11 @@ fn set_param_output_own(points: u32) {
 /// each, every block (8800 parameter events against a parameter room of
 /// 4384),
 /// and echoes a note-on and a note-off at the block's first frame, before
-/// the flood so the output stays in time order (the probe's note mode). Under one shared room the note events came after the room was full
-/// and were refused: a stuck note, since plugins rarely check `try_push`.
-/// With separate rooms the note-off arrives every block, inside the gate,
-/// and nothing is refused. The 4416 parameter values past the room are
+/// the flood so the output stays in time order (the probe's note mode). The
+/// note events have their own room, so the flood cannot refuse them (a
+/// refused note-off is a stuck note, since plugins rarely check `try_push`):
+/// the note-off arrives every block, inside the gate, and nothing is
+/// refused. The 4416 parameter values past the room are
 /// coalesced into a latest-value table, so every parameter still ends the
 /// block on its last value, 2199/2200; the points that cost is counted.
 /// Parameters 2, 3 and 4 are wholly past the room: they exist only in the
