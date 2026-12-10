@@ -51,7 +51,7 @@ impl LadderControls {
     pub const DEFAULT: LadderControls = LadderControls {
         ty: LadderType::LP12,
         freq: Hz::new(1_000.0),
-        res: Resonance::new(0.0),
+        res: Resonance::NONE,
         drive: Drive::UNITY,
     };
 
@@ -75,13 +75,13 @@ impl LadderControls {
     }
 
     /// These controls with every non-finite figure replaced by the default's.
-    /// A cutoff, resonance or drive out of range is the coefficients' to clamp.
+    /// A cutoff or drive out of range is the coefficients' to clamp; a resonance is in range by type.
     fn sanitized(self) -> Self {
         let finite = |v: f64, d: f64| if v.is_finite() { v } else { d };
         Self {
             ty: self.ty,
             freq: Hz::new(finite(self.freq.get(), Self::DEFAULT.freq.get())),
-            res: Resonance::new(finite(self.res.get(), Self::DEFAULT.res.get())),
+            res: self.res,
             drive: Drive::new(finite(self.drive.get(), Self::DEFAULT.drive.get()).max(0.0)),
         }
     }
@@ -98,7 +98,7 @@ pub struct LadderModel {
 impl LadderModel {
     /// The model of `controls` at `rate`; the drive is a gain on the input of the
     /// linearised system. Total: a non-finite control takes the default's, the
-    /// cutoff and resonance are clamped as [`LadderDesign::new`] clamps them and a
+    /// cutoff is clamped as [`LadderDesign::new`] clamps it and a
     /// negative drive is 0.
     #[must_use]
     pub fn new(controls: LadderControls, rate: SampleRate) -> Self {

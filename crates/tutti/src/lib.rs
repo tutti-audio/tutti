@@ -389,10 +389,11 @@ pub mod types {
         LineRange, Metres, MetresOutOfRange, Mix, ModulationIndex, ModulationIndexOutOfRange,
         Moment, NormalizedOutOfRange, Pan, PanOutOfRange, ParamAddr, ParamKey, ParamRange,
         PhaseIncrement, PhaseStep, PlayReading, PlaybackRate, PlaybackRateOutOfRange, Radians,
-        ReadPosition, ReadRate, Resonance, RunningPhase, SamplePosition, SampleRateOutOfRange,
-        SampleSpan, SampleSpanOutOfRange, Speed, SpeedOutOfRange, Spread, SpreadOutOfRange,
-        SrcRatio, StereoBalance, StereoWidth, StereoWidthOutOfRange, StretchFactor, Tail,
-        TimecodeFrames, Unit, UnitAddr, UnitParam, UnitParamOutOfRange, Velocity,
+        ReadPosition, ReadRate, Resonance, ResonanceOutOfRange, RunningPhase, SamplePosition,
+        SampleRateOutOfRange, SampleSpan, SampleSpanOutOfRange, Speed, SpeedOutOfRange, Spread,
+        SpreadOutOfRange, SrcRatio, StereoBalance, StereoWidth, StereoWidthOutOfRange,
+        StretchFactor, Tail, TimecodeFrames, Unit, UnitAddr, UnitParam, UnitParamOutOfRange,
+        Velocity,
     };
     pub use tutti_units::{
         Blocks, Calls, Chunks, Messages, Phase, Quantity, Real, Resyncs, UndoSteps,

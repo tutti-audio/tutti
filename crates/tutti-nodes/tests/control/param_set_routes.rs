@@ -88,7 +88,7 @@ fn ladder_addresses_q_and_drive_but_not_feedback() {
     let node = LadderFilterNode::<f32>::from(
         LadderFilterConfig::new(ChannelLayout::STEREO, LadderType::LP24)
             .freq(Hz::new(800.0))
-            .res(Resonance::new(0.5)),
+            .res(Resonance::of(0.5)),
     );
     assert!(addresses(&node, UnitParam::Cutoff));
     assert!(addresses(&node, UnitParam::Q));

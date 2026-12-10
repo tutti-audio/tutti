@@ -239,7 +239,7 @@ fn scene(block: usize, workers: Workers, variant: Variant) -> Session {
             .oscillator(OscillatorType::Saw)
             .filter(FilterType::Moog {
                 cutoff: Hz::new(1_200.0),
-                resonance: Resonance::new(0.3),
+                resonance: Resonance::of(0.3),
                 saturation: LadderSaturation::PerStage,
             })
             .envelope(Adsr::new(

@@ -11,7 +11,7 @@ fn model(ty: LadderType, fc: f64, res: f64) -> LadderModel {
         LadderControls {
             ty,
             freq: Hz::new(fc),
-            res: Resonance::new(res),
+            res: Resonance::of(res),
             drive: Drive::UNITY,
         },
         RATE,
@@ -73,7 +73,7 @@ fn the_small_signal_response_is_the_models() {
     ] {
         for res in [0.0f64, 0.4, 0.8] {
             let m = model(ty, 1_200.0, res);
-            let c = coefficients(Hz::new(1_200.0), Resonance::new(res));
+            let c = coefficients(Hz::new(1_200.0), Resonance::of(res));
             let mut s = [0.0f64; 4];
             let ir: Vec<f32> = (0..N)
                 .map(|n| {
@@ -107,7 +107,7 @@ fn the_small_signal_response_is_the_models() {
 #[test]
 fn the_model_is_the_small_signal_system_and_loud_signals_leave_it() {
     const N: usize = 1 << 14;
-    let c = coefficients(Hz::new(1_200.0), Resonance::new(0.9));
+    let c = coefficients(Hz::new(1_200.0), Resonance::of(0.9));
     let run = |amp: f64| {
         let mut s = [0.0f64; 4];
         (0..N)
@@ -136,7 +136,7 @@ fn the_radius_and_the_tail_are_what_the_linearised_filter_rings() {
     const N: usize = 1 << 17;
     let amp = 1e-7f64;
     let m = model(LadderType::LP24, 300.0, 0.8);
-    let c = coefficients(Hz::new(300.0), Resonance::new(0.8));
+    let c = coefficients(Hz::new(300.0), Resonance::of(0.8));
     let mut s = [0.0f64; 4];
     let ir: Vec<f64> = (0..N)
         .map(|n| {

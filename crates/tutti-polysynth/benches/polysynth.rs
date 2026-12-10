@@ -154,7 +154,7 @@ fn bench_filter(c: &mut Criterion) {
     group.throughput(Throughput::Elements(BLOCK as u64));
     let moog = |saturation| FilterType::Moog {
         cutoff: Hz::new(2_000.0),
-        resonance: Resonance::new(0.3),
+        resonance: Resonance::of(0.3),
         saturation,
     };
     for (name, filter) in [

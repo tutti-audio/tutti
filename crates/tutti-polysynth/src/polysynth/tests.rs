@@ -1627,7 +1627,7 @@ fn a_registered_brightness_controller_sets_only_the_addressed_slide() {
             .oscillator(OscillatorType::Saw)
             .filter(FilterType::Moog {
                 cutoff: Hz::new(1000.0),
-                resonance: Resonance::new(0.5),
+                resonance: Resonance::of(0.5),
                 saturation: tutti_dsp::LadderSaturation::PerStage,
             })
             .envelope(Adsr {
@@ -1786,7 +1786,7 @@ fn a_note_slide_reaches_only_its_voice() {
             .oscillator(OscillatorType::Saw)
             .filter(FilterType::Moog {
                 cutoff: Hz::new(1000.0),
-                resonance: Resonance::new(0.5),
+                resonance: Resonance::of(0.5),
                 saturation: tutti_dsp::LadderSaturation::PerStage,
             })
             .envelope(Adsr {

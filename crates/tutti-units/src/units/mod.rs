@@ -99,7 +99,7 @@ pub use modulation::{
 };
 pub use ratios::{
     Cents, CentsSpan, CentsSpanOutOfRange, CompressionRatio, HoldFactor, HoldFactorOutOfRange, Q,
-    Resonance, Semitones,
+    Resonance, ResonanceOutOfRange, Semitones,
 };
 pub use time::{
     CountInSeconds, CountInSecondsOutOfRange, Hz, SampleRate, SampleRateOutOfRange, Seconds,

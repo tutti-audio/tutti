@@ -25,7 +25,7 @@ fn a_ladder_cutoff_written_between_blocks_follows_the_graphs_ramp() {
     let node = LadderFilterNode::<f32>::from(
         LadderFilterConfig::new(ChannelLayout::MONO, LadderType::LP24)
             .freq(Hz::new(1_000.0))
-            .res(Resonance::new(RES)),
+            .res(Resonance::of(RES)),
     );
     let (mut rig, controls) = BlockRig::new(node, SampleRate::SR_48K, 64);
     // Two whole periods in 64 frames, so every block's input is the same and its RMS exact;

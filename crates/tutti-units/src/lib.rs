@@ -254,9 +254,9 @@ pub use units::{
     Gain, GainRefused, HoldFactor, HoldFactorOutOfRange, Hz, Metres, MetresOutOfRange, Mix,
     ModulationIndex, ModulationIndexOutOfRange, Pan, PanOutOfRange, Phase, PhaseIncrement,
     PhaseStep, PlaybackRate, PlaybackRateOutOfRange, Q, Radians, ReadPosition, ReadRate, Resonance,
-    RunningPhase, SamplePosition, SampleRate, SampleRateOutOfRange, SampleSpan,
-    SampleSpanOutOfRange, Seconds, Semitones, Speed, SpeedOutOfRange, Spread, SpreadOutOfRange,
-    SrcRatio, StereoBalance, StereoWidth, StereoWidthOutOfRange, StretchFactor, TimecodeFrames,
-    Unit, Velocity,
+    ResonanceOutOfRange, RunningPhase, SamplePosition, SampleRate, SampleRateOutOfRange,
+    SampleSpan, SampleSpanOutOfRange, Seconds, Semitones, Speed, SpeedOutOfRange, Spread,
+    SpreadOutOfRange, SrcRatio, StereoBalance, StereoWidth, StereoWidthOutOfRange, StretchFactor,
+    TimecodeFrames, Unit, Velocity,
 };
 pub use units::{Interval, Quantity};
