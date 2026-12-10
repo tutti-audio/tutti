@@ -723,14 +723,16 @@ fn every_proc_answers_cannot_do_until_the_host_publishes() {
 }
 
 /// An installed, initialized AU that has rendered one block with a published
-/// transport and a pending locate; the caller holds `AU_LOCK`.
+/// transport, then had a locate published between blocks (so the render cannot
+/// have consumed it); the caller holds `AU_LOCK`.
 fn rendered_published_au() -> Au {
     let mut au = DELAY.open(RATE, BLOCK);
     au.install_host_callbacks().expect("install");
-    assert!(au.set_transport(&transport().tempo(Bpm::of(133.0)), true));
+    assert!(au.set_transport(&transport().tempo(Bpm::of(133.0)), false));
     let input = silence(2, BLOCK as usize);
     let mut output = silence(2, BLOCK as usize);
     render(&mut au, &input, &mut output, BLOCK).expect("render");
+    assert!(au.set_transport(&transport().tempo(Bpm::of(133.0)), true));
     au
 }
 

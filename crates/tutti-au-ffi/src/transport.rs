@@ -190,7 +190,8 @@ impl TransportState {
     }
 
     /// Publishes a new transport snapshot, from any thread; the procs read it
-    /// only while a render of the unit is in flight. Atomic stores only, so it never allocates, locks or waits. One writer at a time.
+    /// only while a render of the unit is in flight. Atomic stores only, so it
+    /// never allocates, locks or waits. One writer at a time.
     ///
     /// Ordering is deliberate: every value field is stored *before*
     /// `state_changed`, so an AU that observes the changed flag is guaranteed to
@@ -268,8 +269,7 @@ impl TransportState {
 
     /// Whether a transport is published: [`set_transport`](Self::set_transport)
     /// has run, and [`withdraw`](Self::withdraw) has not since. Only then, and
-    /// while a render of the unit is in flight, do the
-    /// procs answer with values.
+    /// while a render of the unit is in flight, do the procs answer with values.
     pub fn is_published(&self) -> bool {
         self.published.load(Ordering::Acquire)
     }
@@ -367,7 +367,9 @@ impl TransportState {
     }
 
     /// Pulls the four procs once, the way AudioToolbox does, with this state
-    /// as `hostUserData` and every out-param a valid local.
+    /// as `hostUserData` and every out-param a valid local. The pull enters the
+    /// unit's render gate for its call, so a gate that is not open answers
+    /// "cannot do" from every proc.
     ///
     /// A safe door for a test above this crate, which forbids `unsafe`: the
     /// procs and the user data are this state's own, so the call is sound by
