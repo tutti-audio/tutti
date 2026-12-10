@@ -155,9 +155,9 @@ fn load_probe(
 fn graph_of(client: PluginClient) -> (Renderer, tutti_plugin_host::PluginControls) {
     let layout = |n: usize| ChannelLayout::from_count(u16::try_from(n).expect("a few ports"));
     let mut g = GraphBuilder::new(layout(client.inputs()), layout(client.outputs()));
-    let (key, controls) = g.add_with_controls(client.bind(
-        tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-    ));
+    let (key, controls) = g.add_with_controls(client.bind(tutti_timeline::TempoReader::constant(
+        tutti_units::Bpm::of(120.0),
+    )));
     g.pipe_input(key).pipe_output(key);
     let renderer = g
         .renderer(Prepare::new(
@@ -498,7 +498,7 @@ fn half_chunk_rig(
 ) {
     let controls = client.controls();
     let node = tutti_graph_node::IntoNode::into_node(client.bind(
-        tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
+        tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)),
     ))
     .0;
     let mut unit = tutti_node_contract::Direct::boxed(node, SampleRate::of(SAMPLE_RATE), BLOCK);

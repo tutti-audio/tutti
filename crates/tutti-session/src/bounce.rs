@@ -1264,7 +1264,7 @@ impl ExportClock {
     fn offline(&self) -> OfflineTransport {
         match &self.0 {
             Clock::Frozen => OfflineTransport::new(Arc::new(Stopped(Arc::new(
-                TempoMap::constant(tutti_units::Bpm::default()).expect("120 BPM is a map"),
+                TempoMap::constant(tutti_units::Bpm::default()),
             )))),
             Clock::Timeline { timeline, .. } => timeline.clone(),
         }
@@ -2585,7 +2585,7 @@ mod tests {
     /// conversion's code.
     #[test]
     fn a_range_in_beats_is_the_frames_the_map_puts_between_them() {
-        let constant = TempoMap::constant(Bpm::of(120.0)).unwrap();
+        let constant = TempoMap::constant(Bpm::of(120.0));
         let (start, length) = span(
             Range::Beats(Beat::new(1.0), Beat::new(3.0)),
             None,
@@ -2611,7 +2611,7 @@ mod tests {
     /// 61 935 484 frames, where an `f32` second count lands on another frame.
     #[test]
     fn seconds_and_frames_are_the_span_they_name() {
-        let map = TempoMap::constant(Bpm::of(120.0)).unwrap();
+        let map = TempoMap::constant(Bpm::of(120.0));
         let by_seconds = span(
             Range::Seconds(Seconds::new(1.0), Seconds::new(3.0)),
             None,
@@ -2646,7 +2646,7 @@ mod tests {
     /// none set is `NoRange`; the transport's loop is its beats.
     #[test]
     fn a_range_that_is_not_a_span_is_refused() {
-        let map = TempoMap::constant(Bpm::of(120.0)).unwrap();
+        let map = TempoMap::constant(Bpm::of(120.0));
         let go = |r| span(r, None, &map, RATE);
         for bad in [f64::NAN, f64::INFINITY, -1.0] {
             assert_eq!(
@@ -2873,7 +2873,7 @@ mod tests {
                 session
                     .transport_handle()
                     .tempo()
-                    .to(tutti_tempo::TempoMap::constant(Bpm::of(90.0)).unwrap()),
+                    .to(tutti_tempo::TempoMap::constant(Bpm::of(90.0))),
             )
             .expect("a tempo write is accepted");
         let seen: Arc<Mutex<Option<(tutti_units::Beat, Bpm)>>> = Arc::default();
@@ -2906,7 +2906,7 @@ mod tests {
         let before = session
             .get(session.transport_handle().tempo().effective())
             .unwrap();
-        let written = Arc::new(tutti_tempo::TempoMap::constant(Bpm::of(75.0)).unwrap());
+        let written = Arc::new(tutti_tempo::TempoMap::constant(Bpm::of(75.0)));
         session
             .set(session.transport_handle().tempo().to(Arc::clone(&written)))
             .expect("a tempo write is accepted");

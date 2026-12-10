@@ -2,9 +2,9 @@
 
 use super::*;
 
-/// Tempo in beats per minute: finite and above zero.
+/// Tempo in beats per minute: finite and at least the smallest normal `f64`.
 ///
-/// [`new`](Self::new) refuses NaN, the infinities, zero and negative numbers;
+/// [`new`](Self::new) refuses NaN, the infinities, zero, negative numbers and subnormals;
 /// there is no musical ceiling or floor here (a UI limit such as 20 to 999 is
 /// the caller's). Distinct from `Hz`: beats/minute, not cycles/second.
 ///
@@ -30,7 +30,7 @@ use super::*;
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
 #[derive(Clone, Copy, Debug, PartialEq, Ranged)]
-#[ranged(error = BpmOutOfRange, what = "a tempo: finite and above zero", valid = |raw| raw > 0.0 && raw < f64::INFINITY)]
+#[ranged(error = BpmOutOfRange, what = "a tempo: finite and at least the smallest normal f64", valid = |raw| raw >= f64::MIN_POSITIVE && raw < f64::INFINITY)]
 pub struct Bpm(f64);
 
 // NOT `Additive`: the difference of two tempos is not a tempo, and
@@ -114,7 +114,7 @@ impl Bpm {
     /// use tutti_units::{Bpm, SampleRate};
     /// let rate = SampleRate::of(48_000.0);
     /// assert_eq!(Bpm::of(120.0).frames_per_beat(rate).map(|f| f.get()), Some(24_000.0));
-    /// assert_eq!(Bpm::of(f64::from_bits(1)).frames_per_beat(rate), None);
+    /// assert_eq!(Bpm::of(f64::MIN_POSITIVE).frames_per_beat(rate), None);
     /// ```
     #[inline]
     #[must_use]

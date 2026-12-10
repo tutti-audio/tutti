@@ -27,9 +27,7 @@ const LEVEL: ParamId = ParamId::new(1);
 const OTHER: ParamId = ParamId::new(2);
 
 fn tempo() -> TempoReader {
-    TempoReader::fixed(Arc::new(
-        TempoMap::constant(Bpm::of(120.0)).expect("a tempo"),
-    ))
+    TempoReader::fixed(Arc::new(TempoMap::constant(Bpm::of(120.0))))
 }
 
 fn cc74(param: ParamId) -> MidiAssignment {

@@ -13,7 +13,7 @@ use tutti_units::{Beat, Bpm, Frame, Seconds};
 /// given, not `bpm / 60 * 60`.
 #[test]
 fn step_is_beats_over_rate() {
-    let m = TempoMap::constant(Bpm::of(120.0)).unwrap();
+    let m = TempoMap::constant(Bpm::of(120.0));
     assert_eq!(m.seconds_at(Beat::new(4.0)).get(), 2.0);
     assert_eq!(
         m.view(R).frame_at_or_after(Beat::new(4.0)),
@@ -31,7 +31,7 @@ fn step_is_beats_over_rate() {
         "no frame before 0"
     );
     for bpm in [60.8, 61.3, 61.9, 133.3] {
-        let m = TempoMap::constant(Bpm::of(bpm)).unwrap();
+        let m = TempoMap::constant(Bpm::of(bpm));
         assert_eq!(m.tempo_at(Beat::new(3.0)), Bpm::of(bpm));
         assert_eq!(m.tempo_at_seconds(Seconds::new(1.0)), Bpm::of(bpm));
     }
@@ -43,7 +43,7 @@ fn step_is_beats_over_rate() {
 /// span, not read at an end (which would say 48 000 or 96 000).
 #[test]
 fn frames_between_integrates_the_tempo_over_the_span() {
-    let m = TempoMap::constant(Bpm::of(120.0)).unwrap();
+    let m = TempoMap::constant(Bpm::of(120.0));
     assert_eq!(
         m.view(R).frames_between(Beat::new(0.0), Beat::new(1.0)),
         24_000
@@ -69,7 +69,7 @@ fn frames_between_integrates_the_tempo_over_the_span() {
 /// span 2e-6 frame past, beyond the tolerance, is the next frame.
 #[test]
 fn frames_between_lands_on_a_frame_within_the_tolerance() {
-    let m = TempoMap::constant(Bpm::of(120.0)).unwrap();
+    let m = TempoMap::constant(Bpm::of(120.0));
     let within = Beat::new((1.0 + 5e-7) / 24_000.0);
     let beyond = Beat::new((1.0 + 2e-6) / 24_000.0);
     assert_eq!(m.view(R).frames_between(Beat::new(0.0), within), 1);
@@ -309,14 +309,11 @@ fn refusals() {
     ] {
         assert_eq!(Bpm::new(bad), None, "{bad}");
     }
-    // The smallest tempos the type holds: a beat's rate underflows to zero for
-    // the smallest, which the map refuses as unrepresentable, and the next
-    // one up builds.
+    // The smallest tempo the type holds builds a one-point map and reads back.
     assert_eq!(
-        TempoMap::constant(Bpm::of(f64::from_bits(1))).unwrap_err(),
-        TempoError::Unrepresentable(0)
+        TempoMap::constant(Bpm::of(f64::MIN_POSITIVE)).constant_tempo(),
+        Some(Bpm::of(f64::MIN_POSITIVE))
     );
-    assert!(TempoMap::constant(Bpm::of(f64::MIN_POSITIVE)).is_ok());
     for beat in [0.0, -1.0, f64::NAN, f64::INFINITY] {
         assert_eq!(
             TempoMap::new([pt(0.0, 120.0, Step), pt(beat, 90.0, Step)]).unwrap_err(),
@@ -525,7 +522,7 @@ fn an_edit_at_negative_zero_replaces_the_first_point() {
 #[test]
 fn constant_tempo_is_the_single_points_tempo_to_the_bit() {
     let odd = Bpm::of(97.123_456_789_012_35);
-    assert_eq!(TempoMap::constant(odd).unwrap().constant_tempo(), Some(odd));
+    assert_eq!(TempoMap::constant(odd).constant_tempo(), Some(odd));
     for shape in [
         Transition::Step,
         Transition::RampTime { end: None },

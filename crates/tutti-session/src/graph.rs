@@ -3907,7 +3907,7 @@ mod tail_tests {
 /// A tempo reader over a constant 120 BPM, for a graph built by hand.
 #[cfg(all(test, feature = "plugin"))]
 fn test_tempo() -> tutti_timeline::TempoReader {
-    let map = tutti_tempo::TempoMap::constant(tutti_units::Bpm::of(120.0)).expect("a tempo");
+    let map = tutti_tempo::TempoMap::constant(tutti_units::Bpm::of(120.0));
     tutti_timeline::TempoReader::fixed(Arc::new(map))
 }
 

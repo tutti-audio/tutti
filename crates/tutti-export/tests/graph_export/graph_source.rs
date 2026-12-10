@@ -609,7 +609,7 @@ fn the_graph_reads_the_render_clocks_transport() {
     let start = 4.0;
     let timeline = OfflineTimeline::new(&OfflineTimelineConfig {
         start_beat: Beat::new(start),
-        tempo_map: Arc::new(TempoMap::constant(Bpm::of(120.0)).expect("a tempo")),
+        tempo_map: Arc::new(TempoMap::constant(Bpm::of(120.0))),
         sample_rate: RATE,
         loop_range: None,
     });
@@ -681,7 +681,7 @@ fn tone_at(i: usize) -> f32 {
 fn timeline() -> Arc<OfflineTimeline> {
     Arc::new(OfflineTimeline::new(&OfflineTimelineConfig {
         start_beat: Beat::new(0.0),
-        tempo_map: Arc::new(TempoMap::constant(Bpm::of(120.0)).expect("a tempo")),
+        tempo_map: Arc::new(TempoMap::constant(Bpm::of(120.0))),
         sample_rate: RATE,
         loop_range: None,
     }))

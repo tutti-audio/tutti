@@ -502,7 +502,7 @@ fn a_29_97_drop_frame_file_counts_frames_at_30000_over_1001() {
 fn a_tempo_change_in_the_session_moves_an_smpte_files_beats_not_its_seconds() {
     let bytes = smpte_smf(0xE728, &[&ESCAPE_AT_1000]);
     let mut s = session();
-    let map = TempoMap::constant(Bpm::of(60.0)).expect("a tempo");
+    let map = TempoMap::constant(Bpm::of(60.0));
     s.set(s.transport_handle().tempo().to(map)).expect("sets");
     let _published = s.update();
     let loaded = tutti_fixtures::block_on(s.midi().load_midi(bytes)).expect("loads");

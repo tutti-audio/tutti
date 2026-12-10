@@ -1402,7 +1402,7 @@ mod tests {
             .expect("the reader is held");
 
         let kept = Arc::new(Mutex::new(Vec::new()));
-        let map = Arc::new(TempoMap::constant(Bpm::of(120.0)).unwrap());
+        let map = Arc::new(TempoMap::constant(Bpm::of(120.0)));
         let pump = Pump::<ToSink<Keep>, f32> {
             reader,
             writer: SinkWriter::open(Keep(Arc::clone(&kept)), ChannelLayout::MONO).unwrap(),

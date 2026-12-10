@@ -466,7 +466,7 @@ mod tests {
     }
 
     fn constant(bpm: f64) -> std::sync::Arc<TempoMap> {
-        std::sync::Arc::new(TempoMap::constant(Bpm::of(bpm)).expect("a tempo"))
+        std::sync::Arc::new(TempoMap::constant(Bpm::of(bpm)))
     }
 
     /// One audio side per transport, through any clone, and it comes back

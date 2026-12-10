@@ -653,7 +653,7 @@ pub(crate) fn public_api_cmd(package: &str) -> String {
 
 /// The `tutti-book` examples that write a sound the book plays, each run with
 /// `book/src/sounds` as its one argument.
-const BOOK_SOUNDS: &[&str] = &["getting_started"];
+const BOOK_SOUNDS: &[&str] = &["getting_started", "units"];
 
 impl Planner<'_> {
     fn run(&mut self, c: Cmd) {

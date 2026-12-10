@@ -101,7 +101,7 @@ fn a_general_midi_bounce_ends_at_the_rooms_tail_after_the_reverb_is_last_fed() {
     let programme = (0.7 * RATE) as usize;
     let timeline = Arc::new(OfflineTimeline::new(&OfflineTimelineConfig {
         start_beat: Beat::new(0.0),
-        tempo_map: Arc::new(tutti_tempo::TempoMap::constant(Bpm::of(90.0)).expect("a tempo")),
+        tempo_map: Arc::new(tutti_tempo::TempoMap::constant(Bpm::of(90.0))),
         sample_rate: SampleRate::of(RATE),
         loop_range: None,
     }));

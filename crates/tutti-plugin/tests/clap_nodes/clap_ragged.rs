@@ -41,9 +41,9 @@ fn fork_rig(max_block: usize) -> (Rig, tutti_plugin_host::PluginHandle) {
     let probe = load_probe(SAMPLE_RATE);
     let fork = probe
         .client
-        .fork_instance(
-            tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
-        )
+        .fork_instance(tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(
+            120.0,
+        )))
         .expect("the probe forks");
     (Rig::offline(fork, SAMPLE_RATE, max_block), probe.handle)
 }

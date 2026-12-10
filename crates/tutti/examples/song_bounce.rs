@@ -69,7 +69,7 @@ fn song(dir: &std::path::Path) -> Result<Written, Error> {
     s.set(
         s.transport_handle()
             .tempo()
-            .to(tutti::tempo::TempoMap::constant(Bpm::of(120.0)).expect("120 BPM is a map")),
+            .to(tutti::tempo::TempoMap::constant(Bpm::of(120.0))),
     )
     .expect("not following");
 

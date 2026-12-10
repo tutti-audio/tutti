@@ -24,7 +24,7 @@
 //! `kVstPpqPosValid` does arithmetic with it. Each position bit is therefore
 //! gated on the field being finite (JUCE's `setFromOptional` is the same
 //! shape). The tempo and the signature are the exceptions, because their
-//! *types* do the work (a `Bpm` is finite and above zero, a `TimeSignature`
+//! *types* do the work (a `Bpm` is finite and at least the smallest normal `f64`, a `TimeSignature`
 //! is in range) — see [`build_vst2_time_info`].
 //!
 //! **`TRANSPORT_CHANGED` is a claim about the *transition*.** Per the SDK it
@@ -66,7 +66,7 @@ pub(crate) fn build_vst2_time_info(
     // are non-`Option` — that argument shipped `tempo = 0, kVstTempoValid` to
     // plugins — but because `TimeSignature` and `Bpm` are validated newtypes
     // whose constructors refuse a value outside the legal range: a signature
-    // is in range, and a tempo is finite and above zero (plugins divide by
+    // is in range, and a tempo is finite and at least the smallest normal f64 (plugins divide by
     // it). There is no representable invalid one, so the claim is always true.
     // A `Beat` is not checked, so each position bit is gated on finiteness.
     let mut flags = F::TIME_SIG_VALID | F::TEMPO_VALID;

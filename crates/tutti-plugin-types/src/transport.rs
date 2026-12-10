@@ -122,7 +122,7 @@ pub struct TransportFlags {
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MusicalTiming {
-    /// Tempo at the playhead: finite and above zero, by the type.
+    /// Tempo at the playhead: finite and at least the smallest normal `f64`, by the type.
     pub tempo: Bpm,
     /// How the tempo moves across the block this snapshot opens, in BPM per
     /// sample, until the next transport event: CLAP's `tempo_inc`. `0.0` for
@@ -771,7 +771,7 @@ mod tests {
     /// seconds still move**: 12 000 frames at 48 kHz are a quarter second.
     #[test]
     fn advanced_holds_the_beat_at_a_tempo_with_no_frames_per_beat() {
-        let slow = Bpm::of(f64::from_bits(1));
+        let slow = Bpm::of(f64::MIN_POSITIVE);
         let t = rolling().tempo(slow).advanced(Samples::new(12_000));
         assert_eq!(t.position.beat, Beat::new(3.5));
         assert_eq!(t.position.seconds, Seconds::new(2.0));

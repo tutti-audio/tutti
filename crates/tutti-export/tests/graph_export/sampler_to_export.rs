@@ -102,7 +102,7 @@ fn tone(frames: usize) -> Arc<Wave> {
 fn voice_graph(stretch: f64, cents: f64) -> (RenderGraph, Arc<OfflineTimeline>) {
     let transport = Arc::new(OfflineTimeline::new(&OfflineTimelineConfig {
         start_beat: Beat::new(0.0),
-        tempo_map: Arc::new(TempoMap::constant(Bpm::of(TEMPO)).expect("a tempo")),
+        tempo_map: Arc::new(TempoMap::constant(Bpm::of(TEMPO))),
         sample_rate: SampleRate::of(SR),
         loop_range: None,
     }));

@@ -42,9 +42,7 @@ struct Rig {
 }
 
 fn tempo() -> TempoReader {
-    TempoReader::fixed(Arc::new(
-        TempoMap::constant(Bpm::of(120.0)).expect("a tempo"),
-    ))
+    TempoReader::fixed(Arc::new(TempoMap::constant(Bpm::of(120.0))))
 }
 
 impl Rig {
