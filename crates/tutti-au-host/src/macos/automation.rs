@@ -8,10 +8,13 @@
 //! (`AUComponent.h`). So the block's points cannot be written from `render`
 //! before it calls `AudioUnitRender`: they are staged here, and the notify the
 //! activation installs ([`schedule_pending`]) hands them to the unit from inside
-//! that call. A queue's points are linear breakpoints, so each segment between
-//! two points at different offsets is one ramped event (start value, end value,
-//! start offset, duration in frames) and a step or a lone point is an immediate
-//! event.
+//! that call. A queue's points are linear breakpoints. A parameter the unit
+//! flagged `kAudioUnitParameterFlag_CanRamp` gets each segment between two
+//! points at different offsets as one ramped event (start value, end value,
+//! start offset, duration in frames) and a step or a lone point as an
+//! immediate event; any other parameter gets each point as an immediate event
+//! at its frame, because the unit answers a ramped event on it without
+//! applying a ramp.
 //!
 //! The points are staged once per block, at their block frames. A block cut into
 //! pieces renders once per piece: [`Stage::arm`] names the piece's window before
@@ -38,6 +41,27 @@ use tutti_plugin_types::fake::{at_frame, unit_value};
 const EVENT_ROOM: usize = 4096;
 /// Parameters one block can stage.
 const RUN_ROOM: usize = 256;
+
+/// How a parameter's points are scheduled, chosen from what its unit flagged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Delivery {
+    /// The parameter is flagged `kAudioUnitParameterFlag_CanRamp`: a ramped
+    /// event per segment.
+    Ramped,
+    /// The parameter is not: an immediate event per point.
+    PerPoint,
+}
+
+impl Delivery {
+    /// The delivery for a parameter that `can_ramp` or not.
+    pub(crate) fn of(can_ramp: bool) -> Self {
+        if can_ramp {
+            Self::Ramped
+        } else {
+            Self::PerPoint
+        }
+    }
+}
 
 /// One block's staged automation.
 pub(crate) struct Stage {
@@ -93,12 +117,18 @@ impl Stage {
         self.window = None;
     }
 
-    /// Stages `queue` for parameter `id`, in plain units: a ramped event for
-    /// each segment between two points at different offsets, and an immediate
-    /// event for a lone point and for the value a step lands on. `false` when
-    /// it does not fit, with nothing staged, for the caller to write the
-    /// parameter at the head instead.
-    pub(crate) fn stage(&mut self, queue: &ParameterQueue, bounds: ParamBounds) -> bool {
+    /// Stages `queue` for its parameter, in plain units. [`Delivery::Ramped`]
+    /// gives a ramped event for each segment between two points at different
+    /// offsets, and an immediate event for a lone point and for the value a
+    /// step lands on; [`Delivery::PerPoint`] gives one immediate event per
+    /// point at its frame. `false` when it does not fit, with nothing staged,
+    /// for the caller to write the parameter at the head instead.
+    pub(crate) fn stage(
+        &mut self,
+        queue: &ParameterQueue,
+        bounds: ParamBounds,
+        delivery: Delivery,
+    ) -> bool {
         let points = queue.points.len();
         if points == 0 {
             return true;
@@ -112,7 +142,12 @@ impl Stage {
         let plain = |i: usize| bounds.word(points[i].value);
         for i in 0..points.len() {
             let next = i + 1;
-            if next < points.len() && offset(next) > offset(i) {
+            if delivery == Delivery::PerPoint {
+                self.events.push(ParamEvent::Immediate {
+                    buffer_offset: offset(i) as u32,
+                    value: plain(i),
+                });
+            } else if next < points.len() && offset(next) > offset(i) {
                 self.events.push(ParamEvent::Ramped {
                     start_buffer_offset: offset(i),
                     duration_frames: (offset(next) - offset(i)) as u32,
@@ -262,20 +297,26 @@ mod tests {
         drained_in(stage, window(0, 1_024))
     }
 
-    /// A segment between two points at different offsets is one ramped event
-    /// with its start and end values in the AU's plain units, its start offset
-    /// and its length in frames; a lone point is an immediate event. Two
-    /// parameters keep their own runs.
+    /// A rampable parameter: a segment between two points at different offsets
+    /// is one ramped event with its start and end values in the AU's plain
+    /// units, its start offset and its length in frames; a lone point is an
+    /// immediate event. Two parameters keep their own runs.
+    ///
+    /// Spec: tutti.params.au#4
     #[test]
-    fn a_segment_is_a_ramp_and_a_lone_point_is_immediate() {
+    fn a_rampable_segment_is_a_ramp_and_a_lone_point_is_immediate() {
         let stage = Stage::shared();
         let mut stage = stage.borrow_mut();
         let bounds = ParamBounds {
             min: 0.0,
             max: 100.0,
         };
-        assert!(stage.stage(&queue(7, &[(3, 0.5), (25, 0.75), (30, 0.25)]), bounds));
-        assert!(stage.stage(&queue(9, &[(4, 0.25)]), bounds));
+        assert!(stage.stage(
+            &queue(7, &[(3, 0.5), (25, 0.75), (30, 0.25)]),
+            bounds,
+            Delivery::Ramped
+        ));
+        assert!(stage.stage(&queue(9, &[(4, 0.25)]), bounds, Delivery::Ramped));
 
         assert_eq!(
             drained(&mut stage),
@@ -325,8 +366,12 @@ mod tests {
             min: 0.0,
             max: 100.0,
         };
-        assert!(stage.stage(&queue(7, &[(3, 0.5), (25, 0.75), (30, 0.25)]), bounds));
-        assert!(stage.stage(&queue(9, &[(20, 0.25)]), bounds));
+        assert!(stage.stage(
+            &queue(7, &[(3, 0.5), (25, 0.75), (30, 0.25)]),
+            bounds,
+            Delivery::Ramped
+        ));
+        assert!(stage.stage(&queue(9, &[(20, 0.25)]), bounds, Delivery::Ramped));
 
         let mut none = Vec::new();
         stage.drain(|id, events| none.push((id, events.to_vec())));
@@ -383,7 +428,7 @@ mod tests {
         let stage = Stage::shared();
         let mut stage = stage.borrow_mut();
         let bounds = ParamBounds { min: 0.0, max: 1.0 };
-        assert!(stage.stage(&queue(1, &[(4, 0.5)]), bounds));
+        assert!(stage.stage(&queue(1, &[(4, 0.5)]), bounds, Delivery::Ramped));
         stage.arm(window(0, 16));
         assert_eq!(stage.pending(), 1);
         stage.disarm();
@@ -400,8 +445,16 @@ mod tests {
         let stage = Stage::shared();
         let mut stage = stage.borrow_mut();
         let bounds = ParamBounds { min: 0.0, max: 1.0 };
-        assert!(stage.stage(&queue(1, &[(0, 0.0), (10, 0.5), (10, 1.0)]), bounds));
-        assert!(stage.stage(&queue(2, &[(10, 0.25), (10, 0.5), (30, 1.0)]), bounds));
+        assert!(stage.stage(
+            &queue(1, &[(0, 0.0), (10, 0.5), (10, 1.0)]),
+            bounds,
+            Delivery::Ramped
+        ));
+        assert!(stage.stage(
+            &queue(2, &[(10, 0.25), (10, 0.5), (30, 1.0)]),
+            bounds,
+            Delivery::Ramped
+        ));
         assert_eq!(
             drained(&mut stage),
             [
@@ -444,7 +497,96 @@ mod tests {
         for offset in 0..=EVENT_ROOM as i32 {
             assert!(too_many.add_point(at_frame(offset), unit_value(0.5)));
         }
-        assert!(!stage.stage(&too_many, bounds));
+        assert!(!stage.stage(&too_many, bounds, Delivery::Ramped));
+        assert!(drained(&mut stage).is_empty());
+        assert!(stage.ends().is_empty());
+    }
+
+    const PLAIN: ParamBounds = ParamBounds {
+        min: 0.0,
+        max: 100.0,
+    };
+
+    fn immediate(buffer_offset: u32, value: f32) -> ParamEvent {
+        ParamEvent::Immediate {
+            buffer_offset,
+            value,
+        }
+    }
+
+    /// A parameter without `kAudioUnitParameterFlag_CanRamp` gets each point as
+    /// an immediate event at its frame, in the AU's plain units, and ends on
+    /// the last point.
+    ///
+    /// Spec: tutti.params.au#4, tutti.params.deliver#7
+    #[test]
+    fn a_parameter_that_cannot_ramp_gets_each_point_at_its_frame() {
+        let stage = Stage::shared();
+        let mut stage = stage.borrow_mut();
+        let points = [(3, 0.5), (25, 0.75), (30, 0.25)];
+        assert!(stage.stage(&queue(7, &points), PLAIN, Delivery::PerPoint));
+        assert_eq!(
+            drained(&mut stage),
+            [(
+                7,
+                vec![immediate(3, 50.0), immediate(25, 75.0), immediate(30, 25.0)]
+            )]
+        );
+        assert_eq!(stage.ends(), [(7, 25.0)]);
+    }
+
+    /// Each per-point immediate event is in the one window that holds its frame.
+    ///
+    /// Spec: tutti.params.deliver#7
+    #[test]
+    fn a_per_point_event_is_in_the_one_window_holding_its_frame() {
+        let stage = Stage::shared();
+        let mut stage = stage.borrow_mut();
+        let points = [(3, 0.5), (25, 0.75), (30, 0.25)];
+        assert!(stage.stage(&queue(7, &points), PLAIN, Delivery::PerPoint));
+        assert_eq!(
+            drained_in(&mut stage, window(0, 16)),
+            [(7, vec![immediate(3, 50.0)])]
+        );
+        assert_eq!(
+            drained_in(&mut stage, window(16, 16)),
+            [(7, vec![immediate(9, 75.0), immediate(14, 25.0)])]
+        );
+        assert!(drained_in(&mut stage, window(32, 16)).is_empty());
+    }
+
+    /// Points at one frame stay in queue order as immediate events.
+    ///
+    /// Spec: tutti.params.deliver#7
+    #[test]
+    fn per_point_events_at_one_frame_keep_queue_order() {
+        let stage = Stage::shared();
+        let mut stage = stage.borrow_mut();
+        let points = [(10, 0.25), (10, 0.5), (10, 1.0)];
+        assert!(stage.stage(&queue(1, &points), PLAIN, Delivery::PerPoint));
+        assert_eq!(
+            drained(&mut stage),
+            [(
+                1,
+                vec![
+                    immediate(10, 25.0),
+                    immediate(10, 50.0),
+                    immediate(10, 100.0)
+                ]
+            )]
+        );
+    }
+
+    /// A queue too big for the room stages nothing under either delivery.
+    #[test]
+    fn a_per_point_queue_that_does_not_fit_stages_nothing() {
+        let stage = Stage::shared();
+        let mut stage = stage.borrow_mut();
+        let mut too_many = ParameterQueue::with_capacity(ParamId::new(1), EVENT_ROOM + 1);
+        for offset in 0..=EVENT_ROOM as i32 {
+            assert!(too_many.add_point(at_frame(offset), unit_value(0.5)));
+        }
+        assert!(!stage.stage(&too_many, PLAIN, Delivery::PerPoint));
         assert!(drained(&mut stage).is_empty());
         assert!(stage.ends().is_empty());
     }
