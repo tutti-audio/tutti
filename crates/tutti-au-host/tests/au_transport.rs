@@ -45,10 +45,12 @@
 #![cfg(target_os = "macos")]
 
 use std::os::raw::c_void;
+use std::sync::Arc;
 use tutti_au_ffi::Scope;
-use tutti_rt::Mutex;
+use tutti_rt::{GateGuard, Mutex, RenderGate};
 
 mod support;
+use support::au::Au;
 use support::corpus::{
     DELAY, DYNAMICS, EFFECTS, INSTRUMENTS, MATRIX_REVERB, NO_TAIL_EFFECTS, TAIL_EFFECTS,
     TAIL_UNSUPPORTED, TAILLESS_UNITS, render, silence,
@@ -80,6 +82,21 @@ fn cycle(start: f64, end: f64) -> LoopRegion {
     LoopRegion::new(LoopRange::new(Beat::new(start), Beat::new(end)).expect("a loop"))
 }
 const BLOCK: u32 = 512;
+
+/// A render of `gate` in flight until the guard drops: the gate is opened first.
+fn in_render(gate: &RenderGate) -> GateGuard<'_> {
+    gate.begin_open().expect("a new gate is closed").finish();
+    gate.enter().expect("the gate is open")
+}
+
+/// A state over a fresh, closed gate, and the gate.
+fn fresh_state() -> (TransportState, Arc<RenderGate>) {
+    let gate = Arc::new(RenderGate::new());
+    (
+        TransportState::new(tutti_fixtures::panic_tally(), Arc::clone(&gate)),
+        gate,
+    )
+}
 
 // ------------------------------------------------------------------ tail time
 
@@ -390,7 +407,8 @@ fn transport_survives_initialize_and_uninitialize() {
 /// while reaching the AU as the wrong quantity.
 #[test]
 fn every_transport_field_reaches_the_callbacks() {
-    let state = TransportState::new(tutti_fixtures::panic_tally());
+    let (state, gate) = fresh_state();
+    let _render = in_render(&gate);
     let info = transport()
         .tempo(Bpm::of(137.5))
         .playing(true)
@@ -438,7 +456,8 @@ fn every_transport_field_reaches_the_callbacks() {
 /// its v2 would hand two plugins two different views of the same transport.
 #[test]
 fn the_two_transport_procs_agree() {
-    let state = TransportState::new(tutti_fixtures::panic_tally());
+    let (state, gate) = fresh_state();
+    let _render = in_render(&gate);
     let info = transport()
         .tempo(Bpm::of(100.0))
         .playing(true)
@@ -470,7 +489,8 @@ fn out_is_recording_reads_armed_or_recording() {
         (false, true, true),
         (true, true, true),
     ] {
-        let state = TransportState::new(tutti_fixtures::panic_tally());
+        let (state, gate) = fresh_state();
+        let _render = in_render(&gate);
         state.set_transport(&transport().armed(armed).recording(recording), false);
         let procs = TestProcs::install(&state);
         assert_eq!(
@@ -491,7 +511,8 @@ fn out_is_recording_reads_armed_or_recording() {
 /// jumps the playhead, which is the bug the flag exists to prevent.
 #[test]
 fn the_locate_flag_is_consumed_exactly_once() {
-    let state = TransportState::new(tutti_fixtures::panic_tally());
+    let (state, gate) = fresh_state();
+    let _render = in_render(&gate);
     let procs = TestProcs::install(&state);
 
     // A transport is published, but no locate.
@@ -534,7 +555,8 @@ fn the_locate_flag_is_consumed_exactly_once() {
 /// dereference on the render thread.
 #[test]
 fn callbacks_tolerate_null_out_params() {
-    let state = TransportState::new(tutti_fixtures::panic_tally());
+    let (state, gate) = fresh_state();
+    let _render = in_render(&gate);
     state.set_transport(&transport().tempo(Bpm::of(120.0)), true);
     let procs = TestProcs::install(&state);
 
@@ -598,7 +620,8 @@ fn callbacks_tolerate_null_out_params() {
 /// a proc with a null `hostUserData`.
 #[test]
 fn callbacks_refuse_a_null_user_data() {
-    let state = TransportState::new(tutti_fixtures::panic_tally());
+    let (state, gate) = fresh_state();
+    let _render = in_render(&gate);
     let procs = TestProcs::install(&state);
     let mut beat = 0.0f64;
     let mut tempo = 0.0f64;
@@ -618,22 +641,10 @@ fn callbacks_refuse_a_null_user_data() {
 /// `kAudioUnitErr_CannotDoInCurrentContext`.
 const CANNOT_DO: i32 = -10863;
 
-/// Until the host publishes a transport every proc answers
-/// `kAudioUnitErr_CannotDoInCurrentContext` and writes nothing; the first
-/// `set_transport` turns all four to `noErr`.
-///
-/// The header designates that status for "the host cannot provide the
-/// requested information". Answering `noErr` with a made-up 120 BPM, beat 0
-/// instead would have a tempo-synced AU lock to a tempo nobody chose. Nothing
-/// is consumed either: a pending locate must still be there for the first real
-/// answer. `set_samples_to_next_beat` alone is not a publish.
-#[test]
-fn every_proc_answers_cannot_do_until_the_host_publishes() {
-    let state = TransportState::new(tutti_fixtures::panic_tally());
-    let procs = TestProcs::install(&state);
-    assert!(!state.is_published());
-
-    let probe = |procs: &TestProcs| unsafe {
+/// Pulls the four procs with every out-param a sentinel: the four statuses, and
+/// whether every out-param is still its sentinel.
+fn pull_all(procs: &TestProcs) -> ([i32; 4], bool) {
+    unsafe {
         let (mut beat, mut tempo) = (-1.0f64, -1.0f64);
         let (mut delta, mut num, mut den, mut downbeat) = (7u32, 7.0f32, 7u32, -1.0f64);
         let (mut playing, mut recording, mut changed, mut cycling) = (9u8, 9u8, 9u8, 9u8);
@@ -676,10 +687,27 @@ fn every_proc_answers_cannot_do_until_the_host_publishes() {
             && [playing, recording, changed, cycling] == [9; 4]
             && [sample, c0, c1] == [-1.0; 3];
         (statuses, untouched)
-    };
+    }
+}
+
+/// Until the host publishes a transport every proc answers
+/// `kAudioUnitErr_CannotDoInCurrentContext` and writes nothing; the first
+/// `set_transport` turns all four to `noErr`.
+///
+/// The header designates that status for "the host cannot provide the
+/// requested information". Answering `noErr` with a made-up 120 BPM, beat 0
+/// instead would have a tempo-synced AU lock to a tempo nobody chose. Nothing
+/// is consumed either: a pending locate must still be there for the first real
+/// answer. `set_samples_to_next_beat` alone is not a publish.
+#[test]
+fn every_proc_answers_cannot_do_until_the_host_publishes() {
+    let (state, gate) = fresh_state();
+    let _render = in_render(&gate);
+    let procs = TestProcs::install(&state);
+    assert!(!state.is_published());
 
     state.set_samples_to_next_beat(100);
-    let (statuses, untouched) = probe(&procs);
+    let (statuses, untouched) = pull_all(&procs);
     assert_eq!(statuses, [CANNOT_DO; 4], "nothing published yet");
     assert!(
         untouched,
@@ -689,8 +717,59 @@ fn every_proc_answers_cannot_do_until_the_host_publishes() {
 
     state.set_transport(&transport().tempo(Bpm::of(133.0)), true);
     assert!(state.is_published());
-    let (statuses, _) = probe(&procs);
+    let (statuses, _) = pull_all(&procs);
     assert_eq!(statuses, [0; 4], "published");
+    assert_eq!(procs.beat_and_tempo().1, 133.0);
+}
+
+/// An installed, initialized AU that has rendered one block with a published
+/// transport and a pending locate; the caller holds `AU_LOCK`.
+fn rendered_published_au() -> Au {
+    let mut au = DELAY.open(RATE, BLOCK);
+    au.install_host_callbacks().expect("install");
+    assert!(au.set_transport(&transport().tempo(Bpm::of(133.0)), true));
+    let input = silence(2, BLOCK as usize);
+    let mut output = silence(2, BLOCK as usize);
+    render(&mut au, &input, &mut output, BLOCK).expect("render");
+    au
+}
+
+/// **Outside a render every proc answers cannot-do**: an installed, initialized
+/// AU that has rendered a published block gets `kAudioUnitErr_CannotDoInCurrentContext`
+/// from each of the four procs between blocks, nothing is written, the locate
+/// is not consumed and the published snapshot stays published.
+/// Spec: tutti.transport.au#1
+#[test]
+fn the_procs_answer_cannot_do_between_blocks() {
+    let _g = AU_LOCK.lock();
+    let au = rendered_published_au();
+    let state = au.transport().expect("installed");
+    let procs = TestProcs::install(state);
+    let (statuses, untouched) = pull_all(&procs);
+    assert_eq!(
+        statuses, [CANNOT_DO; 4],
+        "no render of the unit is in flight"
+    );
+    assert!(untouched, "an unanswered pull writes no out-param");
+    assert!(state.is_published(), "a refused pull leaves the snapshot");
+    assert!(
+        state.state_changed_pending(),
+        "a refused pull consumes no locate"
+    );
+}
+
+/// **Inside a render the procs answer with the published values**: the same AU,
+/// the same procs, with a render of its unit held in flight.
+/// Spec: tutti.transport.au#1
+#[test]
+fn the_procs_answer_the_published_transport_inside_a_render() {
+    let _g = AU_LOCK.lock();
+    let au = rendered_published_au();
+    let _render = au.unit().rendering().expect("the unit is initialized");
+    let state = au.transport().expect("installed");
+    let procs = TestProcs::install(state);
+    let (statuses, _) = pull_all(&procs);
+    assert_eq!(statuses, [0; 4], "a render is in flight");
     assert_eq!(procs.beat_and_tempo().1, 133.0);
 }
 

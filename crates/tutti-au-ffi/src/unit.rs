@@ -53,8 +53,10 @@ pub(crate) struct Inner {
     /// once `AudioUnitInitialize` has succeeded, closed again once
     /// `AudioUnitUninitialize` has. Every render this crate makes runs inside an
     /// admission ([`Unit::rendering`]), so an uninitialize waits for them, and a
-    /// MIDI-output withdrawal holds the gate closed across its free.
-    gate: RenderGate,
+    /// MIDI-output withdrawal holds the gate closed across its free. Shared by
+    /// `Arc` so the host transport callbacks read whether a render is in
+    /// flight ([`RenderGate::in_flight`]) without owning the unit.
+    gate: Arc<RenderGate>,
 }
 
 // SAFETY: the instance is an opaque handle into AudioToolbox. Nothing in Rust
@@ -140,7 +142,7 @@ impl Unit {
                 home: std::thread::current().id(),
                 work: work.clone(),
                 midi_output: std::sync::atomic::AtomicBool::new(false),
-                gate: RenderGate::new(),
+                gate: Arc::new(RenderGate::new()),
             }),
             _not_sync: PhantomData,
         })
@@ -285,6 +287,11 @@ impl Unit {
     /// keeps [`AuMidiOutput::withdraw`](crate::AuMidiOutput::withdraw) refusing.
     pub fn rendering(&self) -> Option<GateGuard<'_>> {
         self.inner.gate.enter()
+    }
+
+    /// The unit's render gate, shared with the transport callbacks.
+    pub(crate) fn gate(&self) -> Arc<RenderGate> {
+        Arc::clone(&self.inner.gate)
     }
 
     /// The unit's `kAudioUnitProperty_LastRenderError`, when it is readable and
