@@ -773,13 +773,13 @@ trampoline!(
     |cb| cb.transport_request(time_signature_request(numerator, denominator))
 );
 
-/// A `request_tempo` value that is not a tempo (not finite, or not above
-/// zero) or a `request_time_signature` that is not a meter (a numerator
+/// A `request_tempo` value that is not a tempo (not finite, or below the smallest
+/// normal `f64`) or a `request_time_signature` that is not a meter (a numerator
 /// outside `1..=64`, a denominator that is not a power of two in `1..=64`).
 #[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]
 pub enum TransportRefusal {
-    /// `request_tempo` asked for a tempo that is not finite or not above zero.
-    #[error("tempo {0} is not a finite tempo above zero")]
+    /// `request_tempo` asked for a tempo that is not finite or below the smallest normal `f64`.
+    #[error("tempo {0} is not a finite tempo of at least the smallest normal f64")]
     Tempo(f64),
     /// `request_time_signature` asked for a meter outside the ranges.
     #[error("time signature {numerator}/{denominator} is not a meter")]

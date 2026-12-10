@@ -122,7 +122,7 @@ pub struct TransportFlags {
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct MusicalTiming {
-    /// Tempo at the playhead: finite and above zero, by the type.
+    /// Tempo at the playhead: finite and at least the smallest normal `f64`, by the type.
     pub tempo: Bpm,
     /// How the tempo moves across the block this snapshot opens, in BPM per
     /// sample, until the next transport event: CLAP's `tempo_inc`. `0.0` for

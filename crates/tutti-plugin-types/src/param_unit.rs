@@ -114,7 +114,7 @@ impl ParamUnit {
     /// | Unit | The declared range must be |
     /// |---|---|
     /// | `Hertz`, `Seconds`, `Milliseconds`, `Beats`, `LinearGain`, `PlaybackRate` | non-negative (`min >= 0`) |
-    /// | `Bpm` | positive (`min > 0`) |
+    /// | `Bpm` | at least the smallest normal `f64` (`Bpm::new(min)` accepts it) |
     /// | `Percent` | inside `-100..=100` |
     /// | `Pan` | inside `-1..=1` |
     /// | `MidiNote`, `MidiController` | inside `0..=127` |
@@ -134,7 +134,7 @@ impl ParamUnit {
             | Self::Beats
             | Self::LinearGain
             | Self::PlaybackRate => min >= 0.0,
-            Self::Bpm => min > 0.0,
+            Self::Bpm => Bpm::new(min).is_some(),
             Self::Percent => min >= -100.0 && max <= 100.0,
             Self::Pan => min >= -1.0 && max <= 1.0,
             Self::MidiNote | Self::MidiController => min >= 0.0 && max <= 127.0,
@@ -370,7 +370,7 @@ mod tests {
     #[test]
     fn a_range_that_does_not_fit_is_refused() {
         use ParamUnit as U;
-        let rows: [(U, f64, f64, bool); 24] = [
+        let rows: [(U, f64, f64, bool); 26] = [
             (U::Hertz, 20.0, 20_000.0, true),
             (U::Hertz, -1.0, 20_000.0, false),
             (U::Hertz, 0.0, f64::INFINITY, false),
@@ -389,6 +389,8 @@ mod tests {
             (U::Milliseconds, 0.0, 500.0, true),
             (U::Bpm, 20.0, 300.0, true),
             (U::Bpm, 0.0, 300.0, false),
+            (U::Bpm, 1e-310, 300.0, false),
+            (U::Bpm, f64::MIN_POSITIVE, 300.0, true),
             (U::MidiNote, 0.0, 127.0, true),
             (U::MidiController, 0.0, 128.0, false),
             (U::Decibels, -96.0, 24.0, true),

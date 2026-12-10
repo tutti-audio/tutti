@@ -210,7 +210,7 @@ impl Run {
     }
 }
 
-/// Whether `t` moves: it plays (a `Bpm` is finite and above zero).
+/// Whether `t` moves: it plays (a `Bpm` is finite and at least the smallest normal `f64`).
 fn rolls(t: &TransportPosition) -> bool {
     t.playing
 }
