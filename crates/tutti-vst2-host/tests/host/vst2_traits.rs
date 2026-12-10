@@ -4,6 +4,7 @@
 //! The plugin's switches, capture and trace are process-global, so every test
 //! holds [`PROBE_LOCK`].
 
+use crate::probe::{call_void, preset_trace, probe_call, read_capture, set_switch_bool, trace};
 use std::sync::MutexGuard;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use tutti_buffers::InputOutput;
@@ -27,7 +28,7 @@ use tutti_ump::{Address, MidiChannel, MidiGroup};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 use tutti_vst2_host::{Vst2Controller, Vst2Loaded, Vst2Processor};
-use tutti_vst2_test_plugin::{ProcessCapture, ProcessEntry};
+use tutti_vst2_test_plugin::ProcessEntry;
 
 static PROBE_LOCK: Mutex<()> = Mutex::new(());
 
@@ -55,10 +56,10 @@ impl Probe {
         // SAFETY: the lock is held, so nothing else reads or writes the
         // environment.
         unsafe { std::env::remove_var("TUTTI_VST2_PROBE_F64") };
-        call("tutti_vst2_probe_reset_capture");
-        call("tutti_vst2_probe_reset_switches");
-        call("tutti_vst2_probe_reset_trace");
-        call("tutti_vst2_probe_reset_close_count");
+        call_void(b"tutti_vst2_probe_reset_capture\0");
+        call_void(b"tutti_vst2_probe_reset_switches\0");
+        call_void(b"tutti_vst2_probe_reset_trace\0");
+        call_void(b"tutti_vst2_probe_reset_close_count\0");
         Probe { _lock: lock }
     }
 
@@ -93,96 +94,32 @@ impl Probe {
     }
 }
 
-/// Calls one of the probe's `extern "C"` exports through `dlopen`: the linked
-/// rlib is a separate image with separate statics. The handle is leaked so the
-/// image stays mapped and the write survives.
-fn with_symbol<R>(symbol: &str, f: impl FnOnce(*mut std::ffi::c_void) -> R) -> R {
-    let name = format!("{symbol}\0");
-    let path = tutti_fixtures::vst2_probe();
-    // SAFETY: the path is the cdylib this crate's dev-dependency built.
-    let lib = unsafe { libloading::Library::new(path) }.expect("re-open reference plugin");
-    // SAFETY: the symbol names are the probe's `#[no_mangle]` exports.
-    let sym: libloading::Symbol<*mut std::ffi::c_void> =
-        unsafe { lib.get(name.as_bytes()) }.unwrap_or_else(|e| panic!("probe lacks {symbol}: {e}"));
-    let r = f(*sym);
-    std::mem::forget(lib);
-    r
-}
-
-fn call(symbol: &str) {
-    with_symbol(symbol, |p| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: extern "C" fn() = unsafe { std::mem::transmute(p) };
-        f();
-    });
-}
-
-fn set_flag(symbol: &str, on: bool) {
-    with_symbol(symbol, |p| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: extern "C" fn(bool) = unsafe { std::mem::transmute(p) };
-        f(on);
-    });
-}
-
 fn set_late_latency(samples: i32) {
-    with_symbol("tutti_vst2_probe_set_late_latency", |p| {
+    probe_call(b"tutti_vst2_probe_set_late_latency\0", |sym| {
         // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: extern "C" fn(i32) = unsafe { std::mem::transmute(p) };
+        let f: extern "C" fn(i32) = unsafe { std::mem::transmute(*sym) };
         f(samples);
     });
 }
 
 fn fire_io_changed(latency: i32, inputs: i32) -> isize {
-    with_symbol("tutti_vst2_probe_fire_io_changed", |p| {
+    probe_call(b"tutti_vst2_probe_fire_io_changed\0", |sym| {
         // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: extern "C" fn(i32, i32) -> isize = unsafe { std::mem::transmute(p) };
+        let f: extern "C" fn(i32, i32) -> isize = unsafe { std::mem::transmute(*sym) };
         f(latency, inputs)
     })
 }
 
-fn capture() -> ProcessCapture {
-    let mut cap = ProcessCapture::empty();
-    with_symbol("tutti_vst2_probe_capture", |p| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: unsafe extern "C" fn(*mut ProcessCapture) -> bool =
-            unsafe { std::mem::transmute(p) };
-        // SAFETY: `f` is the probe's capture export; it writes one
-        // `ProcessCapture` through the pointer, and `cap` is a live local.
-        unsafe { f(&mut cap) };
-    });
-    cap
-}
-
 fn close_count() -> u32 {
-    with_symbol("tutti_vst2_probe_close_count", |p| {
+    probe_call(b"tutti_vst2_probe_close_count\0", |sym| {
         // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: extern "C" fn() -> u32 = unsafe { std::mem::transmute(p) };
+        let f: extern "C" fn() -> u32 = unsafe { std::mem::transmute(*sym) };
         f()
     })
 }
 
-/// The lifecycle trace as `(opcode, value)`, oldest first.
-fn trace() -> Vec<(i32, i32)> {
-    let len = with_symbol("tutti_vst2_probe_trace_len", |p| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: extern "C" fn() -> u32 = unsafe { std::mem::transmute(p) };
-        f()
-    });
-    (0..len)
-        .map(|i| {
-            let packed = with_symbol("tutti_vst2_probe_trace_at", |p| {
-                // SAFETY: the probe exports this symbol with exactly this signature.
-                let f: extern "C" fn(u32) -> i64 = unsafe { std::mem::transmute(p) };
-                f(i)
-            });
-            ((packed >> 32) as i32, packed as i32)
-        })
-        .collect()
-}
-
 fn clear_trace() {
-    call("tutti_vst2_probe_reset_trace");
+    call_void(b"tutti_vst2_probe_reset_trace\0");
 }
 
 /// What `trace()` holds of `opcode`, as values.
@@ -211,21 +148,6 @@ fn render_f32(processor: &mut Vst2Processor, ctx: &ProcessContext<'_>) -> Vec<Ve
     };
     processor.process(&mut io).expect("the block renders");
     vec![left.to_vec(), right.to_vec()]
-}
-
-/// The probe's record of the program opcodes it received, in order: [`preset_event`]s.
-fn preset_trace() -> Vec<i32> {
-    let packed = with_symbol("tutti_vst2_probe_preset_trace", |p| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: extern "C" fn() -> i32 = unsafe { std::mem::transmute(p) };
-        f()
-    });
-    let len = with_symbol("tutti_vst2_probe_preset_trace_len", |p| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: extern "C" fn() -> i32 = unsafe { std::mem::transmute(p) };
-        f()
-    });
-    (0..len).map(|i| (packed >> (i * 2)) & 0b11).collect()
 }
 
 /// The program opcodes `preset_trace` records. Mirrored from the probe.
@@ -270,7 +192,7 @@ fn activation_splits_the_plugin_and_renders_through_the_trait() {
     let out = render_f32(&mut processor, &ProcessContext::new());
     assert!(out[0].iter().all(|&v| v == 1.0), "{:?}", &out[0][..4]);
     assert!(out[1].iter().all(|&v| v == 101.0), "{:?}", &out[1][..4]);
-    assert_eq!(capture().entry, ProcessEntry::Replacing);
+    assert_eq!(read_capture().entry, ProcessEntry::Replacing);
     drop(rejoin(processor, controller));
 }
 
@@ -281,10 +203,14 @@ fn activation_splits_the_plugin_and_renders_through_the_trait() {
 fn describing_a_plugin_does_not_resume_it() {
     let probe = Probe::acquire();
     let (processor, controller) = probe.activate();
-    assert_eq!(capture().resume_count, 1, "the capture sees an activation");
+    assert_eq!(
+        read_capture().resume_count,
+        1,
+        "the capture sees an activation"
+    );
     drop(rejoin(processor, controller));
 
-    call("tutti_vst2_probe_reset_capture");
+    call_void(b"tutti_vst2_probe_reset_capture\0");
     let plugins = Vst2Loaded::describe(main_thread(), tutti_fixtures::vst2_probe())
         .expect("describes")
         .plugins()
@@ -298,7 +224,7 @@ fn describing_a_plugin_does_not_resume_it() {
         tutti_plugin_types::PluginId::Vst2(tutti_vst2_test_plugin::PROBE_UNIQUE_ID as u32)
     );
     assert_eq!(
-        capture().resume_count,
+        read_capture().resume_count,
         0,
         "a description resumed the plugin"
     );
@@ -320,7 +246,7 @@ fn a_64_bit_activation_is_entered_at_64_and_refuses_a_32_bit_block() {
         .load()
         .activate(main_thread(), wanted)
         .expect("activates");
-    assert_eq!(capture().set_precision_value, 1, "told 64-bit");
+    assert_eq!(read_capture().set_precision_value, 1, "told 64-bit");
 
     let input = [0.0f64; BLOCK];
     let mut left = [0.0f64; BLOCK];
@@ -341,10 +267,10 @@ fn a_64_bit_activation_is_entered_at_64_and_refuses_a_32_bit_block() {
             out: &mut out,
         })
         .expect("the 64-bit block renders");
-    assert_eq!(capture().entry, ProcessEntry::ReplacingF64);
+    assert_eq!(read_capture().entry, ProcessEntry::ReplacingF64);
     assert!(left.iter().all(|&v| v == 1.0));
 
-    let calls = capture().process_calls;
+    let calls = read_capture().process_calls;
     let input32 = [0.0f32; BLOCK];
     let mut left32 = [0.0f32; BLOCK];
     let mut right32 = [0.0f32; BLOCK];
@@ -361,7 +287,11 @@ fn a_64_bit_activation_is_entered_at_64_and_refuses_a_32_bit_block() {
         out: &mut out,
     });
     assert!(matches!(refused, Err(PluginError::Block(_))), "{refused:?}");
-    assert_eq!(capture().process_calls, calls, "the plugin was not entered");
+    assert_eq!(
+        read_capture().process_calls,
+        calls,
+        "the plugin was not entered"
+    );
     drop(rejoin(processor, controller));
 }
 
@@ -371,7 +301,7 @@ fn a_64_bit_activation_is_entered_at_64_and_refuses_a_32_bit_block() {
 fn a_32_bit_activation_refuses_a_64_bit_block() {
     let probe = Probe::acquire();
     let (mut processor, controller) = probe.activate();
-    let calls = capture().process_calls;
+    let calls = read_capture().process_calls;
 
     let input = [0.0f64; BLOCK];
     let mut left = [0.0f64; BLOCK];
@@ -391,7 +321,11 @@ fn a_32_bit_activation_refuses_a_64_bit_block() {
         out: &mut out,
     });
     assert!(matches!(refused, Err(PluginError::Block(_))), "{refused:?}");
-    assert_eq!(capture().process_calls, calls, "the plugin was not entered");
+    assert_eq!(
+        read_capture().process_calls,
+        calls,
+        "the plugin was not entered"
+    );
     assert!(left.iter().all(|&v| v == 0.0), "the outputs are untouched");
     drop(rejoin(processor, controller));
 }
@@ -413,7 +347,7 @@ fn no_prepare_holds_a_block_that_is_none() {
     } = loaded
         .activate(main_thread(), prepare())
         .expect("a valid rate");
-    assert_eq!(capture().resume_count, 1, "the first resume");
+    assert_eq!(read_capture().resume_count, 1, "the first resume");
     drop(rejoin(processor, controller));
 }
 
@@ -468,11 +402,11 @@ fn a_controller_write_is_direct_and_automation_lands_at_the_block_head() {
 fn automation_is_a_host_write_and_its_echo_is_not_reported() {
     let probe = Probe::acquire();
     let (mut processor, mut controller) = probe.activate();
-    set_flag("tutti_vst2_probe_set_echo_set_parameter", true);
+    set_switch_bool(b"tutti_vst2_probe_set_echo_set_parameter\0", true);
     let mut changes = ParameterChanges::reserved(1, 2);
     changes.add_change(ParamId::new(0), at_frame(0), unit_value(0.5));
     render_f32(&mut processor, &ProcessContext::new().params(&changes));
-    set_flag("tutti_vst2_probe_set_echo_set_parameter", false);
+    set_switch_bool(b"tutti_vst2_probe_set_echo_set_parameter\0", false);
     let mut edits = Vec::new();
     controller.take_reported_edits(main_thread(), &mut edits);
     assert_eq!(edits, Vec::new());
@@ -781,7 +715,7 @@ fn a_snapshots_values_are_host_writes_and_its_program_is_bracketed() {
     let probe = Probe::acquire();
     let mut loaded = probe.load();
     let state = parameter_state(1, &[0.25, 0.75]);
-    set_flag("tutti_vst2_probe_set_echo_set_parameter", true);
+    set_switch_bool(b"tutti_vst2_probe_set_echo_set_parameter\0", true);
     Writes::load_state(
         &mut loaded,
         main_thread(),
@@ -789,7 +723,7 @@ fn a_snapshots_values_are_host_writes_and_its_program_is_bracketed() {
         tutti_plugin_types::StateUse::Project,
     )
     .expect("restores");
-    set_flag("tutti_vst2_probe_set_echo_set_parameter", false);
+    set_switch_bool(b"tutti_vst2_probe_set_echo_set_parameter\0", false);
 
     assert_eq!(
         preset_trace(),
@@ -882,7 +816,7 @@ fn the_render_mode_changes_live_without_a_restart() {
         .activate(main_thread(), wanted)
         .expect("activates");
     render_f32(&mut processor, &ProcessContext::new());
-    assert_eq!(capture().process_level, 4, "offline");
+    assert_eq!(read_capture().process_level, 4, "offline");
     assert!(controller.loaded().is_offline_render());
 
     assert_eq!(
@@ -892,8 +826,8 @@ fn the_render_mode_changes_live_without_a_restart() {
         tutti_plugin_types::ModeTold::Answered(tutti_plugin_types::ModeAnswer::Took)
     );
     render_f32(&mut processor, &ProcessContext::new());
-    assert_eq!(capture().process_level, 2, "realtime");
-    let cap = capture();
+    assert_eq!(read_capture().process_level, 2, "realtime");
+    let cap = read_capture();
     assert_eq!((cap.resume_count, cap.suspend_count), (1, 0), "no restart");
     drop(rejoin(processor, controller));
 }
@@ -914,7 +848,11 @@ fn the_automation_mode_reaches_the_plugin_as_state_and_time_info_flags() {
         ..ProcessContext::new()
     };
     render_f32(&mut processor, &ctx);
-    assert_eq!(capture().automation_state, 1, "off before any mode is set");
+    assert_eq!(
+        read_capture().automation_state,
+        1,
+        "off before any mode is set"
+    );
 
     for (mode, state, reading, writing) in [
         (AutomationMode::Reading, 2, true, false),
@@ -926,7 +864,7 @@ fn the_automation_mode_reaches_the_plugin_as_state_and_time_info_flags() {
             .plugin_mut()
             .set_automation_state(main_thread(), mode);
         render_f32(&mut processor, &ctx);
-        let cap = capture();
+        let cap = read_capture();
         assert_eq!(cap.automation_state, state, "{mode:?} state");
         assert_eq!(
             cap.time_flags & AUTOMATION_READING != 0,
@@ -939,7 +877,7 @@ fn the_automation_mode_reaches_the_plugin_as_state_and_time_info_flags() {
             "{mode:?}"
         );
     }
-    let cap = capture();
+    let cap = read_capture();
     assert_eq!((cap.resume_count, cap.suspend_count), (1, 0), "no restart");
     drop(rejoin(processor, controller));
 }
@@ -964,7 +902,7 @@ fn smpte_is_not_claimed_when_a_plugin_asks_for_it() {
 
     render_f32(&mut processor, &ctx);
 
-    let cap = capture();
+    let cap = read_capture();
     assert!(cap.time_info_present);
     assert_ne!(cap.time_flags & PLAYING, 0, "the snapshot is the live one");
     assert_eq!(cap.time_flags & SMPTE_VALID, 0, "no SMPTE is claimed");
@@ -988,9 +926,9 @@ fn a_rejoin_keeps_the_transport_the_plugin_reads() {
         ..ProcessContext::new()
     };
     render_f32(&mut processor, &ctx(&stopped));
-    assert!(capture().time_info_present);
+    assert!(read_capture().time_info_present);
     assert_eq!(
-        capture().time_flags & TRANSPORT_CHANGED,
+        read_capture().time_flags & TRANSPORT_CHANGED,
         0,
         "the first block has no predecessor"
     );
@@ -1004,7 +942,7 @@ fn a_rejoin_keeps_the_transport_the_plugin_reads() {
         .activate(main_thread(), prepare())
         .expect("activates again");
     render_f32(&mut processor, &ctx(&playing));
-    let cap = capture();
+    let cap = read_capture();
     assert!(cap.time_info_present, "the plugin still reads the writer");
     assert_ne!(
         cap.time_flags & TRANSPORT_CHANGED,
@@ -1188,9 +1126,9 @@ fn a_state_carries_the_program_and_a_restore_selects_it_first() {
 fn a_size_window_request_reaches_the_resize_slot() {
     let probe = Probe::acquire();
     let (processor, mut controller) = probe.activate();
-    let answered = with_symbol("tutti_vst2_probe_request_size_window", |p| {
+    let answered = probe_call(b"tutti_vst2_probe_request_size_window\0", |sym| {
         // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: extern "C" fn(i32, i32) -> isize = unsafe { std::mem::transmute(p) };
+        let f: extern "C" fn(i32, i32) -> isize = unsafe { std::mem::transmute(*sym) };
         f(900, 640)
     });
     assert_eq!(answered, 1, "supported");
@@ -1212,7 +1150,7 @@ fn a_size_window_request_reaches_the_resize_slot() {
 #[test]
 fn a_display_update_raised_during_activation_reaches_the_host() {
     let probe = Probe::acquire();
-    set_flag("tutti_vst2_probe_set_fire_update_display", true);
+    set_switch_bool(b"tutti_vst2_probe_set_fire_update_display\0", true);
     let mut driven = Driven::activated(&probe);
     driven.pass();
     assert!(
@@ -1253,7 +1191,7 @@ fn a_rate_change_that_moves_the_latency_is_told() {
         "{:?}",
         driven.notices
     );
-    assert_eq!(capture().sample_rate, 96_000.0);
+    assert_eq!(read_capture().sample_rate, 96_000.0);
 }
 
 /// The three types are `Send` for a server that builds them on one thread and

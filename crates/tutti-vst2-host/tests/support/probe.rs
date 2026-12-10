@@ -4,6 +4,8 @@
 
 #![allow(dead_code)]
 
+use tutti_vst2_test_plugin::ProcessCapture;
+
 /// Call one of the probe's exports through `dlopen`: the linked rlib is a
 /// separate image with separate statics, and only the cdylib's globals see the
 /// host's calls.
@@ -51,4 +53,76 @@ pub(crate) fn set_switch_i32(symbol: &[u8], value: i32) {
         let f: extern "C" fn(i32) = unsafe { std::mem::transmute(*sym) };
         f(value);
     });
+}
+
+/// Call an `extern "C" fn(bool)` switch of the probe.
+pub(crate) fn set_switch_bool(symbol: &[u8], value: bool) {
+    probe_call(symbol, |sym| {
+        // SAFETY: the probe exports this symbol with exactly this signature.
+        let f: extern "C" fn(bool) = unsafe { std::mem::transmute(*sym) };
+        f(value);
+    });
+}
+
+/// Call an `extern "C" fn(u32)` switch of the probe.
+pub(crate) fn set_switch_u32(symbol: &[u8], value: u32) {
+    probe_call(symbol, |sym| {
+        // SAFETY: the probe exports this symbol with exactly this signature.
+        let f: extern "C" fn(u32) = unsafe { std::mem::transmute(*sym) };
+        f(value);
+    });
+}
+
+/// Clear the probe's capture and its switches.
+pub(crate) fn reset_probe() {
+    call_void(b"tutti_vst2_probe_reset_capture\0");
+    call_void(b"tutti_vst2_probe_reset_switches\0");
+}
+
+/// What the probe recorded of its last process call.
+pub(crate) fn read_capture() -> ProcessCapture {
+    let mut cap = ProcessCapture::empty();
+    probe_call(b"tutti_vst2_probe_capture\0", |sym| {
+        // SAFETY: the probe exports this symbol with exactly this signature.
+        let f: unsafe extern "C" fn(*mut ProcessCapture) -> bool =
+            unsafe { std::mem::transmute(*sym) };
+        // SAFETY: `f` is the probe's capture export; it writes one
+        // `ProcessCapture` through the pointer, and `cap` is a live local.
+        unsafe { f(&mut cap) }
+    });
+    cap
+}
+
+/// The lifecycle trace as `(opcode, value)`, oldest first.
+pub(crate) fn trace() -> Vec<(i32, i32)> {
+    let len = probe_call(b"tutti_vst2_probe_trace_len\0", |sym| {
+        // SAFETY: the probe exports this symbol with exactly this signature.
+        let f: extern "C" fn() -> u32 = unsafe { std::mem::transmute(*sym) };
+        f()
+    });
+    (0..len)
+        .map(|i| {
+            let packed = probe_call(b"tutti_vst2_probe_trace_at\0", |sym| {
+                // SAFETY: the probe exports this symbol with exactly this signature.
+                let f: extern "C" fn(u32) -> i64 = unsafe { std::mem::transmute(*sym) };
+                f(i)
+            });
+            ((packed >> 32) as i32, packed as i32)
+        })
+        .collect()
+}
+
+/// The program opcodes the probe received, two bits each, oldest first.
+pub(crate) fn preset_trace() -> Vec<i32> {
+    let packed = probe_call(b"tutti_vst2_probe_preset_trace\0", |sym| {
+        // SAFETY: the probe exports this symbol with exactly this signature.
+        let f: extern "C" fn() -> i32 = unsafe { std::mem::transmute(*sym) };
+        f()
+    });
+    let len = probe_call(b"tutti_vst2_probe_preset_trace_len\0", |sym| {
+        // SAFETY: the probe exports this symbol with exactly this signature.
+        let f: extern "C" fn() -> i32 = unsafe { std::mem::transmute(*sym) };
+        f()
+    });
+    (0..len).map(|i| (packed >> (i * 2)) & 0b11).collect()
 }

@@ -37,7 +37,6 @@
 //! so the risk they carry is small; saying that is better than an assertion
 //! that cannot fail.
 
-use std::path::Path;
 use std::sync::MutexGuard;
 use tutti_fixtures::main_thread;
 use tutti_rt::Mutex;
@@ -46,6 +45,9 @@ use tutti_plugin_types::{Controller, Request, RescanScope};
 
 #[path = "support/active.rs"]
 mod active;
+#[path = "support/probe.rs"]
+mod probe;
+use probe::set_switch_bool;
 
 use active::{Active, ActiveExt};
 
@@ -54,35 +56,6 @@ const BLOCK: usize = 512;
 
 /// Serializes the probe's process-global switches across load→assert.
 static PROBE_LOCK: Mutex<()> = Mutex::new(());
-
-/// Reach a `#[no_mangle]` switch in the probe.
-///
-/// The probe is a cdylib the host `dlopen`s at run time rather than something
-/// this binary links, so its exports are resolved by re-opening the same file.
-fn set_fire_update_display(enable: bool) {
-    let path = Path::new(tutti_fixtures::vst2_probe());
-    // SAFETY: the path is the cdylib this crate's dev-dependency built.
-    let lib = unsafe { libloading::Library::new(path) }
-        .unwrap_or_else(|e| panic!("re-open reference plugin at {path:?}: {e}"));
-    // SAFETY: the probe exports this as `extern "C" fn(bool)`.
-    let sym: libloading::Symbol<*mut std::ffi::c_void> =
-        unsafe { lib.get(b"tutti_vst2_probe_set_fire_update_display\0") }
-            .expect("probe missing symbol tutti_vst2_probe_set_fire_update_display");
-    // SAFETY: the probe exports this symbol with exactly this signature.
-    let f: extern "C" fn(bool) = unsafe { std::mem::transmute(*sym) };
-    f(enable);
-
-    // Leak the handle, deliberately. The switch this just set is a `static` in
-    // the probe's image, and it only survives while that image stays mapped —
-    // dropping `lib` decrements the refcount that keeps it mapped. With no
-    // `Active` holding the probe open at that moment, the value is
-    // written and then discarded with the unload, and the next load maps a
-    // fresh image reading the default.
-    //
-    // Without this the loss reads as flakiness, because it passes whenever
-    // another test's instance happens to keep the image resident.
-    std::mem::forget(lib);
-}
 
 /// Holds the lock and clears the switch on drop, so a failing assertion cannot
 /// leave a display-firing probe behind for the next suite in this binary.
@@ -93,12 +66,12 @@ struct Probe {
 impl Probe {
     fn acquire() -> Self {
         let lock = PROBE_LOCK.lock();
-        set_fire_update_display(false);
+        set_switch_bool(b"tutti_vst2_probe_set_fire_update_display\0", false);
         Probe { _lock: lock }
     }
 
     fn fires_update_display(&self) {
-        set_fire_update_display(true);
+        set_switch_bool(b"tutti_vst2_probe_set_fire_update_display\0", true);
     }
 
     fn load(&self) -> Active {
@@ -108,7 +81,7 @@ impl Probe {
 
 impl Drop for Probe {
     fn drop(&mut self) {
-        set_fire_update_display(false);
+        set_switch_bool(b"tutti_vst2_probe_set_fire_update_display\0", false);
     }
 }
 

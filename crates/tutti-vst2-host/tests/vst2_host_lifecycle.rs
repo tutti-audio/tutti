@@ -37,7 +37,6 @@ use tutti_vst2_host::{
     ArrangementError, Negotiation, Samples, TimeSignature, TransportInfo, Vst2Loaded,
     Vst2ProcessContext,
 };
-use tutti_vst2_test_plugin::ProcessCapture;
 
 #[path = "support/active.rs"]
 mod active;
@@ -45,7 +44,7 @@ mod active;
 mod probe;
 
 use active::{Active, ActiveExt};
-use probe::{call_void, probe_call, set_switch_i32};
+use probe::{call_void, probe_call, read_capture, reset_probe, set_switch_i32, trace};
 use tutti_fixtures::midi;
 
 const SAMPLE_RATE: f64 = 48_000.0;
@@ -81,43 +80,6 @@ fn clear_probe_env() {
         // SAFETY: callers hold `PROBE_LOCK`.
         unsafe { std::env::remove_var(key) };
     }
-}
-
-fn reset_probe() {
-    call_void(b"tutti_vst2_probe_reset_capture\0");
-    call_void(b"tutti_vst2_probe_reset_switches\0");
-}
-
-fn read_capture() -> ProcessCapture {
-    let mut cap = ProcessCapture::empty();
-    probe_call(b"tutti_vst2_probe_capture\0", |sym| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: unsafe extern "C" fn(*mut ProcessCapture) -> bool =
-            unsafe { std::mem::transmute(*sym) };
-        // SAFETY: `f` is the probe's capture export; it writes one
-        // `ProcessCapture` through the pointer, and `cap` is a live local.
-        unsafe { f(&mut cap) }
-    });
-    cap
-}
-
-/// The lifecycle trace as `(opcode, value)`, oldest first.
-fn trace() -> Vec<(i32, i32)> {
-    let len = probe_call(b"tutti_vst2_probe_trace_len\0", |sym| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: extern "C" fn() -> u32 = unsafe { std::mem::transmute(*sym) };
-        f()
-    });
-    (0..len)
-        .map(|i| {
-            let packed = probe_call(b"tutti_vst2_probe_trace_at\0", |sym| {
-                // SAFETY: the probe exports this symbol with exactly this signature.
-                let f: extern "C" fn(u32) -> i64 = unsafe { std::mem::transmute(*sym) };
-                f(i)
-            });
-            ((packed >> 32) as i32, packed as i32)
-        })
-        .collect()
 }
 
 fn clear_trace() {
