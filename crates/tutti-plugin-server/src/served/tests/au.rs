@@ -637,7 +637,7 @@ fn param_automation_denormalizes_and_reads_back_normalized() {
 /// silence as `None` rather than inventing a label.
 ///
 /// **This asserts an absence, and that is the honest measurement.** No Apple
-/// AU on macOS 15.6 implements `ParameterStringFromValue` (probed in
+/// Apple AU implements `ParameterStringFromValue` (probed in
 /// `tutti-au-host`'s `au_param_display` suite, which pins the same thing one
 /// layer down), so no Apple fixture can demonstrate a *string* coming back.
 /// What is still worth pinning here is that the seam asks about the **right

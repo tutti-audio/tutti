@@ -94,7 +94,7 @@ fn assert_invalid_element<T: std::fmt::Debug>(result: Result<T, AuError>, what: 
 
 /// Every Apple effect is exactly one bus in, one bus out.
 ///
-/// Measured across all 22 Apple `aufx` units: input element count
+/// Across all 22 Apple `aufx` units: input element count
 /// 1, output element count 1, without exception. The single-bus render path in
 /// `Au::process` is correct *because* of this, so if it ever stops
 /// holding the render path needs revisiting rather than this assertion relaxing.
@@ -198,7 +198,7 @@ fn instruments_report_no_input_buses() {
 /// renders from silence.
 ///
 /// **This test does not catch a swap to the format-based form, and neither can
-/// any other test on this machine.** Measured across all 132 installed AUs, the
+/// any other test on this machine.** Across all 132 installed AUs, the
 /// two inference methods agree on every single one — 55 with an input element,
 /// 77 without, zero disagreements. So the element-count form is *defensive*:
 /// correct per Apple's model, but with no locally observable behavioural
@@ -300,7 +300,7 @@ fn every_declared_bus_has_a_layout_and_the_next_one_errors() {
                     layout.count()
                 );
             }
-            // The first index past the end. Measured: AudioToolbox answers
+            // The first index past the end. AudioToolbox answers
             // -10877 here for every unit in the corpus.
             assert_invalid_element(
                 au.bus_layout(direction, count),
@@ -586,7 +586,7 @@ fn a_mixer_publishes_a_parameter_strip_per_input_bus() {
 /// hard-wired to element 0, the second write below would land on the first
 /// element and both reads would return `0.75`.
 ///
-/// Measured before writing this: setting input element 0's volume
+/// Setting input element 0's volume
 /// (id 0) to 0.25 and element 1's to 0.75 reads back exactly 0.25 and 0.75.
 #[test]
 fn the_same_parameter_id_on_two_elements_holds_two_values() {
@@ -625,7 +625,7 @@ fn the_same_parameter_id_on_two_elements_holds_two_values() {
 ///
 /// A write that aliased onto element 0 would move a control the user can see
 /// while the caller believed it had addressed a different bus — a corruption
-/// with no error to notice. Measured: AudioToolbox returns -10877 for element
+/// with no error to notice. AudioToolbox returns -10877 for element
 /// 9999 on AUMultiChannelMixer.
 #[test]
 fn a_parameter_write_to_a_missing_element_fails_rather_than_aliasing() {

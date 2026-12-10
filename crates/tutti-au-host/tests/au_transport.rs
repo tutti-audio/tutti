@@ -111,7 +111,7 @@ fn effects_report_their_measured_tail_time() {
         let tolerance = (expected * 1e-4).max(1e-6);
         assert!(
             (tail.get() - expected).abs() <= tolerance,
-            "{}: expected tail {expected}s (measured on macOS 15.6), got {}s",
+            "{}: expected tail {expected}s (pinned), got {}s",
             unit.label,
             tail.get()
         );
@@ -272,7 +272,7 @@ fn tail_time_is_readable_before_initialize() {
 
 /// The property must be accepted across every unit class.
 ///
-/// Measured: all ~35 Apple units accept the write, including the many that never
+/// All ~35 Apple units accept the write, including the many that never
 /// call back. So this asserts the host's struct is *acceptable* to AudioToolbox
 /// — a wrong `size_of` or a malformed struct is rejected here with
 /// `kAudioUnitErr_InvalidPropertyValue`, which is the failure this catches.

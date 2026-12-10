@@ -7,7 +7,7 @@
 //!
 //! ## What is and is not exercised here, stated plainly
 //!
-//! **No AU installed on this machine emits MIDI.** Measured, not assumed: all 138
+//! **No AU installed on this machine emits MIDI.** All 138
 //! registered components were probed for `kAudioUnitProperty_MIDIOutputCallbackInfo`
 //! at global, input and output scope, before and after `AudioUnitInitialize` —
 //! zero publish it. `no_installed_au_publishes_midi_output_info` re-runs that sweep
@@ -250,7 +250,7 @@ fn no_installed_au_publishes_midi_output_info() {
     }
 
     // A silent-skip guard: the sweep must actually have opened a substantial
-    // number of units, or "none publish" is vacuous. Measured: 45 Audio Units
+    // number of units, or "none publish" is vacuous. 45 Audio Units
     // instantiate. The floor is `au_identity`'s, 40.
     assert!(
         probed >= 40,

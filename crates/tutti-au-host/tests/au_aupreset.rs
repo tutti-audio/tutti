@@ -388,8 +388,7 @@ fn a_preset_from_a_different_au_is_refused() {
             ),
             Ok(id) => panic!(
                 "{label}: ACCEPTED a preset belonging to {id:?}. This is the \
-                 corruption path the module exists to close — measured on macOS \
-                 15.6, an AU handed a foreign blob under its own identity adopts \
+                 corruption path the module exists to close — an AU handed a foreign blob under its own identity adopts \
                  garbage parameter values (AUDelay took a 0.5 Hz lowpass cutoff \
                  where it had 15 kHz)."
             ),
@@ -657,7 +656,7 @@ fn an_apple_authored_preset_file_loads_and_applies() {
     let Some(preset) = find_apple_preset_for(&SPATIAL_MIXER) else {
         panic!(
             "no Apple-authored .aupreset found for AUSpatialMixer under {:?}. \
-             55 such files were measured on macOS 15.6; their absence retires \
+             55 such files ship with the OS; their absence retires \
              this suite's only interoperability evidence, so it is reported \
              rather than skipped. If the OS genuinely no longer ships them, \
              replace this with a checked-in fixture authored by another host.",

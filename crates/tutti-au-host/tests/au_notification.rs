@@ -351,7 +351,7 @@ fn a_dropped_listener_stops_delivering() {
 /// `AUParameterListenerNotify(kAUParameterListener_AnyParameter)` call for
 /// exactly this reason, and `Au::set_state` makes it.
 ///
-/// Measured: AUDelay's 183-byte state blob produces notifications for all **4**
+/// AUDelay's 183-byte state blob produces notifications for all **4**
 /// of its parameters, first arriving at ~201 ms.
 #[test]
 fn load_state_notifies_listeners() {
@@ -583,12 +583,12 @@ fn the_reset_residual_is_zero_for_reverb2_and_small_for_matrix_reverb() {
         matrix_after.is_finite(),
         "AUMatrixReverb post-reset peak must be finite, got {matrix_after}"
     );
-    // Measured 0.171456 exactly Bounded above with ~2x headroom
-    // and below at zero-exclusive, so the "re-injects on the next block"
+    // Bounded above with ~2x headroom of 0.171456 and below at
+    // zero-exclusive, so the "re-injects on the next block"
     // behaviour is pinned as a real, non-zero residual.
     assert!(
         matrix_after > 0.0 && matrix_after < 0.35,
-        "AUMatrixReverb's post-reset residual measured 0.171456 (10/10 trials) \
+        "AUMatrixReverb's post-reset residual is 0.171456 \
          — a small but deliberately non-zero re-injection. Got {matrix_after:.6}"
     );
 }
@@ -638,8 +638,7 @@ fn reset_leaves_parameters_untouched() {
 /// `reset` is accepted in the `Loaded` (pre-init) state, and the AU stays
 /// usable afterwards.
 ///
-/// This pins the documented decision on `Au::reset`. Measured on macOS
-/// 15.6: **all nine** corpus units — AUDelay, AUMatrixReverb,
+/// This pins the documented decision on `Au::reset`. **All nine** corpus units — AUDelay, AUMatrixReverb,
 /// AUDynamicsProcessor, AUNBandEQ, AULowpass, AUReverb2, AUDistortion, AUSampler
 /// and DLSMusicDevice — return `noErr` for `AudioUnitReset` before
 /// `AudioUnitInitialize`, and every one initializes and renders normally after.
@@ -662,7 +661,7 @@ fn reset_is_accepted_before_initialize() {
         au.reset().unwrap_or_else(|e| {
             panic!(
                 "{}: reset in the Loaded state failed with {e:?}. All nine \
-                 corpus units accepted it when measured on macOS 15.6; if this \
+                 corpus units accept it; if this \
                  AU now refuses, `Au::reset`'s documented pre-init \
                  contract needs revisiting, not this assertion relaxing.",
                 unit.label

@@ -236,7 +236,6 @@ fn clumped_parameters_resolve_to_section_names() {
 fn distortion_names_its_seven_sections() {
     let _g = AU_LOCK.lock();
     let au = DISTORTION.open(RATE, BLOCK);
-    //
     let expected = [
         (1u32, "Delay"),
         (2, "Ring Modulation"),
@@ -449,7 +448,7 @@ fn the_meter_flag_discriminates_meters_from_controls() {
 /// The two string-conversion properties report the AU's refusal honestly rather
 /// than fabricating a value.
 ///
-/// **Measured: no Apple AU implements either property.** Probed
+/// **No Apple AU implements either property.** Probed
 /// across 15 units × every parameter × the min/mid/max of each range for
 /// `StringFromValue`, and × 5 candidate strings for `ValueFromString`; every call
 /// failed. So the assertion here is `None` — which is the *correct* answer, and

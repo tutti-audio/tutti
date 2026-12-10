@@ -122,8 +122,7 @@ pub(crate) const SOUND_ISOLATION: AuRef = AuRef::effect("AUSoundIsolation", b"vo
 /// second later: a trap in Apple's code, which no `catch_unwind` reaches. Seen in
 /// `au_identity` (run 42947180447) and in `au_midi_map`'s two sweeps, the three
 /// that initialized every unit; never in `au_midi_out`'s, which only
-/// instantiates. A refused rate on a Mac (8 kHz to 384 kHz, measured on macOS
-/// 26.6) fails the same call with the same code and does not trap, so the trap
+/// instantiates. A refused rate on a Mac (8 kHz to 384 kHz) fails the same call with the same code and does not trap, so the trap
 /// follows the runner's failure, not a refused init as such, and cannot be
 /// reproduced here. The unit is still instantiated and probed loaded; only its
 /// initialized phase is left out.
@@ -170,7 +169,7 @@ pub(crate) const MULTI_CHANNEL_MIXER: AuRef = AuRef::mixer("AUMultiChannelMixer"
 /// "any width, but matched" spelling.
 pub(crate) const MULTI_SPLITTER: AuRef = AuRef::mixer("AUMultiSplitter", b"mspl");
 /// A second view-less unit, so the no-editor assertions are not resting on one
-/// AU's behaviour. As for [`MATRIX_REVERB`]:
+/// AU's behaviour. Like [`MATRIX_REVERB`],
 /// `AuEditor::has_editor` is false and `open` fails with
 /// `kAudioUnitErr_InvalidProperty` (-10879).
 pub(crate) const NO_VIEW_SAMPLE_DELAY: AuRef = AuRef::effect("AUSampleDelay", b"sdly");
@@ -224,7 +223,7 @@ pub(crate) const MIXERS: &[AuRef] = &[MATRIX_MIXER, MULTI_CHANNEL_MIXER, MULTI_S
 
 /// Effects paired with the tail time each reports, in seconds.
 ///
-/// Measured at 48 kHz. Pinned as exact values, not merely
+/// At 48 kHz. Pinned as exact values, not merely
 /// "non-zero", because the failure guarded against is reading the *wrong
 /// property* — `TailTime` (20) sits next to `Latency` (12) — and these pairs
 /// disagree with the latency column everywhere it matters (AUMatrixReverb: 10s
@@ -302,7 +301,7 @@ pub(crate) fn all_finite(buffers: &[Vec<f32>]) -> bool {
 /// Units measured to **accept** a 1-channel stream format on every scope they
 /// have, and to `AudioUnitInitialize` at it.
 ///
-/// Measured by setting a mono float32 ASBD and reading it back:
+/// By setting a mono float32 ASBD and reading it back:
 /// these report `mChannelsPerFrame == 1` and initialize with `noErr`. 12 of 15
 /// units probed did; the exceptions are in [`REFUSES_MONO`]. Named rather than
 /// derived at runtime because a host that silently widened mono to stereo
@@ -331,8 +330,7 @@ pub(crate) const REFUSES_MONO: &[AuRef] = &[MATRIX_REVERB, DLS_SYNTH];
 ///
 /// The count and end labels are pinned, not merely "non-empty", because the
 /// failure guarded against is a **truncated or misordered** `CFArray` walk,
-/// which an "at least one string" check would still pass. Measured on macOS
-/// 15.6: AUNBandEQ publishes the same 11 filter names on each of its 8 band
+/// which an "at least one string" check would still pass. AUNBandEQ publishes the same 11 filter names on each of its 8 band
 /// `Type` parameters (ids 2000..=2007; id 2000 is the representative), with
 /// `kAudioUnitParameterFlag_ValuesHaveStrings` **clear** — see
 /// `au_param_display.rs::value_strings_are_not_gated_on_the_flag_that_under_reports`.
@@ -342,7 +340,7 @@ pub(crate) const VALUE_STRING_PARAMS: &[(AuRef, u32, usize, &str, &str)] =
 /// Effects measured to group their parameters, paired with the number of distinct
 /// clumps **claimed by at least one parameter**.
 ///
-/// Counts are pinned so a host that started reporting
+/// The group counts are pinned so a host that started reporting
 /// `clumpID` unconditionally — collapsing every ungrouped parameter into a
 /// phantom clump 0 — is caught, rather than merely one that reports no clumps.
 ///
@@ -488,9 +486,7 @@ pub(crate) fn envelope(buffer: &[f32], segments: usize) -> Vec<f32> {
 
 // ------------------------------------------------- offline / push-render corpus
 //
-// Everything below was measured by a probe example that has since
-// been deleted; the numbers are recorded here because they are the only record.
-// Each list is *named* rather than derived at runtime for the reason
+// Each list below is *named* rather than derived at runtime for the reason
 // `ACCEPTS_MONO` gives: a test that asks the AU what it supports and then asserts
 // agreement with itself passes no matter what the host does.
 
@@ -685,7 +681,7 @@ pub(crate) const MIDI_SYNTH: AuRef = AuRef::instrument("AUMIDISynth", b"msyn");
 /// Units measured to publish `kAudioUnitProperty_SupportedChannelLayoutTags`, as
 /// `(unit, direction-is-output, expected tags)`.
 ///
-/// Measured at 48 kHz / 512 frames, in the `Loaded` state. The
+/// At 48 kHz / 512 frames, in the `Loaded` state. The
 /// exact tag *sequences* are pinned rather than merely "non-empty", for the
 /// reason [`VALUE_STRING_PARAMS`] pins its counts: a truncated or misordered
 /// array walk would still pass an "at least one tag" check.

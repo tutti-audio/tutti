@@ -28,7 +28,7 @@ use crate::status::{CANNOT_DO_IN_CURRENT_CONTEXT, NO_ERR};
 pub(crate) type Boolean = u8;
 
 /// Apple's `HostCallbackInfo`, laid out exactly as
-/// `AudioUnitProperties.h` declares it (line 1264 of the macOS 15.6 SDK).
+/// `AudioUnitProperties.h` declares it.
 ///
 /// `#[repr(C)]` and field order are load-bearing: AudioToolbox reads this
 /// struct by offset. A reordered or differently-typed field would have the AU

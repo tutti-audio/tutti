@@ -228,7 +228,7 @@ impl CfPlist {
 ///
 /// The AU supplies the pointer, and a unit with a corrupt table (a preset array
 /// that is not made of `AUPreset`s, say) hands back non-null words that are not
-/// strings. Measured, not hypothesised: a probe AU returning a `CFArray` of
+/// strings. A probe AU returning a `CFArray` of
 /// `CFData` made `factory_presets` read CF header internals as `presetName`, and
 /// the unchecked conversion killed the test binary with SIGBUS
 /// (`tests/au_misbehaving.rs`). `CFGetTypeID` is the documented way to ask what an

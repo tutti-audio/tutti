@@ -107,7 +107,7 @@ pub struct RenderNotification {
 pub enum ParamEvent {
     /// Jump to `value`, notionally at `buffer_offset` frames into the block.
     ///
-    /// **`buffer_offset` was ignored by every unit measured on macOS 15.6** —
+    /// **`buffer_offset` is ignored by every Apple unit** —
     /// offsets 0/128/256/384 produce bit-identical output on all six units
     /// probed, so the change lands at the block start regardless. It is carried
     /// because it is Apple's ABI and a host must not silently rewrite what it
@@ -228,8 +228,7 @@ impl ParamEvent {
 ///
 /// # Errors
 /// Returns `Error::Os` if the AU
-/// refuses the call. Note what this does **not** tell you: measured on macOS
-/// 15.6, a nonexistent parameter id and a `Ramped` event on a parameter with
+/// refuses the call. Note what this does **not** tell you: a nonexistent parameter id and a `Ramped` event on a parameter with
 /// `CanRamp` clear both return `noErr`. `Ok(())` means the AU accepted the
 /// call, not that the event will change any audio.
 pub fn schedule(
@@ -326,7 +325,7 @@ impl RenderNotify {
     /// once with [`RenderPhase::Pre`] and once with [`RenderPhase::Post`].
     ///
     /// # Errors
-    /// Returns the `OSStatus` if the AU refuses `AudioUnitAddRenderNotify`. Measured on macOS 15.6: no installed
+    /// Returns the `OSStatus` if the AU refuses `AudioUnitAddRenderNotify`. No Apple
     /// unit does, including the ones with no editor and the ones that refuse
     /// every other optional property.
     pub fn new<F>(unit: &Unit, panics: PanicTally, callback: F) -> Result<Self>

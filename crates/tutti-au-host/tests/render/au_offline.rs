@@ -517,7 +517,7 @@ fn the_push_path_renders_audio() {
 
         // 0.5 in; every unit here either passes level through or attenuates, so a
         // floor well below the input catches "rendered nothing" without pinning
-        // any unit's gain. Measured peaks ranged 0.25 (AUMultibandCompressor) to
+        // any unit's gain. Peaks range 0.25 (AUMultibandCompressor) to
         // 0.63 (AUDistortion) at this input.
         assert!(
             max > 0.05,
@@ -544,7 +544,7 @@ fn the_push_path_renders_audio() {
 /// timestamps and frame counts are all right. A path that merely "produced
 /// plausible audio" could still be off by a block, a channel, or a sample.
 ///
-/// Measured bit-exact on AUDelay: peaks `0.35350975`, `0.35353398`, `0.35354853`,
+/// Bit-exact on AUDelay: peaks `0.35350975`, `0.35353398`, `0.35354853`,
 /// … identical across 8 blocks from both paths. So the comparison is written as
 /// exact equality rather than with a tolerance — a tolerance here would hide
 /// exactly the drift the test is for. Two separate instances are used, each
@@ -815,7 +815,7 @@ fn a_real_multi_element_unit_still_refuses_process_multiple() {
 ///
 /// The `mDataByteSize` readback is the second half. Sample values alone cannot
 /// distinguish "wrote 512 frames" from "wrote 64 frames, the rest of which were
-/// near zero"; the size the AU reports back can. Measured 256 bytes for a
+/// near zero"; the size the AU reports back can. 256 bytes for a
 /// 64-frame stereo render, i.e. the full `frames * 4` per channel.
 #[test]
 fn the_one_unit_that_implements_process_multiple_renders_through_it() {
@@ -867,7 +867,7 @@ fn the_one_unit_that_implements_process_multiple_renders_through_it() {
         );
     }
 
-    // Measured ~0.497 out of a 0.5 input over 8 blocks — the reverb is near
+    // About 0.497 out of a 0.5 input over 8 blocks — the reverb is near
     // unity at this setting. The bounds are wide enough not to pin its gain and
     // tight enough to catch a dead render or a runaway one.
     assert!(

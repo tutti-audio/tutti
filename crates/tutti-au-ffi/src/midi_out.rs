@@ -458,8 +458,7 @@ impl AuMidiOutput {
     ///
     /// # How the withdrawal is spelled
     ///
-    /// Not a null proc, which every unit refuses with -4 (measured on macOS
-    /// 15.6): a real proc with a null `userData`, so the callback written is
+    /// Not a null proc, which every unit refuses with -4): a real proc with a null `userData`, so the callback written is
     /// `au_midi_output_callback` with nothing to point at, which answers
     /// `NOT_INSTALLED`.
     fn clear_callback(&mut self) -> Result<()> {
@@ -855,8 +854,7 @@ mod tests {
     }
 
     /// The packet ABI the walk's arithmetic rests on, taken from the binding
-    /// rather than assumed. Verified against Apple's `MIDIServices.h` on macOS
-    /// 15.6: `timeStamp` (`MIDITimeStamp`, 8 bytes) then `length` (`UInt16`) then
+    /// rather than assumed. Per Apple's `MIDIServices.h`: `timeStamp` (`MIDITimeStamp`, 8 bytes) then `length` (`UInt16`) then
     /// `data`, with the list's `numPackets` first and `packet` at 4.
     #[test]
     fn the_packet_abi_is_what_the_walk_assumes() {

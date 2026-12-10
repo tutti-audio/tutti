@@ -68,9 +68,8 @@ const BLOCK: u32 = 512;
 /// The count is pinned per unit rather than merely checked non-empty because
 /// the realistic bug is a short walk — an off-by-one on `CFArrayGetCount`, or
 /// entries dropped by the `filter_map` on a null element — and any
-/// `assert!(!presets.is_empty())` would sail past all of those. Measured on
-/// macOS 15.6: AUDistortion 22, AUMatrixReverb 13, AUReverb2 13,
-/// AUDynamicsProcessor 6.
+/// `assert!(!presets.is_empty())` would sail past all of those. The pinned counts are AUDistortion 22, AUMatrixReverb 13,
+/// AUReverb2 13, AUDynamicsProcessor 6.
 ///
 /// Uniqueness matters because `number` is the AU's own selector, not a position:
 /// duplicate numbers would mean two rows of a preset menu that load the same
@@ -259,7 +258,7 @@ fn loading_a_nonexistent_preset_is_an_error_and_the_au_still_renders() {
 /// this drives the parameters away from the preset's values first and watches
 /// them return.
 ///
-/// Measured with AUDistortion (16 parameters, 22 presets):
+/// With AUDistortion (16 parameters, 22 presets):
 /// slamming every parameter to its minimum moves **13 of 16** away from
 /// preset 0's values (the other 3 already sit at their minimum there), and
 /// reloading preset 0 restores **16 of 16**. Distinct presets differ from each
@@ -514,22 +513,22 @@ fn a_bypassed_effect_passes_audio_through_unchanged() {
             .fold(0.0f32, |m, (p, q)| m.max((p - q).abs()))
     };
 
-    // The bypassed render is the input, sample for sample. Measured: exactly 0.
+    // The bypassed render is the input, sample for sample. Exactly 0.
     let passthrough_error = max_diff(&bypassed, &input);
     assert!(
         passthrough_error <= 1e-6,
         "a bypassed AUDistortion diverged from its input by {passthrough_error} \
-         (measured on macOS 15.6: exactly 0.0)"
+         (expected exactly 0.0)"
     );
 
-    // The processed render is not. Measured: max |diff| 1.0, because the
+    // The processed render is not. Max |diff| 1.0, because the
     // distortion delays the impulse by one sample and scales it to 0.587.
     let processed_error = max_diff(&processed, &input);
     assert!(
         processed_error > 1e-3,
         "an un-bypassed AUDistortion produced its input back (max |diff| \
          {processed_error}) — either bypass is stuck on or the AU is not \
-         processing at all. Measured: 1.0."
+         processing at all. 1.0."
     );
 
     // And the two renders differ from each other, which is the same fact stated

@@ -103,8 +103,8 @@ fn published_layout_tags_are_exactly_what_was_measured() {
         assert_eq!(
             got.as_slice(),
             *expected,
-            "{} {dir} bus 0: published layout tags differ from the macOS 15.6 \
-             measurement. A shorter list means the array walk truncated; a \
+            "{} {dir} bus 0: published layout tags differ from the pinned \
+             table. A shorter list means the array walk truncated; a \
              reordered one means the chunk decode drifted.",
             unit.label
         );
@@ -237,8 +237,8 @@ fn the_current_layout_is_read_from_the_au() {
             .unwrap_or_else(|e| panic!("{} {dir}: layout_tag failed: {e:?}", unit.label));
         assert_eq!(
             got, *expected,
-            "{} {dir} bus 0: current AudioChannelLayout differs from the macOS \
-             15.6 measurement",
+            "{} {dir} bus 0: current AudioChannelLayout differs from the pinned \
+             table",
             unit.label
         );
     }
@@ -534,8 +534,8 @@ fn element_names_read_back_what_the_au_published() {
         });
         assert_eq!(
             got, *expected,
-            "{} {dir}[{element}]: element name differs from the macOS 15.6 \
-             measurement",
+            "{} {dir}[{element}]: element name differs from the pinned \
+             table",
             unit.label
         );
     }

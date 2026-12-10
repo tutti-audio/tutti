@@ -366,7 +366,7 @@ fn the_corpus_publishes_meta_parameters_that_name_no_dependents() {
     assert_eq!(
         metas.len(),
         8,
-        "AUNBandEQ published {} meta-flagged parameters, measured 8 on macOS 15.6",
+        "AUNBandEQ published {} meta-flagged parameters, expected 8",
         metas.len()
     );
 

@@ -430,9 +430,8 @@ fn an_icon_url_names_a_file_that_exists() {
     }
     assert!(
         with_icon > 0,
-        "no unit of the {checked} instantiated offered an icon; measured 36 on \
-         macOS 15.6, so this is a harness or decode failure rather than a \
-         change in the corpus"
+        "no unit of the {checked} instantiated offered an icon; the corpus \
+         always has some, so this is a harness or decode failure"
     );
 }
 

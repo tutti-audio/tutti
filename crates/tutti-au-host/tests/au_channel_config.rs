@@ -126,8 +126,7 @@ fn an_au_opened_in_mono_reports_one_output_channel() {
 /// A width the AU **refuses** must be reported as the width it kept — never as
 /// the width that was asked for.
 ///
-/// This is the honesty property the stereo floor destroyed. Measured on macOS
-/// 15.6: AUMatrixReverb and DLSMusicDevice both refuse a mono output format with
+/// This is the honesty property the stereo floor destroyed. AUMatrixReverb and DLSMusicDevice both refuse a mono output format with
 /// `-10868` (`kAudioUnitErr_FormatNotSupported`) and keep 2 channels. A host that
 /// trusted the request would size its buffers for 1 and hand the AU a buffer list
 /// one channel short of what it writes.
@@ -292,7 +291,7 @@ fn the_layout_less_constructor_still_defaults_to_stereo() {
 /// the format-read inference would skip installing the render callback on a
 /// unit that needs one (and the unit then fails `initialize` with `-10877`).
 ///
-/// **Measured: no unit installed on this machine distinguishes the two.** Swapping
+/// **No unit installed on this machine distinguishes the two.** Swapping
 /// `probe()` back to the format-read-derived semantics leaves this test green,
 /// because every unit here that has input elements also reports an input format.
 /// So this is a *consistency* assertion over the whole installed set, not a

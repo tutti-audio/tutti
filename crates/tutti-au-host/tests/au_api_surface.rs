@@ -246,8 +246,7 @@ fn property_ids(events: &[AuEvent]) -> Vec<u32> {
 /// event tag is the only thing that says which name applies. A decode that read
 /// the wrong union member would still deliver an event, carrying garbage.
 ///
-/// Measured: `set_bypass`
-/// posts exactly one `kAudioUnitProperty_BypassEffect` (21) event.
+/// `set_bypass` posts exactly one `kAudioUnitProperty_BypassEffect` (21) event.
 #[test]
 fn a_host_property_write_reaches_a_property_listener() {
     let _g = AU_LOCK.lock();

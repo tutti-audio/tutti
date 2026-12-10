@@ -701,8 +701,7 @@ fn empty_add_and_remove_are_no_ops() {
 /// other "accepted but never called" surfaces.
 ///
 /// Mapping CC 20 to `Gain` (`-96..=12` dB), then sending CC 20 = 127 and
-/// rendering one block, must drive the parameter to its maximum. Measured on
-/// macOS 15.6: `0` before, `12` after, on both implementers.
+/// rendering one block, must drive the parameter to its maximum: `0` before, `12` after, on both implementers.
 ///
 /// The value is asserted as "moved to the top of the range", not as an exact
 /// float, because the mapping curve is the AU's business; what must hold is that

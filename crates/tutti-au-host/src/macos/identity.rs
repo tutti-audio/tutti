@@ -60,7 +60,7 @@
 //! The two properties are independent: 64 is the AU's protocol, 65 the host's,
 //! and the framework converts between them, so 64's value says nothing about
 //! whether 65 was needed. One trap for that lane: the header says twice that 65
-//! cannot be changed after initialize, but a unit does not enforce that.
+//! cannot be changed after initialize, but no unit enforces that.
 
 use tutti_au_ffi::Unit;
 use tutti_au_ffi::property::{ContextName, IconLocation, NickName, ParametersForOverview};

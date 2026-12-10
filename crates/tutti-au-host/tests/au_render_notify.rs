@@ -116,7 +116,7 @@ impl Observed {
 ///
 /// This is the whole foundation: a host that gets one call, or two pre-renders,
 /// or a post-render before a pre-render, cannot meter or schedule correctly.
-/// Measured against AUDelay: `pre=1 post=1`, order `12`, both
+/// On AUDelay: `pre=1 post=1`, order `12`, both
 /// halves reporting 512 frames for a 512-frame render.
 #[test]
 fn pre_and_post_render_both_fire_once_each_in_that_order() {
@@ -489,7 +489,7 @@ fn a_panicking_callback_is_contained() {
 ///
 /// Scheduled from inside the pre-render notify, which is the only sanctioned
 /// place: the events apply to the render call in flight and to no other.
-/// Measured against AUDynamicsProcessor — the readback lands
+/// On AUDynamicsProcessor — the readback lands
 /// exactly on the scheduled value.
 #[test]
 fn a_scheduled_immediate_change_takes_effect() {
@@ -613,7 +613,7 @@ fn a_batch_of_scheduled_events_is_accepted() {
 /// A unit that ramps produces a rising envelope in the first case and a flat one
 /// in the second; AUSpatialMixer produces **identical** envelopes.
 ///
-/// Measured: `max|ramp − step|` is exactly `0.000000000` over 5 runs, while the
+/// `max|ramp − step|` is exactly `0.000000000` over 5 runs, while the
 /// parameter readback *does* land on the ramp's end value — so the endpoint is
 /// applied and the interpolation discarded. That is a step at the block
 /// boundary, i.e. the zipper artifact ramping exists to remove.
@@ -678,7 +678,7 @@ fn the_can_ramp_flag_is_a_claim_not_a_guarantee() {
     );
     assert!(
         diff < 1.0e-6,
-        "MEASURED BEHAVIOUR CHANGE: AUSpatialMixer advertises CanRamp on \
+        "BEHAVIOUR CHANGE: AUSpatialMixer advertises CanRamp on \
          parameter {param_id} but was measured NOT to honour it (envelopes \
          identical to 0.000000000 over 5 runs). It now differs by {diff}, which \
          means either the AU started ramping or this host started scheduling \
@@ -718,8 +718,8 @@ fn scheduling_does_not_validate_the_parameter_id() {
     );
     assert!(
         result.is_ok(),
-        "MEASURED BEHAVIOUR CHANGE: AudioUnitScheduleParameters was measured to \
-         accept a nonexistent parameter id ({bogus}) with noErr on macOS 15.6. It \
+        "BEHAVIOUR CHANGE: AudioUnitScheduleParameters accepts a \
+         nonexistent parameter id ({bogus}) with noErr. It \
          now returns {result:?}. That is arguably better, but `schedule`'s docs \
          promise the opposite — update them."
     );
