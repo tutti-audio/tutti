@@ -49,7 +49,7 @@ tutti-buffers = { version = "0.0.1", path = "../tutti-buffers" }
 # `Offset`: where a block's MIDI sits (`ProcessContext::midi_events`, `WireMidi::at`).
 tutti-graph-node = { version = "0.0.1", path = "../tutti-graph-node" }
 # `write_result`'s temporary beside the probe's result file (and `bundle`'s tests' directories).
-tempfile = "3"
+tempfile = "3.27"
 # `MainThreadMarker`: the proof a main-thread entry takes, re-exported for plugin authors.
 tutti-platform = { version = "0.0.1", path = "../tutti-platform" }
 tutti-rt = { version = "0.0.1", path = "../tutti-rt" }

@@ -128,12 +128,8 @@ pub(super) fn replace_file(
     path: &Path,
     fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent)?;
-    }
     let dir = path.parent().unwrap_or(Path::new(""));
+    std::fs::create_dir_all(dir)?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     fill(tmp.as_file_mut())?;
     // Durability across power loss cannot be observed by a test; the

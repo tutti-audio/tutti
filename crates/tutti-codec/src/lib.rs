@@ -19,10 +19,9 @@
 //!   A `FileEncoder` is staged by default: it writes beside the path and moves the file into
 //!   place on `finish` (which returns `()`: the file is synced and closed first, so nothing
 //!   holds it open); dropping it first removes the file, and so does `finish` after a failed
-//!   `write`. An
-//!   in-place `DiskTarget` writes the path from the start, and a recording cut short is kept. An
-//!   existing file at the path is replaced unless the target is `create_new`
-//!   (`EncodeError::Exists`).
+//!   `write`. An in-place `DiskTarget` writes the path from the start, and a recording cut
+//!   short is kept. An existing file at the path is replaced unless the target is
+//!   `create_new` (`EncodeError::Exists`).
 //! - `EncoderSink` is the file sink, `FileIn`'s mirror: a `Sink` over a `FileEncoder`, for any
 //!   `Format` the build can write. It keeps the first write error (later writes are skipped and
 //!   return `SinkFailed`), and `finalize` is `FileEncoder::finish_keeping`, so a recording cut
