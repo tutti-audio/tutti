@@ -9,7 +9,10 @@
 
 use crate::active;
 use tutti_buffers::{InputOutput, Planes, PlanesMut};
-use tutti_units::ParamId;
+use tutti_fixtures::midi;
+use tutti_graph_node::Offset;
+use tutti_ump::MidiChannel;
+use tutti_units::{Losses, ParamId, Samples};
 
 use active::{Active, ActiveExt};
 use tutti_fixtures::main_thread;
@@ -229,6 +232,17 @@ fn render_cut_block(plugin: &mut Active, events: &InputEvents<'_>, params: &Para
         offset: CUT as u32,
         transport: head.tempo(tutti_units::Bpm::of(140.0)),
     }];
+    render_block(plugin, events, Some(params), &head, &cut);
+}
+
+/// Renders one block of `BLOCK` frames of silence input, cut at `cuts`.
+fn render_block(
+    plugin: &mut Active,
+    events: &InputEvents<'_>,
+    params: Option<&ParameterChanges>,
+    head: &TransportInfo,
+    cuts: &[TransportChange],
+) {
     let mut out = [[9.0f32; BLOCK]; 2];
     let [l, r] = &mut out;
     let outs: &mut [&mut [f32]] = &mut [&mut l[..], &mut r[..]];
@@ -240,7 +254,7 @@ fn render_cut_block(plugin: &mut Active, events: &InputEvents<'_>, params: &Para
     .expect("equal lengths");
     plugin
         .processor()
-        .process(&mut buffer, events, Some(params), &head, &cut)
+        .process(&mut buffer, events, params, head, cuts)
         .expect("the block renders");
 }
 
@@ -260,7 +274,7 @@ fn a_parameter_point_past_the_block_is_counted_once_and_never_told() {
     }
     render_cut_block(&mut plugin, &InputEvents::default(), &params);
 
-    assert_eq!(plugin.param_points_dropped(), 2);
+    assert_eq!(plugin.param_points_dropped(), Losses::evicted(2));
     let state = plugin
         .loaded_mut()
         .save_state(main_thread(), tutti_plugin_types::StateUse::Project)
@@ -291,4 +305,36 @@ fn a_note_expression_outside_the_block_is_counted_once_each() {
     };
     render_cut_block(&mut plugin, &events, &ParameterChanges::default());
     assert_eq!(plugin.processor().groups_dropped(), 2);
+}
+
+/// **A point the plugin emits past its queue's room is evicted, and none is
+/// outside the block** (notes.deliver#4): the shared plugin reports each note on
+/// of channel 15 as a point of one parameter at the note's frame, so `ROOM + 4`
+/// notes give the queue four points more than its room, each giving way to the
+/// parameter's latest. Every stamp is a frame of the block, so no point is late.
+/// Spec: tutti.notes.deliver#4
+#[test]
+fn an_emitted_point_past_the_queue_room_is_evicted_and_none_is_outside_the_block() {
+    let mut plugin = shared_plugin();
+    assert_eq!(plugin.output_param_points_dropped(), Losses::NONE);
+    let room = tutti_vst3_ffi::MIN_POINT_ROOM;
+    let notes: Vec<_> = (0..room + 4)
+        .map(|k| {
+            let key = u8::try_from(k).expect("a key");
+            let frame = k.min(BLOCK - 1);
+            (
+                Offset::of(Samples::new(frame), Samples::new(BLOCK)),
+                midi::note_on(MidiChannel::of(15), key, 0x8000),
+            )
+        })
+        .collect();
+    let events = InputEvents {
+        midi: &notes,
+        ..Default::default()
+    };
+    let transport = TransportInfo::new(tutti_plugin_types::SampleRate::SR_48K);
+    render_block(&mut plugin, &events, None, &transport, &[]);
+
+    assert_eq!(plugin.output_param_points_dropped(), Losses::evicted(4));
+    assert_eq!(plugin.output_param_points_outside_block(), Losses::NONE);
 }

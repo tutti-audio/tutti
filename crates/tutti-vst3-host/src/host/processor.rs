@@ -14,8 +14,8 @@ use tutti_plugin_types::{
     PluginIo, PluginResult, Processor, RtMidiEvents, TransportChange, Window,
 };
 use tutti_rt::{Generation, TallyWriter, tally};
-use tutti_units::Normalized;
 use tutti_units::ParamId;
+use tutti_units::{Losses, Normalized};
 use tutti_units::{SampleRate, Samples};
 
 use crate::events::{InputEvents, OutputStream, Stager, drain_midi};
@@ -938,22 +938,36 @@ impl<T: Vst3Sample> Vst3Processor<T> {
     /// gives way to its parameter's latest value and is counted here, as is
     /// one the `IMidiMapping` route's merge of host automation and mapped
     /// controllers could not hold. Zero while the host stays within the
-    /// room the instance was activated for. Read on this instance only: the
+    /// room the instance was activated for. Each such point is
+    /// [`Losses::evicted`]. Read on this instance only: the
     /// plugin-server does not report it (as it does not report the CLAP
     /// host's `param_points_dropped`).
-    pub fn param_points_dropped(&self) -> u64 {
-        self.audio.input.param_changes.points_dropped()
+    pub fn param_points_dropped(&self) -> Losses {
+        Losses::evicted(self.audio.input.param_changes.points_dropped())
     }
 
     /// Points the plugin emitted that the host could not hold whole since
     /// activation: past an output queue's `MIN_POINT_ROOM` as the plugin
     /// added them (`addPoint`), or past it in the drained output set with
-    /// the set's pool spent. Each time the parameter kept its latest value.
+    /// the set's pool spent. Each time the parameter kept its latest value,
+    /// and each is [`Losses::evicted`]. A stamp outside the block is no such
+    /// loss ([`output_param_points_outside_block`](Self::output_param_points_outside_block)).
     /// Read on this instance only, like
     /// [`param_points_dropped`](Self::param_points_dropped).
-    pub fn output_param_points_dropped(&self) -> u64 {
-        self.audio.output.emitted_param_changes.points_overflowed()
-            + self.audio.output.param_changes.points_dropped()
+    pub fn output_param_points_dropped(&self) -> Losses {
+        Losses::evicted(
+            self.audio.output.emitted_param_changes.points_overflowed()
+                + self.audio.output.param_changes.points_dropped(),
+        )
+    }
+
+    /// Points the plugin emitted since activation whose stamp was outside the
+    /// call's window (negative, or at or past its length), each delivered on
+    /// the window's nearest frame and counted as [`Losses::late`], never in
+    /// [`output_param_points_dropped`](Self::output_param_points_dropped).
+    /// Read on this instance only.
+    pub fn output_param_points_outside_block(&self) -> Losses {
+        Losses::late(self.audio.output.param_changes.points_outside_block())
     }
 
     /// Toggles between [`Realtime`](ProcessMode::Realtime) and

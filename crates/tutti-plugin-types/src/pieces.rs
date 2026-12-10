@@ -44,8 +44,10 @@ impl Window {
         Offset::new(Samples::new(rest), self.len)
     }
 
-    /// [`offset`](Self::offset) for the `i32` frame of an SDK `sampleOffset`; a
-    /// negative frame is outside every window.
+    /// [`offset`](Self::offset) for the `i32` block frame an SDK `sampleOffset`
+    /// carries, answered as the window-relative `i32` the plugin is told: `None`
+    /// for a negative frame, one before the window's start or one at or past
+    /// its end. [`block_offset`](Self::block_offset) is the other direction.
     #[must_use]
     pub fn sample_offset(self, at: i32) -> Option<i32> {
         let at = Offset::new(
@@ -56,10 +58,10 @@ impl Window {
         Some(i32::try_from(rest.get()).unwrap_or(i32::MAX))
     }
 
-    /// The inverse of [`sample_offset`](Self::sample_offset): the window frame
-    /// `stamp` as a frame of the block, judged against the window's end
-    /// (which is at most the block's), or `None` for a negative stamp or one
-    /// at or past the window's length.
+    /// The inverse of [`sample_offset`](Self::sample_offset): a window-relative
+    /// `stamp` as a block [`Offset`], judged against the window's end (which is
+    /// at most the block's), or `None` for a negative stamp or one at or past
+    /// the window's length.
     #[must_use]
     pub fn block_offset(self, stamp: i32) -> Option<Offset> {
         let end = self.start.get().checked_add(self.len.get())?;
@@ -283,7 +285,7 @@ mod tests {
     }
 
     #[test]
-    fn a_block_offset_inverts_sample_offset_inside_the_window_and_is_none_outside() {
+    fn sample_offset_of_block_offset_is_the_stamp_inside_the_window_and_none_outside() {
         for stamp in [0, 1, 15] {
             let at = window().block_offset(stamp).expect("inside");
             assert_eq!(at.index(), 32 + stamp as usize);
