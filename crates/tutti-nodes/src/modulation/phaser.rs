@@ -294,15 +294,15 @@ impl<F: Float + Lerp> Kernel for PhaserKernel<F> {
     /// [`jump_to_target`](Kernel::jump_to_target) before the first segment is solved.
     fn retarget(&mut self, controls: &PhaserControls) {
         // A control reaches here finite (the cells' reader holds the last finite value); the
-        // rate is floored and the feedback clamped.
+        // rate is floored.
         self.clock.set_inc(PhaseIncrement::per_sample(
             Hz::new(controls.rate.get().max(MIN_RATE.get())),
             self.rate,
         ));
-        let feedback = Feedback::new_clamped(controls.feedback.get());
         let steps = Steps::Fixed(self.steps);
         self.depth.retarget_by(F::from_unit(controls.depth), steps);
-        self.feedback.retarget_by(F::from_unit(feedback), steps);
+        self.feedback
+            .retarget_by(F::from_unit(controls.feedback), steps);
     }
 
     /// The depth and the feedback on their targets. The complements stay on their segment:
@@ -603,7 +603,7 @@ mod tests {
                 PhaserConfig::new(ChannelTopology::MONO, Stages::of(6), Stagger::NONE)
                     .unwrap()
                     .controls(PhaserControls {
-                        feedback: Feedback::new(fb),
+                        feedback: Feedback::of(fb),
                         ..PhaserControls::DEFAULT
                     }),
             );
@@ -629,7 +629,7 @@ mod tests {
         PhaserControls {
             rate: Hz::new(rate),
             depth: Bipolar::of(depth),
-            feedback: Feedback::new(feedback),
+            feedback: Feedback::clamped(feedback),
         }
     }
 
@@ -816,9 +816,10 @@ mod tests {
         assert_ne!(walked(0.5, 4_816), walked(0.01, 4_816));
     }
 
-    /// The feedback is clamped into `0..=MAX_STABLE`, whatever is asked.
+    /// The feedback target is the control, within `0..=MAX_STABLE`; a cell past either end
+    /// reaches the kernel saturated by `Unit::from_raw`.
     #[test]
-    fn a_feedback_is_clamped_into_the_stable_range() {
+    fn a_feedback_is_held_in_the_stable_range() {
         let mut k = kernel(1, 4, SweepRange::DEFAULT, Stagger::NONE);
         k.retarget(&controls(1.0, 0.5, 5.0));
         assert_eq!(k.feedback.target(), f32::from_unit(Feedback::MAX_STABLE));
@@ -1042,7 +1043,7 @@ mod tests {
         }
         let controls = PhaserControls {
             depth: Bipolar::of(0.0),
-            feedback: Feedback::new(0.5),
+            feedback: Feedback::of(0.5),
             ..PhaserControls::DEFAULT
         };
         let mut k = PhaserKernel::<f64>::new(

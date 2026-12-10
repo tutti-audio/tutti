@@ -114,7 +114,6 @@ fn every_new_clamped_passes_nan_and_saturates_infinity() {
         };
     }
     check!(Mix, 0.0, 1.0, f64);
-    check!(Feedback, 0.0, 0.99, f64);
     check!(Confidence, 0.0, 1.0, f64);
     check!(Correlation, -1.0, 1.0, f64);
     check!(StereoBalance, -1.0, 1.0, f64);

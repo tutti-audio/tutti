@@ -32,8 +32,8 @@ fn controls(time: Seconds, feedback: f64, cross: f64) -> DelayControls {
     DelayControls {
         sync: tutti_units::DelaySync::Free,
         time,
-        feedback: Feedback::new(feedback),
-        cross_feedback: Feedback::new(cross),
+        feedback: Feedback::of(feedback),
+        cross_feedback: Feedback::of(cross),
     }
 }
 

@@ -100,7 +100,7 @@ fn rows() -> Vec<(&'static str, Box<dyn Node>)> {
                 ))
                 .controls(DelayControls {
                     time: Seconds::new(0.01),
-                    feedback: Feedback::new(0.9),
+                    feedback: Feedback::of(0.9),
                     ..DelayControls::DEFAULT
                 }),
             )),
@@ -290,7 +290,7 @@ fn rows() -> Vec<(&'static str, Box<dyn Node>)> {
             Box::new(ShimmerNode::<f32>::from(
                 ShimmerConfig::new()
                     .pitch(Cents::new(1200.0))
-                    .send(Feedback::new_clamped(0.9)),
+                    .send(Feedback::of(0.9)),
             )),
         ),
         (

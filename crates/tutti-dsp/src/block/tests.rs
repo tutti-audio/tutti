@@ -15,7 +15,7 @@ use core::num::NonZeroUsize;
 use tutti_buffers::{
     BlockSide, BufferError, ChannelLayout, ChannelTopology, InputOutput, Planes, PlanesMut,
 };
-use tutti_units::{Feedback, Hz, SampleRate, Seconds};
+use tutti_units::{Bipolar, Hz, SampleRate, Seconds};
 
 const RATE: SampleRate = SampleRate::SR_48K;
 const FRAMES: usize = 8;
@@ -199,7 +199,7 @@ fn utility_banks_refuse_a_block_of_another_width() {
         CombBank::<f32>::new(
             CombForm::Feedforward,
             NonZeroUsize::new(3).unwrap(),
-            Feedback::new(0.5),
+            Bipolar::of(0.5),
             ChannelLayout::STEREO,
         )
         .process(block)

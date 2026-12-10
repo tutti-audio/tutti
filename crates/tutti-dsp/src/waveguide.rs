@@ -22,7 +22,7 @@ use crate::BlockMismatch;
 use crate::block::tick_channels;
 use core::num::NonZeroUsize;
 use tutti_buffers::{ChannelLayout, Float, InputOutput};
-use tutti_units::{Feedback, Hz, Normalized, SampleRate, SampleSpan, Samples, Seconds, Tail};
+use tutti_units::{Gain, Hz, Normalized, SampleRate, SampleSpan, Samples, Seconds, Tail};
 
 use crate::delay::DelayRing;
 use crate::karplus_strong::ring_tail;
@@ -114,11 +114,11 @@ impl<F: Float> WaveguideString<F> {
             positions,
             right: DelayRing::new(rail + 2),
             left: DelayRing::new(rail + 2),
-            all_pass: AllPassFilter::new(NonZeroUsize::MIN, Feedback::NONE),
+            all_pass: AllPassFilter::new(NonZeroUsize::MIN, Gain::SILENT),
             tuned: Tuned {
                 whole: Samples::new(2),
                 delay: SampleSpan::of(1.0),
-                gain: Feedback::NONE,
+                gain: Gain::SILENT,
             },
             rail: 1,
             excite_at: 1,
@@ -132,7 +132,7 @@ impl<F: Float> WaveguideString<F> {
     /// The loop's split at the controls last taken: the rail length `M` and the all-pass's
     /// coefficient `g` (`H(z) = (z^-1 - g) / (1 - g z^-1)`).
     #[must_use]
-    pub fn tuning(&self) -> (Samples, Feedback) {
+    pub fn tuning(&self) -> (Samples, Gain) {
         (Samples::new(self.rail), self.tuned.gain)
     }
 

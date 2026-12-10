@@ -37,7 +37,7 @@ fn a_fork_starts_from_the_values_set_and_shares_no_cell() {
         ("comb", || {
             assert_param_fork(CombFilterNode::<f32>::from(
                 CombFilterConfig::new(1u16, CombForm::Feedback, CombDelay::of(Seconds::new(0.004)))
-                    .gain(Feedback::new(0.5)),
+                    .gain(Bipolar::of(0.5)),
             ))
         }),
         ("frequency_shifter", || {

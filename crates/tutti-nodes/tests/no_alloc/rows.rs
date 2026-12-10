@@ -361,7 +361,7 @@ fn shimmer() {
                 Ok(())
             );
             assert_eq!(
-                c.set(UnitParam::Feedback, [0.0, 0.5, 5.0, 0.99][i % 4]),
+                c.set(UnitParam::Feedback, [0.0, 0.5, 0.9, 0.99][i % 4]),
                 Ok(())
             );
         });

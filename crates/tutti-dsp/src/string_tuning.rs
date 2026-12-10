@@ -12,7 +12,7 @@
 //! `pi / 2` while `P >= 2 (2 + step)`, which keeps `|eta| < 1`: the all-pass is stable. A
 //! caller holds its frequency to `fs / ` [`min_period`] and no higher.
 
-use tutti_units::{Feedback, Hz, Interval, Ranged, SampleRate, SampleSpan, Samples, Seconds};
+use tutti_units::{Gain, Hz, Interval, Ranged, SampleRate, SampleSpan, Samples, Seconds};
 
 /// The lowest pitch a string model plays: finite and at least 1 Hz. It sizes the string's
 /// delay line (`rate / lowest` frames), so zero, a negative or a non-finite pitch cannot
@@ -64,7 +64,7 @@ pub(crate) struct Tuned {
     pub delay: SampleSpan,
     /// The coefficient of that all-pass in the form of [`AllPassFilter`](crate::AllPassFilter)
     /// (`g = -eta`, in `[0, 1)`).
-    pub gain: Feedback,
+    pub gain: Gain,
 }
 
 /// Splits `period` into `whole` frames (a multiple of `step`), the `fixed` delay of the
@@ -79,21 +79,22 @@ pub(crate) fn tune(period: SampleSpan, fixed: SampleSpan, step: usize) -> Tuned 
     Tuned {
         whole: Samples::new(whole as usize),
         delay: SampleSpan::clamped(d),
-        gain: Feedback::new_clamped(-eta),
+        gain: Gain::new(libm::fmax(-eta, 0.0)),
     }
 }
 
 /// The gain a loop of `trip` seconds holds so that the signal falls 60 dB in `t60`:
 /// `exp(-ln(1000) trip / t60)`, below 1 for every finite `t60` above zero. The loop's average
-/// and all-pass have `|H| <= 1`, so any gain below 1 is stable: [`Feedback::MAX_STABLE`], a
-/// comb's feedback bound, does not apply, and a string rings as long as it is asked to. The gain
+/// and all-pass have `|H| <= 1`, so any gain below 1 is stable: `Feedback::MAX_STABLE`, a
+/// comb's feedback bound, does not apply (the gain is a [`Gain`], not a `Feedback`), and a string rings as
+/// long as it is asked to. The gain
 /// is held at the largest `f64` below 1 (an infinite `t60`, or a `t60` so long that the
 /// exponential rounds to 1). A `t60` that is not above zero or is NaN is a gain of 0.
-pub(crate) fn per_trip_decay(trip: Seconds, t60: Seconds) -> Feedback {
+pub(crate) fn per_trip_decay(trip: Seconds, t60: Seconds) -> Gain {
     if t60.get() > 0.0 && trip.get() >= 0.0 {
-        Feedback::new(libm::exp(-LN_1000 * (trip / t60)).min(LARGEST_BELOW_ONE))
+        Gain::new(libm::exp(-LN_1000 * (trip / t60)).min(LARGEST_BELOW_ONE))
     } else {
-        Feedback::NONE
+        Gain::SILENT
     }
 }
 

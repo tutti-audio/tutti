@@ -96,15 +96,18 @@ fn position_of(secs: Seconds, max: Seconds, rate: SampleRate, cap: usize) -> Rea
 }
 
 /// The loop's feedback and cross-feedback bounded as a pair ([`Feedback::stable_pair`]), in
-/// the state float. A pair already inside `bound` (`Feedback::MAX_STABLE` in `F`; this mirrors
-/// `Feedback::stable_pair`'s own in-bound test) is returned as it is, in `F`; one outside it is
-/// scaled by `Feedback`'s rule in `f64`.
+/// the state float. Both are in `0..=bound` (`Feedback::MAX_STABLE` in `F`). A pair already
+/// inside `bound` (this mirrors `Feedback::stable_pair`'s own in-bound test) is returned as it
+/// is, in `F`; one outside it is scaled by `Feedback`'s rule in `f64`.
 #[inline(always)]
 fn stable_pair<F: Float>(fb: F, cross: F, bound: F) -> (F, F) {
-    if fb >= F::ZERO && cross >= F::ZERO && fb + cross <= bound {
+    if fb + cross <= bound {
         return (fb, cross);
     }
-    let (fb, cross) = Feedback::stable_pair(fb.into(), cross.into());
+    let (fb, cross) = Feedback::stable_pair(
+        Feedback::clamped(fb.into()),
+        Feedback::clamped(cross.into()),
+    );
     (F::from_unit(fb), F::from_unit(cross))
 }
 
@@ -239,11 +242,11 @@ impl<F: Float + Lerp> DelayBank<F> {
             (DelaySync::Synced, None) => {}
         }
         let steps = Steps::Fixed(ramps.steps);
-        let fb = F::from_unit(controls.feedback.finite_or(Feedback::NONE));
+        let fb = F::from_unit(controls.feedback);
         let cross = if self.routing.is_none() {
             F::ZERO
         } else {
-            F::from_unit(controls.cross_feedback.finite_or(Feedback::NONE))
+            F::from_unit(controls.cross_feedback)
         };
         ramps.feedback.retarget_by(fb, steps);
         ramps.cross.retarget_by(cross, steps);
@@ -281,19 +284,16 @@ impl<F: Float + Lerp> DelayBank<F> {
     pub fn tail_of(&self, ramps: &DelayRamps<F>, controls: &DelayControls) -> Tail {
         let width = self.lines.len();
         let gain = |fb: f64, cross: f64| {
-            let (fb, cross) = Feedback::stable_pair(fb, cross);
+            let (fb, cross) =
+                Feedback::stable_pair(Feedback::clamped(fb), Feedback::clamped(cross));
             fb.get() + cross.get()
         };
         let cross = |c: Feedback| {
-            if self.routing.is_none() {
-                0.0
-            } else {
-                c.finite_or(Feedback::NONE).get()
-            }
+            if self.routing.is_none() { 0.0 } else { c.get() }
         };
         // The two ramps are bounded each by its own ends, whatever their spans.
         let feedback = f64::max(ramps.feedback.now().into(), ramps.feedback.target().into())
-            .max(controls.feedback.finite_or(Feedback::NONE).get());
+            .max(controls.feedback.get());
         let crossed = f64::max(ramps.cross.now().into(), ramps.cross.target().into())
             .max(cross(controls.cross_feedback));
         let loop_gain = gain(feedback, crossed);
@@ -314,7 +314,7 @@ impl<F: Float + Lerp> DelayBank<F> {
         } else {
             whole
         };
-        self.ring(Feedback::new_clamped(loop_gain), frames)
+        self.ring(Feedback::clamped(loop_gain), frames)
     }
 
     /// The first echo and the passes to the floor at loop gain `gain`, each as long as `longest`

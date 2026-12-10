@@ -26,7 +26,7 @@ fn controls(rate: f64, depth: f64, feedback: f64) -> ModDelayControls {
     ModDelayControls {
         rate: Hz::new(rate),
         depth: Seconds::new(depth),
-        feedback: Feedback::new(feedback),
+        feedback: Feedback::clamped(feedback),
     }
 }
 
@@ -138,8 +138,8 @@ fn a_sweep_reaches_base_plus_and_minus_the_depth_floored_at_a_frame() {
 }
 
 /// What the controls become: a rate below 0.01 Hz is the floor, a depth is clamped into the
-/// sweep's range and a feedback into `0..=feedback_max`, and a control that is not finite is
-/// the default's.
+/// sweep's range and a feedback into `0..=feedback_max` (an infinite one saturates through
+/// `Feedback::clamped`), and a rate or depth that is not finite is the default's.
 #[test]
 fn the_controls_are_made_safe() {
     let chorus = ModDelayBank::<f32>::new(&ModDelayLayout::chorus(bus(1)), RATE);
@@ -164,12 +164,11 @@ fn the_controls_are_made_safe() {
         (0.3f64, 0.3),
         (5.0, 0.99),
         (-1.0, 0.0),
-        (f64::NAN, 0.0),
-        (f64::INFINITY, 0.0),
+        (f64::INFINITY, 0.99),
     ] {
         assert_eq!(
             chorus.design(&controls(1.0, 0.005, fb)).feedback,
-            Feedback::new(want),
+            Feedback::of(want),
             "feedback {fb}"
         );
     }

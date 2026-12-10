@@ -21,8 +21,8 @@ fn controls(time: f64, feedback: f64, cross: f64) -> DelayControls {
     DelayControls {
         sync: DelaySync::Free,
         time: Seconds::new(time),
-        feedback: Feedback::new(feedback),
-        cross_feedback: Feedback::new(cross),
+        feedback: Feedback::clamped(feedback),
+        cross_feedback: Feedback::clamped(cross),
     }
 }
 

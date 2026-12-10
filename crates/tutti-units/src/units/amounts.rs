@@ -8,7 +8,7 @@ use super::*;
 //   Amplitude  [0, inf)   scalable      a gain multiplier
 //   Mix        [0, 1]     NOT scalable  a blend position between two signals
 //   Pan        [-1, 1]    NOT scalable  a position on the left/right axis, range-checked
-//   Feedback   [0, 0.99]  NOT scalable  a recirculation coefficient
+//   Feedback   [0, 0.99]  NOT scalable  a recirculation coefficient, range-checked
 //   Bipolar    [-1, 1]    signed, range-checked: a modulation depth, a bend, a macro
 //   Drive      [0, inf)   NOT scalable  shaper-curve intensity
 //   BitDepth   [1, 32]    NOT scalable  a quantizer's word length, fractional
@@ -133,78 +133,46 @@ impl Balance {
     }
 }
 
-unit! {
-    /// A feedback (recirculation) coefficient.
-    ///
-    /// Must stay below 1.0 or the loop it feeds grows without bound — a
-    /// delay line at unity feedback never decays. [`MAX_STABLE`](Self::MAX_STABLE)
-    /// is the one ceiling every consumer clamps against.
-    pub struct Feedback(f64): Unit, Ordered, Bounded;
-}
-// NOT `Scalable`: scaling a coefficient walks it across the stability
-// bound with no check. `new_clamped` is the only way in.
-// NOT `Additive`: two feedback paths summing past 1.0 is exactly the
-// runaway this type exists to prevent — see the note on cross-feedback below.
+/// A feedback (recirculation) coefficient, `0..=`[`MAX_STABLE`](Self::MAX_STABLE).
+///
+/// A loop at unity feedback never decays, so the range stops short of `1.0`: an unstable
+/// coefficient is unwritable. [`new`](Self::new) refuses a value outside the range and a
+/// non-finite one; [`clamped`](Self::clamped) (`Unit::from_raw`) saturates, a NaN reading `0`.
+///
+/// Not `Scalable` or `Additive`: scaling a coefficient walks it across the stability bound,
+/// and two feedback paths that sum past `1.0` are the runaway this type prevents (see
+/// [`stable_pair`](Self::stable_pair)).
+#[repr(transparent)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "f64", into = "f64"))]
+#[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+#[ranged(error = FeedbackOutOfRange, min = 0.0, max = 0.99, neutral = 0.0)]
+pub struct Feedback(f64);
 
 impl Feedback {
     /// No recirculation.
-    pub const NONE: Feedback = Feedback(0.0);
+    pub const NONE: Feedback = Feedback::MIN;
 
     /// The largest coefficient that still decays.
-    ///
-    /// 0.99. Audio-rate modulation paths take a coefficient straight off an
-    /// input port without passing a constructor, so this is the bound they
-    /// clamp against by hand.
-    pub const MAX_STABLE: Feedback = Feedback(0.99);
+    pub const MAX_STABLE: Feedback = Feedback::MAX;
 
-    /// Constrain into the stable range.
-    #[inline]
-    #[must_use]
-    pub fn new_clamped(v: f64) -> Feedback {
-        Feedback(v).clamp(Self::NONE, Self::MAX_STABLE)
-    }
-
-    /// Constrain a *pair* of coefficients that feed the same loop.
+    /// Scale a *pair* of coefficients that feed the same loop.
     ///
     /// Cross-coupled delays add their direct and cross terms into one
-    /// recirculation (`in_l + fb_l·fb + fb_r·cross`), so clamping each to
-    /// [`Feedback::MAX_STABLE`] independently still permits a combined 1.98 and a
+    /// recirculation (`in_l + fb_l·fb + fb_r·cross`), so each at
+    /// [`MAX_STABLE`](Self::MAX_STABLE) still permits a combined 1.98 and a
     /// runaway. This scales the pair down together when their sum would
     /// exceed the bound, preserving their ratio, so the pair sums to
     /// [`MAX_STABLE`](Self::MAX_STABLE) at most, to within `f64` rounding.
-    ///
-    /// Negative coefficients are raised to zero. A NaN stays NaN in its own
-    /// coefficient and the other is clamped on its own, as [`new_clamped`]
-    /// does. An infinite coefficient takes the whole bound (two infinite ones
-    /// share it) and every finite one goes to zero.
-    ///
-    /// [`new_clamped`]: Self::new_clamped
     #[inline]
     #[must_use]
-    pub fn stable_pair(direct: f64, cross: f64) -> (Feedback, Feedback) {
-        if direct.is_nan() || cross.is_nan() {
-            return (Self::new_clamped(direct), Self::new_clamped(cross));
-        }
-        let d = direct.max(0.0);
-        let c = cross.max(0.0);
-        let total = d + c;
+    pub fn stable_pair(direct: Feedback, cross: Feedback) -> (Feedback, Feedback) {
+        let total = direct.0 + cross.0;
         if total <= Self::MAX_STABLE.0 {
-            return (Feedback(d), Feedback(c));
+            return (direct, cross);
         }
-        if total.is_finite() {
-            let scale = Self::MAX_STABLE.0 / total;
-            return (Feedback(d * scale), Feedback(c * scale));
-        }
-        // The sum overflowed, or an input is infinite.
-        if d.is_infinite() || c.is_infinite() {
-            let (wd, wc) = (f64::from(d.is_infinite()), f64::from(c.is_infinite()));
-            let share = Self::MAX_STABLE.0 / (wd + wc);
-            return (Feedback(wd * share), Feedback(wc * share));
-        }
-        // Halving is exact, and keeps the sum finite.
-        let (d, c) = (d * 0.5, c * 0.5);
-        let scale = Self::MAX_STABLE.0 / (d + c);
-        (Feedback(d * scale), Feedback(c * scale))
+        let scale = Self::MAX_STABLE.0 / total;
+        (Feedback(direct.0 * scale), Feedback(cross.0 * scale))
     }
 }
 

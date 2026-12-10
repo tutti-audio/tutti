@@ -20,7 +20,7 @@ use super::*;
 ///   is. There is no `From` between `Balance`, `Pan` and `StereoBalance`: a
 ///   balance only attenuates, a pan places a source, a reading is not a control.
 /// - `Feedback * f64` — scaling walks a coefficient across the stability
-///   bound unchecked. `new_clamped` / `stable_pair` are the ways in.
+///   bound unchecked. `Feedback::new` / `from_raw` / `stable_pair` are the ways in.
 /// - `Drive * f64` — a shaper's response is nonlinear, so "twice the
 ///   drive" is not twice anything.
 /// - `BitDepth + BitDepth`, `BitDepth * f64` — a word length is chosen, not
@@ -46,22 +46,10 @@ fn mix_clamps_into_range_and_refuses_to_scale() {
 }
 
 #[test]
-fn feedback_stops_below_unity() {
-    assert_eq!(Feedback::new_clamped(1.5), Feedback::MAX_STABLE);
-    assert_eq!(Feedback::new_clamped(-0.2), Feedback::NONE);
-    assert!(
-        Feedback::MAX_STABLE.get() < 1.0,
-        "a unity loop never decays"
-    );
-    // The literal this constant replaces, at 13 sites.
-    assert_eq!(Feedback::MAX_STABLE, Feedback(0.99));
-}
-
-#[test]
 fn cross_coupled_feedback_is_bounded_as_a_pair() {
-    // The bug a per-value clamp cannot catch: two coefficients that feed
+    // The bug a per-value range cannot catch: two coefficients that feed
     // the SAME recirculation, each individually legal, summing to 1.98.
-    let (d, c) = Feedback::stable_pair(0.99, 0.99);
+    let (d, c) = Feedback::stable_pair(Feedback::MAX_STABLE, Feedback::MAX_STABLE);
     assert!(
         d.get() + c.get() <= Feedback::MAX_STABLE.get() * (1.0 + 4.0 * f64::EPSILON),
         "combined feedback {} still runs away",
@@ -71,11 +59,11 @@ fn cross_coupled_feedback_is_bounded_as_a_pair() {
     assert!((d.get() - c.get()).abs() < 1e-15);
 
     // A pair that is already stable passes through untouched.
-    let (d, c) = Feedback::stable_pair(0.5, 0.2);
-    assert_eq!((d, c), (Feedback(0.5), Feedback(0.2)));
+    let (d, c) = Feedback::stable_pair(Feedback::of(0.5), Feedback::of(0.2));
+    assert_eq!((d, c), (Feedback::of(0.5), Feedback::of(0.2)));
 
     // Ratio preserved when scaling is needed.
-    let (d, c) = Feedback::stable_pair(0.8, 0.4);
+    let (d, c) = Feedback::stable_pair(Feedback::of(0.8), Feedback::of(0.4));
     assert!((d.get() / c.get() - 2.0).abs() < 1e-15);
 }
 
@@ -90,7 +78,7 @@ fn drive_is_not_a_gain() {
 /// `stable_pair` scales a too-large pair down together, keeping its ratio:
 /// `0.99 · x / (d + c)` per coefficient, so the sum is the bound.
 #[test]
-fn stable_pair_keeps_the_ratio_and_survives_infinity() {
+fn stable_pair_keeps_the_ratio() {
     // 1e-15 absolute: a few f64 ulps at these magnitudes.
     let near = |got: (Feedback, Feedback), want: (f64, f64)| {
         assert!(
@@ -98,34 +86,15 @@ fn stable_pair_keeps_the_ratio_and_survives_infinity() {
             "got {got:?}, want {want:?}"
         );
     };
+    let pair = |d, c| Feedback::stable_pair(Feedback::of(d), Feedback::of(c));
     // Under the bound: untouched, and exactly so.
-    assert_eq!(
-        Feedback::stable_pair(0.5, 0.25),
-        (Feedback(0.5), Feedback(0.25))
-    );
-    // Over it: 0.99 · 1.5 / 2 and 0.99 · 0.5 / 2.
-    near(Feedback::stable_pair(1.5, 0.5), (0.7425, 0.2475));
+    assert_eq!(pair(0.5, 0.25), (Feedback::of(0.5), Feedback::of(0.25)));
     // The ratio is kept: 0.99 · 0.9 / 1.8 each.
-    near(Feedback::stable_pair(0.9, 0.9), (0.495, 0.495));
-    // Negative raises to zero, so the other takes the bound alone.
-    near(Feedback::stable_pair(-1.0, 2.0), (0.0, 0.99));
-    // An infinity takes the whole bound; two share it.
-    near(Feedback::stable_pair(f64::INFINITY, 0.0), (0.99, 0.0));
-    near(Feedback::stable_pair(0.3, f64::INFINITY), (0.0, 0.99));
-    near(
-        Feedback::stable_pair(f64::INFINITY, f64::INFINITY),
-        (0.495, 0.495),
-    );
-    near(Feedback::stable_pair(f64::NEG_INFINITY, 0.5), (0.0, 0.5));
-    // A sum that overflows `f64` keeps its ratio too.
-    near(Feedback::stable_pair(f64::MAX, f64::MAX), (0.495, 0.495));
-    // The sum is the bound to within f64 rounding, even at the extreme.
-    let (d, c) = Feedback::stable_pair(0.0, f64::MAX);
-    assert!((d.get() + c.get() - 0.99).abs() < 1e-15);
-    // NaN stays NaN in its own coefficient; the other clamps alone.
-    let (d, c) = Feedback::stable_pair(f64::NAN, 2.0);
-    assert!(d.get().is_nan());
-    assert_eq!(c, Feedback::MAX_STABLE);
+    near(pair(0.9, 0.9), (0.495, 0.495));
+    // 0.99 · 0.9 / 1.35 and 0.99 · 0.45 / 1.35.
+    near(pair(0.9, 0.45), (0.66, 0.33));
+    // One coefficient at the bound and the other none: nothing to scale.
+    assert_eq!(pair(0.99, 0.0), (Feedback::MAX_STABLE, Feedback::NONE));
 }
 
 fn balance_at(b: f64) -> (f64, f64) {

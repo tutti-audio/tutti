@@ -166,7 +166,7 @@ fn delay(layout: ChannelLayout) -> DelayNode<f32> {
         .controls(DelayControls {
             sync: tutti_units::DelaySync::Free,
             time: Seconds::new(0.0123),
-            feedback: Feedback::new(0.55),
+            feedback: Feedback::of(0.55),
             cross_feedback: Feedback::NONE,
         }),
     )
@@ -178,7 +178,7 @@ fn chorus(layout: ChannelLayout) -> ModDelayNode<f32> {
     let controls = ModDelayControls {
         rate: Hz::new(1.7),
         depth: Seconds::new(0.004),
-        feedback: Feedback::new(0.3),
+        feedback: Feedback::of(0.3),
     };
     ModDelayNode::<f32>::from(
         ModDelayConfig::new(

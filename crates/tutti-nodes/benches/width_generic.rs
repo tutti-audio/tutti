@@ -124,7 +124,7 @@ fn delay(c: &mut Criterion) {
             ))
             .controls(DelayControls {
                 time: Seconds::new(0.25),
-                feedback: Feedback::new(0.4),
+                feedback: Feedback::of(0.4),
                 ..DelayControls::DEFAULT
             }),
         );

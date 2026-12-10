@@ -77,8 +77,9 @@ pub struct ModDelayControls {
     /// [`Sweep::vibrato_controls`] refuses a depth the sweep cannot reach instead.
     pub depth: Seconds,
     /// How much of the delayed signal recirculates; on a flanger the most characterful
-    /// control, since more sharpens the comb notches into a resonant sweep. Clamped into
-    /// `0..=`[`feedback_max`](Sweep::feedback_max). Not finite reads as the default's.
+    /// control, since more sharpens the comb notches into a resonant sweep. A [`Feedback`] is
+    /// finite and in `0..=0.99`; the sweep clamps it into `0..=`[`feedback_max`](Sweep::feedback_max).
+    /// The node, not the design, drops a non-finite feedback cell and keeps the previous reading.
     pub feedback: Feedback,
 }
 
@@ -94,14 +95,14 @@ impl ModDelayControls {
     pub const CHORUS: Self = Self {
         rate: Hz::new(1.0),
         depth: Seconds::new(0.005),
-        feedback: Feedback::new(0.3),
+        feedback: Feedback::of(0.3),
     };
 
     /// Flanger: 0.5 Hz, a 2 ms sweep, 0.7 feedback (for [`Sweep::FLANGER`]).
     pub const FLANGER: Self = Self {
         rate: Hz::new(0.5),
         depth: Seconds::new(0.002),
-        feedback: Feedback::new(0.7),
+        feedback: Feedback::of(0.7),
     };
 
     /// The General MIDI chorus: 0.4 Hz, a 1.9 ms sweep, no feedback (for
@@ -332,8 +333,8 @@ impl<F: Float + Lerp> ModDelayBank<F> {
     }
 
     /// The controls as the sweep runs them: a rate below 0.01 Hz is 0.01 Hz, a depth outside
-    /// the sweep's range is clamped into it and a feedback into `0..=feedback_max`; a control
-    /// that is not finite is the default's.
+    /// the sweep's range is clamped into it and a feedback to at most `feedback_max`; a rate or
+    /// depth that is not finite is the default's.
     #[must_use]
     pub fn design(&self, controls: &ModDelayControls) -> SweepDesign {
         let d = ModDelayControls::DEFAULT;
@@ -349,11 +350,7 @@ impl<F: Float + Lerp> ModDelayBank<F> {
         let depth = SampleSpan::from_seconds(Seconds::new(depth), self.rate)
             .unwrap_or(SampleSpan::ZERO)
             .min(SampleSpan::from_samples(self.cap.frames()));
-        let feedback = controls
-            .feedback
-            .finite_or(d.feedback)
-            .max(Feedback::NONE)
-            .min(self.sweep.feedback_max());
+        let feedback = controls.feedback.min(self.sweep.feedback_max());
         SweepDesign {
             inc: PhaseIncrement::per_sample(hz, self.rate),
             depth,

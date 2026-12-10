@@ -63,7 +63,7 @@ impl ShimmerConfig {
             controls: FdnNodeControls {
                 network: FdnControls::DEFAULT,
                 kind: ShimmerControls {
-                    send: Feedback::new_clamped(0.5),
+                    send: Feedback::of(0.5),
                     ..ShimmerControls::DEFAULT
                 },
             },
@@ -290,7 +290,7 @@ mod tests {
         let got = seen.lock().unwrap().expect("the kernel was retargeted");
         let mut want = controls;
         want.kind.pitch = Cents::new(700.0);
-        want.kind.send = Feedback::new(0.25);
+        want.kind.send = Feedback::of(0.25);
         want.network.decay[1] = Seconds::new(3.0);
         assert_eq!(got, want);
     }
@@ -318,7 +318,7 @@ mod tests {
             },
             kind: ShimmerControls {
                 pitch: Cents::new(0.0),
-                send: Feedback::new_clamped(k),
+                send: Feedback::of(k),
             },
         };
         let layout = ShimmerLayout::new(FdnLayout::new(2, MaxDecay::DEFAULT).unwrap());

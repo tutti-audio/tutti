@@ -31,7 +31,7 @@ fn the_ports_are_the_fdns_without_the_freeze_and_with_the_shift_and_the_send() {
     let n = node(
         ShimmerConfig::new()
             .pitch(Cents::new(700.0))
-            .send(Feedback::new_clamped(0.3)),
+            .send(Feedback::of(0.3)),
     );
     assert_eq!(n.shape().params.len(), 12);
     let set = n.param_set();
@@ -60,7 +60,7 @@ fn the_shift_and_the_wet_gain_do_not_change_the_reported_tail() {
             },
             kind: ShimmerControls {
                 pitch: Cents::new(pitch),
-                send: Feedback::new_clamped(0.5),
+                send: Feedback::of(0.5),
             },
         };
         let mut n = node(ShimmerConfig::new().controls(c));
@@ -118,7 +118,7 @@ fn the_reported_tail_is_the_networks_with_the_shifters_delay_and_honest() {
             },
             kind: ShimmerControls {
                 pitch: Cents::new(1200.0),
-                send: Feedback::new_clamped(send),
+                send: Feedback::of(send),
             },
         };
         let config = ShimmerConfig::new().controls(c);

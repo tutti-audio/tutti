@@ -215,8 +215,8 @@ fn the_delay_is_blended_by_the_graph() {
             DelayNode::<f32>::from(DelayConfig::new(layout).controls(DelayControls {
                 sync: tutti_units::DelaySync::Free,
                 time: Seconds::new(0.013),
-                feedback: Feedback::new(0.5),
-                cross_feedback: Feedback::new(0.3),
+                feedback: Feedback::of(0.5),
+                cross_feedback: Feedback::of(0.3),
             }))
         },
         2,
@@ -232,7 +232,7 @@ fn the_delay_is_blended_by_the_graph() {
                 ))
                 .controls(DelayControls {
                     time: Seconds::new(0.01),
-                    feedback: Feedback::new(0.4),
+                    feedback: Feedback::of(0.4),
                     ..DelayControls::DEFAULT
                 }),
             )
@@ -328,7 +328,7 @@ fn a_mix_move_on_a_delay_ramps_across_the_block() {
             ))
             .controls(DelayControls {
                 time: Seconds::new(0.0005),
-                feedback: Feedback::new(0.3),
+                feedback: Feedback::of(0.3),
                 ..DelayControls::DEFAULT
             }),
         )

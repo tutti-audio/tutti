@@ -20,7 +20,7 @@ use crate::BlockMismatch;
 use crate::block::tick_channels;
 use core::num::NonZeroUsize;
 use tutti_buffers::{ChannelLayout, Float, InputOutput};
-use tutti_units::{Db, Feedback, Hz, SampleRate, SampleSpan, Samples, Seconds, Tail};
+use tutti_units::{Db, Gain, Hz, SampleRate, SampleSpan, Samples, Seconds, Tail};
 
 use crate::delay::{DelayRing, ring_seconds, trips};
 use crate::string_tuning::{LowestPitch, Tuned, per_trip_decay, period, tune};
@@ -78,11 +78,11 @@ impl<F: Float> KarplusStrong<F> {
             rate,
             lowest,
             ring: DelayRing::new(frames),
-            all_pass: AllPassFilter::new(NonZeroUsize::MIN, Feedback::NONE),
+            all_pass: AllPassFilter::new(NonZeroUsize::MIN, Gain::SILENT),
             tuned: Tuned {
                 whole: Samples::new(1),
                 delay: SampleSpan::of(1.0),
-                gain: Feedback::NONE,
+                gain: Gain::SILENT,
             },
             decay: F::ZERO,
         };
@@ -93,7 +93,7 @@ impl<F: Float> KarplusStrong<F> {
     /// The loop's split at the controls last taken: the delay line's whole frames `N` and the
     /// all-pass's coefficient `g` (`H(z) = (z^-1 - g) / (1 - g z^-1)`).
     #[must_use]
-    pub fn tuning(&self) -> (Samples, Feedback) {
+    pub fn tuning(&self) -> (Samples, Gain) {
         (self.tuned.whole, self.tuned.gain)
     }
 
@@ -133,7 +133,7 @@ impl<F: Float> KarplusStrong<F> {
 }
 
 /// The frames a loop of gain `rho` per `period` rings to `floor`.
-pub(crate) fn ring_tail(rho: Feedback, period: SampleSpan, rate: SampleRate, floor: Db) -> Samples {
+pub(crate) fn ring_tail(rho: Gain, period: SampleSpan, rate: SampleRate, floor: Db) -> Samples {
     let trips = trips(rho.get(), floor);
     ring_seconds(period.to_samples_ceil().get(), trips, rate).to_samples_ceil(rate)
 }
