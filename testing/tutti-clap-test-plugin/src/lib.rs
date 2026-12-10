@@ -1535,7 +1535,8 @@ unsafe fn transport_event(p: &clap_process, index: usize) -> Option<(u32, clap_e
 /// MIDI-1) the block received into its output events, unchanged, `time`
 /// included. Only in `Notes` mode, so no other suite sees MIDI-out. Returns the
 /// latest time it pushed (0 when none), where later output must start to stay
-/// in time order.
+/// in time order. It echoes the block's input events, which arrive sorted and
+/// clamped to the block, so the output keeps the order the list requires.
 ///
 /// # Safety
 /// `p` must be the live `clap_process` the host passed to `process`.

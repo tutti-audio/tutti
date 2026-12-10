@@ -41,8 +41,11 @@ use tutti_vst2_test_plugin::ProcessCapture;
 
 #[path = "support/active.rs"]
 mod active;
+#[path = "support/probe.rs"]
+mod probe;
 
 use active::{Active, ActiveExt};
+use probe::{call_void, probe_call, set_switch_i32};
 use tutti_fixtures::midi;
 
 const SAMPLE_RATE: f64 = 48_000.0;
@@ -78,39 +81,6 @@ fn clear_probe_env() {
         // SAFETY: callers hold `PROBE_LOCK`.
         unsafe { std::env::remove_var(key) };
     }
-}
-
-/// Call one of the probe's exports through `dlopen`: the linked rlib is a
-/// separate image with separate statics, and only the cdylib's globals see the
-/// host's calls. The handle is leaked so the image stays mapped and the write
-/// survives (see the other suites' notes).
-fn probe_call<F, R>(symbol: &[u8], f: F) -> R
-where
-    F: FnOnce(libloading::Symbol<'_, *mut std::ffi::c_void>) -> R,
-{
-    let path = tutti_fixtures::vst2_probe();
-    // SAFETY: the path is the cdylib this crate's dev-dependency built.
-    let lib = unsafe { libloading::Library::new(path) }
-        .unwrap_or_else(|e| panic!("re-open reference plugin at {path:?}: {e}"));
-    // SAFETY: the symbol names are the probe's `#[no_mangle]` exports.
-    let sym: libloading::Symbol<*mut std::ffi::c_void> =
-        unsafe { lib.get(symbol) }.unwrap_or_else(|e| {
-            panic!(
-                "probe missing symbol {}: {e}",
-                String::from_utf8_lossy(symbol)
-            )
-        });
-    let r = f(sym);
-    std::mem::forget(lib);
-    r
-}
-
-fn call_void(symbol: &[u8]) {
-    probe_call(symbol, |sym| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: extern "C" fn() = unsafe { std::mem::transmute(*sym) };
-        f();
-    });
 }
 
 fn reset_probe() {
@@ -154,17 +124,9 @@ fn clear_trace() {
     call_void(b"tutti_vst2_probe_reset_trace\0");
 }
 
-fn set_late_latency(samples: i32) {
-    probe_call(b"tutti_vst2_probe_set_late_latency\0", |sym| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: extern "C" fn(i32) = unsafe { std::mem::transmute(*sym) };
-        f(samples);
-    });
-}
-
 fn load(block: usize) -> Active {
     reset_probe();
-    set_late_latency(0);
+    set_switch_i32(b"tutti_vst2_probe_set_late_latency\0", 0);
     let instance = Active::load(tutti_fixtures::vst2_probe(), SAMPLE_RATE, block)
         .unwrap_or_else(|e| panic!("the probe must load: {e:?}"));
     // The AEffect is built; clearing keeps a variable from outliving its load.
@@ -342,13 +304,13 @@ fn an_io_change_is_answered_and_re_read() {
 #[test]
 fn a_rate_change_that_moves_latency_is_read() {
     let _guard = lock_probe();
-    set_late_latency(0);
+    set_switch_i32(b"tutti_vst2_probe_set_late_latency\0", 0);
     let mut instance = load(512);
     assert_eq!(
         instance.controller_mut().driven().latency(main_thread()),
         Samples::new(0)
     );
-    set_late_latency(1537);
+    set_switch_i32(b"tutti_vst2_probe_set_late_latency\0", 1537);
     instance.set_sample_rate(96_000.0);
 
     assert_eq!(
@@ -365,13 +327,13 @@ fn a_rate_change_that_moves_latency_is_read() {
         "the plugin did not report an I/O change"
     );
 
-    set_late_latency(0);
+    set_switch_i32(b"tutti_vst2_probe_set_late_latency\0", 0);
     instance.set_sample_rate(44_100.0);
     assert_eq!(
         instance.controller_mut().driven().latency(main_thread()),
         Samples::new(0)
     );
-    set_late_latency(0);
+    set_switch_i32(b"tutti_vst2_probe_set_late_latency\0", 0);
 }
 
 // ---------------------------------------------------------------------------

@@ -2437,30 +2437,28 @@ impl OutputEventList {
                 _ => return false,
             },
             PluginEvent::Sysex { event, data } => {
-                if !data.is_empty() {
-                    if data.len() > SYSEX_BUFFER_BYTES {
-                        self.refused += 1;
-                        return false;
-                    }
-                    let Some(mut payload) = self.sysex_pool.pop() else {
-                        self.refused += 1;
-                        return false;
-                    };
-                    payload.clear();
-                    payload.extend_from_slice(data);
-                    // The buffer pointer aliases `payload`; the `ClapEvent`
-                    // owns it, and it is never moved out of its list.
-                    let inner = clap_event_midi_sysex {
-                        header: event.header,
-                        port_index: event.port_index,
-                        buffer: payload.as_ptr(),
-                        size: payload.len() as u32,
-                    };
-                    self.events.push(ClapEvent::MidiSysex {
-                        inner,
-                        _data: payload,
-                    });
+                if data.len() > SYSEX_BUFFER_BYTES {
+                    self.refused += 1;
+                    return false;
                 }
+                let Some(mut payload) = self.sysex_pool.pop() else {
+                    self.refused += 1;
+                    return false;
+                };
+                payload.clear();
+                payload.extend_from_slice(data);
+                // The buffer pointer aliases `payload`; the `ClapEvent`
+                // owns it, and it is never moved out of its list.
+                let inner = clap_event_midi_sysex {
+                    header: event.header,
+                    port_index: event.port_index,
+                    buffer: payload.as_ptr(),
+                    size: payload.len() as u32,
+                };
+                self.events.push(ClapEvent::MidiSysex {
+                    inner,
+                    _data: payload,
+                });
             }
         }
         true
@@ -3413,6 +3411,18 @@ mod tests {
         assert!(list.push(note_at(20)));
         assert_eq!(list.events().len(), 1);
         assert_eq!(list.events_refused(), 0);
+
+        let mut full = OutputEventList::new(OutputRooms::new(1));
+        full.begin_block(64);
+        assert!(full.push(note_at(10)));
+        assert!(!full.push(note_at(11)));
+        let refused = full.events_refused();
+        assert!(
+            full.push(sysex_at(5, &[])),
+            "an empty SysEx is not refused in a full room"
+        );
+        assert_eq!(full.events_refused(), refused);
+        assert_eq!(full.events().len(), 1);
 
         list.begin_block(64);
         assert!(list.push(note_at(30)));

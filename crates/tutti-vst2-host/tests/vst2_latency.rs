@@ -17,7 +17,6 @@
 //! up front could not distinguish a host that re-reads from one that does not —
 //! both would see the same number, and the suite would pass either way.
 
-use std::path::Path;
 use std::sync::MutexGuard;
 use tutti_fixtures::main_thread;
 use tutti_rt::Mutex;
@@ -27,8 +26,11 @@ use tutti_vst2_host::Samples;
 
 #[path = "support/active.rs"]
 mod active;
+#[path = "support/probe.rs"]
+mod probe;
 
 use active::{Active, ActiveExt};
+use probe::set_switch_i32;
 
 const SAMPLE_RATE: f64 = 44_100.0;
 const BLOCK: usize = 512;
@@ -43,53 +45,6 @@ const LATE_LATENCY: i32 = 1537;
 /// image, shared statics — the same reason the other suites have one.
 static PROBE_LOCK: Mutex<()> = Mutex::new(());
 
-/// Reach a `#[no_mangle]` switch in the probe.
-///
-/// The probe is a cdylib the host `dlopen`s at run time, not something this
-/// test binary links against, so its exports are resolved by re-opening the
-/// same file rather than declared `extern "C"` here.
-fn set_late_latency(samples: i32) {
-    let path = Path::new(tutti_fixtures::vst2_probe());
-    // SAFETY: the path is the cdylib this crate's dev-dependency built.
-    let lib = unsafe { libloading::Library::new(path) }
-        .unwrap_or_else(|e| panic!("re-open reference plugin at {path:?}: {e}"));
-    // SAFETY: the probe exports this as `extern "C" fn(i32)`.
-    let sym: libloading::Symbol<*mut std::ffi::c_void> =
-        unsafe { lib.get(b"tutti_vst2_probe_set_late_latency\0") }
-            .expect("probe missing symbol tutti_vst2_probe_set_late_latency");
-    // SAFETY: the probe exports this symbol with exactly this signature.
-    let f: extern "C" fn(i32) = unsafe { std::mem::transmute(*sym) };
-    f(samples);
-
-    // Leak the handle, deliberately. The switch this just set is a `static` in
-    // the probe's image, so it only survives while that image stays mapped —
-    // and dropping `lib` decrements the refcount that keeps it mapped. When no
-    // `Active` happens to hold the probe open at the same moment, the
-    // value is written and then discarded with the unload, and the next load
-    // starts a fresh image reading zero.
-    //
-    // Without the leak this file looks flaky: a read can come back as
-    // `Samples::new(0)` instead of the value just set, pass single-threaded, and
-    // pass whenever another test's instance keeps the image resident.
-    //
-    // `PROBE_LOCK` cannot help — it serializes callers, but the hazard is the
-    // *refcount*, not concurrent access.
-    std::mem::forget(lib);
-}
-
-/// Call a `extern "C" fn(i32)` switch of the probe.
-fn set_switch_i32(symbol: &[u8], value: i32) {
-    let path = Path::new(tutti_fixtures::vst2_probe());
-    // SAFETY: the path is the cdylib this crate's dev-dependency built.
-    let lib = unsafe { libloading::Library::new(path) }.expect("re-open reference plugin");
-    // SAFETY: the probe exports the switch as `extern "C" fn(i32)`.
-    let f: libloading::Symbol<extern "C" fn(i32)> =
-        unsafe { lib.get(symbol) }.expect("probe switch");
-    f(value);
-    // Leaked like `set_late_latency`'s: the switch lives in the image.
-    std::mem::forget(lib);
-}
-
 /// Holds the lock and clears the switch on drop, so a failing assertion cannot
 /// leave a latency-declaring probe behind for the next suite in this binary.
 struct Probe {
@@ -99,13 +54,13 @@ struct Probe {
 impl Probe {
     fn acquire() -> Self {
         let lock = PROBE_LOCK.lock();
-        set_late_latency(0);
+        set_switch_i32(b"tutti_vst2_probe_set_late_latency\0", 0);
         Probe { _lock: lock }
     }
 
     /// Make the probe declare `samples` from `effSetSampleRate` onwards.
     fn declares_late(&self, samples: i32) {
-        set_late_latency(samples);
+        set_switch_i32(b"tutti_vst2_probe_set_late_latency\0", samples);
     }
 
     fn load(&self) -> Active {
@@ -115,7 +70,7 @@ impl Probe {
 
 impl Drop for Probe {
     fn drop(&mut self) {
-        set_late_latency(0);
+        set_switch_i32(b"tutti_vst2_probe_set_late_latency\0", 0);
         set_switch_i32(b"tutti_vst2_probe_set_resume_latency\0", 0);
     }
 }
