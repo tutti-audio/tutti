@@ -938,9 +938,8 @@ impl<T: Vst3Sample> Vst3Processor<T> {
     /// spent pool; each time the parameter kept its latest value.
     /// [`Losses::refused`]: an `addParameterData` the list refused (past its
     /// queues or while held), whose points the plugin never got to add, and
-    /// an `addPoint` that met a held queue. A stamp outside the block is no
-    /// such loss
-    /// ([`output_param_points_outside_block`](Self::output_param_points_outside_block)).
+    /// an `addPoint` that met a held queue. A stamp outside the block is no such
+    /// loss ([`output_param_points_outside_block`](Self::output_param_points_outside_block)).
     /// Read on this instance only, like
     /// [`param_points_dropped`](Self::param_points_dropped).
     pub fn output_param_points_dropped(&self) -> Losses {
@@ -1304,6 +1303,8 @@ fn first_failure<P, E>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tutti_graph_node::Offset;
+    use tutti_plugin_types::{ParamIds, ParameterChanges, PluginFault, edit_lane};
 
     /// **A refused list access fails the block as `ListBusy` and a granted one
     /// passes**: the mapping is the only place a refusal becomes a block error.
@@ -1327,8 +1328,6 @@ mod tests {
         assert!(matches!(result, Err(Vst3Error::ListBusy)));
         assert_eq!(ran, [1, 2]);
     }
-    use tutti_graph_node::Offset;
-    use tutti_plugin_types::{ParamIds, ParameterChanges, PluginFault, edit_lane};
 
     fn changes_of(ids: impl IntoIterator<Item = u32>) -> ParameterChanges {
         let ids: Vec<u32> = ids.into_iter().collect();
