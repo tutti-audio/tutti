@@ -95,7 +95,7 @@ fn delay_line_row() -> Row {
                 ))
                 .controls(DelayControls {
                     time: Seconds::new(0.0_f64),
-                    feedback: Feedback::new(0.0_f64),
+                    feedback: Feedback::of(0.0),
                     ..DelayControls::DEFAULT
                 }),
             ))

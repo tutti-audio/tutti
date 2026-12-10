@@ -90,7 +90,7 @@ fn a_comb_is_the_feedback_comb_of_its_definition() {
         let mut comb = CombFilter::<f32>::new(
             CombForm::Feedback,
             NonZeroUsize::new(l).unwrap(),
-            Feedback::NONE,
+            Bipolar::ZERO,
         );
         comb.retune(g as f32, d as f32);
         let len = 6 * l + 3;
@@ -120,9 +120,8 @@ fn a_comb_is_the_feedback_comb_of_its_definition() {
 #[test]
 fn an_all_pass_is_freeverbs_form() {
     let (d, g) = (8usize, 0.5f32);
-    let mut ap =
-        AllPassFilter::<f32>::new(NonZeroUsize::new(d).unwrap(), Feedback::new(f64::from(g)))
-            .form(AllPassForm::Freeverb);
+    let mut ap = AllPassFilter::<f32>::new(NonZeroUsize::new(d).unwrap(), Gain::new(f64::from(g)))
+        .form(AllPassForm::Freeverb);
     let mut h = impulse(Samples::new(18 * d + 1));
     ap.process(&mut h);
     assert!((h[0] + 1.0).abs() < 1e-6, "h[0] = {}", h[0]);
@@ -248,8 +247,11 @@ fn a_comb_falls_sixty_decibels_in_the_schroeder_rt60() {
     for room in [0.0f64, 0.5, 0.9, 1.0] {
         let feedback = controls(room, 0.0).feedback();
         let g = feedback.get();
-        let mut comb =
-            CombFilter::<f32>::new(CombForm::Feedback, NonZeroUsize::new(l).unwrap(), feedback);
+        let mut comb = CombFilter::<f32>::new(
+            CombForm::Feedback,
+            NonZeroUsize::new(l).unwrap(),
+            Bipolar::clamped(feedback.get()),
+        );
         let trips = (-3.0 / g.log10()).ceil() as usize + 2;
         let len = (trips + 1) * l;
         let x = impulse(Samples::new(len));
@@ -710,7 +712,7 @@ fn an_f64_comb_is_its_difference_equation() {
     let mut comb = CombFilter::<f64>::new(
         CombForm::Feedback,
         NonZeroUsize::new(l).unwrap(),
-        Feedback::NONE,
+        Bipolar::ZERO,
     );
     comb.retune(g, d1);
     let got: Vec<f64> = x.iter().map(|&x| comb.tick(x * g_in)).collect();
@@ -731,7 +733,7 @@ fn an_f64_all_pass_is_its_difference_equation() {
         y[n] = out - x[n];
         b[n] = x[n] + a * out;
     }
-    let mut ap = AllPassFilter::<f64>::new(NonZeroUsize::new(d).unwrap(), Feedback::new(a))
+    let mut ap = AllPassFilter::<f64>::new(NonZeroUsize::new(d).unwrap(), Gain::new(a))
         .form(AllPassForm::Freeverb);
     let mut got = x.clone();
     ap.process(&mut got);

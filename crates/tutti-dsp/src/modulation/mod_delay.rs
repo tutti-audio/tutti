@@ -94,14 +94,14 @@ impl ModDelayControls {
     pub const CHORUS: Self = Self {
         rate: Hz::new(1.0),
         depth: Seconds::new(0.005),
-        feedback: Feedback::new(0.3),
+        feedback: Feedback::of(0.3),
     };
 
     /// Flanger: 0.5 Hz, a 2 ms sweep, 0.7 feedback (for [`Sweep::FLANGER`]).
     pub const FLANGER: Self = Self {
         rate: Hz::new(0.5),
         depth: Seconds::new(0.002),
-        feedback: Feedback::new(0.7),
+        feedback: Feedback::of(0.7),
     };
 
     /// The General MIDI chorus: 0.4 Hz, a 1.9 ms sweep, no feedback (for
@@ -349,11 +349,7 @@ impl<F: Float + Lerp> ModDelayBank<F> {
         let depth = SampleSpan::from_seconds(Seconds::new(depth), self.rate)
             .unwrap_or(SampleSpan::ZERO)
             .min(SampleSpan::from_samples(self.cap.frames()));
-        let feedback = controls
-            .feedback
-            .finite_or(d.feedback)
-            .max(Feedback::NONE)
-            .min(self.sweep.feedback_max());
+        let feedback = controls.feedback.min(self.sweep.feedback_max());
         SweepDesign {
             inc: PhaseIncrement::per_sample(hz, self.rate),
             depth,

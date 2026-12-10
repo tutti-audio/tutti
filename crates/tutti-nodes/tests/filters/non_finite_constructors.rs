@@ -252,7 +252,7 @@ fn sweep() {
                 .controls(DelayControls {
                     sync: tutti_units::DelaySync::Free,
                     time: s(b),
-                    feedback: Feedback::new(0.3),
+                    feedback: Feedback::of(0.3),
                     cross_feedback: Feedback::NONE,
                 }),
             ))
@@ -271,8 +271,8 @@ fn sweep() {
                 DelayControls {
                     sync: tutti_units::DelaySync::Free,
                     time: s(b),
-                    feedback: Feedback::new(0.3),
-                    cross_feedback: Feedback::new(0.3),
+                    feedback: Feedback::of(0.3),
+                    cross_feedback: Feedback::of(0.3),
                 },
             )))
         }));

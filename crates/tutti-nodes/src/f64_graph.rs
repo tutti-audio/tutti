@@ -279,7 +279,7 @@ fn the_filters_pass_a_wide_constant_at_unity_gain() {
         PhaserConfig::new(ChannelTopology::MONO, Stages::of(4), Stagger::NONE)
             .unwrap()
             .controls(PhaserControls {
-                feedback: Feedback::new(0.0),
+                feedback: Feedback::of(0.0),
                 ..PhaserControls::DEFAULT
             }),
     );
@@ -351,7 +351,7 @@ fn the_linear_nodes_satisfy_superposition() {
                 ))
                 .controls(DelayControls {
                     time: Seconds::new(0.01),
-                    feedback: Feedback::new(0.6),
+                    feedback: Feedback::of(0.6),
                     ..DelayControls::DEFAULT
                 }),
             )

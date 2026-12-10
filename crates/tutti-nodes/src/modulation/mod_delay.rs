@@ -376,7 +376,7 @@ mod tests {
         ModDelayControls {
             rate: Hz::new(rate),
             depth: Seconds::new(depth),
-            feedback: Feedback::new(feedback),
+            feedback: Feedback::of(feedback),
         }
     }
 
@@ -852,7 +852,7 @@ mod tests {
         let c = ModDelayControls {
             rate: Hz::new(7.0),
             depth: Seconds::new(0.004),
-            feedback: Feedback::new(0.6),
+            feedback: Feedback::of(0.6),
         };
         let blocks = |node: &mut ModDelayNode<f32>, from: usize| -> Vec<f32> {
             let mut out = Vec::new();
@@ -1022,7 +1022,7 @@ mod tests {
         assert_eq!(k.clock.state().1, 613 % COEFF_INTERVAL);
         let segment = (k.clock.state().0, k.delays[0].target());
         k.retarget(&second);
-        assert_eq!(k.feedback.target(), f32::from_unit(Feedback::new(0.9)));
+        assert_eq!(k.feedback.target(), f32::from_unit(Feedback::of(0.9)));
         assert_eq!((k.clock.state().0, k.delays[0].target()), segment);
     }
 

@@ -174,7 +174,7 @@ fn delay_line_reports_zero_latency_and_its_dry_path_is_immediate() {
         ))
         .controls(DelayControls {
             time: Seconds::new(0.5_f64),
-            feedback: Feedback::new(0.0_f64),
+            feedback: Feedback::of(0.0),
             ..DelayControls::DEFAULT
         }),
     );
@@ -275,7 +275,7 @@ fn a_delay_insert_adds_no_compensation_to_the_other_paths() {
         ))
         .controls(DelayControls {
             time: Seconds::new(0.5_f64),
-            feedback: Feedback::new(0.3_f64),
+            feedback: Feedback::of(0.3),
             ..DelayControls::DEFAULT
         }),
     );
@@ -600,7 +600,7 @@ mod convolver {
             ))
             .controls(DelayControls {
                 time: Seconds::new(0.5_f64),
-                feedback: Feedback::new(0.0_f64),
+                feedback: Feedback::of(0.0),
                 ..DelayControls::DEFAULT
             }),
         ));
@@ -611,7 +611,7 @@ mod convolver {
             ))
             .controls(DelayControls {
                 time: Seconds::new(0.5_f64),
-                feedback: Feedback::new(0.0_f64),
+                feedback: Feedback::of(0.0),
                 ..DelayControls::DEFAULT
             }),
         ));

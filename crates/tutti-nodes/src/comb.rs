@@ -4,7 +4,7 @@ use tutti_buffers::Float;
 use tutti_buffers::{ChannelLayout, InputOutput, MaxBlock};
 use tutti_dsp::{BlockMismatch, COEFF_INTERVAL, CombBank, CombControls, CombDelay, CombForm};
 use tutti_graph_node::{Cost, Shape};
-use tutti_units::{Feedback, SampleRate, Tail};
+use tutti_units::{Bipolar, SampleRate, Tail};
 
 use crate::kernel::{ControlSignals, Kernel, KernelNode, unassigned_bus};
 
@@ -34,7 +34,7 @@ impl CombFilterConfig {
 
     /// The coefficient it starts at.
     #[must_use]
-    pub fn gain(mut self, gain: Feedback) -> Self {
+    pub fn gain(mut self, gain: Bipolar) -> Self {
         self.controls.gain = gain;
         self
     }
@@ -46,8 +46,8 @@ impl CombFilterConfig {
 /// A feedforward comb of gain `g` notches at the odd multiples of `fs / 2D` down to `1 - g`
 /// and peaks at the multiples of `fs / D` at `1 + g`; a feedback comb peaks at the multiples
 /// of `fs / D` at `1 / (1 - g)`. The delay is fixed at construction, and the coefficient
-/// (`UnitParam::Feedback`, a [`Feedback`]) is a live cell that lands whole on the stream grid
-/// (16 frames), a feedback comb holding it inside [`Feedback::MAX_STABLE`]. Wet/dry is the
+/// (`UnitParam::Feedback`, a [`Bipolar`]) is a live cell that lands whole on the stream grid
+/// (16 frames), a feedback comb holding it inside [`Feedback::MAX_STABLE`](tutti_units::Feedback::MAX_STABLE). Wet/dry is the
 /// graph's blend of any node (`NodeMix`).
 ///
 /// No latency. Its tail is the delay for a feedforward comb and the loop's ring-out to
@@ -82,7 +82,7 @@ pub struct CombFilterSet;
 control_set! {
     CombFilterSet(_s): CombControls = CombControls::DEFAULT;
     live: (all);
-    Feedback => Feedback = gain { whole };
+    Feedback => Bipolar = gain { whole };
 
     fn defaults(&self) -> CombControls {
         CombControls::DEFAULT
@@ -162,9 +162,9 @@ impl<F: Float> Kernel for CombFilterKernel<F> {
     }
 
     fn tail(&self) -> Tail {
-        self.bank.as_ref().map_or(Tail::Unknown, |bank| {
-            bank.tail(Feedback::MAX_STABLE, self.rate)
-        })
+        self.bank
+            .as_ref()
+            .map_or(Tail::Unknown, |bank| bank.tail(Bipolar::MAX, self.rate))
     }
 
     fn tail_of(&mut self, controls: &CombControls) -> Tail {
@@ -189,7 +189,7 @@ mod tests {
 
     fn node(form: CombForm, gain: f64) -> CombFilterNode<f32> {
         CombFilterNode::from(
-            CombFilterConfig::new(1u16, form, delay(0.004)).gain(Feedback::new(gain)),
+            CombFilterConfig::new(1u16, form, delay(0.004)).gain(Bipolar::of(gain)),
         )
     }
 
@@ -198,5 +198,32 @@ mod tests {
     fn a_feedback_comb_declares_its_ring_out() {
         let mut n = prepared(node(CombForm::Feedback, 0.5), RATE, 64);
         assert_declared_tail(&mut n, RATE);
+    }
+
+    /// The coefficient cell is a `Bipolar`: it takes `-1..=1` and refuses what is past it or
+    /// not finite, the cell keeping its value; a feedback comb holds a cell past
+    /// [`Feedback::MAX_STABLE`] to it, so its tail stays finite.
+    #[test]
+    fn the_coefficient_cell_holds_minus_one_to_one_and_a_feedback_comb_holds_it_stable() {
+        use tutti_graph_node::{ParamNode, SetError};
+        use tutti_units::{Feedback, UnitParam};
+        let n = node(CombForm::Feedforward, 0.5);
+        let set = n.param_set();
+        for good in [-1.0, 0.0, 1.0] {
+            assert_eq!(set.set(UnitParam::Feedback, good), Ok(()));
+            assert_eq!(set.get(UnitParam::Feedback), Some(good));
+        }
+        for bad in [1.5, -1.001, f64::NAN, f64::INFINITY] {
+            assert!(matches!(
+                set.set(UnitParam::Feedback, bad),
+                Err(SetError::Refused { .. })
+            ));
+            assert_eq!(set.get(UnitParam::Feedback), Some(1.0));
+        }
+        let mut n = prepared(node(CombForm::Feedback, 0.5), RATE, 64);
+        assert_eq!(n.param_set().set(UnitParam::Feedback, 1.0), Ok(()));
+        assert_declared_tail(&mut n, RATE);
+        let held = CombForm::Feedback.held(Bipolar::MAX);
+        assert_eq!(held.get(), Feedback::MAX_STABLE.get());
     }
 }

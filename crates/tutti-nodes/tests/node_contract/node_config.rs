@@ -422,8 +422,8 @@ fn each_config_lists_its_values_and_compares_its_structure() {
         Some(&delay.controls(DelayControls {
             sync: DelaySync::Synced,
             time: Seconds::new(0.25),
-            feedback: Feedback::new(0.5),
-            cross_feedback: Feedback::new(0.25),
+            feedback: Feedback::of(0.5),
+            cross_feedback: Feedback::of(0.25),
         })),
         &[
             DelayConfig::new(DelayLayout::new(ChannelTopology::STEREO, max)),
@@ -437,7 +437,7 @@ fn each_config_lists_its_values_and_compares_its_structure() {
         Some(&mod_delay.controls(ModDelayControls {
             rate: Hz::new(2.0),
             depth: Seconds::new(0.004),
-            feedback: Feedback::new(0.6),
+            feedback: Feedback::of(0.6),
         })),
         &[
             ModDelayConfig::chorus(bus(1)),
@@ -451,7 +451,7 @@ fn each_config_lists_its_values_and_compares_its_structure() {
         Some(&phaser.controls(PhaserControls {
             rate: Hz::new(1.0),
             depth: Bipolar::of(0.8),
-            feedback: Feedback::new(0.4),
+            feedback: Feedback::of(0.4),
         })),
         &[
             PhaserConfig::new(bus(1), Stages::of(4), Stagger::NONE).unwrap(),
@@ -487,7 +487,7 @@ fn each_config_lists_its_values_and_compares_its_structure() {
     check(
         "comb",
         &comb,
-        Some(&comb.gain(Feedback::new(0.7))),
+        Some(&comb.gain(Bipolar::of(0.7))),
         &[
             CombFilterConfig::new(
                 stereo(),
@@ -666,7 +666,7 @@ fn each_config_lists_its_values_and_compares_its_structure() {
             network,
             kind: ShimmerControls {
                 pitch: Cents::new(700.0),
-                send: Feedback::new(0.25),
+                send: Feedback::of(0.25),
             },
         })),
         &[shimmer.layout(ShimmerLayout::new(

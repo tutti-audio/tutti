@@ -26,7 +26,7 @@ fn controls(rate: f64, depth: f64, feedback: f64) -> ModDelayControls {
     ModDelayControls {
         rate: Hz::new(rate),
         depth: Seconds::new(depth),
-        feedback: Feedback::new(feedback),
+        feedback: Feedback::clamped(feedback),
     }
 }
 
@@ -165,11 +165,11 @@ fn the_controls_are_made_safe() {
         (5.0, 0.99),
         (-1.0, 0.0),
         (f64::NAN, 0.0),
-        (f64::INFINITY, 0.0),
+        (f64::INFINITY, 0.99),
     ] {
         assert_eq!(
             chorus.design(&controls(1.0, 0.005, fb)).feedback,
-            Feedback::new(want),
+            Feedback::of(want),
             "feedback {fb}"
         );
     }

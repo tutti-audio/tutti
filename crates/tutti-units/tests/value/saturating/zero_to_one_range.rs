@@ -1,10 +1,13 @@
-//! `Spread` and `Resonance`, the units over `0.0..=1.0`, keep the range-checked contract: `new` refuses, `TryFrom` and serde agree
-//! with it, and `Unit::from_raw` saturates.
+//! `Spread` and `Resonance`, the units over `0.0..=1.0`, and `Feedback`, over `0.0..=0.99`, keep the range-checked contract: `new`
+//! refuses, `TryFrom` and serde agree with it, and `Unit::from_raw` saturates.
 
 #[cfg(feature = "serde")]
 use tutti_fixtures::check_range_serde;
 use tutti_fixtures::{RangeContract, check_range_contract};
-use tutti_units::{Interval, Resonance, ResonanceOutOfRange, Spread, SpreadOutOfRange, Unit};
+use tutti_units::{
+    Feedback, FeedbackOutOfRange, Interval, Resonance, ResonanceOutOfRange, Spread,
+    SpreadOutOfRange, Unit,
+};
 
 /// A spread is finite and within `0.0..=1.0`, both ends included.
 #[test]
@@ -99,4 +102,48 @@ fn a_resonance_from_raw_saturates_and_a_nan_reads_none() {
 fn a_resonance_default_is_the_valid_none() {
     assert_eq!(Resonance::default(), Resonance::NONE);
     assert_eq!(Resonance::new(0.0), Some(Resonance::default()));
+}
+
+/// A feedback coefficient is finite and within `0.0..=0.99`: the stability bound is valid, unity is not.
+#[test]
+fn a_feedback_is_finite_and_below_unity() {
+    let c = RangeContract {
+        new: Feedback::new,
+        get: Feedback::get,
+        of: Some(Feedback::of),
+        valid: &[0.0, 0.3, 0.98, 0.99],
+        invalid: &[
+            -f64::MIN_POSITIVE,
+            0.990_000_1,
+            1.0,
+            2.0,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            f64::NAN,
+        ],
+    };
+    check_range_contract(&c);
+    #[cfg(feature = "serde")]
+    check_range_serde(&c);
+    assert_eq!(Feedback::try_from(1.0), Err(FeedbackOutOfRange(1.0)));
+    assert_eq!(Feedback::new(0.99), Some(Feedback::MAX_STABLE));
+}
+
+/// `from_raw` holds the range whatever it is handed: a value past an end lands on that end,
+/// an infinity on its nearer end, and a NaN reads none.
+#[test]
+fn from_raw_saturates_and_a_nan_reads_none() {
+    assert_eq!(Feedback::from_raw(1.5), Feedback::MAX_STABLE);
+    assert_eq!(Feedback::from_raw(-0.2), Feedback::NONE);
+    assert_eq!(Feedback::from_raw(f64::INFINITY), Feedback::MAX_STABLE);
+    assert_eq!(Feedback::from_raw(f64::NEG_INFINITY), Feedback::NONE);
+    assert_eq!(Feedback::from_raw(f64::NAN), Feedback::NONE);
+}
+
+/// The default is none, and it is a valid value; the ceiling is below the unity at which a loop never decays.
+#[test]
+fn the_default_is_none_and_the_ceiling_decays() {
+    assert_eq!(Feedback::default(), Feedback::NONE);
+    assert_eq!(Feedback::new(0.0), Some(Feedback::default()));
+    assert!(Feedback::MAX_STABLE.get() < 1.0);
 }

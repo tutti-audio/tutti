@@ -56,9 +56,6 @@ pub enum SweepError {
         /// The line's longest delay.
         max_delay: Seconds,
     },
-    /// The most feedback is not in `0..=`[`Feedback::MAX_STABLE`].
-    #[error("the most feedback is {0:?}: it must be finite, in 0..=MAX_STABLE")]
-    FeedbackMax(Feedback),
     /// The pitch swing is not finite, or its closed-form depth is outside the sweep's
     /// `depth_min..=depth_max`.
     #[error("a pitch swing of {0:?} needs a depth the sweep cannot reach")]
@@ -102,10 +99,6 @@ impl Sweep {
                 depth_max,
                 max_delay: max_delay.get(),
             });
-        }
-        let f = feedback_max.get();
-        if !(f.is_finite() && f >= 0.0 && f <= Feedback::MAX_STABLE.get()) {
-            return Err(SweepError::FeedbackMax(feedback_max));
         }
         Ok(Self {
             base,
@@ -280,7 +273,7 @@ impl SweepBuilder {
     /// # Errors
     ///
     /// [`SweepError::Base`], [`Depth`](SweepError::Depth), [`Reach`](SweepError::Reach) for
-    /// a sweep past the line, and [`FeedbackMax`](SweepError::FeedbackMax).
+    /// a sweep past the line.
     pub const fn build(self) -> Result<Sweep, SweepError> {
         Sweep::checked(
             self.base,

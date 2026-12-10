@@ -84,7 +84,7 @@ fn delay_of(w: usize) -> DelayNode<f32> {
         .controls(DelayControls {
             sync: tutti_units::DelaySync::Free,
             time: Seconds::new(0.0003),
-            feedback: Feedback::new(0.5),
+            feedback: Feedback::of(0.5),
             cross_feedback: Feedback::NONE,
         }),
     )

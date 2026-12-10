@@ -38,8 +38,8 @@ impl Default for FreezeControls {
 pub struct ShimmerControls {
     /// How far the shimmer shifts the feedback.
     pub pitch: Cents,
-    /// The share of the feedback the shimmer shifts: `0` is the plain network, and a send of
-    /// [`Feedback::MAX_STABLE`] or more is held at it, so the loop's gain stays below 1.
+    /// The share of the feedback the shimmer shifts: `0` is the plain network, and a send is at
+    /// most [`Feedback::MAX_STABLE`], so the loop's gain stays below 1.
     pub send: Feedback,
 }
 
@@ -195,14 +195,7 @@ pub(super) mod sealed {
             }
         }
         fn retarget(&mut self, k: &ShimmerControls, ramp: Steps) {
-            // A send of 0.99 at most (`Feedback::MAX_STABLE`), whatever the control wrote.
-            let send = k.send.get();
-            let target = if send > 0.0 {
-                F::from_design(send.min(Feedback::MAX_STABLE.get()))
-            } else {
-                F::ZERO
-            };
-            self.send.retarget_by(target, ramp);
+            self.send.retarget_by(F::from_unit(k.send), ramp);
             self.pitch = k.pitch;
         }
         fn step(&mut self) {
