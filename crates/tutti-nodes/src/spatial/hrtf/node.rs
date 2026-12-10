@@ -124,7 +124,8 @@ impl<F: FftFloat> From<HrtfBinauralConfig> for HrtfBinauralNode<F> {
 impl<F: FftFloat> HrtfBinauralNode<F> {
     /// The position cells, read once (`driven` is the block's azimuth and
     /// elevation where a control signal drives them): a non-finite coordinate held at
-    /// the last finite one, the bearing wrapped and the height clamped.
+    /// the last finite one (the elevation cell is read raw, as its unit would saturate NaN
+    /// before the hold sees it), the bearing wrapped and the height clamped.
     #[inline]
     fn placement(&mut self, [azimuth, elevation]: [Option<f64>; 2]) -> Direction {
         let azimuth = self
@@ -134,7 +135,7 @@ impl<F: FftFloat> HrtfBinauralNode<F> {
         let elevation = self
             .good
             .elevation
-            .block(elevation, self.cells.elevation.load().get());
+            .block(elevation, self.cells.elevation.load_raw());
         Direction::new(Azimuth::new(azimuth).wrap(), Elevation::clamped(elevation))
     }
 }

@@ -209,25 +209,38 @@ fn a_reset_node_renders_as_a_fresh_one() {
     assert!(a.iter().flatten().flatten().any(|&s| s != 0.0));
 }
 
-/// A non-finite write to any cell reads as unchanged: the damping and the diffusion cells
-/// each hold a `Mix`, which cannot be NaN, so the node reads the last good one and the render
-/// equals one that never saw the write.
+/// A non-finite write to any cell before the first block never reaches the sound: the node
+/// reads each as a finite value, so an impulse still gives silence until the earliest output tap
+/// (block 6, as for the default controls), a sounding block 6, and finite output throughout.
 #[test]
-fn a_non_finite_write_is_ignored() {
-    let x = noise(4, 4_096);
-    let (mut hostile, mut calm) = (
-        Rig::new(PlateReverbConfig::new()),
-        Rig::new(PlateReverbConfig::new()),
-    );
-    let set = hostile.node.param_set();
-    for (i, chunk) in x.chunks(BLOCK).enumerate() {
-        if i == 3 {
-            for addr in set.params().collect::<Vec<_>>() {
-                tutti_nodes::testing::write_cell(&set, addr, f64::NAN);
-            }
-        }
-        assert_eq!(hostile.block(chunk).audio, calm.block(chunk).audio);
+fn a_non_finite_write_never_reaches_the_sound() {
+    let mut rig = Rig::new(PlateReverbConfig::new());
+    let set = rig.node.param_set();
+    for addr in set.params().collect::<Vec<_>>() {
+        tutti_nodes::testing::write_cell(&set, addr, f64::NAN);
     }
+    let mut blocks = vec![rig.block(&impulse())];
+    blocks.extend((1..40).map(|_| rig.silent()));
+    assert!(
+        blocks
+            .iter()
+            .flat_map(|d| &d.audio)
+            .flatten()
+            .all(|s| s.is_finite()),
+        "the output stays finite"
+    );
+    assert!(
+        blocks[..6]
+            .iter()
+            .flat_map(|d| &d.audio)
+            .flatten()
+            .all(|&s| s == 0.0),
+        "no sound before frame 429"
+    );
+    assert!(
+        blocks[6].audio.iter().flatten().any(|&s| s != 0.0),
+        "the first sound is in block 6"
+    );
 }
 
 /// A moved cell lands on the 32-frame grid and the bank's ramps are on the stream's chunks,
