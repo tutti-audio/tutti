@@ -731,45 +731,56 @@ fn vbap<F: tutti_buffers::Float>(bed: tutti_buffers::Bed) -> crate::VbapPannerNo
     crate::VbapPannerNode::from(crate::VbapPannerConfig::new(bed))
 }
 
-/// A spread, width or elevation cell written NaN renders as the value it held, never as the
-/// unit's neutral or NaN.
+/// A spread, width or elevation cell written NaN leaves the node at the value it held: each
+/// speaker carries the layout's gains for the held 0.6, 3.0 and 30 degrees, a pair of virtual
+/// sources 45 degrees (3.0 times 15) either side of the bearing.
 #[test]
 fn a_nan_spread_width_or_elevation_holds_the_last_one() {
-    let mut panner = prep(vbap::<f32>(tutti_buffers::Bed::Surround514));
-    let set = panner.param_set();
-    aim(&set, Azimuth::new(20.0), Elevation::of(30.0));
-    panner.cells.spread.store(Spread::of(0.6));
-    panner.cells.width.store(StereoWidth::of(3.0));
-    // Every channel's last frame after the gains' ramps have settled: a grid point is
-    // 16 frames, so a block of 64 reads the cells at four.
-    let settled = |panner: &mut VbapPannerNode<f32>| {
-        let one = [1.0f32; 64];
-        let mut last = Vec::new();
-        for _ in 0..4 {
-            let planes = [&one[..], &one[..]];
-            let input = Planes::new(&planes).unwrap();
-            last = drive(panner, RATE, input, &[])
-                .iter()
-                .map(|c| c[63])
-                .collect();
-        }
-        last
+    let bed = Bed::Surround514;
+    let (azimuth, elevation, spread) = (20.0, Elevation::of(30.0), Spread::of(0.6));
+    let speakers = speaker_of_channel(bed);
+    let layout = SpeakerLayout::try_from(bed).unwrap();
+    let source = |offset: f64| {
+        let mut gains = vec![Gain::SILENT; speakers.iter().flatten().count()];
+        layout
+            .gains_into(
+                Azimuth::new(azimuth + offset),
+                elevation,
+                spread,
+                &mut gains,
+            )
+            .unwrap();
+        gains
     };
-    let held = settled(&mut panner);
+    let (a, b) = (source(-45.0), source(45.0));
+
     for param in [
         UnitParam::Spread,
         UnitParam::StereoWidth,
         UnitParam::Elevation,
     ] {
+        let mut panner = prep(vbap::<f32>(bed));
+        let set = panner.param_set();
+        aim(&set, Azimuth::new(azimuth), elevation);
+        panner.cells.spread.store(spread);
+        panner.cells.width.store(StereoWidth::of(3.0));
+        let one = [1.0f32; 64];
+        let planes = [&one[..], &one[..]];
+        let mut block = || drive(&mut panner, RATE, Planes::new(&planes).unwrap(), &[]);
+        block();
         crate::testing::write_cell(&set, param, f64::NAN);
+        // Past the 50 ms ramp, so a placement that moved has arrived.
+        let mut last = Vec::new();
+        for _ in 0..(RATE.get() as usize / 10).div_ceil(64) {
+            last = block();
+        }
+        for (ch, (out, speaker)) in last.iter().zip(&speakers).enumerate() {
+            let want = speaker.map_or(0.0, |s| a[s].get() + b[s].get());
+            assert!(
+                (f64::from(out[63]) - want).abs() < 1e-5,
+                "{param:?}, channel {ch}: {}, want {want}",
+                out[63]
+            );
+        }
     }
-    let after = settled(&mut panner);
-    assert!(
-        after.iter().all(|s| s.is_finite()),
-        "NaN reached the output"
-    );
-    assert_eq!(
-        after, held,
-        "the cells should have held 0.6, 3.0 and 30 degrees"
-    );
 }

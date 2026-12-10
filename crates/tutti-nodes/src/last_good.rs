@@ -6,7 +6,7 @@
 //! the cell's value at its frames. A cell is a raw `AtomicF64` any thread may write, so
 //! each read, from the cell or from the signal, goes through its [`LastGood`].
 //!
-//! A cell of a saturating unit (`Mix`, `Spread`, `Elevation`, `Normalized`) is read with
+//! A cell of a unit that saturates in `Unit::from_raw` is read with
 //! [`Param::load_raw`](tutti_rt::Param::load_raw), fed to its [`LastGood`], and saturated with
 //! `<Unit>::clamped` after: `Param::load` would already have read a NaN as the unit's neutral
 //! and an infinity as a bound, and the node would latch that instead of holding the last

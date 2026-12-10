@@ -7,10 +7,10 @@ use super::*;
 /// - `Bipolar + Bipolar`, `Bipolar * f64` — a sum or a scaled amount can leave
 ///   `-1..=1`. Do the arithmetic on the raw number and call `Bipolar::new` (or
 ///   `clamped`). `Neg` stays: the other sign of an amount is in range.
-/// - `Mix + Mix`, `Mix * f64`, `-Mix` — a blend *position* does
-///   not compose, scale or negate (the derive emits `Neg` only for a symmetric range); half of a crossfade point is not a crossfade
-///   point. (`Bipolar` has a sign, and its own range check — that is the difference
-///   between a position and a signed magnitude.)
+/// - `Mix + Mix`, `Mix * f64`, `-Mix` — a blend *position* does not compose, scale
+///   or negate (the derive emits `Neg` only for a symmetric range); half of a
+///   crossfade point is not a crossfade point. (`Bipolar` has a sign, and its own
+///   range check — that is the difference between a position and a signed magnitude.)
 /// - `Pan * f64`, `Pan + Pan` — a position on a segment, so the same argument
 ///   `Mix` makes: half a pan position is not a pan position, and two of them do
 ///   not sum. Interpolation is a `lerp`, not a `*`. A measured balance is
