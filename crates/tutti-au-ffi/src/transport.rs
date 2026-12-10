@@ -28,7 +28,7 @@ use crate::status::{CANNOT_DO_IN_CURRENT_CONTEXT, NO_ERR};
 pub(crate) type Boolean = u8;
 
 /// Apple's `HostCallbackInfo`, laid out exactly as
-/// `AudioUnitProperties.h` declares it (line 1264 of the macOS 15.6 SDK).
+/// `AudioUnitProperties.h` declares it.
 ///
 /// `#[repr(C)]` and field order are load-bearing: AudioToolbox reads this
 /// struct by offset. A reordered or differently-typed field would have the AU
@@ -401,8 +401,8 @@ impl TransportState {
 
     /// Builds the `HostCallbackInfo` that points AudioToolbox at this state.
     ///
-    /// Both transport procs are filled. See the module docs for the measurement
-    /// that makes filling both mandatory rather than belt-and-braces.
+    /// Both transport procs are filled: the v1 `beat_and_tempo` and the v2
+    /// `musical_time_location`, so an AU gets the transport whichever it calls.
     pub(crate) fn callback_info(&self) -> HostCallbackInfo {
         HostCallbackInfo {
             host_user_data: self as *const Self as *mut c_void,

@@ -552,8 +552,8 @@ fn reported_latency_is_the_plugins_own_in_samples() {
     // A unit that advertises no latency must report 0, not a stale or
     // fabricated value.
     let au = DELAY.open(RATE, BLOCK);
-    // Zero here is the AU's own answer, not a swallowed refusal: measured
-    // across all 29 registered units, every one answers and none refuses.
+    // Zero here is the AU's own answer, not a swallowed refusal: every
+    // registered unit answers the property.
     assert_eq!(au.get_latency().expect("latency"), Samples::ZERO);
 }
 
@@ -679,11 +679,10 @@ fn note_off_silences_the_voice() {
     );
 
     au.send_midi(&[(Offset::ZERO, midi::note_off(MidiChannel::FIRST, 60, 0))]);
-    // The DLS release is a long exponential, not a gate: measured on a quiet
-    // machine it is still at ~5.9% of the held peak 60 blocks after the
-    // note-off, 1.3% at 120, 0.15% at 240, and 0.002% at 480. So wait 240
+    // The DLS release is a long exponential, not a gate: it is still at ~5.9% of the held
+    // peak 60 blocks after the note-off, 1.3% at 120, 0.15% at 240, and 0.002% at 480. So wait 240
     // blocks (2.56 s at 48 kHz) and assert against 1% — about 7x clear of the
-    // measured value there, which is headroom for a different DLS release
+    // 0.15% level there, which is headroom for a different DLS release
     // envelope but not for a note-off that was dropped, since that stays near
     // 100%. Values are bit-identical across runs: this is offline block
     // rendering, so the margin cannot flake under CPU load.

@@ -11,9 +11,8 @@
 //! "cannot specify channel layout or purpose". Guess wrong and dialog is routed
 //! to the subwoofer at full level.
 //!
-//! Every number and status code asserted below was measured on this machine
-//! (macOS 15.6) with a throwaway probe before the assertion was written, and the
-//! measurement is recorded in `support/corpus.rs` beside the data. Nothing here is
+//! Every number and status code asserted below is a property of the installed
+//! Apple units, recorded in `support/corpus.rs` beside the data. Nothing here is
 //! inferred from Apple's documentation about what a unit *ought* to report — two
 //! of the findings contradict the naive reading of that documentation outright:
 //!
@@ -83,19 +82,19 @@ fn assert_status<T: std::fmt::Debug>(result: Result<T, AuError>, want: i32, what
 // ------------------------------------------------------ supported layout tags
 
 /// Each unit that publishes `SupportedChannelLayoutTags` reports exactly the
-/// sequence measured on this machine.
+/// sequence pinned on this machine.
 ///
 /// The whole sequence is asserted, in order, rather than a count or a
 /// non-emptiness: the failure being guarded is a **truncated or misordered**
 /// array walk — an off-by-one in the chunk loop, elements silently dropped — and
 /// every one of those passes "at least one tag".
 ///
-/// See `LAYOUT_TAG_UNITS` for what each row measured and why. Only 11 of the ~38
-/// units probed answer this property at all; the refusers are asserted separately
+/// See `LAYOUT_TAG_UNITS` for what each row pins and why. Only the units in
+/// `LAYOUT_TAG_UNITS` answer this property; the refusers are asserted separately
 /// by `units_without_layout_tags_report_an_empty_list`.
 /// Spec: au.prop.SupportedChannelLayoutTags
 #[test]
-fn published_layout_tags_are_exactly_what_was_measured() {
+fn published_layout_tags_are_exactly_the_pinned_set() {
     let _g = AU_LOCK.lock();
     for (unit, is_output, expected) in LAYOUT_TAG_UNITS {
         let au = unit.open_uninitialized(RATE, BLOCK);
@@ -104,8 +103,8 @@ fn published_layout_tags_are_exactly_what_was_measured() {
         assert_eq!(
             got.as_slice(),
             *expected,
-            "{} {dir} bus 0: published layout tags differ from the macOS 15.6 \
-             measurement. A shorter list means the array walk truncated; a \
+            "{} {dir} bus 0: published layout tags differ from the pinned \
+             table. A shorter list means the array walk truncated; a \
              reordered one means the chunk decode drifted.",
             unit.label
         );
@@ -167,7 +166,7 @@ fn units_without_layout_tags_report_an_empty_list() {
         for dir in BusDirection::ALL {
             assert!(
                 au.supported_layout_tags(dir, 0).is_empty(),
-                "{} {dir}: measured to refuse SupportedChannelLayoutTags with \
+                "{} {dir}: pinned to refuse SupportedChannelLayoutTags with \
                  {INVALID_PROPERTY}; an empty list is how that is reported",
                 unit.label
             );
@@ -225,7 +224,7 @@ fn the_description_sentinel_reports_no_channel_count() {
 // ------------------------------------------------------- current layout (read)
 
 /// Reading the current layout returns the tag the AU holds, on every unit
-/// measured to have one.
+/// pinned to have one.
 /// Spec: au.prop.AudioChannelLayout
 #[test]
 fn the_current_layout_is_read_from_the_au() {
@@ -238,8 +237,8 @@ fn the_current_layout_is_read_from_the_au() {
             .unwrap_or_else(|e| panic!("{} {dir}: layout_tag failed: {e:?}", unit.label));
         assert_eq!(
             got, *expected,
-            "{} {dir} bus 0: current AudioChannelLayout differs from the macOS \
-             15.6 measurement",
+            "{} {dir} bus 0: current AudioChannelLayout differs from the pinned \
+             table",
             unit.label
         );
     }
@@ -314,7 +313,7 @@ fn a_supported_layout_at_the_matching_width_is_accepted_and_sticks() {
         let (mut au, accepted_width) = open_at_output_width(unit, RATE, BLOCK, *width);
         assert_eq!(
             accepted_width, *width,
-            "{}: the AU was measured to accept a {width}-channel output; without \
+            "{}: the AU is expected to accept a {width}-channel output; without \
              that width the layout assertion below is meaningless",
             unit.label
         );
@@ -322,7 +321,7 @@ fn a_supported_layout_at_the_matching_width_is_accepted_and_sticks() {
 
         au.set_layout_tag(dir, 0, *tag).unwrap_or_else(|e| {
             panic!(
-                "{} {dir} at {width}ch: setting {tag} was measured to succeed, \
+                "{} {dir} at {width}ch: setting {tag} was pinned to succeed, \
                  got {e:?}",
                 unit.label
             )
@@ -358,7 +357,7 @@ fn a_supported_layout_at_the_matching_width_is_accepted_and_sticks() {
 /// Both refusal reasons are covered by the table, and they are separate findings:
 ///
 /// * a tag the AU publishes, at a width that does not match it. This is what
-///   makes the acceptance test's width column meaningful — without a measured
+///   makes the acceptance test's width column meaningful — without a pinned
 ///   mismatch, `Quadraphonic` succeeding at 4 channels could be luck.
 /// * a tag the AU never publishes at all.
 ///
@@ -449,7 +448,7 @@ fn the_same_advertised_tag_is_refused_at_stereo_and_accepted_when_widened() {
     let (mut quad, w) = open_at_output_width(unit, RATE, BLOCK, 4);
     assert_eq!(
         w, 4,
-        "{}: the AU was measured to accept a 4-channel output",
+        "{}: the AU is expected to accept a 4-channel output",
         unit.label
     );
     quad.set_layout_tag(BusDirection::Output, 0, AuLayoutTag::Quadraphonic)
@@ -515,7 +514,7 @@ fn a_tag_survives_the_round_trip_through_audio_toolbox() {
 
 // ------------------------------------------------------------- element names
 
-/// The Apple unit that names its buses reports exactly the names measured.
+/// The Apple unit that names its buses reports exactly the names pinned.
 ///
 /// DLSMusicDevice is the only Apple AU on this machine that publishes element
 /// names, and its second output is literally called "unused" — which is precisely
@@ -529,14 +528,14 @@ fn element_names_read_back_what_the_au_published() {
         let dir = direction(*is_output);
         let got = au.element_name(dir, *element).unwrap_or_else(|e| {
             panic!(
-                "{} {dir}[{element}]: measured to be named {expected:?}, got {e:?}",
+                "{} {dir}[{element}]: pinned to be named {expected:?}, got {e:?}",
                 unit.label
             )
         });
         assert_eq!(
             got, *expected,
-            "{} {dir}[{element}]: element name differs from the macOS 15.6 \
-             measurement",
+            "{} {dir}[{element}]: element name differs from the pinned \
+             table",
             unit.label
         );
     }
@@ -668,7 +667,7 @@ fn the_element_name_boundary_is_the_bus_count() {
         assert_eq!(
             au.bus_count(dir),
             *element,
-            "{} {dir}: element {element} was measured to be the first \
+            "{} {dir}: element {element} was pinned to be the first \
              out-of-range index, so it must equal the bus count",
             unit.label
         );
@@ -695,7 +694,7 @@ fn repeated_element_name_reads_do_not_move_the_retain_count() {
     // show it in the count — but any *over*-release deallocates a live object, and
     // the read after that either faults or comes back different. So a stable name
     // across 200 reads is the observable for the over-release direction, and
-    // `midi_out`/`channel_layout` unit tests plus the measurement recorded above
+    // `midi_out`/`channel_layout` unit tests plus the pinned tables above
     // cover the under-release direction.
     for i in 0..200 {
         let got = au.element_name(dir, element).unwrap_or_else(|e| {
@@ -740,7 +739,7 @@ fn the_element_name_copy_rule_is_observed_by_retain_count() {
 
     for (dir, is_output) in [(BusDirection::Input, false), (BusDirection::Output, true)] {
         // An immortal count cannot move, so the check below would pass against a
-        // leaking host: the string must be mortal for the measurement to mean
+        // leaking host: the string must be mortal for the check to mean
         // anything.
         let first =
             tutti_fixtures::element_name_retain_count(au.unit().as_raw().cast(), is_output, 0)

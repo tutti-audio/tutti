@@ -1029,8 +1029,8 @@ unsafe fn bind_list(
 ///   checked here rather than left to the AU because the host owns the buffer:
 ///   `bind_list` would report `frames * 4` bytes for storage sized to
 ///   `block_size`, and the AU would write past it. (The AU *also* refuses —
-///   measured `-10874`, `kAudioUnitErr_TooManyFramesToProcess`, for a 256-frame
-///   render on a 64-frame AUDelay — but only after being handed a buffer list
+///   a unit answers `-10874`, `kAudioUnitErr_TooManyFramesToProcess`, for a
+///   256-frame render on a 64-frame AUDelay — but only after being handed a buffer list
 ///   that lies about its size.)
 /// * `Error::RenderFailed` with the call's status when
 ///   `AudioUnitProcess` itself fails, which for most units means `unimpErr`.
@@ -1281,7 +1281,7 @@ mod tests {
     /// because malloc rounds 36 up to a 48-byte bucket.
     #[test]
     fn buffer_list_size_matches_the_c_abi() {
-        // Ground truth, measured on macOS/arm64 against the real SDK header.
+        // Values from the SDK header.
         assert_eq!(std::mem::size_of::<AudioBuffer>(), 16);
         assert_eq!(std::mem::offset_of!(AudioBufferList, mBuffers), 8);
         assert_eq!(std::mem::size_of::<AudioBufferList>(), 24);

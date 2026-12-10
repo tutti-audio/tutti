@@ -28,11 +28,11 @@
 //!   returns the non-NaN operand and so `peak()` is NaN-blind. Every smallness
 //!   assertion here is paired with `all_finite`.
 //!
-//! ## Measured numbers behind the thresholds
+//! ## Figures behind the thresholds
 //!
-//! Measured on macOS 15.6, 48 kHz / 512-frame blocks, driving 80 blocks of
-//! ±0.9 square wave then rendering silence. Ten trials per unit, **bit-for-bit
-//! identical every trial** (these AUs are deterministic):
+//! 48 kHz / 512-frame blocks, driving 80 blocks of
+//! ±0.9 square wave then rendering silence. These AUs are deterministic, so the
+//! figures repeat bit for bit:
 //!
 //! | unit | 1st silent block, no reset | 1st silent block, after reset | ratio |
 //! |---|---|---|---|
@@ -43,9 +43,8 @@
 //! delay network at the start of the block following the reset; AUReverb2 does.
 //! Both facts are asserted, so a regression in either direction is caught.
 //!
-//! Notification latency was measured at **~208 ms** for the first event, which
-//! tracks `AuParameterListener`'s 200 ms notification interval. [`SETTLE`] is
-//! set well above that with margin for scheduling.
+//! The first event arrives after `AuParameterListener`'s 200 ms notification
+//! interval. [`SETTLE`] is set well above that with margin for scheduling.
 //!
 //! ## Running
 //!
@@ -352,7 +351,7 @@ fn a_dropped_listener_stops_delivering() {
 /// `AUParameterListenerNotify(kAUParameterListener_AnyParameter)` call for
 /// exactly this reason, and `Au::set_state` makes it.
 ///
-/// Measured: AUDelay's 183-byte state blob produces notifications for all **4**
+/// AUDelay's 183-byte state blob produces notifications for all **4**
 /// of its parameters, first arriving at ~201 ms.
 #[test]
 fn load_state_notifies_listeners() {
@@ -472,7 +471,7 @@ fn a_project_load_through_property_50_notifies_listeners() {
 fn measure_tail(unit: &support::corpus::AuRef) -> (f32, f32) {
     let n = BLOCK as usize;
     // A ±0.9 square wave: broadband, loud, and deterministic. Deterministic
-    // matters — the thresholds below are calibrated to exact measured values.
+    // matters — the thresholds below are calibrated to exact pinned values.
     let loud: Vec<Vec<f32>> = (0..2)
         .map(|_| {
             (0..n)
@@ -513,14 +512,14 @@ fn measure_tail(unit: &support::corpus::AuRef) -> (f32, f32) {
 /// This is the audible payoff: without it, jumping the playhead smears the
 /// previous position's reverb across the new one.
 ///
-/// Thresholds come from measurement, not from taste. Measured on macOS 15.6 over
-/// 10 trials per unit, **bit-for-bit identical every trial**:
+/// Thresholds come from the units' deterministic figures, not from taste,
+/// and repeat bit for bit:
 ///
 /// - AUMatrixReverb: no-reset `1.277472`, after reset `0.171456` (ratio 0.1342)
 /// - AUReverb2: no-reset `0.003877`, after reset exactly `0.000000`
 ///
 /// The assertion is `reset <= no_reset * 0.5`, roughly 3.7x looser than the
-/// worst measured ratio, so ordinary AU revisions do not break it while a reset
+/// worst pinned ratio, so ordinary AU revisions do not break it while a reset
 /// that silently did nothing (ratio ~1.0) fails immediately.
 ///
 /// Every smallness check is paired with a finiteness check, because `peak()`
@@ -552,7 +551,7 @@ fn reset_clears_a_reverb_tail() {
             after_reset <= no_reset * 0.5,
             "{}: reset did not clear the tail — first silent block was \
              {after_reset:.6} after reset vs {no_reset:.6} without it \
-             (measured 0.171456 vs 1.277472 for AUMatrixReverb, 0.0 vs \
+             (pinned 0.171456 vs 1.277472 for AUMatrixReverb, 0.0 vs \
              0.003877 for AUReverb2)",
             unit.label
         );
@@ -567,7 +566,7 @@ fn reset_clears_a_reverb_tail() {
 /// block is small but non-zero; AUReverb2 emits true silence. A change in either
 /// direction — AUReverb2 growing a residual, or AUMatrixReverb's residual
 /// ballooning — means the reset semantics moved and the ratio threshold above
-/// needs re-measuring rather than relaxing.
+/// needs re-pinning rather than relaxing.
 #[test]
 fn the_reset_residual_is_zero_for_reverb2_and_small_for_matrix_reverb() {
     let _g = AU_LOCK.lock();
@@ -575,7 +574,7 @@ fn the_reset_residual_is_zero_for_reverb2_and_small_for_matrix_reverb() {
     let (_, reverb2_after) = measure_tail(&REVERB2);
     assert_eq!(
         reverb2_after, 0.0,
-        "AUReverb2 measured exactly 0.0 for the first silent block after a \
+        "AUReverb2 is pinned at exactly 0.0 for the first silent block after a \
          reset over 10 trials; it now reports {reverb2_after:e}"
     );
 
@@ -584,12 +583,12 @@ fn the_reset_residual_is_zero_for_reverb2_and_small_for_matrix_reverb() {
         matrix_after.is_finite(),
         "AUMatrixReverb post-reset peak must be finite, got {matrix_after}"
     );
-    // Measured 0.171456 exactly, 10/10 trials. Bounded above with ~2x headroom
-    // and below at zero-exclusive, so the "re-injects on the next block"
+    // Bounded above with ~2x headroom of 0.171456 and below at
+    // zero-exclusive, so the "re-injects on the next block"
     // behaviour is pinned as a real, non-zero residual.
     assert!(
         matrix_after > 0.0 && matrix_after < 0.35,
-        "AUMatrixReverb's post-reset residual measured 0.171456 (10/10 trials) \
+        "AUMatrixReverb's post-reset residual is 0.171456 \
          — a small but deliberately non-zero re-injection. Got {matrix_after:.6}"
     );
 }
@@ -639,8 +638,7 @@ fn reset_leaves_parameters_untouched() {
 /// `reset` is accepted in the `Loaded` (pre-init) state, and the AU stays
 /// usable afterwards.
 ///
-/// This pins the documented decision on `Au::reset`. Measured on macOS
-/// 15.6: **all nine** corpus units — AUDelay, AUMatrixReverb,
+/// This pins the documented decision on `Au::reset`. **All nine** corpus units — AUDelay, AUMatrixReverb,
 /// AUDynamicsProcessor, AUNBandEQ, AULowpass, AUReverb2, AUDistortion, AUSampler
 /// and DLSMusicDevice — return `noErr` for `AudioUnitReset` before
 /// `AudioUnitInitialize`, and every one initializes and renders normally after.
@@ -663,7 +661,7 @@ fn reset_is_accepted_before_initialize() {
         au.reset().unwrap_or_else(|e| {
             panic!(
                 "{}: reset in the Loaded state failed with {e:?}. All nine \
-                 corpus units accepted it when measured on macOS 15.6; if this \
+                 corpus units accept it; if this \
                  AU now refuses, `Au::reset`'s documented pre-init \
                  contract needs revisiting, not this assertion relaxing.",
                 unit.label
