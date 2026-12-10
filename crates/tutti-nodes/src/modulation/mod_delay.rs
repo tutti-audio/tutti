@@ -50,7 +50,7 @@ use crate::kernel::{ControlSignals, Kernel, KernelNode};
 ///   speed that is bounded.
 /// - The **feedback** is how much of the delayed signal recirculates, clamped into the
 ///   sweep's range; on a flanger it is the most characterful control. A cell that moves
-///   ramps over [`GAIN_RAMP`].
+///   ramps over [`GAIN_RAMP`]. A cell written non-finite keeps the previous reading.
 ///
 /// The output is the wet signal alone; the blend with the dry input is the graph's
 /// (`Editor::set_mix`; the node has no latency, so its aligned input is its input). At fully
@@ -1002,6 +1002,46 @@ mod tests {
         assert_ne!(whole, render(1_024, false), "the signal is heard");
         for block in [1, 16, 64, 128] {
             assert_eq!(render(block, true), whole, "blocks of {block}");
+        }
+    }
+
+    /// The impulse response of a frozen 960-frame delay (the trajectory layout's 20 ms base, no
+    /// depth) whose feedback cell starts at 0.5, after each of `writes` has been written to the
+    /// cell and heard for 4,096 frames: the impulse is the next frame, so the response is
+    /// the echoes at `960 k` of `g^(k - 1)` for the feedback `g` the node holds.
+    fn echoes_after_feedback_writes(writes: &[f64]) -> Vec<f32> {
+        let node = ModDelayNode::<f32>::from(
+            ModDelayConfig::new(trajectory_layout(1, Stagger::NONE))
+                .controls(controls(1.0, 0.0, 0.5)),
+        );
+        let set = node.param_set();
+        let mut node = prepared(node, RATE, 64);
+        let silence = [0.0f32; 64];
+        for &value in writes {
+            crate::testing::write_cell(&set, UnitParam::Feedback, value);
+            for _ in 0..64 {
+                drive(&mut node, RATE, Planes::new(&[&silence]).unwrap(), &[]);
+            }
+        }
+        let mut x = vec![0.0f32; 2_560];
+        x[0] = 1.0;
+        x.chunks(64)
+            .flat_map(|c| drive(&mut node, RATE, Planes::new(&[c]).unwrap(), &[]).remove(0))
+            .collect()
+    }
+
+    /// A feedback cell written NaN or infinite of either sign reads as the last value it held
+    /// (`LastGood`), not as a saturated one: the second echo stays the 0.5 the cell held, and
+    /// a finite write after it is taken: the second echo is then the 0.25 written.
+    #[test]
+    fn a_non_finite_feedback_cell_keeps_the_last_feedback_and_the_next_finite_one_is_taken() {
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let held = echoes_after_feedback_writes(&[bad]);
+            assert_eq!(held[960], 1.0, "{bad}: the first echo");
+            assert_eq!(held[1920], 0.5, "{bad}: held at 0.5");
+            let taken = echoes_after_feedback_writes(&[bad, 0.25]);
+            assert_eq!(taken[960], 1.0, "{bad}: the first echo");
+            assert_eq!(taken[1920], 0.25, "{bad}: then 0.25 is taken");
         }
     }
 

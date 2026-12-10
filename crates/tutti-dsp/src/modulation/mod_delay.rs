@@ -77,8 +77,9 @@ pub struct ModDelayControls {
     /// [`Sweep::vibrato_controls`] refuses a depth the sweep cannot reach instead.
     pub depth: Seconds,
     /// How much of the delayed signal recirculates; on a flanger the most characterful
-    /// control, since more sharpens the comb notches into a resonant sweep. Clamped into
-    /// `0..=`[`feedback_max`](Sweep::feedback_max). Not finite reads as the default's.
+    /// control, since more sharpens the comb notches into a resonant sweep. A [`Feedback`] is
+    /// finite and in `0..=0.99`; the sweep clamps it into `0..=`[`feedback_max`](Sweep::feedback_max).
+    /// The node, not the design, drops a non-finite feedback cell and keeps the previous reading.
     pub feedback: Feedback,
 }
 
