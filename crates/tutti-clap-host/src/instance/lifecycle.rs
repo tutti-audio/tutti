@@ -348,7 +348,8 @@ fn input_rooms(table: &RangeTable, max_frames: usize) -> InputRooms {
 /// (`ParameterChanges::point_budget`). A parameter flood fills only its own room,
 /// so it never refuses a note-off; past it each of the plugin's parameters
 /// keeps its latest value. A push past either room is refused
-/// (`ClapProcessor::output_events_refused`).
+/// (`ClapProcessor::output_events_refused`), as is a stored point past the
+/// block, which the fill skips apart from the points lost past the room.
 fn output_rooms(table: &RangeTable, max_frames: usize) -> OutputRooms {
     let queues = table.ranges.len().max(PARAM_QUEUE_CAPACITY);
     let budget = ParameterChanges::point_budget(queues, ParameterQueue::chunk_room(max_frames));
