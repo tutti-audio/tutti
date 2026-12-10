@@ -37,8 +37,8 @@ use tutti_rt::Mutex;
 
 mod support;
 use support::corpus::{
-    ACCEPTS_MONO, DELAY, DLS_SYNTH, EFFECTS, INSTRUMENTS, MATRIX_REVERB, REFUSES_MONO, all_finite,
-    peak, render, silence,
+    ACCEPTS_MONO, DELAY, DLS_SYNTH, EFFECTS, INSTRUMENTS, MATRIX_REVERB, MULTI_CHANNEL_MIXER,
+    REFUSES_MONO, all_finite, peak, render, silence,
 };
 
 use crate::support::au::Au;
@@ -55,21 +55,14 @@ static AU_LOCK: Mutex<()> = Mutex::new(());
 const RATE: tutti_units::SampleRate = tutti_units::SampleRate::SR_48K;
 const BLOCK: u32 = 512;
 
-/// Build a config requesting `layout` on both sides.
+/// Build a config requesting `layout` on the output and on each of `elements`
+/// input elements.
 ///
-/// `input_elements` is passed in rather than assumed: an instrument has no input bus,
+/// `elements` is passed in rather than assumed: an instrument has no input bus,
 /// and claiming otherwise makes `apply` write a format to a scope that does not
 /// exist.
-fn config_at(layout: ChannelLayout, input_elements: u32) -> StreamConfig {
-    StreamConfig::new(
-        RATE,
-        BLOCK,
-        AuBusLayout {
-            inputs: layout,
-            outputs: layout,
-            input_elements,
-        },
-    )
+fn config_at(layout: ChannelLayout, elements: u32) -> StreamConfig {
+    StreamConfig::new(RATE, BLOCK, AuBusLayout::uniform(layout, elements, layout))
 }
 
 // ------------------------------------------------------------ channel layout
@@ -84,12 +77,9 @@ fn an_au_opened_in_mono_reports_one_output_channel() {
     let _g = AU_LOCK.lock();
     for unit in ACCEPTS_MONO {
         let info = unit.require();
-        let input_elements = u32::from(unit.au_type == tutti_plugin_types::AuComponentType::Effect);
-        let mut au = Au::new_with_config(
-            info.component,
-            config_at(ChannelLayout::MONO, input_elements),
-        )
-        .unwrap_or_else(|e| panic!("{}: instantiate in mono failed: {e:?}", unit.label));
+        let elements = u32::from(unit.au_type == tutti_plugin_types::AuComponentType::Effect);
+        let mut au = Au::new_with_config(info.component, config_at(ChannelLayout::MONO, elements))
+            .unwrap_or_else(|e| panic!("{}: instantiate in mono failed: {e:?}", unit.label));
 
         assert_eq!(
             au.num_outputs(),
@@ -139,12 +129,9 @@ fn a_refused_layout_reports_the_width_the_au_kept() {
     let _g = AU_LOCK.lock();
     for unit in REFUSES_MONO {
         let info = unit.require();
-        let input_elements = u32::from(unit.au_type == tutti_plugin_types::AuComponentType::Effect);
-        let mut au = Au::new_with_config(
-            info.component,
-            config_at(ChannelLayout::MONO, input_elements),
-        )
-        .unwrap_or_else(|e| panic!("{}: instantiate failed: {e:?}", unit.label));
+        let elements = u32::from(unit.au_type == tutti_plugin_types::AuComponentType::Effect);
+        let mut au = Au::new_with_config(info.component, config_at(ChannelLayout::MONO, elements))
+            .unwrap_or_else(|e| panic!("{}: instantiate failed: {e:?}", unit.label));
 
         assert_eq!(
             au.num_outputs(),
@@ -188,12 +175,9 @@ fn a_quad_request_is_honoured_where_the_au_takes_it() {
     let _g = AU_LOCK.lock();
     for unit in ACCEPTS_MONO {
         let info = unit.require();
-        let input_elements = u32::from(unit.au_type == tutti_plugin_types::AuComponentType::Effect);
-        let mut au = Au::new_with_config(
-            info.component,
-            config_at(ChannelLayout::QUAD, input_elements),
-        )
-        .unwrap_or_else(|e| panic!("{}: instantiate in quad failed: {e:?}", unit.label));
+        let elements = u32::from(unit.au_type == tutti_plugin_types::AuComponentType::Effect);
+        let mut au = Au::new_with_config(info.component, config_at(ChannelLayout::QUAD, elements))
+            .unwrap_or_else(|e| panic!("{}: instantiate in quad failed: {e:?}", unit.label));
         assert_eq!(
             au.num_outputs(),
             4,
@@ -221,12 +205,9 @@ fn the_wiring_reports_the_configured_widths() {
     let _g = AU_LOCK.lock();
     for unit in ACCEPTS_MONO {
         let info = unit.require();
-        let input_elements = u32::from(unit.au_type == tutti_plugin_types::AuComponentType::Effect);
-        let au = Au::new_with_config(
-            info.component,
-            config_at(ChannelLayout::MONO, input_elements),
-        )
-        .unwrap_or_else(|e| panic!("{}: instantiate in mono failed: {e:?}", unit.label));
+        let elements = u32::from(unit.au_type == tutti_plugin_types::AuComponentType::Effect);
+        let au = Au::new_with_config(info.component, config_at(ChannelLayout::MONO, elements))
+            .unwrap_or_else(|e| panic!("{}: instantiate in mono failed: {e:?}", unit.label));
         let wiring = Driven::wiring(&*au, tutti_fixtures::main_thread());
         assert_eq!(
             wiring.total_outputs(),
@@ -241,6 +222,31 @@ fn the_wiring_reports_the_configured_widths() {
             unit.label
         );
     }
+}
+
+/// A mono request is sent to every input element, and the accepted widths are
+/// read back per element (`process.au#8`): AUMultiChannelMixer takes any width
+/// on each of its 8 input elements, so each element reports mono, in the stored
+/// configuration and when the unit is asked.
+///
+/// Spec: tutti.process.au#8
+#[test]
+fn a_mono_request_reaches_every_input_element_and_each_is_read_back() {
+    let _g = AU_LOCK.lock();
+    let info = MULTI_CHANNEL_MIXER.require();
+    let au = Au::new_with_config(info.component, config_at(ChannelLayout::MONO, 8))
+        .expect("the mixer takes mono on every element");
+
+    assert_eq!(au.config().channels.inputs, vec![ChannelLayout::MONO; 8]);
+    for element in 0..8 {
+        assert_eq!(
+            au.bus_layout(BusDirection::Input, element)
+                .expect("a real element"),
+            ChannelLayout::MONO,
+            "element {element}"
+        );
+    }
+    assert_eq!(au.num_inputs(), 8, "eight mono elements are eight channels");
 }
 
 /// `new` must keep its stereo default, because the `tutti-plugin-server` loader
@@ -280,34 +286,21 @@ fn the_layout_less_constructor_still_defaults_to_stereo() {
     }
 }
 
-/// `input_elements` must agree with the AU's own input **element count** across every
-/// installed unit.
+/// The input widths the host holds must agree with the AU's own input **element
+/// count** across every installed unit.
 ///
-/// ## What this does and does not prove
-///
-/// `probe()` derives `input_elements` from `bus_count(Input) > 0` rather than from
-/// whether the input stream-format read succeeded. Those two differ only for an
-/// AU that *has* an input element but declines to report its format — for which
-/// the format-read inference would skip installing the render callback on a
-/// unit that needs one (and the unit then fails `initialize` with `-10877`).
-///
-/// **No unit installed on this machine distinguishes the two.** Swapping
-/// `probe()` back to the format-read-derived semantics leaves this test green,
-/// because every unit here that has input elements also reports an input format.
-/// So this is a *consistency* assertion over the whole installed set, not a
-/// discriminating one, and it is recorded as such rather than dressed up: it
-/// pins that the flag matches the element count for all 52 units present, which
-/// is what makes the callback-install decision correct today, and it will catch
-/// the divergence on a machine that has a unit exhibiting it.
-///
-/// The discriminating case needs an AU that refuses `StreamFormat` on a real
-/// input element. None ships with macOS; building one is `tests/au_misbehaving`
-/// territory and is deliberately not attempted here.
+/// `probe()` lists one width per input element up to `bus_count(Input)`, so the
+/// host holds input channels exactly when the AU reports input elements. This is
+/// a consistency assertion over the whole installed set: an AU that has an input
+/// element whose format it will not report is refused at load by name (see
+/// `au_misbehaving`), never read as "no input bus" (which would skip installing
+/// the render callback on a unit that needs one, and the unit would then fail
+/// `initialize` with `-10877`).
 ///
 /// Both legs are walked either way: the corpus has units on the
 /// with-input path and units on the `in == 0` path.
 #[test]
-fn input_elements_agrees_with_the_input_element_count() {
+fn the_input_widths_agree_with_the_input_element_count() {
     let _g = AU_LOCK.lock();
     let mut with_input = 0usize;
     let mut without_input = 0usize;
@@ -320,20 +313,20 @@ fn input_elements_agrees_with_the_input_element_count() {
         for info in tutti_au_host::component::enumerate_components_of_type(au_type) {
             let Ok(au) = Au::new(info.component, RATE, BLOCK) else {
                 // A unit that refuses to instantiate says nothing about
-                // `input_elements`; skipping it does not weaken the invariant, which
+                // the input widths; skipping it does not weaken the invariant, which
                 // is asserted over the tally below.
                 continue;
             };
             let element_count = au.bus_count(BusDirection::Input);
-            // `num_inputs()` returns 0 exactly when `input_elements` is 0, so it
-            // is the observable face of the flag. Note this shares `probe()`'s
-            // source, which is why the module doc above is explicit that this
-            // assertion is consistency rather than discrimination.
+            // `num_inputs()` returns 0 exactly when the host holds no input
+            // element, so it is the observable face of the host's input list. It
+            // shares `probe()`'s source, which is why the doc above calls this a
+            // consistency assertion.
             let host_says_input = au.num_inputs() > 0;
             assert_eq!(
                 host_says_input,
                 element_count > 0,
-                "{}: input_elements must equal (input element count > 0); the AU \
+                "{}: the host's input channels must be non-zero exactly when the AU has input elements; the AU \
                  reports {element_count} input elements",
                 info.name
             );

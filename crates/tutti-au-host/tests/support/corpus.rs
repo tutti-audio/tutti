@@ -966,8 +966,8 @@ pub(crate) fn direction(is_output: bool) -> BusDirection {
 ///
 /// Returns `(instance, accepted_width)` rather than asserting the width took:
 /// several units refuse a narrowing and keep their own, and a caller asserting on
-/// a layout needs to know which it got. `input_elements` is taken from the AU's own
-/// probe by way of `Au`, so an instrument is not handed a phantom input.
+/// a layout needs to know which it got. The input element count is taken from the
+/// AU's own probe by way of `Au`, so an instrument is not handed a phantom input.
 pub(crate) fn open_at_output_width(
     unit: &AuRef,
     rate: tutti_units::SampleRate,
@@ -978,10 +978,10 @@ pub(crate) fn open_at_output_width(
     use tutti_buffers::ChannelLayout;
 
     let info = unit.require();
-    // Probe `input_elements` from a throwaway default instance: `StreamConfig` needs
-    // the count up front, and getting it wrong sends an input stream format to a
-    // unit with no input element.
-    let input_elements = {
+    // Probe the input element count from a throwaway default instance:
+    // `StreamConfig` needs it up front, and getting it wrong sends an input
+    // stream format to a unit with no input element.
+    let elements = {
         let probe = Au::new(info.component, rate, block)
             .unwrap_or_else(|e| panic!("{}: probe instantiate failed: {e:?}", unit.label));
         u32::from(probe.num_inputs() > 0)
@@ -989,11 +989,7 @@ pub(crate) fn open_at_output_width(
     let config = StreamConfig::new(
         rate,
         block,
-        AuBusLayout {
-            inputs: ChannelLayout::STEREO,
-            outputs: ChannelLayout::from(width),
-            input_elements,
-        },
+        AuBusLayout::uniform(ChannelLayout::STEREO, elements, ChannelLayout::from(width)),
     );
     let au = Au::new_with_config(info.component, config)
         .unwrap_or_else(|e| panic!("{}: instantiate at {width}ch failed: {e:?}", unit.label));

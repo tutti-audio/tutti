@@ -106,9 +106,10 @@ mod ramped {
 /// What only the AU has: its unit pulls its input through a render callback the
 /// host answers per pull.
 ///
-/// A pull on a bus other than 0 is answered with flagged silence; the bus-1 case
-/// below pins that. Staging host audio for input elements beyond 0 is Missing
-/// (work to do, follow-up row `au-input-elements`): tutti hosts one AU input bus.
+/// A pull on a bus past the unit's input elements is answered with flagged
+/// silence; the bus-1 case below pins that (the shared unit has one input
+/// element). Each element of a unit that has several is staged and answered from
+/// its own channels (`tutti-au-host`'s `render/au_input_elements.rs`).
 mod pulls {
     use tutti_au_host::AuLoaded;
     use tutti_buffers::FloatWidth;

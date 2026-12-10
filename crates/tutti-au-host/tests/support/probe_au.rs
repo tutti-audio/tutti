@@ -546,6 +546,14 @@ pub(crate) enum Misbehaviour {
     /// callbacks would. No installed AU does, so this is the only way to reach
     /// a host's handling of the refusal.
     RefusesHostCallbacks,
+    /// Reports two input elements and answers a format read on the second with
+    /// `kAudioUnitErr_FormatNotSupported`: an element the unit says exists
+    /// whose format it will not state.
+    ///
+    /// Not `kAudioUnitErr_InvalidElement`, which is the unit saying the element
+    /// does not exist (the over-reporter's answer), so a host may not read it as
+    /// the end of the element list.
+    FailsInputElementFormat,
 }
 
 impl Misbehaviour {
@@ -569,6 +577,7 @@ impl Misbehaviour {
             Self::ClampsBlockSize => b"pclm",
             Self::RaggedDependentParameters => b"prdp",
             Self::RefusesHostCallbacks => b"prhc",
+            Self::FailsInputElementFormat => b"pief",
         }
     }
 
@@ -589,6 +598,7 @@ impl Misbehaviour {
             Self::ClampsBlockSize => "probe that clamps the block size",
             Self::RaggedDependentParameters => "probe with a ragged dependents array",
             Self::RefusesHostCallbacks => "probe that refuses host callbacks",
+            Self::FailsInputElementFormat => "probe that fails an input element's format",
         }
     }
 
@@ -609,6 +619,7 @@ impl Misbehaviour {
         Misbehaviour::ClampsBlockSize,
         Misbehaviour::RaggedDependentParameters,
         Misbehaviour::RefusesHostCallbacks,
+        Misbehaviour::FailsInputElementFormat,
     ];
 
     /// Register this probe (once per process) and return its component info.
@@ -796,6 +807,7 @@ const ERR_INVALID_PARAMETER: sys::OSStatus = -10878; // kAudioUnitErr_InvalidPar
 const ERR_FAILED_INITIALIZATION: sys::OSStatus = -10875; // kAudioUnitErr_FailedInitialization
 const ERR_INVALID_PROPERTY_VALUE: sys::OSStatus = -10851; // kAudioUnitErr_InvalidPropertyValue
 const ERR_INVALID_ELEMENT: sys::OSStatus = -10877; // kAudioUnitErr_InvalidElement
+const ERR_FORMAT_NOT_SUPPORTED: sys::OSStatus = -10868; // kAudioUnitErr_FormatNotSupported
 const ERR_PARAM: sys::OSStatus = -50; // paramErr
 
 /// # Safety
@@ -883,6 +895,15 @@ fn dependents_byte_size(behaviour: Misbehaviour) -> u32 {
     }
 }
 
+/// Whether `behaviour` refuses to state the format of `(scope, elem)` with a
+/// status other than `InvalidElement`: input element 1 of
+/// [`Misbehaviour::FailsInputElementFormat`].
+fn fails_element_format(behaviour: Misbehaviour, scope: u32, elem: u32) -> bool {
+    behaviour == Misbehaviour::FailsInputElementFormat
+        && scope == sys::kAudioUnitScope_Input
+        && elem == 1
+}
+
 /// # Safety
 /// `out_size` / `out_writable` must be null or writable.
 unsafe extern "C" fn probe_get_property_info(
@@ -900,6 +921,9 @@ unsafe extern "C" fn probe_get_property_info(
                 // Refuses out-of-range elements for the reason
                 // `probe_get_property` documents: the probe owns one element per
                 // scope no matter what its `ElementCount` claims.
+                if fails_element_format(p.behaviour, scope, elem) {
+                    return ERR_FORMAT_NOT_SUPPORTED;
+                }
                 if (scope == sys::kAudioUnitScope_Input || scope == sys::kAudioUnitScope_Output)
                     && elem > 0
                 {
@@ -1007,6 +1031,9 @@ unsafe extern "C" fn probe_get_property(
                 // over-reporting probe indistinguishable from a unit that
                 // genuinely has 64 buses, and the host test asserting that
                 // out-of-range buses are refused could never fail.
+                if fails_element_format(p.behaviour, scope, elem) {
+                    return ERR_FORMAT_NOT_SUPPORTED;
+                }
                 if (scope == sys::kAudioUnitScope_Input || scope == sys::kAudioUnitScope_Output)
                     && elem > 0
                 {
@@ -1015,10 +1042,14 @@ unsafe extern "C" fn probe_get_property(
                 unsafe { write_property(data, io_size, probe_asbd(p.sample_rate)) }
             }
             x if x == sys::kAudioUnitProperty_ElementCount => {
-                let n: u32 = if p.behaviour == Misbehaviour::OverReportsElementCount {
-                    LYING_ELEMENT_COUNT
-                } else {
-                    1
+                let n: u32 = match p.behaviour {
+                    Misbehaviour::OverReportsElementCount => LYING_ELEMENT_COUNT,
+                    Misbehaviour::FailsInputElementFormat
+                        if scope == sys::kAudioUnitScope_Input =>
+                    {
+                        2
+                    }
+                    _ => 1,
                 };
                 unsafe { write_property(data, io_size, n) }
             }
@@ -1864,6 +1895,7 @@ probe_factories! {
     factory_clamps_block_size => Misbehaviour::ClampsBlockSize,
     factory_ragged_dependents => Misbehaviour::RaggedDependentParameters,
     factory_refuses_host_callbacks => Misbehaviour::RefusesHostCallbacks,
+    factory_fails_input_element_format => Misbehaviour::FailsInputElementFormat,
 }
 
 unsafe extern "C" {

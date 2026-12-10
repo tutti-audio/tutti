@@ -340,6 +340,58 @@ fn test_au_process_via_trait() {
     run(&mut au, 512, None, None).expect("a block renders");
 }
 
+/// A served AUMultiChannelMixer reports its 8 stereo input elements as 8 buses
+/// (16 channels), and a 16-channel block feeds each element its own planes: with
+/// element 0 at DC 0.25 and element 1 at DC 0.5, the mixer at its unity defaults
+/// outputs their sum 0.75 (`process.au#8`).
+///
+/// Spec: tutti.process.au#8
+#[test]
+fn a_served_mixer_answers_each_input_element_from_its_own_channels() {
+    const BLOCKS: usize = 16;
+    const FRAMES: usize = 64;
+    let mut au = AuInstance::load_with(
+        main_thread(),
+        &PluginRef::new(CORE_AUDIO, "au.aumx.mcmx.appl".parse().expect("an AU id")),
+        RATE,
+        FRAMES,
+    )
+    .expect("AUMultiChannelMixer loads");
+
+    let wiring = au.loaded();
+    assert_eq!(wiring.inputs.len(), 8, "one bus per input element");
+    assert_eq!(wiring.total_inputs(), 16, "eight stereo elements");
+
+    let mut input = vec![vec![0.0f32; FRAMES]; 16];
+    input[0].fill(0.25);
+    input[1].fill(0.25);
+    input[2].fill(0.5);
+    input[3].fill(0.5);
+    let mut output = vec![vec![0.0f32; FRAMES]; 2];
+    for _ in 0..BLOCKS {
+        let inputs: Vec<&[f32]> = input.iter().map(|v| v.as_slice()).collect();
+        let mut outputs: Vec<&mut [f32]> = output.iter_mut().map(|v| v.as_mut_slice()).collect();
+        let buffer = InputOutput::from_slices(Samples::new(FRAMES), &inputs, &mut outputs)
+            .expect("equal channels");
+        let ctx = ProcessContext::new();
+        let mut out = ProcessOutput::default();
+        au.render_f32(&mut PluginIo {
+            buffer,
+            ctx: &ctx,
+            out: &mut out,
+        })
+        .expect("a block renders");
+    }
+    for (ch, plane) in output.iter().enumerate() {
+        for (frame, &sample) in plane.iter().enumerate() {
+            assert!(
+                (sample - 0.75).abs() < 1e-3,
+                "channel {ch} frame {frame} is {sample}, want 0.75"
+            );
+        }
+    }
+}
+
 /// The loader offers `kAudioUnitProperty_HostCallbacks` at load and publishes
 /// each block's transport into it, so a tempo-synced AU that pulls through
 /// the procs sees the block's tempo, beat, signature, distance to the next

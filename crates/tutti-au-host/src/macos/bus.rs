@@ -2,7 +2,7 @@
 //! layout is, and which channel configurations it declares it can run.
 //!
 //! Separate from [`crate::stream`], which owns the *configuration the host
-//! applies* to bus 0. This module only ever reads: it is the discovery half,
+//! applies* to the input elements and output element 0. This module only ever reads: it is the discovery half,
 //! and nothing here writes a property. Keeping the two apart is what stops a
 //! topology query from silently reconfiguring the unit it was asked about.
 //!
@@ -12,7 +12,7 @@
 //! property (`kAudioUnitProperty_ElementCount`).
 
 use tutti_au_ffi::property::{ElementCount, StreamFormat, SupportedNumChannels};
-use tutti_au_ffi::{Element, Scope};
+use tutti_au_ffi::{Element, Scope, Status};
 use tutti_plugin_types::ChannelLayout;
 
 use crate::error::{AuError, Result};
@@ -48,16 +48,21 @@ impl BusDirection {
         }
     }
 
+    /// The lowercase name the errors and `Display` use.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Input => "input",
+            Self::Output => "output",
+        }
+    }
+
     /// Both directions, for callers that walk the whole topology.
     pub const ALL: [BusDirection; 2] = [BusDirection::Input, BusDirection::Output];
 }
 
 impl std::fmt::Display for BusDirection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Input => write!(f, "input"),
-            Self::Output => write!(f, "output"),
-        }
+        f.write_str(self.name())
     }
 }
 
@@ -262,11 +267,49 @@ pub(crate) fn bus_count(unit: &Unit, direction: BusDirection) -> u32 {
 /// AU's, not invented here.
 pub(crate) fn bus_layout(unit: &Unit, direction: BusDirection, bus: u32) -> Result<ChannelLayout> {
     let asbd = unit.get::<StreamFormat>(direction.scope(), Element(bus))?;
-    ChannelLayout::try_from(asbd.mChannelsPerFrame).map_err(|source| AuError::BusTooWide {
-        scope: match direction {
-            BusDirection::Input => "input",
-            BusDirection::Output => "output",
-        },
+    layout_of(direction, asbd.mChannelsPerFrame)
+}
+
+/// The layout of every element `unit` has on `direction`: element 0 first
+/// (its failure is the unit's own), then each further element up to
+/// `kAudioUnitProperty_ElementCount`.
+///
+/// Only `kAudioUnitErr_InvalidElement` ends the list: that is the unit saying
+/// the element does not exist, which is what a unit over-reporting its count
+/// answers past its real elements, so the list is the readable prefix. Any other
+/// failed format read on an element the unit reports is an error naming the
+/// element and the status, never a shorter list. A scope with no elements gives
+/// an empty list.
+///
+/// # Errors
+/// The unit's error for element 0; [`AuError::ElementFormatUnreadable`] for a
+/// later element; [`AuError::BusTooWide`] for a width no layout holds.
+pub(crate) fn bus_layouts(unit: &Unit, direction: BusDirection) -> Result<Vec<ChannelLayout>> {
+    let count = bus_count(unit, direction);
+    let mut layouts = Vec::new();
+    for bus in 0..count {
+        match unit.get::<StreamFormat>(direction.scope(), Element(bus)) {
+            Ok(asbd) => layouts.push(layout_of(direction, asbd.mChannelsPerFrame)?),
+            Err(tutti_au_ffi::Error::Os(e)) if bus > 0 => {
+                if e.code() == Status::InvalidElement {
+                    break;
+                }
+                return Err(AuError::ElementFormatUnreadable {
+                    scope: direction.name(),
+                    element: bus,
+                    code: e.status,
+                });
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(layouts)
+}
+
+/// The layout of a bus whose stream format reports `channels` per frame.
+fn layout_of(direction: BusDirection, channels: u32) -> Result<ChannelLayout> {
+    ChannelLayout::try_from(channels).map_err(|source| AuError::BusTooWide {
+        scope: direction.name(),
         source,
     })
 }

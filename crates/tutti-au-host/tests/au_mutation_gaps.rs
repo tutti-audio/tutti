@@ -14,8 +14,8 @@
 //!
 //! Absent behaviour in the corpus:
 //!
-//! * **`input_elements` inferred from the stream-format read** instead of the input
-//!   element count. Probed across every instantiable component: **54 units, 0
+//! * **The input element list inferred from the stream-format read** instead of the
+//!   input element count. Probed across every instantiable component: **54 units, 0
 //!   disagreements** between the two inferences. Both answers are identical
 //!   here, so any test would be asserting a tautology. The element count is
 //!   still the right source — it is the AU's direct answer to "is there an input
@@ -28,17 +28,17 @@
 //!   units: every unit echoed every rate back verbatim. The guard is unreachable
 //!   without a probe AU that lies about its rate.
 //!
-//! * **`RenderScratch::new`'s `in_ch.max(out_ch)` narrowed to `in_ch`.** This is
+//! * **`ElementScratch::new`'s `width.max(out_ch)` narrowed to `width`.** This is
 //!   recorded because the over-allocation is *documented* as the guard against
 //!   an instrument out-of-bounds, and it is not what actually guards that.
 //!   `render_input`
 //!   bounds every write by the AU's own `mDataByteSize` and resolves a channel
-//!   past the end of `scratch.inputs` through `.get(ch)` with
+//!   past the end of the element's `inputs` through `.get(ch)` with
 //!   `None => dst.fill(0.0)`, so a short `inputs` vec is memory-safe — the guard
 //!   in the callback supersedes the over-allocation. What remains is a
 //!   silence-vs-signal difference on a channel an AU pulls beyond its declared
 //!   input width, and no installed unit does that: every corpus effect is 2-in,
-//!   the instruments are 0-in with `input_elements == 0`, and AUSpatialMixer
+//!   the instruments are 0-in with no input element, and AUSpatialMixer
 //!   (1-in / 2-out, the one unit where the two counts differ) already renders
 //!   silence for channel 1 with the over-allocation in place. So the
 //!   line is dead weight rather than a fix, and its comment overstates it.
@@ -166,10 +166,10 @@ fn push_refuses_a_scratch_with_no_input_bus() {
     );
 }
 
-/// The two `input_elements` inferences agree on **every** installed component, which
+/// The two input-element inferences agree on **every** installed component, which
 /// is why no test asserts one against the other.
 ///
-/// `StreamConfig::probe` derives `input_elements` from the AU's input *element
+/// `StreamConfig::probe` lists the input elements up to the AU's input *element
 /// count*. A refactor deriving it from whether the bus-0 stream-format read
 /// succeeded is a survivor of this crate's suites — and provably cannot be
 /// caught here, because the two answers coincide on all 54 instantiable units.
@@ -180,7 +180,7 @@ fn push_refuses_a_scratch_with_no_input_bus() {
 /// does not assert which inference is used — that would be the tautology this
 /// file's header explains.
 #[test]
-fn the_two_input_elements_inferences_are_indistinguishable_on_this_machine() {
+fn the_two_input_element_inferences_are_indistinguishable_on_this_machine() {
     use crate::support::au::Au;
     use tutti_au_host::component::enumerate_components_of_type;
     use tutti_plugin_types::AuComponentType;
@@ -224,7 +224,7 @@ fn the_two_input_elements_inferences_are_indistinguishable_on_this_machine() {
     );
     assert!(
         disagree.is_empty(),
-        "the two `input_elements` inferences now disagree on {} of {checked} \
+        "the two input-element inferences now disagree on {} of {checked} \
          components, so the element-count-vs-format-read survivor documented in \
          this file's header has become falsifiable — write the real assertion:\n  {}",
         disagree.len(),

@@ -56,6 +56,7 @@ use coreaudio_sys::kAudioUnitErr_InvalidElement;
 use tutti_au_host::parameters::{self, ParamAddress};
 use tutti_au_host::{AuChannelConfig, AuChannelCount, AuError, BusDirection};
 use tutti_fixtures::midi;
+use tutti_plugin_types::{BusRole, Driven, MAX_BLOCK_CHANNELS, PluginTooWide};
 use tutti_ump::MidiChannel;
 
 /// Same rationale as `au_conformance.rs`'s `AU_LOCK`: AudioToolbox tolerates
@@ -190,7 +191,7 @@ fn instruments_report_no_input_buses() {
 ///
 /// ## What this does and does not pin
 ///
-/// `StreamConfig::probe` derives `input_elements` from the input **element count**.
+/// `StreamConfig::probe` lists one width per input element up to the input **element count**.
 /// Inferring it from whether the input stream-format read succeeded answers a
 /// different question: an AU may legally have an input element whose format it
 /// declines to report, and for that unit the format-based inference says "no
@@ -211,7 +212,7 @@ fn instruments_report_no_input_buses() {
 /// the case the change exists for, and this is where it would surface.
 /// Spec: au.prop.ElementCount
 #[test]
-fn input_elements_is_derived_from_the_element_count() {
+fn the_input_widths_are_listed_from_the_element_count() {
     let _g = AU_LOCK.lock();
     let mut with_input = 0;
     let mut without_input = 0;
@@ -219,8 +220,8 @@ fn input_elements_is_derived_from_the_element_count() {
     for unit in EFFECTS.iter().chain(INSTRUMENTS).chain(MIXERS) {
         let au = unit.open_uninitialized(RATE, BLOCK);
         let elements = au.bus_count(BusDirection::Input);
-        // `num_inputs` is `probe`'s `input_elements` decision made visible: it
-        // reports 0 exactly when the host believes there is no input bus.
+        // `num_inputs` is `probe`'s element list made visible: it reports 0
+        // exactly when the host believes there is no input bus.
         let host_sees_input = au.num_inputs() > 0;
         assert_eq!(
             host_sees_input,
@@ -238,13 +239,78 @@ fn input_elements_is_derived_from_the_element_count() {
     }
 
     // Both branches must be exercised or the assertion above is half-vacuous:
-    // a corpus of only-instruments would pass it with `input_elements` hard-wired
+    // a corpus of only-instruments would pass it with the element list hard-wired
     // false, and only-effects with it hard-wired true.
     assert!(
         with_input >= 2 && without_input >= 2,
         "the corpus must cover both branches; saw {with_input} with an input \
          element and {without_input} without"
     );
+}
+
+/// A unit with several input elements reports every one as a bus: element 0 the
+/// main bus, the rest aux, each as wide as the format the unit accepted for it,
+/// and `num_inputs` is their total (`ports.model#1`).
+///
+/// AUMultiChannelMixer has 8 input elements.
+///
+/// Spec: tutti.ports.model#1
+#[test]
+fn a_mixer_reports_each_input_element_as_a_bus() {
+    let _g = AU_LOCK.lock();
+    let au = MULTI_CHANNEL_MIXER.open_uninitialized(RATE, BLOCK);
+    let wiring = Driven::wiring(&*au, tutti_fixtures::main_thread());
+
+    assert_eq!(wiring.inputs.len(), 8);
+    for (element, bus) in wiring.inputs.iter().enumerate() {
+        let element = element as u32;
+        assert_eq!(
+            bus.role,
+            if element == 0 {
+                BusRole::Main
+            } else {
+                BusRole::Aux
+            },
+            "element {element}"
+        );
+        assert_eq!(
+            bus.channels,
+            au.bus_layout(BusDirection::Input, element)
+                .expect("the accepted format of a real element"),
+            "element {element}"
+        );
+    }
+    let total: usize = wiring
+        .inputs
+        .iter()
+        .map(|b| b.channels.count() as usize)
+        .sum();
+    assert_eq!(au.num_inputs() as usize, total);
+    assert_eq!(wiring.total_inputs(), total);
+}
+
+/// A unit whose input elements total more than a block serves is refused by the
+/// shared width check, which every format's load runs. AUMatrixMixer has 64
+/// input elements, so its wiring is over the limit.
+///
+/// The load path itself is not exercised: no corpus unit both initializes and
+/// has more than 16 input channels (AUMatrixMixer never initializes as this
+/// host configures it), so the pin is on the wiring the shared check reads.
+///
+/// Spec: tutti.ports.model#1
+#[test]
+fn a_unit_with_more_input_channels_than_a_block_is_too_wide() {
+    let _g = AU_LOCK.lock();
+    let au = MATRIX_MIXER.open_uninitialized(RATE, BLOCK);
+    let wiring = Driven::wiring(&*au, tutti_fixtures::main_thread());
+
+    match wiring.check_width() {
+        Err(PluginTooWide {
+            direction: "input",
+            channels,
+        }) => assert!(channels > MAX_BLOCK_CHANNELS, "{channels} input channels"),
+        other => panic!("a 64-element mixer is wider than a block, got {other:?}"),
+    }
 }
 
 /// Mixers are the wide case: many input buses, sometimes several output buses.

@@ -114,6 +114,22 @@ pub enum AuError {
         #[source]
         source: tutti_buffers::LayoutError,
     },
+    /// The AU reports an element whose stream format it will not state, with a
+    /// status other than `kAudioUnitErr_InvalidElement` (which is the unit
+    /// saying the element does not exist). The load is refused: no layout is
+    /// made up for an element the unit says is there.
+    #[error(
+        "AU {scope} element {element} reports no stream format: OSStatus {code} ({})",
+        os_status_message(*.code)
+    )]
+    ElementFormatUnreadable {
+        /// Which side the element is on: `"input"` or `"output"`.
+        scope: &'static str,
+        /// The element index.
+        element: u32,
+        /// Raw `OSStatus` the format read answered.
+        code: i32,
+    },
     /// The AU declined the requested sample rate: after the stream-format /
     /// `kAudioUnitProperty_SampleRate` writes, its ASBD still reports a
     /// different `mSampleRate`.

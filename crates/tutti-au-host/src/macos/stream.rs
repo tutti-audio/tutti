@@ -11,15 +11,16 @@ use coreaudio_sys as sys;
 use coreaudio_sys::AudioStreamBasicDescription;
 
 /// Input/output channel layouts for an AU: `tutti-au-ffi`'s [`BusLayout`](tutti_au_ffi::BusLayout), whose
-/// `input_elements` carries the "has an input bus at all" distinction that
-/// [`ChannelLayout`] (which cannot be zero) cannot.
+/// `inputs` holds one width per input element (empty for a unit with none),
+/// the "has an input bus at all" distinction [`ChannelLayout`] (which cannot be
+/// zero) cannot carry.
 pub use tutti_au_ffi::BusLayout as AuBusLayout;
 
 /// Aggregate stream configuration applied to an AU before initialization.
 ///
 /// This bundles sample rate, maximum block size, and channel layout so they
 /// can be applied atomically to the AU before initialization.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct StreamConfig {
     /// Sample rate.
     pub sample_rate: tutti_units::SampleRate,
@@ -43,44 +44,29 @@ impl StreamConfig {
         }
     }
 
-    /// Queries the AU's current stream format on bus 0 to discover its channel
-    /// layout.
+    /// Queries the AU's current stream formats to discover its channel layout:
+    /// output element 0, and every input element it reports.
     ///
-    /// Bus 0 only, deliberately: this layout is what the render scratch is sized
-    /// from, and [`AuProcessor::render_planes`](crate::processor::AuProcessor::render_planes)
-    /// renders bus 0 alone. Multi-bus units are *described* by
-    /// [`crate::bus`] — `bus_count` / `bus_layout` — but not yet rendered
-    /// per-bus, so widening the probe would size buffers for buses nothing
-    /// reads.
-    ///
-    /// `input_elements` is the AU's own input **element count**, not inferred from
-    /// whether the stream-format query happened to succeed. Those differ: an AU
-    /// can have an input element whose format it declines to report, which is
-    /// an error here, not an absent input bus (a unit that genuinely needs the
-    /// render callback would run without one). The element count is the AU's
-    /// direct answer to "is there an input bus".
+    /// The input list is [`crate::bus::bus_layouts`]: the AU's own element count
+    /// is its answer to "how many input buses", not inferred from whether a
+    /// stream-format query happened to succeed; an element it reports whose
+    /// format it will not state is an error, not an absent bus (a unit that
+    /// genuinely needs the render callback would run without one), and only the
+    /// AU saying the element does not exist (`kAudioUnitErr_InvalidElement`, the
+    /// answer of a unit that over-reports its count) ends the list there. The
+    /// render scratch is sized from this list, one element each, and the
+    /// processor's flat input planes are cut at its widths.
     ///
     /// # Errors
-    /// The AU's own error when it refuses the output bus's format, or the input
-    /// bus's one it has; [`AuError::BusTooWide`] for a width no layout holds. No
-    /// layout is made up for a bus that cannot be read.
+    /// The AU's own error when it refuses the output bus's format or input
+    /// element 0's; [`AuError::ElementFormatUnreadable`] for a later input element
+    /// whose format read fails otherwise; [`AuError::BusTooWide`] for a width no
+    /// layout holds. No layout is made up for a bus that cannot be read.
     pub(crate) fn probe(handle: &AuHandle) -> Result<AuBusLayout> {
         let unit = handle.unit();
-        let outputs = crate::bus::bus_layout(unit, BusDirection::Output, 0)?;
-
-        // An AU with zero input elements has no bus 0 to ask about, so skip the
-        // format query entirely rather than reading -10877 and inferring from it.
-        let input_elements = crate::bus::bus_count(unit, BusDirection::Input);
-        let inputs = if input_elements > 0 {
-            crate::bus::bus_layout(unit, BusDirection::Input, 0)?
-        } else {
-            ChannelLayout::EMPTY
-        };
-
         Ok(AuBusLayout {
-            inputs,
-            outputs,
-            input_elements,
+            inputs: crate::bus::bus_layouts(unit, BusDirection::Input)?,
+            outputs: crate::bus::bus_layout(unit, BusDirection::Output, 0)?,
         })
     }
 
@@ -95,9 +81,10 @@ impl StreamConfig {
     const SAMPLE_RATE_TOLERANCE: f64 = 1e-6;
 
     /// Writes this configuration onto the AU and return the *effective* channel
-    /// layout the AU actually accepted.
+    /// layout the AU actually accepted: one input width per listed element.
     ///
-    /// Sets `MaximumFramesPerSlice`, then the input/output stream formats.
+    /// Sets `MaximumFramesPerSlice`, then the output stream format and each
+    /// input element's.
     /// Stream-format sets are best-effort (a rejection is not fatal) because
     /// many AUs refuse mono/non-native formats and keep their own layout. When
     /// that happens the requested channel counts must not be assumed to have
@@ -132,10 +119,6 @@ impl StreamConfig {
             // two. Both writes are best-effort here — the read-back below is
             // what actually decides whether the rate took.
             let _ = unit.set::<SampleRate>(Scope::OUTPUT, Element::ZERO, &self.sample_rate.get());
-            if self.channels.input_elements > 0 {
-                let _ =
-                    unit.set::<SampleRate>(Scope::INPUT, Element::ZERO, &self.sample_rate.get());
-            }
 
             // The requested width is sent verbatim — no stereo floor. This used
             // to be `.count().max(2)`, which silently rewrote every narrower
@@ -168,29 +151,31 @@ impl StreamConfig {
                 Err(_) => self.channels.outputs,
             };
 
-            let mut effective_inputs = self.channels.inputs;
-            if self.channels.input_elements > 0 {
+            let mut effective_inputs = Vec::with_capacity(self.channels.inputs.len());
+            for (index, &requested) in self.channels.inputs.iter().enumerate() {
+                let element = Element(index as u32);
+                let _ = unit.set::<SampleRate>(Scope::INPUT, element, &self.sample_rate.get());
                 let in_asbd = float32_asbd(
                     // The ASBD is the ABI edge: `mSampleRate` is a raw `f64`.
                     self.sample_rate.get(),
-                    self.channels.inputs.count() as u32,
+                    requested.count() as u32,
                 );
-                let _ = unit.set::<StreamFormat>(Scope::INPUT, Element::ZERO, &in_asbd);
-                // Read back what the AU actually accepted for the input scope.
-                let in_accepted = unit.get::<StreamFormat>(Scope::INPUT, Element::ZERO);
+                let _ = unit.set::<StreamFormat>(Scope::INPUT, element, &in_asbd);
+                // Read back what the AU actually accepted for this element; one
+                // that will not say keeps the width asked for.
+                let in_accepted = unit.get::<StreamFormat>(Scope::INPUT, element);
                 if let Ok(asbd) = in_accepted.as_ref() {
                     self.check_sample_rate("input", asbd.mSampleRate)?;
                 }
-                effective_inputs = match in_accepted.as_ref() {
+                effective_inputs.push(match in_accepted.as_ref() {
                     Ok(asbd) => accepted_layout("input", asbd.mChannelsPerFrame)?,
-                    Err(_) => self.channels.inputs,
-                };
+                    Err(_) => requested,
+                });
             }
 
             AuBusLayout {
                 inputs: effective_inputs,
                 outputs: effective_outputs,
-                input_elements: self.channels.input_elements,
             }
         };
 
@@ -301,11 +286,7 @@ mod tests {
         StreamConfig::new(
             tutti_units::SampleRate::of(sample_rate),
             512,
-            AuBusLayout {
-                inputs: ChannelLayout::STEREO,
-                outputs: ChannelLayout::STEREO,
-                input_elements: 1,
-            },
+            AuBusLayout::uniform(ChannelLayout::STEREO, 1, ChannelLayout::STEREO),
         )
     }
 
