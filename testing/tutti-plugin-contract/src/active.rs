@@ -282,7 +282,7 @@ impl Pipeline {
         out: &mut ProcessOutput,
     ) -> Vec<Vec<S>> {
         let chunk = processor.chunk().map(NonZeroUsize::get);
-        let carries = !ctx.is_empty();
+        let carries = carries_input(ctx);
         let frames: usize = sizes.iter().sum();
         let mut heard = vec![vec![S::from(UNWRITTEN as f32); frames]; 2];
         let mut start = 0;
@@ -322,6 +322,26 @@ impl Pipeline {
 }
 
 pub(crate) use tutti_fixtures::main_thread;
+
+/// Whether `ctx` hands a Processor anything beyond audio.
+fn carries_input(ctx: &ProcessContext<'_>) -> bool {
+    let ProcessContext {
+        midi_events,
+        param_changes,
+        note_expression,
+        transport,
+        transport_changes,
+        expressive,
+        helpers,
+    } = ctx;
+    !midi_events.is_empty()
+        || param_changes.is_some()
+        || note_expression.is_some()
+        || transport.is_some()
+        || !transport_changes.is_empty()
+        || expressive.is_some()
+        || helpers.is_some()
+}
 
 #[cfg(test)]
 mod tests {

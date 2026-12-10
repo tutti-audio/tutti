@@ -105,9 +105,10 @@ pub fn latency_applied<F: Format, H: Hosting<F>>() {
 }
 
 /// A reset makes the plugin forget its signal history: an impulse in the delay line before the
-/// reset never comes out after it.
-/// The oracle is the spec's own delay, [`spec::LATENCY`]; the silence after the
-/// reset is longer than it, so a remembered impulse would be heard.
+/// reset never comes out after it. The oracle is the spec's own delay,
+/// [`spec::LATENCY`]; the silence after the reset is longer than it, so a
+/// remembered impulse would be heard. The impulse fills one whole chunk, so the
+/// plugin has received it before the reset.
 ///
 /// # Panics
 ///
@@ -116,7 +117,7 @@ pub fn latency_applied<F: Format, H: Hosting<F>>() {
 /// Spec: clap.plugin.reset, vst3.IAudioProcessor.setProcessing, vst2.eff.StopProcess, au.select.AudioUnitReset
 pub fn reset_clears_the_delay_line<F: Format, H: Hosting<F>>() {
     let mut a = active_with::<F, H>(Mode::Delay, 128, FloatWidth::F32);
-    let frames = 100;
+    let frames = 128;
     let mut impulse = vec![0.0f32; frames];
     impulse[0] = 1.0;
     // Still in the delay line: it would come out at frame 137.
