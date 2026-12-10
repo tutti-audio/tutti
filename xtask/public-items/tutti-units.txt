@@ -168,14 +168,12 @@ fn units::amounts::Balance::gains
 fn units::amounts::Feedback::new_clamped
 fn units::amounts::Feedback::stable_pair
 fn units::amounts::Mix::new_clamped
-fn units::amounts::StereoWidth::new_clamped
 fn units::angles::Azimuth::lerp_shortest
 fn units::angles::Azimuth::rotate_by
 fn units::angles::Azimuth::shortest_arc_to
 fn units::angles::Azimuth::wrap
 fn units::angles::Direction::new
 fn units::angles::Elevation::lerp
-fn units::angles::Elevation::new_clamped
 fn units::angles::Elevation::tilt_by
 fn units::angles::Phase::advance
 fn units::angles::Phase::offset_by

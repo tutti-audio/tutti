@@ -135,10 +135,7 @@ impl<F: FftFloat> HrtfBinauralNode<F> {
             .good
             .elevation
             .block(elevation, self.cells.elevation.load().get());
-        Direction::new(
-            Azimuth::new(azimuth).wrap(),
-            Elevation::new_clamped(elevation),
-        )
+        Direction::new(Azimuth::new(azimuth).wrap(), Elevation::clamped(elevation))
     }
 }
 

@@ -149,7 +149,7 @@ fn quadrature() -> Vec<(Direction, f64)> {
     ];
     let mut points = Vec::with_capacity(LATITUDES * BEARINGS);
     for (z, rule) in latitudes {
-        let elevation = Elevation::new(libm::asin(z).to_degrees());
+        let elevation = Elevation::clamped(libm::asin(z).to_degrees());
         // Gauss-Legendre weights sum to two over `z` in -1..=1, the sphere's measure.
         let weight = rule / 2.0 / BEARINGS as f64;
         for k in 0..BEARINGS {

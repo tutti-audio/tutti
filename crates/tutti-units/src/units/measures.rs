@@ -107,7 +107,7 @@ impl Correlation {
     #[inline]
     #[must_use]
     pub fn to_stereo_width(self) -> StereoWidth {
-        StereoWidth::new(1.0 - self.get())
+        StereoWidth::clamped(1.0 - self.get())
     }
 }
 

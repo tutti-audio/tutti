@@ -1,7 +1,7 @@
 use super::*;
 
 fn aim(azimuth: f64, elevation: f64) -> Direction {
-    Direction::new(Azimuth::new(azimuth), Elevation::new(elevation))
+    Direction::new(Azimuth::new(azimuth), Elevation::of(elevation))
 }
 
 /// A smoother that moves the whole way in one step, so the *path* is
