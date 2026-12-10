@@ -53,29 +53,26 @@ fn a_non_finite_position_is_ignored_and_does_not_stick() {
     let near = |aim: Direction, want: (f64, f64)| {
         (aim.azimuth.get() - want.0).abs() < 0.01 && (aim.elevation.get() - want.1).abs() < 0.01
     };
-    aim(&node.param_set(), Azimuth::new(-45.0), Elevation::new(30.0));
+    aim(&node.param_set(), Azimuth::new(-45.0), Elevation::of(30.0));
     settle(&mut node);
     assert!(
         near(node.aim.current(), (-45.0, 30.0)),
         "{:?}",
         node.aim.current()
     );
-    // An infinite bearing wraps to NaN on the way into the cell; an
-    // infinite height is clamped to the pole there, so it is a position.
-    for (az, el) in [(f64::NAN, 0.0), (0.0, f64::NAN), (f64::INFINITY, 10.0)] {
+    // An infinite bearing wraps to NaN on the way into the cell. A height is range-checked,
+    // so a cell never holds a non-finite one.
+    for (az, el) in [(f64::NAN, 0.0), (f64::INFINITY, 10.0)] {
         // Only the bad coordinate is ignored; the other moves.
-        let want = (
-            if az.is_finite() { az } else { -45.0 },
-            if el.is_finite() { el } else { 30.0 },
-        );
-        aim(&node.param_set(), Azimuth::new(az), Elevation::new(el));
+        let want = (if az.is_finite() { az } else { -45.0 }, el);
+        aim(&node.param_set(), Azimuth::new(az), Elevation::of(el));
         settle(&mut node);
         assert!(
             near(node.aim.current(), want),
             "({az}, {el}): aimed at {:?}, want {want:?}",
             node.aim.current()
         );
-        aim(&node.param_set(), Azimuth::new(-45.0), Elevation::new(30.0));
+        aim(&node.param_set(), Azimuth::new(-45.0), Elevation::of(30.0));
         settle(&mut node);
         assert!(
             near(node.aim.current(), (-45.0, 30.0)),
@@ -83,23 +80,18 @@ fn a_non_finite_position_is_ignored_and_does_not_stick() {
             node.aim.current()
         );
     }
-    // The cells hold any `f32` raw (a param write is not normalized), so ±∞
+    // The bearing cell holds any `f64` raw (a param write is not normalized), so ±∞
     // reaches the node as it wrote it; `LastGood` must refuse it there.
-    for (az, el) in [
-        (f64::INFINITY, 30.0),
-        (f64::NEG_INFINITY, 30.0),
-        (-45.0, f64::INFINITY),
-        (-45.0, f64::NEG_INFINITY),
-    ] {
+    for az in [f64::INFINITY, f64::NEG_INFINITY] {
+        let el = 30.0;
         node.cells.azimuth.store(Azimuth::new(az));
-        node.cells.elevation.store(Elevation::new(el));
         settle(&mut node);
         assert!(
             near(node.aim.current(), (-45.0, 30.0)),
             "raw ({az}, {el}): aimed at {:?}",
             node.aim.current()
         );
-        aim(&node.param_set(), Azimuth::new(-45.0), Elevation::new(30.0));
+        aim(&node.param_set(), Azimuth::new(-45.0), Elevation::of(30.0));
         settle(&mut node);
         assert!(
             near(node.aim.current(), (-45.0, 30.0)),
@@ -111,7 +103,7 @@ fn a_non_finite_position_is_ignored_and_does_not_stick() {
     aim(
         &node.param_set(),
         Azimuth::new(f64::NAN),
-        Elevation::new(f64::NAN),
+        Elevation::of(30.0),
     );
     Node::reset(&mut node);
     assert!(
@@ -130,7 +122,7 @@ fn rejects_garbage_bytes() {
 #[test]
 fn produces_output_after_one_frame_of_latency() {
     let mut node = make_node();
-    aim(&node.param_set(), Azimuth::new(90.0), Elevation::new(0.0));
+    aim(&node.param_set(), Azimuth::new(90.0), Elevation::of(0.0));
 
     // Drive a steady tone through more than one step and confirm the
     // renderer eventually emits non-silence (output lags by one step).
@@ -284,13 +276,13 @@ fn a_nan_blend_holds_the_last_one() {
 #[test]
 fn reset_keeps_the_authored_placement() {
     let mut node = make_node();
-    aim(&node.param_set(), Azimuth::new(45.0), Elevation::new(10.0));
+    aim(&node.param_set(), Azimuth::new(45.0), Elevation::of(10.0));
     node.cells.blend.store(Mix::new(0.4));
 
     Node::reset(&mut node);
 
     assert_eq!(node.cells.azimuth.load(), Azimuth::new(45.0));
-    assert_eq!(node.cells.elevation.load(), Elevation::new(10.0));
+    assert_eq!(node.cells.elevation.load(), Elevation::of(10.0));
     assert!(
         (node.cells.blend.load().get() - 0.4).abs() < 0.001,
         "reset changed the blend to {}",
@@ -340,14 +332,14 @@ fn clone_shares_the_position_atomics() {
     let c = node.clone();
 
     // Set through the original, observe through the clone.
-    aim(&node.param_set(), Azimuth::new(45.0), Elevation::new(10.0));
+    aim(&node.param_set(), Azimuth::new(45.0), Elevation::of(10.0));
     assert_eq!(c.cells.azimuth.load(), Azimuth::new(45.0));
-    assert_eq!(c.cells.elevation.load(), Elevation::new(10.0));
+    assert_eq!(c.cells.elevation.load(), Elevation::of(10.0));
 
     // And back the other way.
-    aim(&c.param_set(), Azimuth::new(-60.0), Elevation::new(-20.0));
+    aim(&c.param_set(), Azimuth::new(-60.0), Elevation::of(-20.0));
     assert_eq!(node.cells.azimuth.load(), Azimuth::new(-60.0));
-    assert_eq!(node.cells.elevation.load(), Elevation::new(-20.0));
+    assert_eq!(node.cells.elevation.load(), Elevation::of(-20.0));
 }
 
 /// Two graph rates above [`MAX_PREPARED_RATE`] share one prepared set, but
@@ -376,9 +368,9 @@ fn a_prepare_above_the_ceiling_retunes_the_ramp() {
 /// Remaining fraction of a step from 0 to 90 degrees of height after
 /// `steps` rendered steps.
 fn remaining_after(aim: &mut AngleSmoother, steps: usize) -> f64 {
-    aim.reset_to_target(Direction::new(Azimuth::FRONT, Elevation::new(0.0)));
+    aim.reset_to_target(Direction::new(Azimuth::FRONT, Elevation::of(0.0)));
     for _ in 0..steps {
-        aim.step(Direction::new(Azimuth::FRONT, Elevation::new(90.0)));
+        aim.step(Direction::new(Azimuth::FRONT, Elevation::of(90.0)));
     }
     (90.0 - aim.current().elevation.get()) / 90.0
 }
@@ -413,7 +405,7 @@ fn the_ramp_has_a_50_ms_time_constant_in_audio_time() {
 fn the_renderer_declares_its_params() {
     let node = make_node();
     node.cells.azimuth.store(Azimuth::new(10.0));
-    node.cells.elevation.store(Elevation::new(20.0));
+    node.cells.elevation.store(Elevation::of(20.0));
     node.cells.blend.store(Mix::new(0.3));
     assert_eq!(
         node.shape().params.as_slice(),

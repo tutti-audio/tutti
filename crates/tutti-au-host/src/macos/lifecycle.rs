@@ -155,7 +155,7 @@ impl AuLoaded {
         // unit. `HostMIDIProtocol` is not written: see `identity.rs`.
         // A macOS without `MusicDeviceMIDIEventList` (before 12) is legacy too.
         let midi_protocol =
-            if self.au_type().receives_midi() && tutti_au_ffi::event_list_available() {
+            if crate::receives_midi(self.au_type()) && tutti_au_ffi::event_list_available() {
                 self.unit().midi_protocol()
             } else {
                 None
@@ -234,7 +234,7 @@ impl AuLoaded {
             sysex: sysex_assembler(),
             ranges: ranges.reader(),
             transport: self.share_transport(),
-            receives_midi: self.au_type().receives_midi(),
+            receives_midi: crate::receives_midi(self.au_type()),
             midi_protocol,
             block_size: self.config().block_size,
             stage,

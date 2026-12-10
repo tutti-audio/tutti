@@ -126,7 +126,7 @@ fn a_mono_view_is_refused_untouched() {
 fn widen(width: f64, settle: bool, l: &[f64], r: &[f64]) -> (Vec<f64>, Vec<f64>) {
     let mut bank = WidthBank::<f64>::new(SampleRate::SR_48K);
     bank.retarget(&WidthControls {
-        width: StereoWidth::new(width),
+        width: StereoWidth::clamped(width),
     });
     if settle {
         bank.jump_to_target();
@@ -177,9 +177,9 @@ fn the_width_ramps_linearly_and_lands_exactly() {
     assert!(a[n..].iter().all(|&y| y == 0.0));
 }
 
-/// A width that is not finite leaves the `retarget` as it was, and a negative one reads as 0.
+/// A width cell holding NaN reads the natural width and a negative one reads 0.
 #[test]
-fn a_bad_width_is_refused_or_floored() {
+fn a_bad_width_cell_reads_natural_or_mono() {
     let (l, r) = ([1.0], [0.0]);
     assert_eq!(widen(f64::NAN, true, &l, &r).0, [1.0]);
     assert_eq!(widen(-3.0, true, &l, &r).0, [0.5]);

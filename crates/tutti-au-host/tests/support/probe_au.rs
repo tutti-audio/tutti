@@ -55,7 +55,8 @@ use core_foundation::string::CFString;
 use coreaudio_sys as sys;
 
 use crate::support::au::Au;
-use tutti_au_host::component::{AuComponentInfo, AuType, enumerate_components_of_type};
+use tutti_au_host::component::{AuComponentInfo, enumerate_components_of_type};
+use tutti_plugin_types::AuComponentType;
 
 /// Manufacturer code for every probe component. Distinct from `appl` so a probe
 /// can never be mistaken for a corpus unit, and vice versa.
@@ -625,7 +626,7 @@ impl Misbehaviour {
     pub(crate) fn require(self) -> AuComponentInfo {
         register_all();
         let wanted = u32::from_be_bytes(*self.sub_type());
-        enumerate_components_of_type(AuType::Effect)
+        enumerate_components_of_type(AuComponentType::Effect)
             .into_iter()
             .find(|c| c.sub_type == wanted && c.manufacturer_code == PROBE_MANUFACTURER)
             .unwrap_or_else(|| {

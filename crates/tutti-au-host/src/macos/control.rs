@@ -29,7 +29,7 @@ use tutti_units::ParamId;
 use tutti_units::Samples;
 
 use crate::bus::BusDirection;
-use crate::component::{AuType, ComponentKey, component_info};
+use crate::component::{ComponentKey, component_info};
 use crate::controller::AuController;
 use crate::edits::Edit;
 use crate::error::AuError;
@@ -38,21 +38,6 @@ use crate::instance::AuLoaded;
 use crate::marks::Marks;
 use crate::parameters;
 use crate::ranges::{ParamBounds, RangeTable};
-
-/// The wire's mirror of the AU host's component type.
-pub(crate) fn class_of(au_type: AuType) -> AuComponentType {
-    match au_type {
-        AuType::Effect => AuComponentType::Effect,
-        AuType::Instrument => AuComponentType::Instrument,
-        AuType::Generator => AuComponentType::Generator,
-        AuType::MusicEffect => AuComponentType::MusicEffect,
-        AuType::Mixer => AuComponentType::Mixer,
-        AuType::Converter => AuComponentType::Converter,
-        AuType::Output => AuComponentType::Output,
-        AuType::MidiProcessor => AuComponentType::MidiProcessor,
-        AuType::Unknown(code) => AuComponentType::Unknown(code),
-    }
-}
 
 /// The id of the unit `desc` describes: its type, subtype and manufacturer.
 /// The type is in it because an effect and an instrument of one manufacturer
@@ -79,7 +64,7 @@ pub(crate) fn describe(handle: &AuHandle) -> PluginDescriptor {
         vendor,
         version,
         class: PluginClass::Au {
-            component_type: class_of(handle.au_type()),
+            component_type: handle.au_type(),
         },
         editor: EditorPresence::measured(AuEditor::has_editor(handle.unit())),
         measured: None,
@@ -176,9 +161,9 @@ impl AuLoaded {
         let has_editor = AuEditor::has_editor(self.unit());
         features.set(Features::EDITOR, has_editor);
         // The process path routes MIDI to any AU whose component type
-        // `receives_midi()`: reporting the same predicate here keeps one fact
+        // `receives_midi`: reporting the same predicate here keeps one fact
         // from being answered twice.
-        features.set(Features::MIDI_IN, self.au_type().receives_midi());
+        features.set(Features::MIDI_IN, crate::receives_midi(self.au_type()));
         // One property backs both bits: a unit that lists factory presets can be
         // asked to load any of them. An empty list is a genuine "none", not a
         // failed read.

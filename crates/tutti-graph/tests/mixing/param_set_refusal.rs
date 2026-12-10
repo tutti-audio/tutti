@@ -12,7 +12,8 @@ use std::sync::atomic::Ordering;
 use tutti_graph_node::{DeclaredUnit, ParamSet, ParamValue, SetError};
 use tutti_rt::{Param, ParamCell};
 use tutti_units::{
-    Balance, BitDepth, HoldFactor, Hz, Normalized, Pan, Spread, UnitAddr, UnitParam,
+    Balance, BitDepth, Elevation, HoldFactor, Hz, Normalized, Pan, Spread, StereoWidth, UnitAddr,
+    UnitParam,
 };
 
 /// A set of one param, declared in `U`, holding `initial`; and its cell.
@@ -98,6 +99,16 @@ fn a_balance_refuses_what_is_outside_minus_one_to_one() {
 #[test]
 fn a_spread_refuses_what_is_outside_zero_to_one() {
     assert_range_refused::<Spread>(UnitParam::Spread, 0.5, [0.0, 1.0], [-0.001, 1.5]);
+}
+
+#[test]
+fn a_stereo_width_refuses_what_is_outside_zero_to_twelve() {
+    assert_range_refused::<StereoWidth>(UnitParam::StereoWidth, 1.0, [0.0, 12.0], [-0.5, 12.5]);
+}
+
+#[test]
+fn an_elevation_refuses_what_is_outside_the_poles() {
+    assert_range_refused::<Elevation>(UnitParam::Elevation, 10.0, [-90.0, 90.0], [-91.0, 91.0]);
 }
 
 #[test]

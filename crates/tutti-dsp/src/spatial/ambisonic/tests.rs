@@ -16,7 +16,7 @@ const DIRECTIONS: [(f64, f64); 8] = [
 ];
 
 fn direction((az, el): (f64, f64)) -> Direction {
-    Direction::new(Azimuth::new(az), Elevation::new(el))
+    Direction::new(Azimuth::new(az), Elevation::of(el))
 }
 
 fn unit_vector(d: Direction) -> [f64; 3] {
@@ -31,7 +31,7 @@ fn unit_vector(d: Direction) -> [f64; 3] {
 fn direction_of(v: [f64; 3]) -> Direction {
     Direction::new(
         Azimuth::new(libm::atan2(v[1], v[0]).to_degrees()),
-        Elevation::new(libm::asin(v[2].clamp(-1.0, 1.0)).to_degrees()),
+        Elevation::clamped(libm::asin(v[2].clamp(-1.0, 1.0)).to_degrees()),
     )
 }
 

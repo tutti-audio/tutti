@@ -6,7 +6,6 @@ const macos::bus::BusDirection::ALL
 const macos::offline::RENDER_QUALITY_MAX
 const macos::parameters::ParamAddress::GLOBAL
 const macos::parameters::SHORT_NAME_LENGTH
-enum component::AuType
 enum error::AuError
 enum macos::bus::AuChannelCount
 enum macos::bus::BusDirection
@@ -17,7 +16,6 @@ enum macos::parameters::MetaScope
 enum macos::parameters::ParameterUnit
 enum other::discovery::AuComponentRef
 enum other::discovery::NotRegistered
-fn component::AuType::receives_midi
 fn macos::aupreset::AuPresetIdentity::matches
 fn macos::aupreset::read_preset_metadata
 fn macos::bus::AuChannelConfig::admits
@@ -31,8 +29,6 @@ fn macos::controller::AuController::process_push
 fn macos::controller::AuController::process_push_multiple
 fn macos::discovery::AuComponentInfo::is_v3
 fn macos::discovery::AuComponentInfo::requires_async_instantiation
-fn macos::discovery::AuType::from_raw
-fn macos::discovery::AuType::to_raw
 fn macos::discovery::enumerate_components
 fn macos::discovery::enumerate_components_of_type
 fn macos::discovery::find_component

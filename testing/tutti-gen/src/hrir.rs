@@ -335,15 +335,15 @@ fn directions(file: &File, measurements: usize) -> Result<Vec<Direction>, SofaEr
                 )
             };
             let origin = !spherical && position == [0.0; 3];
-            let valid = azimuth.is_finite() && (-90.0..=90.0).contains(&elevation) && !origin;
-            if !valid {
+            let valid = azimuth.is_finite() && !origin;
+            let Some(elevation) = Elevation::new(elevation).filter(|_| valid) else {
                 return Err(SofaError::Position {
                     measurement,
                     position,
                 });
-            }
+            };
             let azimuth = Azimuth::new(azimuth).wrap();
-            Ok(Direction::new(azimuth, Elevation::new(elevation)))
+            Ok(Direction::new(azimuth, elevation))
         })
         .collect()
 }

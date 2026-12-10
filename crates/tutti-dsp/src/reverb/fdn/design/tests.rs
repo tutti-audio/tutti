@@ -56,7 +56,7 @@ fn every_control_designs_a_stable_network() {
             pre_delay: Seconds::new(x),
             modulation: Bipolar::clamped(x),
             rate: Hz::new(x),
-            width: StereoWidth::new(x),
+            width: StereoWidth::clamped(x),
             wet: Db::new(x),
         };
         let freeze = FreezeControls { freeze: x > 0.5 };

@@ -1,18 +1,16 @@
 //! The message catalogue: one value per defined M2-104 message, `Copy`, with
 //! no lifetime.
 
-use core::num::NonZeroU8;
 use core::str::FromStr;
 
 use crate::field::{
     ChordType, DeltaTicks, FirstGroup, FunctionBlockCount, FunctionBlockId, GroupSpan, NoteNumber,
-    Pitch, SharpsFlats, TicksPerQuarterNote, U4, U7, U14,
+    SharpsFlats, TicksPerQuarterNote, U4, U7, U14,
 };
 use crate::{
-    ArticulationAttribute, BendValue, CCNumber, CiVersion, ControlValue, Field, FlexTempo, JrTicks,
-    ManufacturerId, MdsChunk, MdsChunkSize, MdsChunks, MdsIdentity, MidiChannel, MidiGroup,
-    NoteVelocity, Reserved, ReservedAccents, ReservedAttribute, Rpn, Sysex8StreamCount,
-    Sysex8StreamId, Ump,
+    Address, Attribute, BarAccents, BendValue, CCNumber, CiVersion, ControlValue, Field, FlexTempo,
+    JrTicks, ManufacturerId, MdsChunk, MdsChunkSize, MdsChunks, MdsIdentity, MidiChannel,
+    MidiGroup, NoteVelocity, Protocol, Reserved, Rpn, Sysex8StreamCount, Sysex8StreamId, Ump,
 };
 
 /// One UMP, decoded.
@@ -55,16 +53,6 @@ pub enum Message {
 #[error("no defined message in the packet {}", .0)]
 pub struct Unknown(pub Ump);
 
-/// A Group and a Channel within it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct Address {
-    /// The Group.
-    pub group: MidiGroup,
-    /// The Channel in that Group.
-    pub channel: MidiChannel,
-}
-
 // ---- Utility ---------------------------------------------------------------
 
 /// Utility messages (M2-104 §7.2).
@@ -83,63 +71,6 @@ pub enum Utility {
     ReservedTicksPerQuarterNote(Reserved),
     /// Ticks since the last event.
     DeltaClockstamp(DeltaTicks),
-}
-
-impl Address {
-    /// `channel` in the first Group, the Group a single-group sender uses.
-    #[inline]
-    #[must_use]
-    pub const fn first(channel: MidiChannel) -> Self {
-        Address {
-            group: MidiGroup::FIRST,
-            channel,
-        }
-    }
-
-    /// `channel` in `group`.
-    #[inline]
-    #[must_use]
-    pub const fn new(group: MidiGroup, channel: MidiChannel) -> Self {
-        Address { group, channel }
-    }
-
-    /// The Group and Channel as one table index, `0..256`: the group's
-    /// [`index`](MidiGroup::index) times sixteen, plus the channel's.
-    #[inline]
-    #[must_use]
-    pub const fn index(self) -> usize {
-        self.group.index() * MidiChannel::COUNT as usize + self.channel.index()
-    }
-
-    /// The address at table position `index` ([`index`](Self::index)'s
-    /// inverse), or `None` from 256 up.
-    #[inline]
-    #[must_use]
-    pub const fn from_index(index: usize) -> Option<Self> {
-        if index < 256 {
-            Some(Self::from_lane(index as u8))
-        } else {
-            None
-        }
-    }
-
-    /// The address of the table position `lane`: the Group in its high four
-    /// bits, the Channel in its low four.
-    #[inline]
-    pub(crate) const fn from_lane(lane: u8) -> Self {
-        Address {
-            group: MidiGroup::masked(lane >> 4),
-            channel: MidiChannel::masked(lane),
-        }
-    }
-}
-
-/// A channel in the first Group, as [`Address::first`].
-impl From<MidiChannel> for Address {
-    #[inline]
-    fn from(channel: MidiChannel) -> Self {
-        Address::first(channel)
-    }
 }
 
 // ---- Constructors ----------------------------------------------------------
@@ -583,31 +514,6 @@ pub struct MixedDataHeader {
 
 // ---- MIDI 2.0 channel voice ------------------------------------------------
 
-/// A Note On or Note Off attribute (§7.4.14). An attribute type of `0x00`
-/// carries no data. Types `0x10` to `0x1F` are the articulation attributes of
-/// the M2-123 Profile; the rest of `0x04` to `0xFF` are reserved.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum Attribute {
-    /// Type `0x00`.
-    None,
-    /// Type `0x01`: manufacturer specific.
-    Manufacturer(u16),
-    /// Type `0x02`: specific to the active MIDI-CI Profile.
-    Profile(u16),
-    /// Type `0x03`: a pitch, on the wire Q7.9 in half-tone units. Encoding
-    /// keeps the top 16 bits of the [`Pitch`] ([`Pitch::q7_9`]); a finer
-    /// fraction is dropped.
-    Pitch(Pitch),
-    /// Types `0x10` to `0x1F`: an articulation of the M2-123 Profile, which
-    /// [`NoteArticulation`](crate::NoteArticulation) and
-    /// [`NoteOffArticulation`](crate::NoteOffArticulation) write.
-    Articulation(ArticulationAttribute),
-    /// A type neither M2-104 nor a Profile this crate types defines, with its
-    /// data: read from the wire, and written by no sender.
-    Reserved(ReservedAttribute),
-}
-
 /// A Registered Per-Note Controller number (M2-104 Appendix A, Table 22, and
 /// M2-123 §8.2's Playing Position). A number the table leaves reserved is read
 /// as [`Reserved`](Self::Reserved), which only the decoder builds, so its
@@ -620,7 +526,7 @@ pub enum RegisteredPerNoteController {
     Modulation,
     /// 2: Breath.
     Breath,
-    /// 3: Pitch 7.25 (§7.4.15.2); the value is a [`Pitch`] in Q7.25.
+    /// 3: Pitch 7.25 (§7.4.15.2); the value is a [`Pitch`](crate::Pitch) in Q7.25.
     Pitch,
     /// 7: Volume.
     Volume,
@@ -757,30 +663,6 @@ impl TryFrom<u8> for RegisteredPerNoteController {
 impl From<RegisteredPerNoteController> for u8 {
     fn from(controller: RegisteredPerNoteController) -> u8 {
         controller.number()
-    }
-}
-
-impl Attribute {
-    /// The attribute type and data as they lie on the wire (M2-104 section 7.4.1).
-    pub(crate) const fn wire_parts(self) -> (u8, u16) {
-        match self {
-            Self::None => (0x00, 0),
-            Self::Manufacturer(data) => (0x01, data),
-            Self::Profile(data) => (0x02, data),
-            Self::Pitch(pitch) => (0x03, pitch.q7_9()),
-            Self::Reserved(r) => (r.kind(), r.data()),
-            Self::Articulation(a) => (a.kind(), a.data()),
-        }
-    }
-
-    /// The pitch of an [`Attribute::Pitch`] (§7.4.15.3), or `None` for any other
-    /// attribute.
-    #[must_use]
-    pub const fn pitch(self) -> Option<Pitch> {
-        match self {
-            Self::Pitch(pitch) => Some(pitch),
-            _ => None,
-        }
     }
 }
 
@@ -1163,83 +1045,6 @@ pub struct FlexTimeSignature {
     pub thirty_seconds: u8,
 }
 
-/// The Bar Accent fields of Set Metronome (§7.5.5): how a bar divides.
-///
-/// The three parts are the beats of each division, and they add up to the
-/// beats in the bar. An undivided bar has its beat count in Part 1 and zero in
-/// Parts 2 and 3; a bar divided in two has Part 3 zero; a part is never zero
-/// before one that is not. The variants hold exactly those shapes, so the
-/// message cannot be written with a part after a zero part, or an undivided
-/// bar with a second part. A packet of another shape is read as
-/// [`Reserved`](Self::Reserved), which only the decoder builds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum BarAccents {
-    /// The bar is not divided: Part 1 is the bar's beat count.
-    Undivided(NonZeroU8),
-    /// The bar is divided in two, like 3 + 2 in 5/4.
-    Two(NonZeroU8, NonZeroU8),
-    /// The bar is divided in three, like 3 + 3 + 3 or 4 + 4 + 1 in 9/4.
-    Three(NonZeroU8, NonZeroU8, NonZeroU8),
-    /// A shape §7.5.5 does not have, as read from the wire: Part 1 zero, or a
-    /// part after a zero part.
-    Reserved(ReservedAccents),
-}
-
-impl BarAccents {
-    /// The beats in the bar these parts add up to.
-    ///
-    /// ```
-    /// use core::num::NonZeroU8;
-    /// use tutti_ump::BarAccents;
-    ///
-    /// let part = |n| NonZeroU8::new(n).unwrap();
-    /// assert_eq!(BarAccents::Three(part(4), part(4), part(1)).beats(), 9);
-    /// ```
-    #[must_use]
-    pub const fn beats(self) -> u16 {
-        let [a, b, c] = self.parts();
-        a as u16 + b as u16 + c as u16
-    }
-
-    /// Part 1, 2 and 3 as the fields carry them, a part the bar does not have
-    /// being zero.
-    #[must_use]
-    pub const fn parts(self) -> [u8; 3] {
-        match self {
-            Self::Undivided(a) => [a.get(), 0, 0],
-            Self::Two(a, b) => [a.get(), b.get(), 0],
-            Self::Three(a, b, c) => [a.get(), b.get(), c.get()],
-            Self::Reserved(r) => r.parts(),
-        }
-    }
-
-    /// The accents of three fields, or `None` for a shape §7.5.5 does not
-    /// have: Part 1 zero, or a part after a zero part.
-    #[must_use]
-    pub const fn from_parts(parts: [u8; 3]) -> Option<Self> {
-        match (
-            NonZeroU8::new(parts[0]),
-            NonZeroU8::new(parts[1]),
-            NonZeroU8::new(parts[2]),
-        ) {
-            (Some(a), None, None) => Some(Self::Undivided(a)),
-            (Some(a), Some(b), None) => Some(Self::Two(a, b)),
-            (Some(a), Some(b), Some(c)) => Some(Self::Three(a, b, c)),
-            _ => None,
-        }
-    }
-
-    /// The accents of the three fields as the wire carried them: a shape
-    /// §7.5.5 does not have is kept as [`Reserved`](Self::Reserved).
-    pub(crate) const fn wire(parts: [u8; 3]) -> Self {
-        match Self::from_parts(parts) {
-            Some(accents) => accents,
-            None => Self::Reserved(ReservedAccents::wire(parts)),
-        }
-    }
-}
-
 /// Set Metronome fields (§7.5.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -1596,31 +1401,6 @@ impl FromStr for SoftwareRevision {
         match parts.next() {
             None => Ok(Self(bytes)),
             Some(_) => Err(NotASoftwareRevision),
-        }
-    }
-}
-
-/// The MIDI Protocol of a stream (§7.1.6.2).
-#[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum Protocol {
-    /// MIDI 1.0 (`0x01`).
-    Midi1,
-    /// MIDI 2.0 (`0x02`).
-    Midi2,
-    /// A reserved value, as read.
-    Reserved(Reserved),
-}
-
-impl Protocol {
-    /// The Protocol a byte reads as: `0x01` MIDI 1.0, `0x02` MIDI 2.0, any
-    /// other value the reserved raw as read.
-    pub(crate) const fn from_raw(raw: u8) -> Self {
-        match raw {
-            0x01 => Self::Midi1,
-            0x02 => Self::Midi2,
-            n => Self::Reserved(Reserved::wire(n)),
         }
     }
 }
