@@ -59,15 +59,12 @@ impl<L: Loaded> std::fmt::Debug for Active<L> {
     }
 }
 
-/// Where a Processor is in its chunk, and what its plugin has been given.
+/// Where a Processor is in its chunk.
 #[derive(Debug, Default)]
 pub(crate) struct Pipeline {
     /// Frames into the Processor's chunk; always 0 for a Processor that renders
     /// whatever block it is handed.
     phase: usize,
-    /// The frames of each call the plugin has been given since the activation or
-    /// the last reset: a block, or for a chunked Processor one chunk.
-    calls: Vec<usize>,
 }
 
 impl<L: Loaded> Active<L> {
@@ -117,18 +114,6 @@ impl<L: Loaded> Active<L> {
     pub fn reset(&mut self) {
         self.halves.processor().reset();
         self.pipeline = Pipeline::default();
-    }
-
-    /// The frames of each call the plugin has been given since the activation or
-    /// the last reset: what its own record of blocks holds. A block for a
-    /// Processor that renders what it is handed, a chunk for a chunked one.
-    ///
-    /// # Panics
-    ///
-    /// Never: a call's frames fit a `u32`.
-    #[must_use]
-    pub fn blocks_given(&self) -> Vec<u32> {
-        self.pipeline.blocks_given()
     }
 }
 
@@ -253,14 +238,6 @@ impl<L: Loaded> Render for Active<L> {
 }
 
 impl Pipeline {
-    /// [`Active::blocks_given`].
-    fn blocks_given(&self) -> Vec<u32> {
-        self.calls
-            .iter()
-            .map(|&n| u32::try_from(n).expect("a block's frames fit a u32"))
-            .collect()
-    }
-
     /// [`Render::render_blocks`] over `processor`.
     pub(crate) fn render_blocks<P: Processor, S: Width>(
         &mut self,
@@ -272,11 +249,18 @@ impl Pipeline {
         let lag = processor.latency().get();
         let mut out = ProcessOutput::default();
         let mut heard = self.feed(processor, inputs, sizes, ctx, &mut out);
-        let silent = vec![vec![S::SILENCE; lag]; 2];
-        let tail = self.feed(processor, &silent, &[lag], &ProcessContext::new(), &mut out);
+        let frames = heard[0].len();
+        // The latency's worth of silence, carried on to the next chunk edge so the
+        // next render starts a chunk.
+        let pad = processor.chunk().map_or(lag, |chunk| {
+            (self.phase + lag).next_multiple_of(chunk.get()) - self.phase
+        });
+        let silent = vec![vec![S::SILENCE; pad]; 2];
+        let tail = self.feed(processor, &silent, &[pad], &ProcessContext::new(), &mut out);
         for (channel, tail) in heard.iter_mut().zip(tail) {
             channel.extend(tail);
             channel.drain(..lag);
+            channel.truncate(frames);
         }
         (heard, out)
     }
@@ -320,14 +304,8 @@ impl Pipeline {
                     out: &mut *out,
                 };
                 processor.process(&mut io).expect("the block renders");
-                match chunk {
-                    None => self.calls.push(n),
-                    Some(chunk) => {
-                        self.phase = (self.phase + n) % chunk;
-                        if self.phase == 0 {
-                            self.calls.push(chunk);
-                        }
-                    }
+                if let Some(chunk) = chunk {
+                    self.phase = (self.phase + n) % chunk;
                 }
                 at += n;
             }
@@ -435,10 +413,30 @@ mod tests {
             &ProcessContext::new(),
         );
         assert_eq!(heard, [impulse.clone(), impulse]);
-        assert_eq!(
-            pipeline.blocks_given(),
-            [8, 8],
-            "the 15 frames and the 8 that flush them, in whole chunks"
+        assert_eq!(pipeline.phase, 0, "the render ends on a chunk edge");
+    }
+
+    /// A render whose frames and latency are not whole chunks leaves the next one
+    /// at a chunk's start, so a block that carries events lies inside one chunk.
+    #[test]
+    fn a_render_carrying_events_follows_one_that_ends_off_a_chunk_edge() {
+        let chunk = 8;
+        let mut processor = OneChunkBehind::new(chunk);
+        let mut pipeline = Pipeline::default();
+        let block = |frames| vec![vec![0.0f32; frames]; 2];
+        pipeline.render_blocks(
+            &mut processor,
+            &block(15),
+            &[5, 7, 3],
+            &ProcessContext::new(),
         );
+        let playing = tutti_plugin_types::TransportInfo::new(SampleRate::of(RATE));
+        pipeline.render_blocks(
+            &mut processor,
+            &block(6),
+            &[6],
+            &ProcessContext::new().transport(&playing),
+        );
+        assert_eq!(pipeline.phase, 0);
     }
 }

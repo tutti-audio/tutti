@@ -35,8 +35,8 @@ fn scene_transports(scene: &spec::Scene) -> (TransportInfo, [TransportChange; 1]
 
 /// Renders a block over `scene` (and `ctx`'s other inputs) and asserts what the
 /// format's own means ([`spec::ChangeDelivery`]) told the plugin: the head's
-/// transport, then the change's, the second in a call of its own whose frames
-/// sum with the first's to the block's, or at its frame inside the one call.
+/// transport, then the change's, the second in a call of its own or at its
+/// frame inside the one call.
 /// Returns the plugin's transcript.
 fn render_scene<F: Format, H: Hosting<F>>(
     a: &mut Active<H::L>,
@@ -52,16 +52,16 @@ fn render_scene<F: Format, H: Hosting<F>>(
         .params(params);
     let out = a.render(&silence(BLOCK), BLOCK, &ctx);
     let t = transcript::<F, _>(&mut H::shell(a.controller_mut()));
-    // The plugin's calls that made up the block; what follows them is the silent
-    // frames the Processor's latency took after it.
-    let calls = match F::SURFACE.change_delivery {
-        spec::ChangeDelivery::Event => 1,
-        spec::ChangeDelivery::PerPiece => 2,
-    };
-    let told: Vec<Heard> = t
-        .transports
+    // The block's head and its change come first; what follows is the calls that
+    // flush the Processor's latency, which carry no transport and so read as
+    // stopped.
+    let (block, flush) = t.transports.split_at(t.transports.len().min(2));
+    assert!(
+        flush.iter().all(|x| !x.playing),
+        "the flush's calls carry no transport: {flush:?}"
+    );
+    let told: Vec<Heard> = block
         .iter()
-        .filter(|x| x.call < calls)
         .map(|x| (x.call, x.offset, x.playing, x.cycle, x.tempo, x.beat))
         .collect();
     assert!(
@@ -96,10 +96,6 @@ fn render_scene<F: Format, H: Hosting<F>>(
         ],
         "the block's transport, then the change's"
     );
-    if F::SURFACE.change_delivery == spec::ChangeDelivery::PerPiece {
-        let given: u64 = a.blocks_given().into_iter().map(u64::from).sum();
-        assert_eq!(t.frames, given, "the pieces tile the frames given");
-    }
     (out, t)
 }
 

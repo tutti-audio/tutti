@@ -10,7 +10,7 @@ use crate::active::main_thread;
 use crate::spec::{self, Mode, Param};
 use crate::{BLOCK, Format, Hosting, Kind, ParamTiming, Render, RendersHere, prepare, transcript};
 use tutti_buffers::{FloatWidth, InputOutput};
-use tutti_plugin_types::{PluginIo, ProcessContext, ProcessOutput, Processor, Samples};
+use tutti_plugin_types::{Loaded, PluginIo, ProcessContext, ProcessOutput, Processor, Samples};
 use tutti_units::Normalized;
 
 /// Each input channel lands in its own output slot: `out = in + tag`.
@@ -31,6 +31,25 @@ pub fn routing_tag_oracle<F: Format, H: Hosting<F>>() {
     }
 }
 
+/// The calls the plugin is given for `renders`, the frames of each render since
+/// the activation or reset: the renders themselves for a Processor that renders
+/// what it is handed; for a chunked one, each render's frames and the latency's
+/// pad, carried to the next chunk edge, in whole chunks.
+fn given_for<L: Loaded>(a: &crate::Active<L>, renders: &[u32]) -> Vec<u32> {
+    let processor = a.processor_shared();
+    let Some(chunk) = processor.chunk() else {
+        return renders.to_vec();
+    };
+    let chunk = chunk.get();
+    renders
+        .iter()
+        .flat_map(|&sent| {
+            let total = (sent as usize + processor.latency().get()).next_multiple_of(chunk);
+            vec![u32::try_from(chunk).expect("a chunk fits a u32"); total / chunk]
+        })
+        .collect()
+}
+
 /// A rate and block change reaches the plugin and rendering goes on.
 ///
 /// # Panics
@@ -47,7 +66,8 @@ pub fn reconfigure_keeps_rendering<F: Format, H: Hosting<F>>() {
     let t = transcript::<F, _>(&mut H::shell(a.controller_mut()));
     assert_eq!((t.rate, t.max_block), (44_100.0, 128), "what it was told");
     assert_eq!(t.prepares, 2);
-    let given = a.blocks_given();
+    let given = given_for(&a, &[128]);
+    assert_eq!(t.blocks, given, "the blocks the plugin was given");
     assert_eq!(
         (t.calls, t.frames),
         (
@@ -56,7 +76,9 @@ pub fn reconfigure_keeps_rendering<F: Format, H: Hosting<F>>() {
         ),
         "counted from the activation"
     );
-    assert_eq!(t.blocks, given, "the blocks the plugin was given");
+    if a.processor_shared().chunk().is_none() {
+        assert_eq!((t.calls, t.frames), (1, 128));
+    }
     assert_eq!((t.level, t.aux), (0.5, 0.25), "the defaults");
 }
 
@@ -268,7 +290,7 @@ pub fn arrival_is_ordered_and_sized<F: Format, H: Hosting<F>>() {
     // parameters writes the unit here, and the transcript would show it.
     tutti_plugin_types::EditPasses::flush_edits(a.controller_mut(), main_thread());
     let t = transcript::<F, _>(&mut H::shell(a.controller_mut()));
-    let given = a.blocks_given();
+    let given = given_for(&a, &[64, 1, 7, 33]);
     assert_eq!(t.blocks, given, "block sizes the plugin was given");
     for kind in [Kind::Param, Kind::NoteOn, Kind::NoteOff] {
         let offsets: Vec<u32> = t.of(kind).map(|e| e.offset).collect();
@@ -289,6 +311,9 @@ pub fn arrival_is_ordered_and_sized<F: Format, H: Hosting<F>>() {
         ),
         "blocks and frames the plugin was given"
     );
+    if a.processor_shared().chunk().is_none() {
+        assert_eq!((t.calls, t.frames), (4, 105));
+    }
     assert_eq!(
         (t.level, t.aux),
         (0.5, 0.75),
