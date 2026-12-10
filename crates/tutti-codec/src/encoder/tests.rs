@@ -473,7 +473,9 @@ fn an_existing_path_is_refused_by_create_new_and_replaced_by_default() {
     for (ext, format) in formats() {
         for in_place in [false, true] {
             let path = dir.path().join(format!("take.{ext}"));
-            std::fs::write(&path, b"previous").unwrap();
+            // Longer than the new file, so a write that does not truncate leaves its tail.
+            let previous = vec![0xAA_u8; 1 << 20];
+            std::fs::write(&path, &previous).unwrap();
             let spec = spec(format, 2);
             let options = |create_new: bool| {
                 let target = DiskTarget::from(&path);
@@ -490,7 +492,7 @@ fn an_existing_path_is_refused_by_create_new_and_replaced_by_default() {
                 matches!(&err, EncodeError::Exists { path: p } if *p == path),
                 "{ext} in_place={in_place}: {err}"
             );
-            assert_eq!(std::fs::read(&path).unwrap(), b"previous", "{ext}");
+            assert_eq!(std::fs::read(&path).unwrap(), previous, "{ext}");
             assert_eq!(listing(dir.path()), [format!("take.{ext}")], "{ext}");
 
             let mut encoder = options(false).create().unwrap();
@@ -498,7 +500,11 @@ fn an_existing_path_is_refused_by_create_new_and_replaced_by_default() {
                 .write(Interleaved::new(&saw(2, 500), spec.layout()).unwrap())
                 .unwrap();
             encoder.finish().unwrap();
-            assert!(std::fs::read(&path).unwrap().len() > 100, "{ext}");
+            let written = std::fs::read(&path).unwrap();
+            assert!(
+                (100..previous.len()).contains(&written.len()),
+                "{ext} in_place={in_place}: the new file replaces the old, truncated"
+            );
             assert_eq!(listing(dir.path()), [format!("take.{ext}")], "{ext}");
             std::fs::remove_file(&path).unwrap();
         }
