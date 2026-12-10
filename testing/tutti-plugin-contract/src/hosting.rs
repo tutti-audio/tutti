@@ -196,6 +196,46 @@ impl<F: Format> Hosting<F> for InProcessRun {
 #[derive(Debug)]
 pub struct OutOfProcessRun;
 
+impl OutOfProcessRun {
+    /// [`load_hearing`](Hosting::load_hearing), launched asking the server for
+    /// `width` audio.
+    ///
+    /// # Panics
+    ///
+    /// When the server does not load the plugin.
+    pub fn load_hearing_at<F: Format>(width: FloatWidth) -> (Ipc, <Self as Hosting<F>>::Ear)
+    where
+        F::L: OutOfProcess,
+    {
+        set_env("TUTTI_PLUGIN_SERVER", plugin_server());
+        let mut config = IpcConfig::new();
+        // The block the server tells the plugin it renders: the largest a case does.
+        config.max_buffer_size = MAX_BLOCK;
+        let Launched { mut ipc, .. } = Ipc::launch(
+            config,
+            &LoadRequest {
+                origin: &PluginRef::file(plugin_file::<F>()),
+                format: F::FORMAT,
+                rate: SampleRate::of(RATE),
+                width,
+                restore: None,
+            },
+            Some(EditorLoader::new(no_editor, detached_work())),
+            executor(),
+        )
+        .unwrap_or_else(|e| panic!("{}: the server loads the plugin: {e:?}", F::NAME));
+        await_every_chunk(&mut ipc);
+        let heard = Arc::new(tutti_rt::Mutex::new(Vec::new()));
+        let sink = Arc::clone(&heard);
+        ipc.forward_events(Some(Arc::new(move |event| {
+            if let IpcEvent::ParameterChanged { edit } = event {
+                sink.lock().push(edit);
+            }
+        })));
+        (ipc, heard)
+    }
+}
+
 /// A served plugin through the bridge: its state calls are answered at the
 /// server's reply, which the shell waits for. `C` is a controller it owns (of
 /// a loaded plugin) or borrows (of an active one).
@@ -330,32 +370,7 @@ where
     }
 
     fn load_hearing(format: FloatWidth) -> (Ipc, Self::Ear) {
-        set_env("TUTTI_PLUGIN_SERVER", plugin_server());
-        let mut config = IpcConfig::new();
-        config.preferred_format = format;
-        // The block the server tells the plugin it renders: the largest a case does.
-        config.max_buffer_size = MAX_BLOCK;
-        let Launched { mut ipc, .. } = Ipc::launch(
-            config,
-            &LoadRequest {
-                origin: &PluginRef::file(plugin_file::<F>()),
-                format: F::FORMAT,
-                rate: SampleRate::of(RATE),
-                restore: None,
-            },
-            Some(EditorLoader::new(no_editor, detached_work())),
-            executor(),
-        )
-        .unwrap_or_else(|e| panic!("{}: the server loads the plugin: {e:?}", F::NAME));
-        await_every_chunk(&mut ipc);
-        let heard = Arc::new(tutti_rt::Mutex::new(Vec::new()));
-        let sink = Arc::clone(&heard);
-        ipc.forward_events(Some(Arc::new(move |event| {
-            if let IpcEvent::ParameterChanged { edit } = event {
-                sink.lock().push(edit);
-            }
-        })));
-        (ipc, heard)
+        Self::load_hearing_at::<F>(format)
     }
 
     fn loaded_shell(loaded: &mut Ipc) -> impl Shell + '_ {

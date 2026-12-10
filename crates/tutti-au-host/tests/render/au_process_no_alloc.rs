@@ -11,7 +11,7 @@
 //!
 //! A single effect rendering silence exercises exactly one path, which is not
 //! enough. The operations below are the ones a DAW actually performs from its
-//! render thread, and each was *measured* rather than assumed:
+//! render thread, and each is asserted rather than assumed:
 //!
 //! - **instrument render driven by MIDI**, because `Au::send_midi`
 //!   decodes every event (`Ump::decode`, then `midi1` to MIDI 1.0
@@ -23,8 +23,7 @@
 //!   that reach the AU through a property or parameter write rather than through
 //!   `AudioUnitRender`, so `AudioUnitRender` alone does not cover them.
 //!
-//! Every one measured allocation-free on macOS 15.6 (Apple silicon), with a
-//! scratch probe run while calibrating this file. So these are **regression
+//! Every one is allocation-free, so these are **regression
 //! guards**, not bug reproductions: they exist to fail the day someone adds a
 //! `Vec`, a `format!`, or a `CFString` to one of these paths.
 //!
@@ -218,7 +217,7 @@ fn instrument_render_with_midi_does_not_allocate() {
 ///
 /// This is the case that motivated widening the file. `send_midi` runs every
 /// event through `Ump::decode` and `midi1`, a decode the host performs per
-/// event, per block, on the RT path. It measured allocation-free, so this guards the property rather than
+/// event, per block, on the RT path. It is allocation-free, so this guards the property rather than
 /// reporting a bug: the day that decode grows a heap-backed variant (a SysEx
 /// payload `Vec`, say), every note a user plays allocates on the audio thread.
 ///

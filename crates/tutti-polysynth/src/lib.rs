@@ -45,7 +45,7 @@
 //!         .polyphony(NonZeroUsize::new(8).unwrap())
 //!         .filter(FilterType::Moog {
 //!             cutoff: Hz::new(2000.0),
-//!             resonance: Resonance::new(0.7),
+//!             resonance: Resonance::of(0.7),
 //!             saturation: LadderSaturation::PerStage,
 //!         })
 //!         .envelope(Adsr {

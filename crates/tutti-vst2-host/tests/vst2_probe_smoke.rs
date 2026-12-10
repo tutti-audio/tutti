@@ -4,7 +4,6 @@
 //! tag-passthrough oracle produces exact samples. The conformance suite
 //! proper builds on this rather than living here.
 
-use std::path::PathBuf;
 use std::sync::MutexGuard;
 use tutti_fixtures::main_thread;
 use tutti_rt::Mutex;
@@ -15,10 +14,13 @@ use tutti_vst2_host::{Samples, TransportInfo, Vst2ProcessContext};
 // layout agreement with the cdylib the host loads.
 use tutti_graph_node::Offset;
 use tutti_ump::MidiChannel;
-use tutti_vst2_test_plugin::{PROBE_UNIQUE_ID, ProcessCapture, ProcessEntry, channel_tag};
+use tutti_vst2_test_plugin::{PROBE_UNIQUE_ID, ProcessEntry, channel_tag};
 
 #[path = "support/active.rs"]
 mod active;
+#[path = "support/probe.rs"]
+mod probe;
+use probe::{read_capture, reset_probe};
 
 use active::{Active, ActiveExt};
 use tutti_fixtures::midi;
@@ -35,85 +37,18 @@ fn lock_probe() -> MutexGuard<'static, ()> {
 }
 
 /// Load the probe through the real host, capture and switches reset.
-fn load_probe() -> (Active, PathBuf) {
+fn load_probe() -> Active {
     let path = tutti_fixtures::vst2_probe().to_path_buf();
-    reset_probe(&path);
-    let instance = Active::load(&path, SAMPLE_RATE, BLOCK)
-        .unwrap_or_else(|e| panic!("host failed to load reference plugin at {path:?}: {e:?}"));
-    (instance, path)
-}
+    reset_probe();
 
-/// Re-open the image the host loaded and call one of the probe's exported
-/// control functions.
-///
-/// Must go through `dlopen`: the linked rlib is a *different* image with its
-/// own statics, and only the cdylib's globals see the host's calls.
-fn probe_call<F, R>(path: &PathBuf, symbol: &[u8], f: F) -> R
-where
-    F: FnOnce(libloading::Symbol<'_, *mut std::ffi::c_void>) -> R,
-{
-    // SAFETY: the path is the cdylib this crate's dev-dependency built.
-    let lib = unsafe { libloading::Library::new(path) }
-        .unwrap_or_else(|e| panic!("re-open reference plugin at {path:?}: {e}"));
-    // SAFETY: symbol names are the probe's `#[no_mangle]` exports.
-    let sym: libloading::Symbol<*mut std::ffi::c_void> =
-        unsafe { lib.get(symbol) }.unwrap_or_else(|e| {
-            panic!(
-                "probe missing symbol {}: {e}",
-                String::from_utf8_lossy(symbol)
-            )
-        });
-    let r = f(sym);
-
-    // Leak the handle, deliberately. The switches these helpers touch are
-    // `static`s inside the probe's image, and they only survive while that
-    // image stays mapped — dropping `lib` decrements the refcount that keeps it
-    // mapped. With no `Active` holding the probe open at that moment, the
-    // write is discarded with the unload and the next load maps a fresh image
-    // reading the default.
-    //
-    // Without the leak the lost write reads as flakiness, because it passes
-    // whenever another test's instance happens to keep the image resident.
-    std::mem::forget(lib);
-    r
-}
-
-fn reset_probe(path: &PathBuf) {
-    probe_call(path, b"tutti_vst2_probe_reset_capture\0", |sym| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: extern "C" fn() = unsafe { std::mem::transmute(*sym) };
-        f();
-    });
-    probe_call(path, b"tutti_vst2_probe_reset_switches\0", |sym| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: extern "C" fn() = unsafe { std::mem::transmute(*sym) };
-        f();
-    });
-}
-
-/// Read the capture out of the loaded image.
-fn read_capture(path: &PathBuf) -> ProcessCapture {
-    let mut cap = ProcessCapture::empty();
-    let valid = probe_call(path, b"tutti_vst2_probe_capture\0", |sym| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: unsafe extern "C" fn(*mut ProcessCapture) -> bool =
-            unsafe { std::mem::transmute(*sym) };
-        // SAFETY: `f` is the probe's capture export; it writes one
-        // `ProcessCapture` through the pointer, and `cap` is a live local.
-        unsafe { f(&mut cap) }
-    });
-    assert!(
-        valid,
-        "probe reports no render observed — the host never called process, \
-         or the test read a different image than the host loaded"
-    );
-    cap
+    Active::load(&path, SAMPLE_RATE, BLOCK)
+        .unwrap_or_else(|e| panic!("host failed to load reference plugin at {path:?}: {e:?}"))
 }
 
 #[test]
 fn host_loads_probe_and_reports_declared_metadata() {
     let _guard = lock_probe();
-    let (instance, _path) = load_probe();
+    let instance = load_probe();
     let meta = instance.loaded().metadata();
 
     // The exact string, not "non-empty": that is what catches a host reading
@@ -131,13 +66,18 @@ fn host_loads_probe_and_reports_declared_metadata() {
     );
 }
 
+/// A silent stereo input block and an output block to render into.
+fn silent_stereo_blocks() -> (Vec<Vec<f32>>, Vec<Vec<f32>>) {
+    let block = || (0..2).map(|_| vec![0.0f32; BLOCK]).collect();
+    (block(), block())
+}
+
 #[test]
 fn capture_round_trips_what_the_host_sent() {
     let _guard = lock_probe();
-    let (mut instance, path) = load_probe();
+    let mut instance = load_probe();
 
-    let inputs: Vec<Vec<f32>> = (0..2).map(|_| vec![0.0f32; BLOCK]).collect();
-    let mut outputs: Vec<Vec<f32>> = (0..2).map(|_| vec![0.0f32; BLOCK]).collect();
+    let (inputs, mut outputs) = silent_stereo_blocks();
     let in_refs: Vec<&[f32]> = inputs.iter().map(|v| v.as_slice()).collect();
     let mut out_refs: Vec<&mut [f32]> = outputs.iter_mut().map(|v| v.as_mut_slice()).collect();
 
@@ -158,7 +98,7 @@ fn capture_round_trips_what_the_host_sent() {
     let ctx = Vst2ProcessContext::new(tutti_plugin_types::SampleRate::of(SAMPLE_RATE)).midi(&midi);
     instance.process_f32(&in_refs, &mut out_refs, BLOCK, &ctx);
 
-    let cap = read_capture(&path);
+    let cap = read_capture();
 
     assert_eq!(cap.process_calls, 1, "host rendered more blocks than asked");
     assert_eq!(cap.block_size, BLOCK as i32);
@@ -205,10 +145,9 @@ const TRANSPORT_CHANGED: i32 = 1;
 #[test]
 fn the_transport_changed_edge_spans_blocks() {
     let _guard = lock_probe();
-    let (mut instance, path) = load_probe();
+    let mut instance = load_probe();
 
-    let inputs: Vec<Vec<f32>> = (0..2).map(|_| vec![0.0f32; BLOCK]).collect();
-    let mut outputs: Vec<Vec<f32>> = (0..2).map(|_| vec![0.0f32; BLOCK]).collect();
+    let (inputs, mut outputs) = silent_stereo_blocks();
     let in_refs: Vec<&[f32]> = inputs.iter().map(|v| v.as_slice()).collect();
     let mut out_refs: Vec<&mut [f32]> = outputs.iter_mut().map(|v| v.as_mut_slice()).collect();
 
@@ -219,7 +158,7 @@ fn the_transport_changed_edge_spans_blocks() {
         let ctx = Vst2ProcessContext::new(tutti_plugin_types::SampleRate::of(SAMPLE_RATE))
             .transport(transport);
         instance.process_f32(&in_refs, &mut out_refs, BLOCK, &ctx);
-        let cap = read_capture(&path);
+        let cap = read_capture();
         assert!(cap.time_info_present, "the plugin read no transport");
         changed.push(cap.time_flags & TRANSPORT_CHANGED != 0);
     }
@@ -230,7 +169,7 @@ fn the_transport_changed_edge_spans_blocks() {
 #[test]
 fn tag_passthrough_oracle_produces_exact_samples() {
     let _guard = lock_probe();
-    let (mut instance, path) = load_probe();
+    let mut instance = load_probe();
 
     // A distinct ramp per channel, so a host that copies channel 0 into both
     // outputs fails on content as well as tag.
@@ -246,7 +185,7 @@ fn tag_passthrough_oracle_produces_exact_samples() {
 
     // Confirm the render happened before asserting on its output, or a host
     // that skipped `process` is judged on whatever was left in `outputs`.
-    let cap = read_capture(&path);
+    let cap = read_capture();
     assert_eq!(cap.process_calls, 1);
 
     // Literals, not `channel_tag(ch)` alone: expressing the expectation with

@@ -111,6 +111,22 @@ pub(crate) fn late_latency() -> i32 {
     LATE_LATENCY.load(Ordering::SeqCst)
 }
 
+/// Latency the probe writes into `AEffect::initialDelay` when it is resumed
+/// (`effMainsChanged(1)`), or 0 for none: a plugin that sizes its latency only
+/// when it is turned on. A host that read the field before turning the plugin
+/// on does not see it.
+static RESUME_LATENCY: AtomicI32 = AtomicI32::new(0);
+
+/// Declare `samples` of latency at `effMainsChanged(1)`.
+#[unsafe(no_mangle)]
+pub extern "C" fn tutti_vst2_probe_set_resume_latency(samples: i32) {
+    RESUME_LATENCY.store(samples, Ordering::SeqCst);
+}
+
+pub(crate) fn resume_latency() -> i32 {
+    RESUME_LATENCY.load(Ordering::SeqCst)
+}
+
 /// Whether the probe has been told its sample rate yet.
 ///
 /// The gate on [`late_latency`]: before `effSetSampleRate` the probe reports 0,
@@ -311,6 +327,8 @@ pub(crate) fn read_extra_input() -> bool {
 /// Send `count` `audioMasterAutomate` reports (parameter 0) from inside each
 /// `process` call, as a plugin applying a preset from its audio thread does:
 /// a burst the host must queue without allocating, and may have to drop.
+/// Report `k` of a call carries `0.5 * (k + 1) / count`, so the values rise and
+/// the last is 0.5.
 #[unsafe(no_mangle)]
 pub extern "C" fn tutti_vst2_probe_set_automate_burst(count: u32) {
     AUTOMATE_BURST.store(count, Ordering::SeqCst);
@@ -391,6 +409,7 @@ pub extern "C" fn tutti_vst2_probe_reset_switches() {
     ACCEPT_SOFT_BYPASS.store(false, Ordering::SeqCst);
     LAST_BYPASS.store(-1, Ordering::SeqCst);
     AUTOMATE_BURST.store(0, Ordering::SeqCst);
+    RESUME_LATENCY.store(0, Ordering::SeqCst);
     ECHO_SET_PARAMETER.store(false, Ordering::SeqCst);
     PRESET_TRACE.store(0, Ordering::SeqCst);
     PRESET_TRACE_LEN.store(0, Ordering::SeqCst);

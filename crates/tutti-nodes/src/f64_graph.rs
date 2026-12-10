@@ -315,7 +315,7 @@ fn the_ladder_settles_a_wide_constant_to_its_saturation() {
     const FRAMES: usize = 4_096;
     let config = LadderFilterConfig::new(ChannelLayout::MONO, LadderType::LP24)
         .freq(Hz::new(5_000.0))
-        .res(Resonance::new(0.0));
+        .res(Resonance::of(0.0));
     let settled_once = DC.tanh();
     let settled_four_times = DC.tanh().tanh().tanh().tanh();
     for (config, settled) in [

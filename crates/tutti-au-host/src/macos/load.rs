@@ -9,13 +9,14 @@ use std::path::Path;
 
 use tutti_au_ffi::declared_components;
 use tutti_plugin_types::{
-    Described, EditorPresence, LoadStage, MainThreadMarker, MainWorkHandle, PluginClass,
-    PluginDescriptor, PluginError, PluginFormat, PluginId, PluginRef, PluginResult, SampleRate,
+    AuComponentType, Described, EditorPresence, LoadStage, MainThreadMarker, MainWorkHandle,
+    PluginClass, PluginDescriptor, PluginError, PluginFormat, PluginId, PluginRef, PluginResult,
+    SampleRate,
 };
 
 use crate::component::component_info;
-use crate::component::{AuType, ComponentKey, find_component};
-use crate::control::{class_of, plugin_error, unit_id};
+use crate::component::{ComponentKey, find_component};
+use crate::control::{plugin_error, unit_id};
 use crate::instance::AuLoaded;
 
 /// The stream configuration a unit is created at: the activation applies its
@@ -41,7 +42,12 @@ fn declared(path: &Path) -> PluginResult<Vec<(PluginId, ComponentKey)>> {
     // unit it can load.
     let units: Vec<_> = entries
         .into_iter()
-        .filter(|c| !matches!(AuType::from_raw(c.key.component_type()), AuType::Unknown(_)))
+        .filter(|c| {
+            !matches!(
+                AuComponentType::from_code(c.key.component_type()),
+                AuComponentType::Unknown(_)
+            )
+        })
         .map(|c| (unit_id(c.key), c.key))
         .collect();
     if units.is_empty() {
@@ -105,7 +111,7 @@ impl AuLoaded {
                         vendor: Some(info.manufacturer),
                         version: info.version,
                         class: PluginClass::Au {
-                            component_type: class_of(info.component_type),
+                            component_type: info.component_type,
                         },
                         editor: EditorPresence::Unknown,
                         measured: None,

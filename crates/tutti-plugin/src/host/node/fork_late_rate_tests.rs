@@ -52,7 +52,7 @@ fn a_late_rate_answer_does_not_silence_an_offline_fork() {
             .into_owned(),
     );
     env.set("TUTTI_CLAP_PROBE_RENDER_MODE", "1");
-    let live = PluginClient::new(
+    let live = PluginClient::open::<f32>(
         IpcConfig {
             // The fork reopens under the live plugin's configuration.
             timeouts: {
@@ -68,7 +68,9 @@ fn a_late_rate_answer_does_not_silence_an_offline_fork() {
             tutti_fixtures::clap_probe(),
         )),
         SampleRate::of(LOAD_RATE),
+        None,
     )
+    .map(|(client, _)| client)
     .expect("load the reference CLAP plugin through a real plugin-server");
     // Armed after the live server started: only the fork's server is slow.
     env.set(

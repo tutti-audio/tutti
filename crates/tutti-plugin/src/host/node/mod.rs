@@ -10,7 +10,7 @@
 //!
 //! # Loaded, then bound
 //!
-//! A client is born [`Unbound`] ([`PluginClient::new`]): a loaded plugin with
+//! A client is born [`Unbound`] ([`PluginClient::open`]): a loaded plugin with
 //! its control surface, not yet a node. [`bind`](PluginClient::bind) turns it
 //! into a [`PluginClient<Bound>`], which holds the node and is the only state
 //! that goes into a graph ([`tutti_graph_node::IntoNode`]). Inserting it hands back
@@ -55,10 +55,12 @@
 //!
 //! # What the node reads
 //!
-//! - **Audio**, planar `f32`, through the pipelined IPC
+//! - **Audio**, planar at the graph's width `F` (`f32` unless the client is
+//!   opened at `f64`, which a plugin that processes 64-bit audio accepts and
+//!   another refuses with [`LoadError::Width`]), through the pipelined IPC
 //!   `Batcher` (`IpcProcessor`'s): whole chunks of one device callback (the
 //!   graph's `MaxBlock` when the host does not say), so the plugin's latency
-//!   is its own plus one callback. The `f64` wire conversion stays inside it.
+//!   is its own plus one callback.
 //! - **The transport**, from each chunk's frame of the block's `Env`
 //!   (`transport_source`), plus the meter installed on its controls.
 //! - **MIDI, parameter ramps, chords and scales** on its event input, sent
@@ -94,13 +96,14 @@ mod served_control_tests;
 
 use std::sync::Arc;
 use tutti_buffers::ChannelLayout;
-use tutti_buffers::FloatWidth;
+use tutti_buffers::{Float, FloatWidth};
 use tutti_graph_node::{IntoNode, Node, NodeParts, Shape};
 use tutti_platform::Executor;
 use tutti_plugin_db::Loadable;
+use tutti_plugin_host::WidthError;
 use tutti_plugin_host::{
-    InProcessClient, InvalidateSink, ParameterChangeSink, PluginControls, PluginHandle, PluginNode,
-    Rebinder, RefreshSink, client_over,
+    InProcessClient, InvalidateSink, LoadError, ParameterChangeSink, PluginControls, PluginHandle,
+    PluginNode, Rebinder, RefreshSink, client_over,
 };
 use tutti_plugin_ipc::{
     Ipc, IpcConfig, IpcController, IpcEvent, LaunchSpec, Launched, LoadRequest, PluginBridge,
@@ -109,7 +112,7 @@ use tutti_plugin_ipc::{
 use tutti_plugin_types::{
     Features, IpcError, IpcResult, MainWorkHandle, MaxBlock, ParameterChanges, ParameterInfo,
     PluginDescriptor, PluginInvalidation, PluginPreset, PluginRef, PluginWiring, Prepare,
-    ResyncClass,
+    ResyncClass, StateError, Widths,
 };
 use tutti_units::ParamId;
 use tutti_units::{SampleRate, Samples};
@@ -118,13 +121,14 @@ use self::fork::{ForkWatch, ServedFork};
 
 /// The typestate of a [`PluginClient`] that is loaded but not yet a graph node.
 ///
-/// [`PluginClient::new`] returns this state; [`PluginClient::bind`] leaves it.
+/// [`PluginClient::open`] returns this state; [`PluginClient::bind`] leaves it.
+/// `F` is the width of the graph the client's node will join.
 #[derive(Debug)]
-pub struct Unbound {
+pub struct Unbound<F: Float = f32> {
     /// The generic client over the out-of-process plugin, activated at load. Boxed: it
     /// is tens of KiB, and the client moves several times on its way into a
     /// graph (a debug build's frames hold a copy each).
-    client: Box<InProcessClient<Ipc>>,
+    client: Box<InProcessClient<Ipc, F>>,
 }
 
 /// The typestate of a [`PluginClient`] that holds its node and can go into a
@@ -132,16 +136,16 @@ pub struct Unbound {
 ///
 /// Reached through [`PluginClient::bind`]. Only `PluginClient<Bound>` is an
 /// [`IntoNode`].
-pub struct Bound {
+pub struct Bound<F: Float = f32> {
     /// The generic node over the out-of-process hosting: what the graph runs. Boxed
     /// for the reason [`Unbound`]'s client is.
-    node: Box<PluginNode<Ipc>>,
+    node: Box<PluginNode<Ipc, F>>,
     /// The project's tempo map reader the node was bound to, kept so a fork
     /// clones it on the control side (its own registration on the same cell).
     tempo: tutti_timeline::TempoReader,
 }
 
-impl std::fmt::Debug for Bound {
+impl<F: Float> std::fmt::Debug for Bound<F> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Bound").finish_non_exhaustive()
     }
@@ -150,16 +154,16 @@ impl std::fmt::Debug for Bound {
 /// An out-of-process plugin as a graph node: [`Unbound`] when loaded,
 /// [`Bound`] once it can go into a graph.
 ///
-/// [`PluginClient::new`] launches the plugin-server subprocess and loads the
+/// [`PluginClient::open`] launches the plugin-server subprocess and loads the
 /// plugin. [`bind`](PluginClient::bind) hands the project's tempo map to the
 /// node and returns a `PluginClient<Bound>`, the only state that implements
 /// [`IntoNode`]. Inserting it into a graph hands back
 /// its [`PluginControls`], so the host never needs to reach into the graph for
 /// the node again. Most hosts get a client through
-/// [`Plugin::open`](crate::catalog::Plugin::open) instead of calling `new`.
+/// [`Plugin::open`](crate::catalog::Plugin::open) instead of calling `open`.
 ///
-/// The node processes planar `f32` audio in chunks of one device callback
-/// through a pipelined IPC path, so its latency is the plugin's own plus one
+/// The node processes planar audio at the width of its state, `f32` by
+/// default, in chunks of one device callback through a pipelined IPC path, so its latency is the plugin's own plus one
 /// callback ([`PluginControls::declared_latency`] reports both). MIDI,
 /// parameter automation, harmony and note expression come in through the
 /// node's inputs and [`PluginControls`]; the transport is read from each
@@ -301,7 +305,7 @@ fn plain_invalidation(ev: IpcEvent) -> Result<PluginInvalidation, IpcEvent> {
 
 impl PluginClient<Unbound> {
     /// Spawns the plugin-server, loads `plugin` and returns the loaded
-    /// plugin, [`Unbound`].
+    /// plugin, [`Unbound`], to join a graph of width `F`.
     ///
     /// `plugin` names the plugin in its file ([`PluginRef::id`]) and the
     /// format that opens it: a scanned plugin's id picks it in a bundle that
@@ -315,45 +319,34 @@ impl PluginClient<Unbound> {
     /// [`PluginHandle`] built from this
     /// client has been dropped.
     ///
+    /// With `state`, restores it into the plugin **before it is activated**,
+    /// the order every format allows and a plugin that takes its mode from the
+    /// state at activation needs. The second value is what became of it: `None`
+    /// when none was given, else the plugin's refusal as text (the plugin is
+    /// then loaded at its defaults, which beats no plugin). The choice of
+    /// plugin is kept for a fork, which loads the same plugin again.
+    ///
     /// # Errors
     ///
-    /// Returns [`IpcError::NotOutOfProcess`] for a VST2 file (it runs in the
+    /// [`LoadError::Width`] when the plugin does not process `F`'s width,
+    /// which never happens for `f32`: it carries the client at 32-bit.
+    /// [`LoadError::Failed`] with [`IpcError::NotOutOfProcess`] for a VST2 file (it runs in the
     /// host's process: see `Plugin::open`), and a [`IpcError`] if the
     /// plugin-server cannot be found or spawned, the handshake fails or times out, the
     /// plugin fails to load (a ref's id that names no plugin of the file is the
     /// format's own load failure), the IPC bridge cannot be set up, or the
     /// server does not answer the lists the launch asks.
-    pub fn new(
-        config: IpcConfig,
-        executor: &Executor,
-        work: &MainWorkHandle,
-        plugin: &Loadable,
-        sample_rate: SampleRate,
-    ) -> IpcResult<Self> {
-        Self::open(config, executor, work, plugin, sample_rate, None).map(|(client, _)| client)
-    }
-
-    /// [`new`](Self::new), restoring `state` into the plugin **before it is
-    /// activated**, the order every format allows and a plugin that takes its
-    /// mode from the state at activation needs. The second value is what became
-    /// of it: `None` when none was given, else the plugin's refusal as text (the
-    /// plugin is then loaded at its defaults, which beats no plugin). The
-    /// choice of plugin is kept for a fork, which loads the same plugin again.
-    ///
-    /// # Errors
-    ///
-    /// As [`new`](Self::new).
-    pub fn open(
+    pub fn open<F: Float>(
         config: IpcConfig,
         executor: &Executor,
         work: &MainWorkHandle,
         plugin: &Loadable,
         sample_rate: SampleRate,
         state: Option<&[u8]>,
-    ) -> IpcResult<(
-        Self,
-        Option<std::result::Result<(), tutti_plugin_types::StateError>>,
-    )> {
+    ) -> Result<
+        (PluginClient<Unbound<F>>, Option<Result<(), StateError>>),
+        LoadError<(PluginClient<Unbound>, Option<Result<(), StateError>>)>,
+    > {
         plugin.check()?;
         let format = crate::host::placement::format_of(plugin)?;
         let plugin = plugin.plugin();
@@ -364,7 +357,8 @@ impl PluginClient<Unbound> {
             return Err(IpcError::NotOutOfProcess {
                 path: plugin_path,
                 format: tutti_plugin_types::PluginFormat::Vst2,
-            });
+            }
+            .into());
         }
         let origin = plugin.clone();
         let Launched { ipc, restored } = Ipc::launch(
@@ -373,6 +367,7 @@ impl PluginClient<Unbound> {
                 origin: &origin,
                 format,
                 rate: sample_rate,
+                width: F::WIDTH,
                 restore: state.map(|state| Restore {
                     state,
                     state_use: tutti_plugin_types::StateUse::Project,
@@ -384,9 +379,21 @@ impl PluginClient<Unbound> {
             )),
             executor,
         )?;
-        Self::over(ipc).map(|client| (client, restored))
+        if ipc.format() == F::WIDTH {
+            return Ok((PluginClient::over(ipc)?, restored));
+        }
+        // The server negotiated a lower width than asked: the plugin runs at 32-bit.
+        let widths = Widths::new(ipc.loaded().features.contains(Features::F64_AUDIO));
+        let client = PluginClient::<Unbound>::over(ipc)?;
+        Err(LoadError::Width(Box::new(WidthError::new(
+            (client, restored),
+            F::WIDTH,
+            widths,
+        ))))
     }
+}
 
+impl<F: Float> PluginClient<Unbound<F>> {
     /// The client over an out-of-process plugin that is running: the controls and the
     /// sinks the bridge's events go to, and the generic node, activated at the
     /// slab's chunk ceiling (a graph's `prepare` then narrows it). Needs no
@@ -396,6 +403,13 @@ impl PluginClient<Unbound> {
     ///
     /// The failures of setting up the node.
     fn over(ipc: Ipc) -> IpcResult<Self> {
+        // The slab's width is the server's negotiation, and the node renders at `F`.
+        if ipc.format() != F::WIDTH {
+            return Err(IpcError::WidthRefused {
+                requested: F::WIDTH,
+                widths: Widths::new(ipc.loaded().features.contains(Features::F64_AUDIO)),
+            });
+        }
         let bridge = Arc::clone(ipc.bridge());
         let descriptor = ipc.descriptor().clone();
         let loaded = ipc.loaded().clone();
@@ -405,7 +419,7 @@ impl PluginClient<Unbound> {
         // `MAX_CHUNK` for the same reason): the raw `max_buffer_size` would
         // stage 8192 samples per channel to ship 64.
         let prepare = MaxBlock::new(Samples::new(ipc.ceiling()))
-            .map(|block| Prepare::new(rate, block))
+            .map(|block| Prepare::new(rate, block).with_format(F::WIDTH))
             .ok_or(IpcError::BlockUnsupported {
                 frames: ipc.ceiling(),
             })?;
@@ -457,7 +471,7 @@ impl PluginClient<Unbound> {
         let activation = ipc
             .activate_anywhere(prepare)
             .map_err(|refused| IpcError::from(refused.reason))?;
-        let mut client = client_over::<Ipc, f32>(
+        let mut client = client_over::<Ipc, F>(
             activation,
             prepare,
             descriptor.clone(),
@@ -510,7 +524,7 @@ impl PluginClient<Unbound> {
     /// over a fixed map ([`TempoReader::fixed`](tutti_timeline::TempoReader::fixed)).
     /// A fork of the node clones it.
     #[must_use]
-    pub fn bind(self, tempo: tutti_timeline::TempoReader) -> PluginClient<Bound> {
+    pub fn bind(self, tempo: tutti_timeline::TempoReader) -> PluginClient<Bound<F>> {
         let Self {
             bridge,
             descriptor,
@@ -556,7 +570,7 @@ impl PluginClient<Unbound> {
     }
 }
 
-impl PluginClient<Bound> {
+impl<F: Float> PluginClient<Bound<F>> {
     /// The builder of the node that replaces this one when the plugin changes
     /// its audio ports ([`Rebinder::prepare`]). Made on the call from what the
     /// bound node holds, so take it before the client goes into a graph
@@ -565,7 +579,7 @@ impl PluginClient<Bound> {
     ///
     /// The rebinder keeps the plugin instance alive until it is dropped.
     #[must_use]
-    pub fn rebinder(&self) -> Rebinder<Ipc> {
+    pub fn rebinder(&self) -> Rebinder<Ipc, F> {
         self.state.node.rebinder()
     }
 }
@@ -698,15 +712,15 @@ impl<S> PluginClient<S> {
 /// instance's saved state).
 ///
 /// Only [`Bound`] implements this: an unbound plugin is not a node.
-impl IntoNode for PluginClient<Bound> {
+impl<F: Float> IntoNode<F> for PluginClient<Bound<F>> {
     type Controls = PluginControls;
 
-    fn into_node(self) -> (Box<dyn Node>, PluginControls) {
+    fn into_node(self) -> (Box<dyn Node<F>>, PluginControls) {
         let controls = self.controls();
         (self.state.node, controls)
     }
 
-    fn into_parts(self) -> NodeParts<PluginControls> {
+    fn into_parts(self) -> NodeParts<PluginControls, F> {
         let fork = ServedFork::of(&self);
         let (node, controls) = self.into_node();
         NodeParts::new(node, controls, Some(Box::new(fork)), None)

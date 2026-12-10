@@ -5,10 +5,8 @@
 //! is not macOS-gated and its table is tested on every platform; on macOS a test
 //! cross-checks each number against `coreaudio-sys`.
 //!
-//! Source of the table: Apple's `AudioUnitProperties.h`, enum
-//! `AudioUnitParameterUnit`, 27 entries with explicit values 0 to 26, read from
-//! a public copy of the macOS 10.15 SDK header (`phracker/MacOSX-SDKs`) on
-//! 2026-11-11. The doc comments there fix each meaning: *Phase* is degrees
+//! The table is `AudioUnitProperties.h`'s enum `AudioUnitParameterUnit`, 27
+//! entries with explicit values 0 to 26. The header fixes each meaning: *Phase* is degrees
 //! (-180 to 180), *Degrees* is the same range "but more general", *Meters* is a
 //! **distance** in meters (not a level meter), *Beats* is time relative to
 //! tempo, *Percent* is "usually from 0 -> 100, sometimes -50 -> +50".

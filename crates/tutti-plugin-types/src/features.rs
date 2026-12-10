@@ -426,9 +426,9 @@ mod tests {
     /// effect (`aufx`) is not sent MIDI and must decline it. Two sources of truth
     /// for one fact only stay honest if both are pinned.
     ///
-    /// The predicate is `AuType::receives_midi`, which is macOS-only code behind
-    /// the `au` feature; this test restates the same instrument/effect split
-    /// against the mask, so it runs on every platform.
+    /// The host's predicate (an instrument, a music effect or a MIDI processor
+    /// is sent MIDI) is macOS-only code; this test restates the same
+    /// instrument/effect split against the mask, so it runs on every platform.
     #[test]
     fn an_au_instrument_reports_the_midi_input_it_is_actually_sent() {
         assert!(

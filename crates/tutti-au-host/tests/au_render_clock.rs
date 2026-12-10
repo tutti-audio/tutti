@@ -11,7 +11,7 @@
 //! That makes the timestamp part of what
 //! [`Au::reset`](crate::support::au::Au::reset) has to
 //! answer for. `AudioUnitReset` flushes the AU's signal history; the clock those
-//! flushed samples were measured against lives in *this* crate, where
+//! flushed samples are checked against lives in *this* crate, where
 //! AudioToolbox cannot see it. Left running, it tells the AU the block after a
 //! locate follows contiguously from the block before — the opposite of what the
 //! flush just announced, and the reason a plugin's internal sequencer keeps
@@ -222,7 +222,7 @@ fn a_successful_reset_is_what_moves_the_clock() {
     let result = au.reset();
     assert!(
         result.is_ok(),
-        "every unit measured accepts AudioUnitReset; a refusal here means the \
+        "every corpus unit accepts AudioUnitReset; a refusal here means the \
          Err arm this test cannot otherwise reach has become reachable, and the \
          clock-unchanged half needs a fixture"
     );

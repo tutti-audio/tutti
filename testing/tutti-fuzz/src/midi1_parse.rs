@@ -19,8 +19,7 @@ pub(crate) fn midi1_parse(data: &[u8]) {
         }
     }
     let _: Vec<Message> = Midi1Parser::new(group).feed_all(data).collect();
-    let _ = parse_exact(group, data);
-    let _ = Ump::from_midi1_bytes(group, data);
+    let _ = parse_exact(group, data).map(|m| Ump::from(m.to_midi2()));
     if let Ok(message) = SysexMessage::try_from(data) {
         let _ = read(message);
     }

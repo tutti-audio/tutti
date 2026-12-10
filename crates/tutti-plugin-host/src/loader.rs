@@ -21,21 +21,25 @@ use tutti_plugin_types::{
 use tutti_plugin_types::{IpcError, StateError};
 use tutti_units::ParamId;
 
-/// Why [`load_client`] returned no client. `Debug` is written by hand so that
-/// the format `L` need not be `Debug`.
+/// What a width refusal carries: the plugin activated at 32-bit, with its handle.
+type Narrowed<L> = (InProcessClient<L, f32>, PluginHandle);
+
+/// Why a plugin load returned no client. `P` is what was loaded, as a
+/// [`WidthError`] carries it. `Debug` is written by hand so that `P` need not
+/// be `Debug`.
 #[derive(thiserror::Error)]
-pub enum LoadClientError<L: Loaded + 'static> {
+pub enum LoadError<P: 'static> {
     /// The plugin did not load.
     #[error(transparent)]
     Failed(#[from] IpcError),
     /// The plugin does not process the width asked for. It is loaded and
-    /// activated at 32-bit: [`WidthError::into_inner`] returns it, with its
-    /// handle, to host in a 32-bit graph (boxed, to keep the error small).
+    /// activated at 32-bit: [`WidthError::into_inner`] returns it to host in
+    /// a 32-bit graph (boxed, to keep the error small).
     #[error(transparent)]
-    Width(Box<WidthError<(InProcessClient<L, f32>, PluginHandle)>>),
+    Width(Box<WidthError<P>>),
 }
 
-impl<L: Loaded + 'static> std::fmt::Debug for LoadClientError<L> {
+impl<P: 'static> std::fmt::Debug for LoadError<P> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Failed(e) => f.debug_tuple("Failed").field(e).finish(),
@@ -44,7 +48,7 @@ impl<L: Loaded + 'static> std::fmt::Debug for LoadClientError<L> {
     }
 }
 
-impl<L: Loaded + 'static> LoadClientError<L> {
+impl<P: 'static> LoadError<P> {
     /// The failure as a [`IpcError`], for a host of one width, where a
     /// width refusal cannot come: the load's own failure, or the width refusal.
     #[must_use]
@@ -79,15 +83,15 @@ impl<L: Loaded + 'static> LoadClientError<L> {
 ///
 /// # Errors
 ///
-/// [`LoadClientError::Failed`] when the library cannot be opened or the plugin
-/// fails to initialize; [`LoadClientError::Width`] when the plugin does not
+/// [`LoadError::Failed`] when the library cannot be opened or the plugin
+/// fails to initialize; [`LoadError::Width`] when the plugin does not
 /// process `F`'s width, which never happens for `f32`.
 pub fn load_client<L, F>(
     main: MainThreadMarker,
     work: &MainWorkHandle,
     plugin: &PluginRef,
     sample_rate: impl Into<tutti_units::SampleRate>,
-) -> Result<(InProcessClient<L, F>, PluginHandle), LoadClientError<L>>
+) -> Result<(InProcessClient<L, F>, PluginHandle), LoadError<Narrowed<L>>>
 where
     L: InProcess + 'static,
     L::Processor: 'static,
@@ -116,7 +120,7 @@ pub fn load_client_restoring<L, F>(
         PluginHandle,
         Option<std::result::Result<(), StateError>>,
     ),
-    LoadClientError<L>,
+    LoadError<Narrowed<L>>,
 >
 where
     L: InProcess + 'static,
@@ -146,7 +150,7 @@ where
             wired,
             requested,
             widths,
-        } => Err(LoadClientError::Width(Box::new(WidthError::new(
+        } => Err(LoadError::Width(Box::new(WidthError::new(
             assemble(*wired, work, reporting),
             requested,
             widths,

@@ -38,3 +38,4 @@ mod clap_wake;
 mod plugin_param_delivery;
 mod plugin_param_delivery_no_alloc;
 mod ramp_source;
+mod served_width;

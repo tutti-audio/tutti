@@ -42,7 +42,7 @@ impl Cutoff for LadderFilterNode<f32> {
         LadderFilterNode::<f32>::from(
             LadderFilterConfig::new(ChannelLayout::STEREO, LadderType::LP24)
                 .freq(Hz::new(900.0))
-                .res(Resonance::new(0.7)),
+                .res(Resonance::of(0.7)),
         )
     }
     fn set_cutoff(&self, hz: f64) -> Result<(), SetError> {
@@ -250,7 +250,7 @@ fn an_unknown_tail_is_never_narrowed_cut_or_parked() {
         LadderFilterNode::<f32>::from(
             LadderFilterConfig::new(ChannelLayout::STEREO, LadderType::LP24)
                 .freq(Hz::new(1_000.0))
-                .res(Resonance::new(1.0)),
+                .res(Resonance::of(1.0)),
         ),
         SR,
         64,

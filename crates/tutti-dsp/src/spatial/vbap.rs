@@ -23,15 +23,10 @@ pub use error::{GainsLengthMismatch, SpeakerGeometryError};
 pub use layout::{BedLayout, SpeakerLayout};
 
 /// A width below this folds the stereo pair to mono and pans one source.
-const MONO_WIDTH: StereoWidth = StereoWidth::new(0.001);
+const MONO_WIDTH: StereoWidth = StereoWidth::of(0.001);
 
 /// How far each virtual source sits from the bearing at width 1.
 const WIDTH_HALF_ANGLE: ArcDegrees = ArcDegrees::new(15.0);
-
-/// The width that puts the two virtual sources at the antipode of the bearing
-/// (an offset of half a turn). The solve saturates the width here by convention,
-/// so a huge one cannot overflow the offset.
-const MAX_WIDTH: StereoWidth = StereoWidth::new(180.0 / WIDTH_HALF_ANGLE.get());
 
 /// One direction's speaker gains, as an end of a ramp between two grid points.
 ///
@@ -259,12 +254,6 @@ impl VbapKernel {
         width: StereoWidth,
         spread: Spread,
     ) -> VbapGains {
-        // A NaN reads as no width.
-        let width = if width.get().is_nan() {
-            StereoWidth::new(0.0)
-        } else {
-            width.clamp(StereoWidth::new(0.0), MAX_WIDTH)
-        };
         let count = self.layout.speaker_count();
         if width < MONO_WIDTH {
             let mut a = [Gain::SILENT; MAX_CHANNELS];

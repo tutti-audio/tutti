@@ -246,7 +246,7 @@ fn bit_crusher() {
 
 fn stereo_width() {
     IsolateRow::new("StereoWidthNode", || {
-        StereoWidthNode::<f32>::from(StereoWidthConfig::new().width(StereoWidth::new(1.5)))
+        StereoWidthNode::<f32>::from(StereoWidthConfig::new().width(StereoWidth::of(1.5)))
     })
     .control("width", |w| {
         assert_eq!(w.param_set().set(UnitParam::StereoWidth, 0.25), Ok(()))
@@ -846,7 +846,7 @@ fn ladder() {
         LadderFilterNode::<f32>::from(
             LadderFilterConfig::new(ChannelLayout::MONO, LadderType::LP12)
                 .freq(Hz::new(1_000.0))
-                .res(Resonance::new_clamped(0.3)),
+                .res(Resonance::of(0.3)),
         )
     })
     .control("cutoff", |l| {

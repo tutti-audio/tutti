@@ -29,9 +29,9 @@ use tutti_units::Seconds;
 ///
 /// # Errors
 /// Returns [`AuError::OsStatus`](crate::error::AuError::OsStatus) when the AU
-/// does not implement the property. That is not an edge case: measured on macOS
-/// 15.6, **every** Apple instrument, mixer and generator rejects it with
-/// `kAudioUnitErr_InvalidProperty` (-10879), while every Apple effect answers.
+/// does not implement the property. That is not an edge case: instruments, mixers
+/// and generators reject it with `kAudioUnitErr_InvalidProperty` (-10879), while
+/// effects answer.
 ///
 /// The error is propagated rather than absorbed into `Seconds::new(0.0)` because the
 /// two mean opposite things to a bounce. `AUSampleDelay` genuinely reports a
@@ -85,14 +85,11 @@ pub(crate) fn tail_time(unit: &Unit) -> crate::error::Result<Seconds> {
 ///
 /// # Errors
 /// Returns [`AuError::OsStatus`](crate::error::AuError::OsStatus) when the AU
-/// does not implement the property, which on this machine is **every AU**.
-/// Measured on macOS 15.6 across all 39 instantiable registered units (35 Apple
-/// plus TDR Nova, TAL Reverb 4 and TAL-NoiseMaker): every one answers
-/// `kAudioUnitErr_InvalidProperty` (-10879), for both scopes, before and after
-/// `AudioUnitInitialize`, at both `Float64` and `Float32` width, and
-/// `AudioUnitGetPropertyInfo` reports the property as absent rather than as
-/// present-but-unwritable. So no corpus unit can witness a success and the
-/// positive path is driven only by [the probe
+/// does not implement the property. No corpus unit does: each answers
+/// `kAudioUnitErr_InvalidProperty` (-10879) for both scopes, at both `Float64`
+/// and `Float32` width, and `AudioUnitGetPropertyInfo` reports the property as
+/// absent rather than as present-but-unwritable. No corpus unit can witness a
+/// success, so the positive path is driven only by [the probe
 /// AU](../../tests/support/probe_au.rs).
 ///
 /// The refusal is propagated rather than swallowed. A caller that wants to

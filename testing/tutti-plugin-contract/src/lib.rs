@@ -51,10 +51,10 @@ pub use plugin::{
     bundle_of, clap as clap_path, library, plugin_file, vst3_cpp_module, vst3_module,
 };
 pub use transcript::{
-    CLOSED_ON_CREATOR, Kind, Logged, Pulled, Shell, ThroughController, Told, Transcript,
+    CLOSED_ON_CREATOR, Kind, Logged, PoolSeen, Pulled, Shell, ThroughController, Told, Transcript,
     close_record_path, find_blob, patch_level, patch_lines, patch_mode, replace_blob, select,
-    select_table, set_level, set_mode, set_ports, set_pulls, state_with_fault, state_with_rings,
-    transcript,
+    select_pool_on_load, select_table, set_level, set_mode, set_ports, set_pulls, state_with_fault,
+    state_with_rings, transcript,
 };
 pub use tutti_fixtures::RtAllocCheck;
 

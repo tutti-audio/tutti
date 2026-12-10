@@ -138,7 +138,7 @@ fn bench(c: &mut Criterion) {
             let bytes = sphere_bytes(ir_len);
             let node = hrtf::<f32>(&bytes).expect("the sphere parses");
             let params = node.param_set();
-            aim(&params, Azimuth::new(20.0), Elevation::new(10.0));
+            aim(&params, Azimuth::new(20.0), Elevation::of(10.0));
             let mut d = Direct::new(node, SampleRate::of(f64::from(RATE)), BLOCK);
             // Seat the de-zipper on the position, so the static case renders
             // one filter from its first block.
@@ -158,7 +158,7 @@ fn bench(c: &mut Criterion) {
                 b.iter(|| {
                     if moving {
                         bearing = bearing.rotate_by(ArcDegrees::new(7.0));
-                        aim(&params, bearing, Elevation::new(10.0));
+                        aim(&params, bearing, Elevation::of(10.0));
                     }
                     d.block();
                     black_box(d.output().plane(0).samples()[BLOCK - 1]);

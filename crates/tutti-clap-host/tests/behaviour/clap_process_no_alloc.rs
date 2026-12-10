@@ -739,12 +739,12 @@ fn drive_and_read_param_output(
 }
 
 /// [`drive_and_read_param_output`] with `midi` sent in, also returning how
-/// many note-offs the plugin's output carried.
+/// many note-offs and how many MIDI events in all the plugin's output carried.
 fn drive_and_read_output(
     inst: &mut Active<f32>,
     bufs: &mut StereoBufs,
     midi: &[UmpAt],
-) -> (Vec<(u32, usize, f64)>, usize) {
+) -> (Vec<(u32, usize, f64)>, usize, usize) {
     let transport = TransportInfo::new(tutti_plugin_types::SampleRate::SR_48K);
     let ctx = ClapProcessContext {
         midi,
@@ -772,7 +772,7 @@ fn drive_and_read_output(
         .iter()
         .filter(|e| e.ump.is_note_off())
         .count();
-    (queues, note_offs)
+    (queues, note_offs, out.midi_events.len())
 }
 
 /// The output queues the host reserves at activation for the reference
@@ -949,6 +949,10 @@ fn output_events_past_the_room_are_refused_not_grown() {
     );
 }
 
+fn set_disordered_output(on: u32) {
+    set_switch_u32(b"tutti_test_plugin_set_disordered_output\0", on);
+}
+
 fn set_param_output_own(points: u32) {
     set_switch_u32(b"tutti_test_plugin_set_param_output_own\0", points);
 }
@@ -957,11 +961,12 @@ fn set_param_output_own(points: u32) {
 /// final value.** The plugin floods its own five parameters with 2200 points
 /// each, every block (8800 parameter events against a parameter room of
 /// 4384),
-/// and echoes a note-on and a note-off after the flood (the probe's note
-/// mode). Under one shared room the note events came after the room was full
-/// and were refused: a stuck note, since plugins rarely check `try_push`.
-/// With separate rooms the note-off arrives every block, inside the gate,
-/// and nothing is refused. The 4416 parameter values past the room are
+/// and echoes a note-on and a note-off at the block's first frame, before
+/// the flood so the output stays in time order (the probe's note mode). The
+/// note events have their own room, so the flood cannot refuse them (a
+/// refused note-off is a stuck note, since plugins rarely check `try_push`):
+/// the note-off arrives every block, inside the gate, and nothing is
+/// refused. The 4416 parameter values past the room are
 /// coalesced into a latest-value table, so every parameter still ends the
 /// block on its last value, 2199/2200; the points that cost is counted.
 /// Parameters 2, 3 and 4 are wholly past the room: they exist only in the
@@ -1008,7 +1013,7 @@ fn a_param_flood_keeps_note_offs_and_final_values() {
     assert_no_alloc::assert_no_alloc(|| {
         drive(&mut inst, &mut bufs, BLOCKS as usize, &ctx).expect("process");
     });
-    let (queues, note_offs) = drive_and_read_output(&mut inst, &mut bufs, &notes);
+    let (queues, note_offs, _) = drive_and_read_output(&mut inst, &mut bufs, &notes);
     set_switch_u32(b"tutti_test_plugin_set_render_mode\0", 0);
 
     assert_eq!(
@@ -1037,6 +1042,69 @@ fn a_param_flood_keeps_note_offs_and_final_values() {
         inst.output_param_points_dropped() - before,
         (BLOCKS + 1) * 10449
     );
+}
+
+/// **Output outside the block or out of time order is refused and counted,
+/// and the events inside the block reach the output.** Every block the plugin
+/// pushes MIDI at times 5, 3, 9 and one past the block's last frame: the 3
+/// is earlier than the 5 and the last is outside, so two are refused a block
+/// and `try_push` answers `false` for them, while the events at 5 and 9 are
+/// in the output. Nothing allocates.
+/// Spec: tutti.notes.amb#4
+#[test]
+fn output_outside_the_block_or_out_of_order_is_refused_and_counted() {
+    let _lock = PROBE_LOCK.lock();
+    reset_probe();
+    let mut inst = load_probe();
+    let mut bufs = StereoBufs::new();
+    let transport = TransportInfo::new(tutti_plugin_types::SampleRate::SR_48K);
+    let ctx = ClapProcessContext {
+        transport: Some(&transport),
+        ..Default::default()
+    };
+    drive(&mut inst, &mut bufs, 32, &ctx).expect("warm-up blocks should succeed");
+    assert_eq!(inst.output_events_refused(), 0);
+
+    const BLOCKS: u64 = 16;
+    set_disordered_output(1);
+    assert_no_alloc::assert_no_alloc(|| {
+        drive(&mut inst, &mut bufs, BLOCKS as usize, &ctx).expect("process");
+    });
+    assert_eq!(inst.output_events_refused(), BLOCKS * 2);
+    let (_, _, midi) = drive_and_read_output(&mut inst, &mut bufs, &[]);
+    set_disordered_output(0);
+    assert_eq!(midi, 2, "the events at 5 and 9 reach the output");
+    assert_eq!(inst.output_events_refused(), (BLOCKS + 1) * 2);
+}
+
+/// **A plugin that emits in time order is never refused.** Sysex, the echoed
+/// notes and a parameter flood in one block, each after the last in time,
+/// leave `output_events_refused` at zero; `a_param_flood_keeps_note_offs_and_final_values`
+/// and the burst tests above assert the same for their floods.
+/// Spec: tutti.notes.amb#4
+#[test]
+fn output_in_time_order_is_never_refused() {
+    let _lock = PROBE_LOCK.lock();
+    reset_probe();
+    set_switch_u32(b"tutti_test_plugin_set_render_mode\0", 4); // Notes: MIDI thru
+    let mut inst = load_probe();
+    let mut bufs = StereoBufs::new();
+    let transport = TransportInfo::new(tutti_plugin_types::SampleRate::SR_48K);
+    let notes = [
+        (at(10), midi::note_on(MidiChannel::FIRST, 60, 0x8000)),
+        (at(20), midi::note_off(MidiChannel::FIRST, 60, 0)),
+    ];
+    let ctx = ClapProcessContext {
+        midi: &notes,
+        transport: Some(&transport),
+        ..Default::default()
+    };
+    set_sysex_output(2, 16);
+    set_param_output(4, 50);
+    drive(&mut inst, &mut bufs, 15, &ctx).expect("warm-up blocks should succeed");
+    let (_, note_offs, _) = drive_and_read_output(&mut inst, &mut bufs, &notes);
+    assert_eq!(note_offs, 1, "the echoed note-off reaches the output");
+    assert_eq!(inst.output_events_refused(), 0);
 }
 
 /// `ensure_processing` raising `StartProcessingFailed` must not allocate.

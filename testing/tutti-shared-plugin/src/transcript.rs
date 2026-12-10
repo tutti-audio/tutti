@@ -154,6 +154,21 @@ pub struct Transcript {
     /// order, as the host answered them (empty for a shell that records none).
     pub pulls: Vec<Pulled>,
     ports: Option<PortsSeen>,
+    pool: Option<PoolSeen>,
+}
+
+/// What the plugin recorded of its thread-pool requests, as the host answered
+/// them, over the plugin's whole life.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PoolSeen {
+    /// Requests the host refused.
+    pub refused: u32,
+    /// Requests the host accepted.
+    pub accepted: u32,
+    /// `exec` calls the host made.
+    pub exec_calls: u32,
+    /// Tasks the plugin ran itself.
+    pub ran_itself: u32,
 }
 
 /// One pull of the host's input, as the host answered it.
@@ -338,6 +353,12 @@ impl Transcript {
                 })
                 .collect()
         };
+        let pool = (!c.0.is_empty()).then(|| PoolSeen {
+            refused: c.u32(),
+            accepted: c.u32(),
+            exec_calls: c.u32(),
+            ran_itself: c.u32(),
+        });
         Self {
             mode,
             level,
@@ -356,6 +377,7 @@ impl Transcript {
             automation_last,
             pulls,
             ports,
+            pool,
         }
     }
 
@@ -367,6 +389,17 @@ impl Transcript {
     #[must_use]
     pub fn ports(&self) -> PortsSeen {
         self.ports.expect("the plugin records its first input port")
+    }
+
+    /// What the plugin recorded of its thread-pool requests.
+    ///
+    /// # Panics
+    ///
+    /// When the plugin records none (the C++ twin does not).
+    #[must_use]
+    pub fn pool(&self) -> PoolSeen {
+        self.pool
+            .expect("the plugin records its thread-pool requests")
     }
 
     /// The transcript, refused when it is incomplete: a case that iterates a

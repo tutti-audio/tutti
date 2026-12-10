@@ -193,7 +193,7 @@ tags: [host -> plugin, audio & processing]
 | value names of a stepped parameter | `to-text` per step | `to-text` per step | `ParameterValueStrings`, every step in one read | `to-text` per step |
 | text, parse | pure | pure | pure | text pure; parse writes |
 | step | Mapped `PARAM_VALUE` at its frame | Mapped two points (`params.vst3#1`) | Mapped `AUParameterSet` at its frame (`params.au#5`) | Mapped `setParameter` at the piece's first frame |
-| ramp | N/A (no ramp event in events.h; the points are grid points, `params.deliver#4`) | Mapped a linear section to its point | Mapped a ramped event scheduled each render for a parameter flagged `CanRamp` (`params.au#3`, `#4`) | N/A (no ramp call in aeffect.h; steps at the pieces) |
+| ramp | N/A (no ramp event in events.h; the points are grid points, `params.deliver#4`) | Mapped a linear section to its point | Mapped a ramped event scheduled each render for a parameter flagged `CanRamp`; any other parameter gets each point as an immediate event (`params.au#3`, `#4`, `params.deliver#7`) | N/A (no ramp call in aeffect.h; steps at the pieces) |
 | base delivery | `PARAM_VALUE` events; `flush` idle | `IParameterChanges` points; `setParamNormalized` to the controller | `AUParameterSet` with the host as sender (`params.au#1`, `#5`), scheduled immediate or ramped (`AudioUnitScheduleParameters`, `params.au#3`) | `setParameter` at the piece's first frame |
 | offset | `PARAM_MOD` where `IS_MODULATABLE` | summed | summed | summed |
 | plugin edits | output events, gesture begin/end | `performEdit`, `beginEdit/endEdit`, output changes | event listener | `audioMasterAutomate`, begin/end |
@@ -259,8 +259,10 @@ statement binds the host's mapping of that format only (`00-conventions.md` §0.
    (`AudioUnitAddRenderNotify`), on the render thread, before each render and for that
    render's span only. (AUComponent.h) `params.au#3`
 4. A ramp is scheduled only for a parameter flagged `kAudioUnitParameterFlag_CanRamp`:
-   a ramp of another parameter changes nothing. (AUComponent.h, AUAudioUnit.h,
-   AudioUnitProperties.h) `params.au#4`
+   a segment of such a parameter is scheduled as a ramped event, and a parameter
+   without the flag gets each point as an immediate event at its frame
+   (`params.deliver#7`), since a ramp of another parameter changes nothing.
+   (AUComponent.h, AUAudioUnit.h, AudioUnitProperties.h) `params.au#4`
 5. A host write goes through the call that notifies the unit's listeners
    (`AUParameterSet`, the host as sender), never the plain set call, which notifies none.
    (AudioUnitUtilities.h) `params.au#5`
@@ -322,13 +324,10 @@ statement binds the host's mapping of that format only (`00-conventions.md` §0.
   rescan (`params.vst3#5`); an echo of a host-set value is unverified (`params.vst3#4`).
 - VST2: the neutral automation mode has four states, not the model's five, and read-write
   is passed to the plugin as read-write (`params.automation#3`, `#4`).
-- AU: ramps are scheduled each render (`params.au#3`); `CanRamp` is read and never
-  consulted (`params.au#4`).
 - The plugin's edits ride a ring that drops the newest when full (`Overflow::DropNewest`):
   a `begin` or `end` can be lost (`params.edit#1`, `#3`).
 - CLAP: a plugin's `PARAM_VALUE` with a note address reaches the app as the parameter's own
   value (`params.edit#7`, `ext-clap-per-note-params.model#4`).
-- VST2: an automate call with no begin and end is unverified (`params.edit#4`).
 - This chapter assumes a lane supplies only the offset; a lane supplies the base (its
   knob, which a host write reaches), the offset and the range.
 

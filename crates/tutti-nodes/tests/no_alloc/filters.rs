@@ -21,7 +21,7 @@ fn ladder(width: impl Into<ChannelLayout>) -> LadderFilterNode<f32> {
     LadderFilterNode::from(
         LadderFilterConfig::new(width, LadderType::LP24)
             .freq(Hz::new(1_000.0))
-            .res(Resonance::new(0.6)),
+            .res(Resonance::of(0.6)),
     )
 }
 

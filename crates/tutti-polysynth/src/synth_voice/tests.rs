@@ -86,7 +86,7 @@ fn moog_voice(resonance: f64, filter_mod: FilterModConfig) -> SynthVoice {
     SynthVoice::from_parts(
         FilterType::Moog {
             cutoff: BASE,
-            resonance: Resonance::new(resonance),
+            resonance: Resonance::of(resonance),
             saturation: tutti_dsp::LadderSaturation::PerStage,
         },
         filter_mod,

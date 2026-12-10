@@ -3,12 +3,12 @@
 
 use crate::field::{ChordType, FirstGroup, FunctionBlockId, GroupSpan, U7};
 use crate::message::{
-    Accidental, Address, Alteration, AlterationKind, Attribute, BlockDirection, BlockSelect,
-    ChordName, ChordPitch, Data128, Flex, FlexAddress, FlexTextKind, Form, FunctionBlocks,
-    KeySignature, Letter, Message, Midi1Port, Protocol, Stream, StreamConfig, Sysex7Packet,
-    SysexStatus, System, UiHint, Utility, Voice1, Voice2,
+    Accidental, Alteration, AlterationKind, BlockDirection, BlockSelect, ChordName, ChordPitch,
+    Data128, Flex, FlexAddress, FlexTextKind, Form, FunctionBlocks, KeySignature, Letter, Message,
+    Midi1Port, Stream, StreamConfig, Sysex7Packet, SysexStatus, System, UiHint, Utility, Voice1,
+    Voice2,
 };
-use crate::{MidiGroup, Ump};
+use crate::{Address, Attribute, MidiGroup, Protocol, Ump};
 
 impl From<Message> for Ump {
     fn from(message: Message) -> Ump {

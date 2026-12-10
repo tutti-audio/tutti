@@ -31,7 +31,7 @@
 //!
 //! # DLSMusicDevice is excluded, and it is not our bug
 //!
-//! Measured on macOS 15.6 while writing these: **`DLSMusicDevice` traps
+//! **`DLSMusicDevice` traps
 //! (SIGTRAP) inside `MusicDeviceSysEx` and never returns**, taking the whole
 //! process with it. `AUSampler` on the same machine accepts the identical call
 //! and returns `noErr`.

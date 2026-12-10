@@ -73,7 +73,7 @@ fn gains(bed: Bed, azimuth: f64, elevation: f64, spread: f32) -> Vec<f32> {
     let params = node.param_set();
     assert_eq!(params.set(UnitParam::StereoWidth, 0.0), Ok(()));
     assert_eq!(params.set(UnitParam::Spread, f64::from(spread)), Ok(()));
-    aim(&params, Azimuth::new(azimuth), Elevation::new(elevation));
+    aim(&params, Azimuth::new(azimuth), Elevation::of(elevation));
     let ones = [1.0f32; 16];
     let out = drive(&mut node, RATE, Planes::new(&[&ones, &ones]).unwrap(), &[]);
     out.iter().map(|c| c[15]).collect()

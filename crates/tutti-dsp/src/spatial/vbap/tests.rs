@@ -140,19 +140,19 @@ fn the_stereo_spread_wraps_instead_of_leaving_the_canonical_range() {
     // Near the rear seam at full width, one source crosses 180 and wraps to
     // the other side: vbap never sees 185 degrees, outside the -180..180
     // range every other path maintains.
-    let (a, b) = virtual_sources(Azimuth::new(170.0), StereoWidth::new(1.0));
+    let (a, b) = virtual_sources(Azimuth::new(170.0), StereoWidth::of(1.0));
     assert_eq!(a, Azimuth::new(-175.0));
     assert_eq!(b, Azimuth::new(155.0));
 
     // The mirrored case, crossing the other way.
-    let (a, b) = virtual_sources(Azimuth::new(-170.0), StereoWidth::new(1.0));
+    let (a, b) = virtual_sources(Azimuth::new(-170.0), StereoWidth::of(1.0));
     assert_eq!(a, Azimuth::new(-155.0));
     assert_eq!(b, Azimuth::new(175.0));
 
     // Both stay in range for every bearing and width.
     for deg in -180..=180 {
         for w in [0.0, 0.25, 0.5, 1.0] {
-            let (a, b) = virtual_sources(Azimuth::new(f64::from(deg)), StereoWidth::new(w));
+            let (a, b) = virtual_sources(Azimuth::new(f64::from(deg)), StereoWidth::of(w));
             assert!(a.get() >= -180.0 && a.get() <= 180.0, "a={a:?}");
             assert!(b.get() >= -180.0 && b.get() <= 180.0, "b={b:?}");
         }
@@ -163,12 +163,12 @@ fn the_stereo_spread_wraps_instead_of_leaving_the_canonical_range() {
 fn the_spread_is_symmetric_about_the_bearing_away_from_the_seam() {
     // Front and centre: no wrapping involved, so the two sources should
     // straddle the bearing by exactly the offset.
-    let (a, b) = virtual_sources(Azimuth::FRONT, StereoWidth::new(1.0));
+    let (a, b) = virtual_sources(Azimuth::FRONT, StereoWidth::of(1.0));
     assert_eq!(a, Azimuth::new(15.0));
     assert_eq!(b, Azimuth::new(-15.0));
 
     // Width scales the offset; zero width collapses both onto the bearing.
-    let (a, b) = virtual_sources(Azimuth::new(30.0), StereoWidth::new(0.0));
+    let (a, b) = virtual_sources(Azimuth::new(30.0), StereoWidth::of(0.0));
     assert_eq!(a, Azimuth::new(30.0));
     assert_eq!(b, Azimuth::new(30.0));
 }
@@ -182,7 +182,7 @@ fn a_bearing_ramp_takes_the_short_arc_and_a_height_ramp_a_line() {
     for k in 0..=10 {
         let at = from.lerp(&to, k, 10);
         assert!(at.get().abs() >= 170.0, "step {k}: {at:?}");
-        let height = Lerp::lerp(&Elevation::new(0.0), &Elevation::new(20.0), k, 10);
+        let height = Lerp::lerp(&Elevation::of(0.0), &Elevation::of(20.0), k, 10);
         assert_eq!(height.get(), 2.0 * f64::from(k), "step {k}");
     }
     assert_eq!(from.lerp(&to, 5, 10).get().abs(), 180.0);
@@ -198,12 +198,12 @@ fn a_huge_width_saturates_instead_of_overflowing() {
     let solve = |width: f64| {
         VbapKernel::new(layout.clone()).gains(
             Azimuth::new(30.0),
-            Elevation::new(10.0),
-            StereoWidth::new(width),
+            Elevation::of(10.0),
+            StereoWidth::clamped(width),
             Spread::POINT,
         )
     };
-    let saturated = solve(MAX_WIDTH.get());
+    let saturated = solve(StereoWidth::MAX.get());
     for width in [13.0, 1e6, 3e37, f64::MAX] {
         let got = solve(width);
         for s in 0..11 {
@@ -214,6 +214,13 @@ fn a_huge_width_saturates_instead_of_overflowing() {
         assert!((power - 1.0).abs() < 1e-12, "width {width}: power {power}");
         assert_eq!(got, saturated, "width {width}");
     }
+}
+
+/// The widest stereo width is the one that puts the two virtual sources half a turn either
+/// side of the bearing.
+#[test]
+fn the_widest_width_offsets_the_virtual_sources_by_half_a_turn() {
+    assert_eq!(StereoWidth::MAX.get() * WIDTH_HALF_ANGLE.get(), 180.0);
 }
 
 /// A gain that changes only in the sign of its zero is a ramp, not a held

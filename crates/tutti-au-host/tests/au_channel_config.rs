@@ -77,14 +77,14 @@ fn config_at(layout: ChannelLayout, input_elements: u32) -> StreamConfig {
 /// The headline capability: an AU opened in mono reports **one** output channel
 /// and renders.
 ///
-/// Measured on macOS 15.6 — 12 of the 15 Apple units probed accept a 1-channel
+/// The corpus units in `ACCEPTS_MONO` accept a 1-channel
 /// format and initialize at it. `ACCEPTS_MONO` names the corpus members that do.
 #[test]
 fn an_au_opened_in_mono_reports_one_output_channel() {
     let _g = AU_LOCK.lock();
     for unit in ACCEPTS_MONO {
         let info = unit.require();
-        let input_elements = u32::from(unit.au_type == tutti_au_host::AuType::Effect);
+        let input_elements = u32::from(unit.au_type == tutti_plugin_types::AuComponentType::Effect);
         let mut au = Au::new_with_config(
             info.component,
             config_at(ChannelLayout::MONO, input_elements),
@@ -94,7 +94,7 @@ fn an_au_opened_in_mono_reports_one_output_channel() {
         assert_eq!(
             au.num_outputs(),
             1,
-            "{}: measured to accept a 1-channel format, so the host must report \
+            "{}: pinned to accept a 1-channel format, so the host must report \
              1 output channel — a 2 here means the stereo floor is back",
             unit.label
         );
@@ -126,8 +126,7 @@ fn an_au_opened_in_mono_reports_one_output_channel() {
 /// A width the AU **refuses** must be reported as the width it kept — never as
 /// the width that was asked for.
 ///
-/// This is the honesty property the stereo floor destroyed. Measured on macOS
-/// 15.6: AUMatrixReverb and DLSMusicDevice both refuse a mono output format with
+/// This is the honesty property the stereo floor destroyed. AUMatrixReverb and DLSMusicDevice both refuse a mono output format with
 /// `-10868` (`kAudioUnitErr_FormatNotSupported`) and keep 2 channels. A host that
 /// trusted the request would size its buffers for 1 and hand the AU a buffer list
 /// one channel short of what it writes.
@@ -140,7 +139,7 @@ fn a_refused_layout_reports_the_width_the_au_kept() {
     let _g = AU_LOCK.lock();
     for unit in REFUSES_MONO {
         let info = unit.require();
-        let input_elements = u32::from(unit.au_type == tutti_au_host::AuType::Effect);
+        let input_elements = u32::from(unit.au_type == tutti_plugin_types::AuComponentType::Effect);
         let mut au = Au::new_with_config(
             info.component,
             config_at(ChannelLayout::MONO, input_elements),
@@ -150,7 +149,7 @@ fn a_refused_layout_reports_the_width_the_au_kept() {
         assert_eq!(
             au.num_outputs(),
             2,
-            "{}: measured to REFUSE a mono output format (-10868), so the host \
+            "{}: pinned to REFUSE a mono output format (-10868), so the host \
              must report the 2 channels the AU kept, not the 1 requested",
             unit.label
         );
@@ -181,7 +180,7 @@ fn a_refused_layout_reports_the_width_the_au_kept() {
 /// A wider-than-stereo request must also be honoured, so the layout is genuinely
 /// caller-driven rather than "mono or a fixed default".
 ///
-/// Measured on macOS 15.6: every unit in `ACCEPTS_MONO` also accepts a 4-channel
+/// Every unit in `ACCEPTS_MONO` also accepts a 4-channel
 /// format. AUMatrixReverb takes 4 on output but keeps 2 on input, which is why
 /// this asserts per-side against the AU rather than assuming symmetry.
 #[test]
@@ -189,7 +188,7 @@ fn a_quad_request_is_honoured_where_the_au_takes_it() {
     let _g = AU_LOCK.lock();
     for unit in ACCEPTS_MONO {
         let info = unit.require();
-        let input_elements = u32::from(unit.au_type == tutti_au_host::AuType::Effect);
+        let input_elements = u32::from(unit.au_type == tutti_plugin_types::AuComponentType::Effect);
         let mut au = Au::new_with_config(
             info.component,
             config_at(ChannelLayout::QUAD, input_elements),
@@ -198,7 +197,7 @@ fn a_quad_request_is_honoured_where_the_au_takes_it() {
         assert_eq!(
             au.num_outputs(),
             4,
-            "{}: measured to accept a 4-channel format",
+            "{}: pinned to accept a 4-channel format",
             unit.label
         );
         au.initialize()
@@ -222,7 +221,7 @@ fn the_wiring_reports_the_configured_widths() {
     let _g = AU_LOCK.lock();
     for unit in ACCEPTS_MONO {
         let info = unit.require();
-        let input_elements = u32::from(unit.au_type == tutti_au_host::AuType::Effect);
+        let input_elements = u32::from(unit.au_type == tutti_plugin_types::AuComponentType::Effect);
         let au = Au::new_with_config(
             info.component,
             config_at(ChannelLayout::MONO, input_elements),
@@ -292,7 +291,7 @@ fn the_layout_less_constructor_still_defaults_to_stereo() {
 /// the format-read inference would skip installing the render callback on a
 /// unit that needs one (and the unit then fails `initialize` with `-10877`).
 ///
-/// **Measured: no unit installed on this machine distinguishes the two.** Swapping
+/// **No unit installed on this machine distinguishes the two.** Swapping
 /// `probe()` back to the format-read-derived semantics leaves this test green,
 /// because every unit here that has input elements also reports an input format.
 /// So this is a *consistency* assertion over the whole installed set, not a
@@ -305,8 +304,8 @@ fn the_layout_less_constructor_still_defaults_to_stereo() {
 /// input element. None ships with macOS; building one is `tests/au_misbehaving`
 /// territory and is deliberately not attempted here.
 ///
-/// Both legs are walked either way: measured on macOS 15.6, 45 units take the
-/// with-input path and 7 the `in == 0` path.
+/// Both legs are walked either way: the corpus has units on the
+/// with-input path and units on the `in == 0` path.
 #[test]
 fn input_elements_agrees_with_the_input_element_count() {
     let _g = AU_LOCK.lock();
@@ -314,9 +313,9 @@ fn input_elements_agrees_with_the_input_element_count() {
     let mut without_input = 0usize;
 
     for au_type in [
-        tutti_au_host::AuType::Effect,
-        tutti_au_host::AuType::Instrument,
-        tutti_au_host::AuType::Mixer,
+        tutti_plugin_types::AuComponentType::Effect,
+        tutti_plugin_types::AuComponentType::Instrument,
+        tutti_plugin_types::AuComponentType::Mixer,
     ] {
         for info in tutti_au_host::component::enumerate_components_of_type(au_type) {
             let Ok(au) = Au::new(info.component, RATE, BLOCK) else {
@@ -373,7 +372,7 @@ fn input_elements_agrees_with_the_input_element_count() {
     }
 
     // Both legs must actually have been walked, or the assertion above proved
-    // nothing. Lower bounds, not the exact measured 45/7, so a machine with a
+    // nothing. Lower bounds, not the exact 45/7, so a machine with a
     // different plugin set still exercises the property.
     assert!(
         with_input >= 10,
@@ -567,7 +566,7 @@ fn block_size_and_sample_rate_do_not_clobber_each_other() {
 /// not running at — `process` would then admit frame counts past what the AU
 /// allocated for.
 ///
-/// CAVEAT on what this proves locally: every Apple unit measured accepts every
+/// CAVEAT on what this proves locally: every corpus unit accepts every
 /// block size offered (64 … 8192), so the *rejection* branch is not driven on
 /// this machine. `AuError::BlockSizeRejected` is what would carry it, and this
 /// test is the standing guarantee that the two agree for whatever an AU does —

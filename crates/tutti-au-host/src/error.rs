@@ -64,9 +64,8 @@ pub enum AuError {
     /// A distinct variant because the synchronous call's own answer is
     /// `kAudioUnitErr_CannotDoInCurrentContext` (-10863) — "cannot do in
     /// current context", which reads like a transient condition worth retrying
-    /// rather than a component this entry point can never create. Measured on
-    /// macOS 15.6: of 138 installed components, 5 set the flag and all 5 return
-    /// -10863 here, every time.
+    /// rather than a component this entry point can never create. A component
+    /// that sets the flag returns -10863 here every time.
     #[error(
         "this component requires AudioComponentInstantiate (asynchronous); \
          it is a v3 Audio Unit with a view, which \
@@ -206,11 +205,10 @@ pub enum AuError {
     /// A `.aupreset` file is well-formed but belongs to a **different** AU.
     ///
     /// Refused rather than applied, and this is the variant the whole
-    /// `aupreset` module exists to produce. Measured on macOS 15.6: an AU
-    /// handed a dictionary bearing its own identity keys but another plugin's
-    /// `data` blob *accepts* it and adopts nonsense parameter values (AUDelay took
-    /// a 0.5 Hz lowpass cutoff where it had 15 kHz). The AU trusts these keys, so
-    /// the host is the only thing that can check them.
+    /// `aupreset` module exists to produce. An AU handed a dictionary bearing its
+    /// own identity keys but another plugin's `data` blob *accepts* it and adopts
+    /// nonsense parameter values. The AU trusts these keys, so the host is the
+    /// only thing that can check them.
     ///
     /// Both triples are reported as decoded four-char strings because that is the
     /// form a user can match against a plugin name; the comparison itself happens
