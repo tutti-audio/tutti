@@ -125,8 +125,15 @@ fn write_bytes(label: &str, bytes: &[u8]) -> TempPreset {
 /// unit's transfer function. The finite check is not redundant with the magnitude
 /// check: `peak()` folds with `f32::max`, which returns the non-NaN operand, so an
 /// all-NaN buffer reports a peak of 0.0 and would pass a magnitude test alone.
+///
+/// The input stages at most `MAX_BLOCK_CHANNELS` planes, as many as a block
+/// holds: this rig opens a unit without the load's width check, and AUSpatialMixer
+/// (32 input channels, refused by the load) is one of its units. The elements left
+/// unstaged are answered with flagged silence (`process.au#3`). Every other unit
+/// stages all its channels.
 fn assert_still_renders(au: &mut crate::support::au::Au, context: &str) {
-    let input = silence(au.num_inputs().max(1) as usize, BLOCK as usize);
+    let staged = (au.num_inputs() as usize).clamp(1, tutti_plugin_types::MAX_BLOCK_CHANNELS);
+    let input = silence(staged, BLOCK as usize);
     let mut output = silence(au.num_outputs() as usize, BLOCK as usize);
     render(au, &input, &mut output, BLOCK)
         .unwrap_or_else(|e| panic!("{context}: the AU stopped rendering after the rejection: {e}"));

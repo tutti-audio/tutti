@@ -560,7 +560,8 @@ pub(crate) enum Misbehaviour {
     FailsInputElementFormat,
     /// Owns [`WIDE_INPUT_ELEMENTS`] stereo input elements, reports that count
     /// and states each one's format, and initializes: a unit wider than a block
-    /// serves, which no installed unit is that also initializes.
+    /// serves, with the wiring the system's AUSpatialMixer has (32 mono input
+    /// elements) in a width the probe owns.
     WideInput,
 }
 

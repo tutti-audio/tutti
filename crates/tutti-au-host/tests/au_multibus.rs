@@ -319,7 +319,8 @@ fn a_unit_with_more_input_channels_than_a_block_is_too_wide() {
 /// are eighteen input channels, and the shared check on the unit's wiring
 /// reports the direction and the count. The unit is the probe, registered in
 /// this process and found through a bundle that declares its key, the way an
-/// installed unit is.
+/// installed unit is. The installed unit that meets the same refusal is
+/// AUSpatialMixer (`a_system_unit_wider_than_a_block_is_refused_at_load`).
 ///
 /// Spec: tutti.process.au#8
 #[test]
@@ -356,6 +357,40 @@ fn a_unit_wider_than_a_block_is_refused_at_load() {
         PluginTooWide {
             direction: "input",
             channels: 2 * WIDE_INPUT_ELEMENTS as usize,
+        }
+    );
+}
+
+/// AUSpatialMixer initializes and has 32 mono input elements, so the load
+/// refuses it with the direction and the count: a plugin handed only some of
+/// its channels runs on another layout than it declared, so the width is
+/// refused, never narrowed. Raising the limit is the row
+/// `plugin-wider-than-sixteen`, which brings the unit back.
+///
+/// Spec: tutti.process.au#8
+#[test]
+fn a_system_unit_wider_than_a_block_is_refused_at_load() {
+    use tutti_plugin_host::{LoadError, load_client};
+    use tutti_plugin_types::{IpcError, PluginRef};
+
+    let _g = AU_LOCK.lock();
+    let loaded = load_client::<tutti_au_host::AuLoaded, f32>(
+        tutti_fixtures::main_thread(),
+        &tutti_fixtures::detached_work(),
+        &PluginRef::new(
+            "/System/Library/Components/CoreAudio.component",
+            "au.aumx.3dem.appl".parse().expect("an AU id"),
+        ),
+        RATE,
+    );
+    let Err(LoadError::Failed(IpcError::TooWide(wide))) = loaded else {
+        panic!("AUSpatialMixer has 32 input channels and no node");
+    };
+    assert_eq!(
+        wide,
+        PluginTooWide {
+            direction: "input",
+            channels: 32,
         }
     );
 }

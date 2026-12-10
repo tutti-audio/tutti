@@ -22,9 +22,10 @@ static AU_LOCK: Mutex<()> = Mutex::new(());
 const RATE: tutti_units::SampleRate = tutti_units::SampleRate::SR_48K;
 const BLOCK: u32 = 64;
 
-/// Blocks rendered per figure: the mixer ramps a volume it was just given, and
-/// the last block is read.
-const BLOCKS: usize = 16;
+/// Blocks rendered per figure: the mixer ramps a volume it was just given over
+/// 1200 frames (25 ms at 48 kHz, linear), so the last block is read well past it:
+/// 64 blocks of 64 frames put its first frame at 4032.
+const BLOCKS: usize = 64;
 
 /// Channels in the mixer's flat input: 8 elements of stereo.
 const INPUT_CHANNELS: usize = 16;

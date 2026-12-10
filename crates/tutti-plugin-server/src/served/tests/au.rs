@@ -348,7 +348,7 @@ fn test_au_process_via_trait() {
 /// Spec: tutti.process.au#8
 #[test]
 fn a_served_mixer_answers_each_input_element_from_its_own_channels() {
-    const BLOCKS: usize = 16;
+    const BLOCKS: usize = 64;
     const FRAMES: usize = 64;
     let mut au = AuInstance::load_with(
         main_thread(),
@@ -533,6 +533,7 @@ fn a_unit_without_the_callbacks_is_not_published_to() {
         edits: Vec::new(),
         events: Vec::new(),
         refused: false,
+        helpers: None,
         told_losses: tutti_plugin_types::ServerLosses::default(),
         ties,
     };
