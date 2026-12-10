@@ -1,5 +1,5 @@
-//! [`Out`], the out-parameter a COM method writes through. The panic guard the
-//! methods run their bodies in is their object's
+//! [`Out`] and [`In`], the out- and in-parameters a COM method writes and reads
+//! through. The panic guard the methods run their bodies in is their object's
 //! [`PanicTally`](tutti_rt::PanicTally).
 
 /// An out-parameter a plugin passed to a COM method: null (the plugin wants no
@@ -29,15 +29,54 @@ impl<T> Out<T> {
     /// Writes `value` if the plugin passed a pointer.
     pub(crate) fn set(&self, value: T) {
         if !self.0.is_null() {
-            // SAFETY: non-null, and valid for a write by `new`'s contract.
+            // SAFETY: non-null, and valid for a write by the contract of `Out::new`.
             unsafe { self.0.write(value) };
         }
     }
 }
 
+/// An in-parameter a plugin passed to a COM method: null or valid for one read
+/// for the length of the call.
+///
+/// It is the one place the host reads through a plugin's single-value
+/// in-pointer, so the null check and the SAFETY argument are made once.
+pub(crate) struct In<T>(*const T);
+
+impl<T> In<T> {
+    /// # Safety
+    ///
+    /// `ptr` is null, or valid for one read of `T` for as long as this `In`
+    /// lives (the COM ABI gives that for the duration of the method call the
+    /// `In` is built in).
+    pub(crate) unsafe fn new(ptr: *const T) -> Self {
+        Self(ptr)
+    }
+
+    /// The value the plugin passed, or `None` if it passed no pointer.
+    pub(crate) fn read(self) -> Option<T>
+    where
+        T: Copy,
+    {
+        if self.0.is_null() {
+            return None;
+        }
+        // SAFETY: non-null, and valid for a read by the contract of `In::new`.
+        Some(unsafe { self.0.read() })
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Out;
+    use super::{In, Out};
+
+    #[test]
+    fn an_in_reads_through_a_pointer_and_answers_none_for_a_null_one() {
+        let slot = 7;
+        // SAFETY: `slot` outlives `input`.
+        assert_eq!(unsafe { In::new(&slot) }.read(), Some(7));
+        // SAFETY: null is allowed.
+        assert_eq!(unsafe { In::<i32>::new(std::ptr::null()) }.read(), None);
+    }
 
     #[test]
     fn an_out_writes_through_a_pointer_and_skips_a_null_one() {

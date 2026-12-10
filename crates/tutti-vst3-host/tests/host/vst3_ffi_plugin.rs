@@ -11,8 +11,8 @@ use tutti_buffers::{Planes, PlanesMut};
 use tutti_fixtures::main_thread;
 
 use tutti_vst3_ffi::{
-    AudioSide, BusBuffers, EventList, MIN_POINT_ROOM, Module, ParameterChangesImpl, Plugin,
-    ProcessIo, SampleWidth, Vst3Error,
+    AudioSide, BusBuffers, EventList, MIN_POINT_ROOM, Module, OutputParameterChangesImpl,
+    ParameterChangesImpl, Plugin, ProcessIo, SampleWidth, Vst3Error,
 };
 use vst3::Steinberg::Vst::{ProcessContext, ProcessSetup};
 
@@ -131,12 +131,8 @@ fn the_audio_half_answers_not_initialized_after_the_plugin_drops() {
     .unwrap();
     let in_events = EventList::input(tutti_fixtures::panic_tally());
     let out_events = EventList::output(tutti_fixtures::panic_tally());
-    let params = ParameterChangesImpl::with_queues(
-        4,
-        MIN_POINT_ROOM,
-        tutti_plugin_types::PointPool::default(),
-        tutti_fixtures::panic_tally(),
-    );
+    let params =
+        OutputParameterChangesImpl::with_queues(4, MIN_POINT_ROOM, tutti_fixtures::panic_tally());
     let in_params = ParameterChangesImpl::with_queues(
         4,
         MIN_POINT_ROOM,

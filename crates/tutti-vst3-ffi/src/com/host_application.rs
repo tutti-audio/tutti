@@ -10,7 +10,7 @@
 //! `IPlugView::attached` — a segfault on the first editor open. See
 //! `run_loop.rs` for the full mechanism and how it was confirmed.
 
-use crate::guard::Out;
+use crate::guard::{In, Out};
 use std::ffi::c_void;
 use tutti_derive::OpaqueDebug;
 use tutti_plugin_types::write_utf16_str;
@@ -117,14 +117,16 @@ impl IHostApplicationTrait for HostApplication {
         // SAFETY: a COM out-parameter: null or valid for this call.
         let out = unsafe { Out::new(obj) };
         out.set(std::ptr::null_mut());
+        // SAFETY: COM in-parameters: each null or a pointer to a `TUID`, valid for
+        // this call.
+        let (cid, iid) = unsafe { (In::new(cid.cast_const()), In::new(iid.cast_const())) };
         self.panics.run(vst3::Steinberg::kInternalError, || {
-            if cid.is_null() || iid.is_null() || out.is_null() {
+            let (Some(cid), Some(iid)) = (cid.read(), iid.read()) else {
+                return kInvalidArgument;
+            };
+            if out.is_null() {
                 return kInvalidArgument;
             }
-            // SAFETY: `cid` and `iid` are non-null (checked above) and the ABI
-            // passes each as a pointer to a 16-byte `TUID`, valid for reads for
-            // the duration of the call.
-            let (cid, iid) = unsafe { (*cid, *iid) };
             let cid_bytes: [u8; 16] = cid.map(|b| b as u8);
             let iid_bytes: [u8; 16] = iid.map(|b| b as u8);
             let imessage_iid: [u8; 16] = vst3::Steinberg::Vst::IMessage_iid.map(|b| b as u8);
@@ -197,13 +199,12 @@ const SUPPORTED_IIDS: &[TUID] = &[
 impl IPlugInterfaceSupportTrait for HostApplication {
     unsafe fn isPlugInterfaceSupported(&self, iid: *const TUID) -> tresult {
         // `kResultFalse`: "not supported" is also the honest answer after a panic.
+        // SAFETY: a COM in-parameter: null or a pointer to a `TUID`, valid for this call.
+        let iid = unsafe { In::new(iid) };
         self.panics.run(vst3::Steinberg::kResultFalse, || {
-            if iid.is_null() {
+            let Some(queried) = iid.read() else {
                 return kInvalidArgument;
-            }
-            // SAFETY: `iid` is non-null (checked above) and, by the ABI, valid for
-            // a read of one `TUID` for this call.
-            let queried = unsafe { *iid };
+            };
             if SUPPORTED_IIDS.contains(&queried) || RUN_LOOP_IIDS.contains(&queried) {
                 kResultTrue
             } else {

@@ -158,17 +158,28 @@ impl PointBuf {
     /// `point` was stored at, or `None` when it was dropped (always, in an
     /// empty buffer).
     pub fn replace_latest(&mut self, point: ParameterPoint) -> Option<usize> {
-        // `max_by_key` returns the last of equal maxima.
-        let (i, latest) = self
-            .iter()
-            .enumerate()
-            .max_by_key(|(_, p)| p.sample_offset)?;
-        if point.sample_offset < latest.sample_offset {
-            return None;
-        }
-        self.slots[i] = point;
-        Some(i)
+        let len = self.len;
+        replace_latest_by(&mut self.slots[..len], point, |p| p.sample_offset)
     }
+}
+
+/// Puts `item` in the place of the slot with the largest `key` (the last of
+/// equal maxima) when its key is no smaller, so `slots` ends on its latest
+/// item whatever order they were added in; a smaller `item` is dropped.
+/// Returns the index `item` was stored at, or `None` when it was dropped
+/// (always, for no slots). Allocation-free.
+pub fn replace_latest_by<T, K: Ord>(
+    slots: &mut [T],
+    item: T,
+    key: impl Fn(&T) -> K,
+) -> Option<usize> {
+    // `max_by_key` returns the last of equal maxima.
+    let (i, latest) = slots.iter().enumerate().max_by_key(|(_, s)| key(s))?;
+    if key(&item) < key(latest) {
+        return None;
+    }
+    slots[i] = item;
+    Some(i)
 }
 
 impl core::ops::Deref for PointBuf {
@@ -473,5 +484,17 @@ mod tests {
         assert!(buf.push_front(at(0, 0.25)).is_ok());
         assert_eq!(points(&buf), vec![(0, 0.25), (10, 0.5), (20, 0.75)]);
         assert!(buf.push_front(at(0, 1.0)).is_err());
+    }
+
+    #[test]
+    fn replace_latest_by_the_largest_key_wins_equal_keys_take_the_last_and_none_drops() {
+        let mut slots = [(1, 'a'), (5, 'b'), (5, 'c'), (2, 'd')];
+        assert_eq!(replace_latest_by(&mut slots, (9, 'x'), |s| s.0), Some(2));
+        assert_eq!(slots[2], (9, 'x'));
+        assert_eq!(replace_latest_by(&mut slots, (3, 'y'), |s| s.0), None);
+        assert_eq!(slots[2], (9, 'x'));
+        assert_eq!(replace_latest_by(&mut slots, (9, 'z'), |s| s.0), Some(2));
+        let mut none: [(i32, char); 0] = [];
+        assert_eq!(replace_latest_by(&mut none, (1, 'a'), |s| s.0), None);
     }
 }

@@ -17,7 +17,7 @@
 //! | `Plugin` | the **main-thread half** of an instance: component, processor, edit controller and its optional interfaces, the editor. Every `[UI-thread]` entry is a method; `Drop` runs the SDK's teardown order |
 //! | `AudioSide` | the **audio-thread half**, taken once: `process` and `set_processing`, each under the instance's claim |
 //! | `BusBuffers`, `BoundBuses`, `ProcessIo` | the per-bus `AudioBusBuffers` scratch, bound to one block's channel slices for exactly one `process` call; `SampleWidth` is the only width-specific type |
-//! | `EventList`, `ParameterChangesImpl` | `IEventList` and `IParameterChanges`, preallocated: nothing allocates on the audio thread, and staging past capacity is refused and counted |
+//! | `EventList`, `ParameterChangesImpl`, `OutputParameterChangesImpl` | `IEventList` and `IParameterChanges` (the host's input list, and the list a plugin fills), preallocated: nothing allocates on the audio thread, and staging past capacity is refused and counted |
 //! | `Event`, `Payload`, `EventKind` | the SDK's event union as an enum: plain-data payloads wrap the SDK struct, pointer-carrying ones index the list's storage. MIDI translation is `tutti-vst3-host`'s |
 //! | `ComponentHandler` | `IComponentHandler` (and 2, 3, bus activation, `IProgress`, `IUnitHandler`) onto an atomic set of request flags and a bounded notification queue |
 //! | `Vst3Error` | `tresult` by name (`False`, `InvalidArgument`, `NotImplemented`, ...) |
@@ -103,9 +103,9 @@ pub use com::RunLoopActivity;
 pub use com::SYSEX_OUT_ROOM;
 pub use com::{
     Busy, ComponentHandler, EVENT_CAPACITY, EventList, MIN_POINT_ROOM, NOTE_EXPRESSION_ROOM,
-    NOTIFICATION_CAPACITY, PROGRESS_DESCRIPTION_CAPACITY, ParamStaging, ParameterChangesImpl,
-    ParameterEditEvent, PluginNotification, ProgressDescription, ProgressEvent, ProgressKind,
-    RestartFlags, Staged, Staging, UnitEvent,
+    NOTIFICATION_CAPACITY, OutputParameterChangesImpl, OutputRead, PROGRESS_DESCRIPTION_CAPACITY,
+    ParamStaging, ParameterChangesImpl, ParameterEditEvent, PluginNotification,
+    ProgressDescription, ProgressEvent, ProgressKind, RestartFlags, Staged, Staging, UnitEvent,
 };
 #[cfg(feature = "conformance")]
 #[doc(hidden)]

@@ -25,8 +25,8 @@ use crate::error::{LoadStage, Result, Vst3Error};
 use crate::events::{OutputStream, Stager};
 use crate::types::{ParameterChanges, ProcessMode, Vst3Sample};
 use tutti_vst3_ffi::{
-    BusBuffers, BusDirection, EventList, MIN_POINT_ROOM, MediaType, ParameterChangesImpl,
-    SampleWidth,
+    BusBuffers, BusDirection, EventList, MIN_POINT_ROOM, MediaType, OutputParameterChangesImpl,
+    ParameterChangesImpl, SampleWidth,
 };
 
 use super::loaded::{Activation, Vst3Loaded};
@@ -254,11 +254,10 @@ impl<T: Vst3Sample> Staged<T> {
                 buses: out_scratch,
                 events: EventList::output(loaded.panics()),
                 // The plugin fills this one through `addPoint`, which cannot
-                // borrow a block: every queue has `MIN_POINT_ROOM`, no pool.
-                param_changes: ParameterChangesImpl::with_queues(
+                // borrow a block: every queue has `MIN_POINT_ROOM`.
+                param_changes: OutputParameterChangesImpl::with_queues(
                     param_queues,
                     MIN_POINT_ROOM,
-                    PointPool::default(),
                     loaded.panics(),
                 ),
                 emitted_midi: RtMidiEvents::new(),

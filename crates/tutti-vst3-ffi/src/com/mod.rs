@@ -9,8 +9,7 @@ mod event_list;
 mod host_application;
 mod lost;
 mod message;
-mod param_changes;
-mod param_queue;
+mod parameters;
 mod plug_frame;
 // The one platform seam: the Linux run loop, or its zero-sized stand-in with the same surface.
 #[cfg(target_os = "linux")]
@@ -52,9 +51,11 @@ pub(crate) use event_list::event_list_ptr;
 pub use event_list::{EVENT_CAPACITY, EventList, NOTE_EXPRESSION_ROOM, Staged, Staging};
 pub(crate) use host_application::HostApplication;
 pub(crate) use lost::Lost;
-pub(crate) use param_changes::param_changes_ptr;
-pub use param_changes::{Busy, ParamStaging, ParameterChangesImpl};
-pub use param_queue::MIN_POINT_ROOM;
+pub use parameters::{
+    Busy, MIN_POINT_ROOM, OutputParameterChangesImpl, OutputRead, ParamStaging,
+    ParameterChangesImpl,
+};
+pub(crate) use parameters::{output_param_changes_ptr, param_changes_ptr};
 pub(crate) use plug_frame::HostPlugFrame;
 pub(crate) use run_loop::{OwnedScope, Owner, RunLoop};
 pub(crate) use stream::BStream;

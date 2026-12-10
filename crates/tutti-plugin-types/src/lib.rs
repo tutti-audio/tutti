@@ -318,7 +318,7 @@ pub use order::{StableOrder, insertion_sort_by_key};
 pub use param_answer::{ParamAskError, PluginValue};
 pub use plugin_ref::{PluginRef, canonical_path};
 pub use plugin_state::PluginState;
-pub use points::{PointBuf, PointPool};
+pub use points::{PointBuf, PointPool, replace_latest_by};
 pub use process_wake::ProcessWake;
 pub use rate_refusal::{RateRefusal, RateRefusalCause};
 pub use requests::taken;

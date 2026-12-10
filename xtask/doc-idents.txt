@@ -90,7 +90,7 @@
 2 crates/tutti-vst2-host/tests/integration_tests.rs
 1 crates/tutti-vst3-ffi/src/com/attr_list.rs
 1 crates/tutti-vst3-ffi/src/com/host_application.rs
-1 crates/tutti-vst3-ffi/src/com/param_changes.rs
+1 crates/tutti-vst3-ffi/src/com/parameters/param_changes.rs
 3 crates/tutti-vst3-ffi/src/com/run_loop.rs
 2 crates/tutti-vst3-ffi/src/module.rs
 1 crates/tutti-vst3-ffi/src/module_entry.rs
