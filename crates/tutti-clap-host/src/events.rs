@@ -1549,8 +1549,8 @@ impl InputEventList {
         self
     }
 
-    /// Flatten every [`ParameterPoint`](tutti_plugin_types::ParameterPoint) in `changes` into a CLAP `PARAM_VALUE`
-    /// event and append.
+    /// Flatten every [`ParameterPoint`](tutti_plugin_types::ParameterPoint) in
+    /// `changes` into a CLAP `PARAM_VALUE` event and append.
     ///
     /// Host-side automation authors values normalized `0..1`, but CLAP events
     /// carry the plugin's **plain** value (CLAP has no normalization). Each
@@ -1953,7 +1953,8 @@ impl OutputRooms {
     /// and the points a block can carry for one parameter), with the latest
     /// value of each of `ids` kept past it: a flood loses middle points
     /// (counted), never a parameter's final value, which
-    /// `OutputEventList::fill_param_changes` folds in as its last point. A push for any other id past the room is refused.
+    /// `OutputEventList::fill_param_changes` folds in as its last point. A push
+    /// for any other id past the room is refused.
     #[must_use]
     pub fn params(mut self, points: usize, ids: &[ParamId]) -> Self {
         self.param_points = points;
@@ -2079,6 +2080,7 @@ impl OutputEventList {
     /// `frames`, or earlier than one already kept, is refused. A note end is
     /// exempt from both checks and does not move the order. A list without a
     /// block (a flush) takes any time in any order.
+    ///
     /// The returned [`BegunBlock`] is the proof a block was begun, and
     /// carries its length.
     pub(crate) fn begin_block(&mut self, frames: u32) -> BegunBlock {
@@ -2132,12 +2134,10 @@ impl OutputEventList {
     }
 
     /// Pushes the plugin's `try_push` refused (the plugin was told `false`),
-    /// plus stored `PARAM_VALUE` points `fill_param_changes`
-    /// skipped (the plugin was not told), counted since the list was built; zero
-    /// while the plugin stays within the room and the block's time order.
-    ///
-    /// Skipped without a push: a stored `PARAM_VALUE` at or past the end of the
-    /// block, which no `Window` offset can carry.
+    /// plus the stored `PARAM_VALUE` points at or past the block's end that
+    /// `fill_param_changes` skipped (the plugin was not told), counted since
+    /// the list was built; zero while the plugin stays within the room and the
+    /// block's time order.
     ///
     /// Refused for time order: an event at or past the end of the block, or
     /// earlier than one already kept in the block (a note end is exempt and

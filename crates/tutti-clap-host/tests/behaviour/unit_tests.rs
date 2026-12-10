@@ -281,6 +281,10 @@ fn each_core_event_a_plugin_pushes_is_held_as_its_own_variant() {
         unreachable!("checked above");
     };
     assert_eq!(cc.data, [0xB2, 74, 100]);
+    let ClapEvent::ParamValue(v) = &events[6] else {
+        unreachable!("checked above");
+    };
+    assert_eq!((v.param_id, v.value), (7, 0.42));
     let ClapEvent::ParamMod(m) = &events[7] else {
         unreachable!("checked above");
     };
