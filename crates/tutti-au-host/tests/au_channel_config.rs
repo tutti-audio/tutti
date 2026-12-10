@@ -62,7 +62,14 @@ const BLOCK: u32 = 512;
 /// and claiming otherwise makes `apply` write a format to a scope that does not
 /// exist.
 fn config_at(layout: ChannelLayout, elements: u32) -> StreamConfig {
-    StreamConfig::new(RATE, BLOCK, AuBusLayout::uniform(layout, elements, layout))
+    StreamConfig::new(
+        RATE,
+        BLOCK,
+        AuBusLayout {
+            inputs: vec![layout; elements as usize],
+            outputs: layout,
+        },
+    )
 }
 
 // ------------------------------------------------------------ channel layout

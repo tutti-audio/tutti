@@ -690,9 +690,10 @@ fn every_probe_loads_and_drops_cleanly() {
     for &behaviour in Misbehaviour::ALL {
         // A probe that refuses the load by name is the point of its own test
         // (`an_input_element_whose_format_cannot_be_read_refuses_the_load`).
-        let Ok(mut au) = behaviour.try_open(RATE, BLOCK) else {
+        if behaviour == Misbehaviour::FailsInputElementFormat {
             continue;
-        };
+        }
+        let mut au = behaviour.open(RATE, BLOCK);
         // Ignored deliberately: refusal is the point of some of these.
         let _ = au.initialize();
         // Exercise the accessors a host would touch during a scan, on both the

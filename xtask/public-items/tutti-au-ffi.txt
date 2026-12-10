@@ -76,7 +76,6 @@ fn parameters::Unit::parameter_string_from_value
 fn parameters::Unit::parameter_value_from_string
 fn property::Scope::from_raw
 fn property::Scope::raw
-fn render::BusLayout::uniform
 fn render::PushScratch::block_size
 fn render::PushScratch::emit_output
 fn render::PushScratch::input_bus_count

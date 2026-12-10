@@ -286,7 +286,10 @@ mod tests {
         StreamConfig::new(
             tutti_units::SampleRate::of(sample_rate),
             512,
-            AuBusLayout::uniform(ChannelLayout::STEREO, 1, ChannelLayout::STEREO),
+            AuBusLayout {
+                inputs: vec![ChannelLayout::STEREO],
+                outputs: ChannelLayout::STEREO,
+            },
         )
     }
 

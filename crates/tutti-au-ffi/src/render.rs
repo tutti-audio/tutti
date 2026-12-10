@@ -36,16 +36,6 @@ pub struct BusLayout {
     pub outputs: ChannelLayout,
 }
 
-impl BusLayout {
-    /// `elements` input elements of the one width `input`, and `outputs`.
-    pub fn uniform(input: ChannelLayout, elements: u32, outputs: ChannelLayout) -> Self {
-        Self {
-            inputs: vec![input; elements as usize],
-            outputs,
-        }
-    }
-}
-
 /// Byte size of an `AudioBufferList` carrying `n` trailing `AudioBuffer`s.
 pub(crate) const fn buffer_list_bytes(n: usize) -> usize {
     std::mem::offset_of!(AudioBufferList, mBuffers) + n * std::mem::size_of::<AudioBuffer>()
@@ -1120,6 +1110,13 @@ mod tests {
     use super::*;
     use crate::aligned::CHANNEL_ALIGN;
 
+    fn uniform(input: ChannelLayout, elements: usize, outputs: ChannelLayout) -> BusLayout {
+        BusLayout {
+            inputs: vec![input; elements],
+            outputs,
+        }
+    }
+
     /// The callback as a unit calls it for bus 0 at the block's start, flags
     /// and time stamp unused.
     unsafe fn render_input(
@@ -1256,7 +1253,7 @@ mod tests {
     #[test]
     fn the_render_cursor_advances_and_restarts() {
         let mut scratch = RenderScratch::new(
-            &BusLayout::uniform(ChannelLayout::STEREO, 1, ChannelLayout::STEREO),
+            &uniform(ChannelLayout::STEREO, 1, ChannelLayout::STEREO),
             64,
             tutti_fixtures::panic_tally(),
         );
@@ -1281,7 +1278,7 @@ mod tests {
     /// A stereo scratch with `block` frames per channel.
     fn stereo_scratch(block: u32) -> RenderScratch {
         RenderScratch::new(
-            &BusLayout::uniform(ChannelLayout::STEREO, 1, ChannelLayout::STEREO),
+            &uniform(ChannelLayout::STEREO, 1, ChannelLayout::STEREO),
             block,
             tutti_fixtures::panic_tally(),
         )
@@ -1664,7 +1661,7 @@ mod tests {
     #[test]
     fn staging_ignores_channels_the_scratch_lacks() {
         let mut scratch = RenderScratch::new(
-            &BusLayout::uniform(ChannelLayout::MONO, 1, ChannelLayout::MONO),
+            &uniform(ChannelLayout::MONO, 1, ChannelLayout::MONO),
             4,
             tutti_fixtures::panic_tally(),
         );
@@ -1768,7 +1765,7 @@ mod tests {
     #[test]
     fn render_callback_respects_a_short_buffer() {
         let scratch = RenderScratch::new(
-            &BusLayout::uniform(ChannelLayout::STEREO, 1, ChannelLayout::STEREO),
+            &uniform(ChannelLayout::STEREO, 1, ChannelLayout::STEREO),
             512,
             tutti_fixtures::panic_tally(),
         );
@@ -1823,7 +1820,7 @@ mod tests {
     #[test]
     fn render_callback_survives_a_null_buffer() {
         let mut scratch = RenderScratch::new(
-            &BusLayout::uniform(ChannelLayout::STEREO, 1, ChannelLayout::STEREO),
+            &uniform(ChannelLayout::STEREO, 1, ChannelLayout::STEREO),
             512,
             tutti_fixtures::panic_tally(),
         );
@@ -1860,7 +1857,7 @@ mod tests {
     #[test]
     fn render_callback_handles_zero_capacity() {
         let scratch = RenderScratch::new(
-            &BusLayout::uniform(ChannelLayout::STEREO, 1, ChannelLayout::STEREO),
+            &uniform(ChannelLayout::STEREO, 1, ChannelLayout::STEREO),
             512,
             tutti_fixtures::panic_tally(),
         );
@@ -1881,7 +1878,7 @@ mod tests {
     #[test]
     fn render_callback_rejects_null_arguments() {
         let scratch = RenderScratch::new(
-            &BusLayout::uniform(ChannelLayout::STEREO, 1, ChannelLayout::STEREO),
+            &uniform(ChannelLayout::STEREO, 1, ChannelLayout::STEREO),
             512,
             tutti_fixtures::panic_tally(),
         );
@@ -1918,7 +1915,7 @@ mod tests {
     #[test]
     fn the_guarded_callback_returns_a_status_for_every_malformed_input() {
         let scratch = RenderScratch::new(
-            &BusLayout::uniform(ChannelLayout::STEREO, 1, ChannelLayout::STEREO),
+            &uniform(ChannelLayout::STEREO, 1, ChannelLayout::STEREO),
             512,
             tutti_fixtures::panic_tally(),
         );
@@ -2002,7 +1999,7 @@ mod tests {
     /// render do not share the eight a single element has.
     #[test]
     fn sixteen_mono_elements_are_each_answered_with_none_refused() {
-        let layout = BusLayout::uniform(ChannelLayout::MONO, 16, ChannelLayout::MONO);
+        let layout = uniform(ChannelLayout::MONO, 16, ChannelLayout::MONO);
         assert_eq!(layout.inputs.len(), 16);
         assert!(layout.inputs.iter().all(|&w| w == ChannelLayout::MONO));
         let mut scratch = RenderScratch::new(&layout, 8, tutti_fixtures::panic_tally());
@@ -2208,7 +2205,7 @@ mod tests {
         let unit = Unit::new(comp, &handle).expect("instantiate");
         let mut renderer = Renderer::new(
             &unit,
-            &BusLayout::uniform(ChannelLayout::STEREO, 1, ChannelLayout::STEREO),
+            &uniform(ChannelLayout::STEREO, 1, ChannelLayout::STEREO),
             64,
             tutti_fixtures::panic_tally(),
         );

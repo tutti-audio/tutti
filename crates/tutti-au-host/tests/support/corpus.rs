@@ -989,7 +989,10 @@ pub(crate) fn open_at_output_width(
     let config = StreamConfig::new(
         rate,
         block,
-        AuBusLayout::uniform(ChannelLayout::STEREO, elements, ChannelLayout::from(width)),
+        AuBusLayout {
+            inputs: vec![ChannelLayout::STEREO; elements as usize],
+            outputs: ChannelLayout::from(width),
+        },
     );
     let au = Au::new_with_config(info.component, config)
         .unwrap_or_else(|e| panic!("{}: instantiate at {width}ch failed: {e:?}", unit.label));
