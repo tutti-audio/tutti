@@ -1,6 +1,6 @@
 //! The cases of the audio block: what a render gives back and what the plugin
 //! was given of it, in every hosting. A chunked Processor's blocks are cut and
-//! its latency taken off by [`Render`](crate::Render).
+//! its latency taken off by [`Render`].
 
 use super::{
     active_in, active_with, changes, note, notes_of_three_groups, ramp, silence,
@@ -143,7 +143,7 @@ pub fn reset_clears_the_delay_line<F: Format, H: Hosting<F>>() {
 /// automation names the meter and the level moves the level and sends the
 /// plugin no event for the meter, whichever route carries the points. (A format
 /// that delivers a point directly leaves no event for either, so the transcript
-/// half is vacuous there, as in [`read_only_parameter_write_is_refused`]; VST2
+/// half is vacuous there, as in [`read_only_parameter_write_is_refused`](super::read_only_parameter_write_is_refused); VST2
 /// is not applicable for the same spec reason.)
 ///
 /// # Panics
