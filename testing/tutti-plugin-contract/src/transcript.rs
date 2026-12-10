@@ -14,8 +14,8 @@ use tutti_plugin_types::{
 use crate::Format;
 use crate::spec::Mode;
 pub use tutti_shared_plugin::transcript::{
-    CLOSED_ON_CREATOR, Kind, Logged, MAGIC, Pulled, Told, Transcript, close_record_path, find_blob,
-    replace_blob,
+    CLOSED_ON_CREATOR, Kind, Logged, MAGIC, PoolSeen, Pulled, Told, Transcript, close_record_path,
+    find_blob, replace_blob,
 };
 
 /// The calls a shell makes of a plugin, each through the half that answers it.
@@ -197,7 +197,7 @@ pub(crate) fn select_tail<F: Format, S: Shell + ?Sized>(c: &mut S, tail: u32) {
 }
 
 /// The state of a fresh plugin of format `F` with its ring behaviour and tail
-/// behaviour selected (the high and low nibbles of the fourth byte of the mode
+/// behaviour selected (bits 28 to 30 and the low nibble of the fourth byte of the mode
 /// word), as the format's own `save_state` writes it: what a probe given
 /// `--state` is told to load. Nothing is loaded into a plugin here.
 ///
@@ -246,6 +246,21 @@ pub fn set_ports<F: Format, S: Shell + ?Sized>(c: &mut S, ports: u32) {
     patch_state::<F, S>(c, |mut blob| {
         let at = MAGIC.len();
         blob[at] = blob[at] & 0x3F | (ports as u8) << 6;
+        blob
+    });
+}
+
+/// Makes the plugin ask the host's thread pool for its tasks on every state
+/// load (the state's pool behaviour, bit 31 of the mode word), keeping the rest
+/// of the word, through the state like [`set_mode`]. The load that selects it
+/// makes the first request, from the thread that loads, outside any block.
+///
+/// # Panics
+///
+/// Panics when the plugin does not save or take its state.
+pub fn select_pool_on_load<F: Format, S: Shell + ?Sized>(c: &mut S) {
+    patch_state::<F, S>(c, |mut blob| {
+        blob[MAGIC.len() + 3] |= 0x80;
         blob
     });
 }

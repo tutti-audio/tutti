@@ -5,8 +5,9 @@
 //! A format is a [`Format`] and a test file,
 //! `contract!(Format, gaps = N, hostings = [InProcess, OutOfProcess])`, with
 //! `only = [case, ..]` after it for a case only that format can run (a flag no
-//! other format has), which runs in process only. The
-//! expected figures are in [`spec`], not imported from the plugin. A case a
+//! other format has), which runs in process only, and
+//! `in_every_hosting = [case, ..]` for one only that format has and every hosting
+//! runs. The expected figures are in [`spec`], not imported from the plugin. A case a
 //! format cannot pass is a [`Gap`]: it must fail with the stated text, and `N`
 //! must equal the number of gaps, so none is added unnoticed. `hostings` lists
 //! the hostings to run, `InProcess` and `OutOfProcess` (`cargo xtask
@@ -44,10 +45,10 @@ pub use hosting::{Hosting, InProcessRun, OutOfProcessRun};
 pub use plugin::au_bundle;
 pub use plugin::{bundle_of, clap as clap_path, library, vst3_cpp_module, vst3_module};
 pub use transcript::{
-    CLOSED_ON_CREATOR, Kind, Logged, Pulled, Shell, ThroughController, Told, Transcript,
+    CLOSED_ON_CREATOR, Kind, Logged, PoolSeen, Pulled, Shell, ThroughController, Told, Transcript,
     close_record_path, find_blob, patch_level, patch_lines, patch_mode, replace_blob, select,
-    select_table, set_level, set_mode, set_ports, set_pulls, state_with_fault, state_with_rings,
-    transcript,
+    select_pool_on_load, select_table, set_level, set_mode, set_ports, set_pulls, state_with_fault,
+    state_with_rings, transcript,
 };
 pub use tutti_fixtures::RtAllocCheck;
 
@@ -62,7 +63,8 @@ pub use tutti_fixtures::RtAllocCheck;
 #[macro_export]
 macro_rules! contract {
     ($fmt:ty, gaps = $gaps:expr, hostings = [$($hosting:ident),+ $(,)?]
-     $(, only = [$($only:ident),+ $(,)?])?) => {
+     $(, only = [$($only:ident),+ $(,)?])?
+     $(, in_every_hosting = [$($every:ident),+ $(,)?])?) => {
         // One allocator per test binary, for `process_does_not_allocate`.
         #[global_allocator]
         static ALLOCATOR: $crate::RtAllocCheck = $crate::RtAllocCheck;
@@ -132,6 +134,7 @@ macro_rules! contract {
                 a_loop_wrap_inside_a_block_is_told_at_its_frame,
                 halves_of_two_activations_are_stuck,
                 widths_report_the_declared_precision
+                $(, $($every),+)?
             ]);
     };
     (@hostings [] $fmt:ty, $only:tt, $in_process:tt, $shared:tt) => {};

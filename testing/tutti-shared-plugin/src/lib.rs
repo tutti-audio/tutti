@@ -10,6 +10,7 @@
 )]
 
 pub mod core;
+pub mod pool;
 pub mod transcript;
 
 mod clap;

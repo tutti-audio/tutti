@@ -27,7 +27,7 @@ use tutti_rt::{ControlDrop, Counter, Reader, RtVec, counter};
 use tutti_ump::{MessageType, SysexAssembler, SysexRef, Ump};
 use tutti_units::{Losses, ParamId};
 
-use crate::automation::SharedStage;
+use crate::automation::{Delivery, SharedStage};
 use crate::error::{AuError, Result};
 use crate::midi_out::{self, AuMidiOutput, MidiOutSink};
 use crate::ranges::RangeTable;
@@ -931,9 +931,11 @@ impl AuProcessor {
         // parameter missing from the table is skipped rather than written
         // blind: a guessed range would be the same class of bug.
         //
-        // Each point is staged as an immediate event at its offset, and the
-        // render notify schedules them from inside `AudioUnitRender`, the one
-        // place `AudioUnitScheduleParameters` is valid. A parameter the AU
+        // The points are staged for the render notify, which schedules them
+        // from inside `AudioUnitRender`, the one place
+        // `AudioUnitScheduleParameters` is valid: a parameter flagged
+        // `kAudioUnitParameterFlag_CanRamp` gets a ramped event per segment,
+        // any other an immediate event per point. A parameter the AU
         // flagged `NonRealTime` is not written here at all: its latest value
         // goes to the control side, which applies it between blocks.
         self.stage.borrow_mut().begin_block();
@@ -961,7 +963,13 @@ impl AuProcessor {
                     // The latest value, marked for the tick: a parameter moved
                     // in many blocks is written once, and nothing is dropped.
                     table.marks().defer(slot, plain);
-                } else if !(scheduled && self.stage.borrow_mut().stage(queue, bounds)) {
+                } else if !(scheduled
+                    && self.stage.borrow_mut().stage(
+                        queue,
+                        bounds,
+                        Delivery::of(table.can_ramp(id)),
+                    ))
+                {
                     // No notify, or no room left in the stage: the block's last
                     // point at its head, as a host that cannot place points.
                     // `AudioUnitSetParameter` applies it without notifying

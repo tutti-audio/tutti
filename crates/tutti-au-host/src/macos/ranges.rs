@@ -99,6 +99,9 @@ pub(crate) struct RangeTable {
     /// "in real-time will cause a glitch or otherwise undesirable effect"
     /// (`AudioUnitProperties.h`), so the audio thread never makes one.
     non_realtime: Vec<u32>,
+    /// The ids flagged `kAudioUnitParameterFlag_CanRamp`, sorted: the only
+    /// parameters the host schedules ramped events for.
+    can_ramp: Vec<u32>,
     /// The ids the AU does not declare writable
     /// (`kAudioUnitParameterFlag_IsWritable` clear), sorted: the host never
     /// writes them.
@@ -119,6 +122,8 @@ impl RangeTable {
             .map(|p| p.id)
             .collect();
         non_realtime.sort_unstable();
+        let mut can_ramp: Vec<u32> = list.iter().filter(|p| p.can_ramp).map(|p| p.id).collect();
+        can_ramp.sort_unstable();
         let mut read_only: Vec<u32> = list.iter().filter(|p| !p.writable).map(|p| p.id).collect();
         read_only.sort_unstable();
         let mut ranges: Vec<(u32, ParamBounds)> = list
@@ -131,6 +136,7 @@ impl RangeTable {
             marks: Marks::covering(previous, &ids),
             ranges,
             non_realtime,
+            can_ramp,
             read_only,
         }
     }
@@ -149,6 +155,12 @@ impl RangeTable {
     /// blocks, on the control side.
     pub(crate) fn is_non_realtime(&self, id: u32) -> bool {
         self.non_realtime.binary_search(&id).is_ok()
+    }
+
+    /// Whether the AU flagged `id` `kAudioUnitParameterFlag_CanRamp`: it takes
+    /// a ramped event.
+    pub(crate) fn can_ramp(&self, id: u32) -> bool {
+        self.can_ramp.binary_search(&id).is_ok()
     }
 
     /// Whether the AU declared `id` read-only: not writable by the host.
@@ -298,12 +310,14 @@ mod tests {
                 ),
             ],
             non_realtime: vec![7],
+            can_ramp: vec![2],
             read_only: vec![2],
             marks: Arc::new(Marks::new(vec![2, 7])),
         };
         assert!(table.is_non_realtime(7));
         assert!(!table.is_non_realtime(2));
         assert!(table.is_read_only(2) && !table.is_read_only(7));
+        assert!(table.can_ramp(2) && !table.can_ramp(7) && !table.can_ramp(3));
         assert_eq!(table.bounds(7).map(|b| b.max), Some(22_050.0));
         assert_eq!(table.bounds(2).map(|b| b.min), Some(0.0));
         // A parameter the AU never declared has no range to denormalize
@@ -322,6 +336,7 @@ mod tests {
                 },
             )],
             non_realtime: Vec::new(),
+            can_ramp: Vec::new(),
             read_only: Vec::new(),
             marks: Arc::new(Marks::new(vec![7])),
         }
