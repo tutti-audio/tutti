@@ -17,9 +17,10 @@ use tutti_node_contract::Direct;
 use tutti_plugin::PluginClient;
 use tutti_plugin_contract::spec::{self, Mode, Param};
 use tutti_plugin_contract::{
-    Active, BLOCK, Clap, Format, Hosting, InProcessRun, OutOfProcessRun, RATE, Render, Shell,
-    Transcript, Vst3, Vst3Cpp, assert_requires_process_write, bundle_of, clap_path, gesture_edits,
-    patch_lines, patch_mode, plugin_file, prepare, select, vst3_cpp_module, vst3_module,
+    Active, BLOCK, Clap, Format, Hosting, InProcessRun, OutOfProcessRun, RATE, Render, RendersHere,
+    Shell, Transcript, Vst3, Vst3Cpp, assert_requires_process_write, bundle_of, clap_path,
+    gesture_edits, patch_lines, patch_mode, plugin_file, prepare, select, vst3_cpp_module,
+    vst3_module,
 };
 use tutti_plugin_host::PluginHandle;
 use tutti_plugin_ipc::{Ipc, IpcConfig, IpcController};
@@ -1334,6 +1335,48 @@ mod lines {
         );
     }
 
+    /// The lines a plugin that writes `MAX_LOG_LINES` in each of `blocks` blocks
+    /// loses to the ring. Each block's call took four out of the ring; what was
+    /// not taken is in the ring, whose room the block that wrote last left four
+    /// short, or was counted lost. A served plugin's count reaches the host with
+    /// the server's next tick.
+    fn ring_loss(blocks: u64) -> u64 {
+        blocks * u64::from(spec::MAX_LOG_LINES) - blocks * CARRIED - (RING - CARRIED)
+    }
+
+    /// **In this process every block's lines are logged at its block**, and
+    /// nothing else is.
+    pub(super) fn every_line_of_a_block_is_logged_at_its_block<
+        F: Format,
+        H: Noded<F> + RendersHere<F>,
+    >() {
+        const LINES: u64 = 3;
+        let mut hosted = hosted::<F, H>(3);
+        let guard = HangGuard::new();
+        hosted.run(20, &guard);
+        let blocks = hosted.processed::<F>();
+        assert!(blocks > 0, "{}: the plugin processed", F::NAME);
+        assert_eq!(delivered(&hosted), LINES * blocks, "{}", F::NAME);
+        assert_eq!(hosted.unit.logged().len() as u64, LINES * blocks);
+        assert_eq!(hosted.handle.log_lines_lost().lost, 0, "{}", F::NAME);
+    }
+
+    /// **The ring's loss is the plugin's alone** in this process: the node's
+    /// side adds to it only when its replies are merged, which a served node
+    /// can do.
+    pub(super) fn the_rings_loss_is_the_plugins_alone<F: Format, H: Noded<F> + RendersHere<F>>() {
+        let mut hosted = hosted::<F, H>(spec::MAX_LOG_LINES);
+        let guard = HangGuard::new();
+        hosted.run(20, &guard);
+        let blocks = hosted.processed::<F>();
+        assert_eq!(
+            hosted.handle.log_lines_lost().lost,
+            ring_loss(blocks),
+            "{}",
+            F::NAME
+        );
+    }
+
     pub(super) fn a_line_reaches_the_log_with_its_text_and_level<F: Format, H: Noded<F>>() {
         const LINES: u64 = 3;
         let mut hosted = hosted::<F, H>(3);
@@ -1341,13 +1384,6 @@ mod lines {
         hosted.run(20, &guard);
         let blocks = hosted.processed::<F>();
         assert!(blocks > 0, "{}: the plugin processed", F::NAME);
-        if H::ON_CALLERS_THREAD {
-            // In this process every block's lines are logged at its block, and
-            // nothing else is.
-            assert_eq!(delivered(&hosted), LINES * blocks, "{}", F::NAME);
-            assert_eq!(hosted.unit.logged().len() as u64, LINES * blocks);
-            assert_eq!(hosted.handle.log_lines_lost().lost, 0, "{}", F::NAME);
-        }
         every_line_is_logged_or_counted::<F>(&mut hosted, LINES, blocks, &guard);
         assert!(
             delivered(&hosted) > 0,
@@ -1361,20 +1397,10 @@ mod lines {
         let guard = HangGuard::new();
         hosted.run(20, &guard);
         let blocks = hosted.processed::<F>();
-        let written = blocks * u64::from(spec::MAX_LOG_LINES);
-        // Each block's call took four out of the ring; what was not taken is in
-        // the ring, whose room the block that wrote last left four short, or was
-        // counted lost. A served plugin's count reaches the host with the
-        // server's next tick.
-        let lost = written - blocks * CARRIED - (RING - CARRIED);
+        let lost = ring_loss(blocks);
         while hosted.handle.log_lines_lost().lost < lost {
             guard.check("the line loss was not told");
             std::thread::yield_now();
-        }
-        // The ring's loss is the plugin's alone: the node's side adds to it
-        // only when its replies are merged, which a served node can do.
-        if H::ON_CALLERS_THREAD {
-            assert_eq!(hosted.handle.log_lines_lost().lost, lost, "{}", F::NAME);
         }
         every_line_is_logged_or_counted::<F>(
             &mut hosted,
@@ -1411,6 +1437,16 @@ mod in_process {
     #[test]
     fn clap_lines_past_the_ring_are_counted() {
         lines::lines_past_the_ring_are_counted::<Clap, InProcessRun>();
+    }
+
+    #[test]
+    fn clap_every_line_of_a_block_is_logged_at_its_block() {
+        lines::every_line_of_a_block_is_logged_at_its_block::<Clap, InProcessRun>();
+    }
+
+    #[test]
+    fn clap_the_rings_loss_is_the_plugins_alone() {
+        lines::the_rings_loss_is_the_plugins_alone::<Clap, InProcessRun>();
     }
 }
 

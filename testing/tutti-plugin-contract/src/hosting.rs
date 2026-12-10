@@ -36,12 +36,6 @@ pub trait Hosting<F: Format>: 'static {
     /// The loaded type: the format's own in process, [`Ipc`] out of process.
     type L: Loaded;
 
-    /// Whether the plugin runs on the caller's thread: a block alone tells it
-    /// nothing from another thread, and a read after a call sees the call's
-    /// effect. A served plugin's server runs apart, so a case that waits for
-    /// what the server does on its own main thread waits for it.
-    const ON_CALLERS_THREAD: bool;
-
     /// The cases this format fails in this hosting, by name.
     const GAPS: &'static [(&'static str, Gap)];
 
@@ -81,7 +75,8 @@ pub trait Hosting<F: Format>: 'static {
     fn set_automation_state(controller: &mut <Self::L as Loaded>::Controller, mode: AutomationMode);
 
     /// Writes `param` through an active plugin's controller: applied at the head
-    /// of the next block.
+    /// of the next block. The generic `write` of the cases cannot serve: an
+    /// [`IpcController`] does not implement [`Writes`].
     ///
     /// # Panics
     ///
@@ -101,8 +96,10 @@ pub trait Hosting<F: Format>: 'static {
 #[derive(Debug)]
 pub struct InProcessRun;
 
-/// A hosting whose plugin renders on the calling thread, so a scan around a
-/// block sees every allocation the render makes.
+/// A hosting whose plugin runs on the caller's thread: a scan around a block
+/// sees every allocation the render makes, a block alone tells the plugin
+/// nothing from another thread, and a line it writes in a block is logged at
+/// that block.
 pub trait RendersHere<F: Format>: Hosting<F> {}
 
 impl<F: Format> RendersHere<F> for InProcessRun {}
@@ -142,7 +139,6 @@ impl<C: Shell + ?Sized> Shell for Held<'_, C> {
 impl<F: Format> Hosting<F> for InProcessRun {
     type L = F::L;
     const GAPS: &'static [(&'static str, Gap)] = F::GAPS;
-    const ON_CALLERS_THREAD: bool = true;
 
     fn descriptor(loaded: &F::L) -> &PluginDescriptor {
         tutti_plugin_types::Control::info(loaded)
@@ -310,7 +306,6 @@ where
 {
     type L = Ipc;
     const GAPS: &'static [(&'static str, Gap)] = F::SERVED_GAPS;
-    const ON_CALLERS_THREAD: bool = false;
 
     fn descriptor(loaded: &Ipc) -> &PluginDescriptor {
         loaded.descriptor()

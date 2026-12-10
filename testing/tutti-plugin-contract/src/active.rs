@@ -61,7 +61,7 @@ impl<L: Loaded> std::fmt::Debug for Active<L> {
 
 /// Where a Processor is in its chunk, and what its plugin has been given.
 #[derive(Debug, Default)]
-struct Pipeline {
+pub(crate) struct Pipeline {
     /// Frames into the Processor's chunk; always 0 for a Processor that renders
     /// whatever block it is handed.
     phase: usize,
@@ -262,7 +262,7 @@ impl Pipeline {
     }
 
     /// [`Render::render_blocks`] over `processor`.
-    fn render_blocks<P: Processor, S: Width>(
+    pub(crate) fn render_blocks<P: Processor, S: Width>(
         &mut self,
         processor: &mut P,
         inputs: &[Vec<S>],
@@ -345,32 +345,6 @@ fn carries_anything(ctx: &ProcessContext<'_>) -> bool {
         || ctx.transport.is_some()
         || !ctx.transport_changes.is_empty()
         || ctx.expressive.is_some()
-}
-
-/// One block through `processor`, which renders what it is handed; returns the
-/// two output channels and what the Processor put in its `ProcessOutput`.
-///
-/// # Panics
-///
-/// When the block does not render.
-pub(crate) fn render_through<P: Processor, S: Width>(
-    processor: &mut P,
-    inputs: &[Vec<S>],
-    frames: usize,
-    ctx: &ProcessContext<'_>,
-) -> (Vec<Vec<S>>, ProcessOutput) {
-    let ins: Vec<&[S]> = inputs.iter().map(Vec::as_slice).collect();
-    let mut outs = vec![vec![S::from(UNWRITTEN as f32); frames]; 2];
-    let mut refs: Vec<&mut [S]> = outs.iter_mut().map(Vec::as_mut_slice).collect();
-    let mut out = ProcessOutput::default();
-    let mut io = PluginIo {
-        buffer: InputOutput::from_slices(Samples::new(frames), &ins, &mut refs)
-            .expect("equal channels"),
-        ctx,
-        out: &mut out,
-    };
-    processor.process(&mut io).expect("the block renders");
-    (outs, out)
 }
 
 pub(crate) use tutti_fixtures::main_thread;

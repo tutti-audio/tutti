@@ -109,7 +109,8 @@ macro_rules! contract {
                 reopen_is_a_fresh_instance,
                 corrupt_state_leaves_plugin_usable,
                 the_last_handle_dropped_off_the_main_thread_closes_on_the_main_thread,
-                process_does_not_allocate
+                process_does_not_allocate,
+                a_block_alone_tells_the_plugins_learn_nothing
             ],
             [
                 buses_reported,

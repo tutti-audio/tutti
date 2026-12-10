@@ -40,7 +40,10 @@ pub use audio::{
     reconfigure_keeps_rendering, reset_clears_the_delay_line, routing_tag_oracle,
     the_notes_of_other_groups_are_refused_inputs,
 };
-pub use midi_learn::the_plugins_own_midi_learn_is_told_every_live_controller;
+pub use midi_learn::{
+    a_block_alone_tells_the_plugins_learn_nothing,
+    the_plugins_own_midi_learn_is_told_every_live_controller,
+};
 pub use ports::{
     a_declared_port_pair_shares_one_buffer,
     a_pull_past_the_hosts_answers_is_one_refused_pull_per_block,
