@@ -283,13 +283,16 @@ fn deslop_probes_deslop_please_first_and_reads_the_allow_list() {
 
 #[test]
 fn book_renders_its_sounds_then_builds_into_its_own_dir_or_the_one_named() {
-    let sound =
-        "cargo run --locked --release -p tutti-book --example getting_started -- book/src/sounds";
-    assert_eq!(dry("book", &[]), [sound, "mdbook build book"]);
-    assert_eq!(
-        dry("book", &["/srv/site/book"]),
-        [sound, "mdbook build book --dest-dir /srv/site/book"]
-    );
+    let sound = |example: &str| {
+        format!("cargo run --locked --release -p tutti-book --example {example} -- book/src/sounds")
+    };
+    let sounds = [sound("getting_started"), sound("units")];
+    let mut default = sounds.to_vec();
+    default.push("mdbook build book".to_owned());
+    assert_eq!(dry("book", &[]), default);
+    let mut named = sounds.to_vec();
+    named.push("mdbook build book --dest-dir /srv/site/book".to_owned());
+    assert_eq!(dry("book", &["/srv/site/book"]), named);
 }
 
 #[test]
