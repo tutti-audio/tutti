@@ -62,7 +62,7 @@ fn a_resonance_is_finite_and_within_zero_to_one() {
         new: Resonance::new,
         get: Resonance::get,
         of: Some(Resonance::of),
-        valid: &[0.0, 0.3, 0.999_999, 1.0],
+        valid: &[0.0, 0.3, 0.999_999, 1.0 - f64::EPSILON, 1.0],
         invalid: &[
             -0.0000001,
             1.0000001,
