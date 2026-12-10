@@ -53,8 +53,7 @@ fn a_prepended_point_without_room_is_counted_not_grown_into() {
     assert!(points(11).is_empty());
 }
 
-/// A list of `queues` queues of `points` each, with no pool: the
-/// output list's layout.
+/// An input list of `queues` queues of `points` each, with no pool.
 fn unpooled(queues: usize, points: usize) -> ComWrapper<ParameterChangesImpl> {
     ParameterChangesImpl::with_queues(
         queues,
@@ -496,8 +495,7 @@ fn a_refill_past_the_lists_queues_drops_them_counted() {
 /// stages the next block is refused and counted, never a panic**: the host
 /// reached the queues with panicking borrows, so a plugin worker still reading
 /// a queue panicked the audio thread. Every staging call answers `Busy` / `None`
-/// and adds to
-/// [`busy`](ParameterChangesImpl::busy).
+/// and adds to [`busy`](ParameterChangesImpl::busy).
 ///
 /// A refill while the queue is held answers `Busy`; it does not panic with
 /// "already borrowed".
