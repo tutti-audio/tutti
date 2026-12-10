@@ -209,6 +209,7 @@ fn render_gate::RenderGate::begin_open
 fn render_gate::RenderGate::close
 fn render_gate::RenderGate::enter
 fn render_gate::RenderGate::hold_closed
+fn render_gate::RenderGate::in_flight
 fn render_gate::RenderGate::new
 fn render_gate::RenderGate::state
 fn render_gate::Transition::finish

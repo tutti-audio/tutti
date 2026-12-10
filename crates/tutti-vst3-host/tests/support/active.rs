@@ -17,8 +17,8 @@ use tutti_plugin_types::{
     Control, MainThreadMarker, MaxBlock, PluginError, Prepare, RenderMode, SampleRate, Samples,
     Wraps, Writes,
 };
-use tutti_units::Normalized;
 use tutti_units::ParamId;
+use tutti_units::{Losses, Normalized};
 use tutti_vst3_host::{
     InputEvents, Library, LoadOptions, ParameterChanges, ProcessFailed, ProcessMode,
     ProcessOutputRef, TransportInfo, Vst3Controller, Vst3Error, Vst3Loaded, Vst3Processor,
@@ -177,9 +177,11 @@ pub(crate) trait ActiveExt<T: Vst3Sample>: Sized {
     /// [`Vst3Processor::output_events_dropped`].
     fn output_events_dropped(&self) -> u64;
     /// [`Vst3Processor::param_points_dropped`].
-    fn param_points_dropped(&self) -> u64;
+    fn param_points_dropped(&self) -> Losses;
     /// [`Vst3Processor::output_param_points_dropped`].
-    fn output_param_points_dropped(&self) -> u64;
+    fn output_param_points_dropped(&self) -> Losses;
+    /// [`Vst3Processor::output_param_points_outside_block`].
+    fn output_param_points_outside_block(&self) -> Losses;
     /// [`Vst3Processor::stop`].
     fn stop(&mut self);
     /// The rate this activation runs at.
@@ -281,12 +283,16 @@ impl<T: Vst3Sample> ActiveExt<T> for Active<T> {
         self.processor_shared().output_events_dropped()
     }
 
-    fn param_points_dropped(&self) -> u64 {
+    fn param_points_dropped(&self) -> Losses {
         self.processor_shared().param_points_dropped()
     }
 
-    fn output_param_points_dropped(&self) -> u64 {
+    fn output_param_points_dropped(&self) -> Losses {
         self.processor_shared().output_param_points_dropped()
+    }
+
+    fn output_param_points_outside_block(&self) -> Losses {
+        self.processor_shared().output_param_points_outside_block()
     }
 
     fn stop(&mut self) {

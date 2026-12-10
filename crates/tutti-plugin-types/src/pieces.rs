@@ -44,8 +44,12 @@ impl Window {
         Offset::new(Samples::new(rest), self.len)
     }
 
-    /// [`offset`](Self::offset) for the `i32` frame of an SDK `sampleOffset`; a
-    /// negative frame is outside every window.
+    /// [`offset`](Self::offset) for the `i32` block frame an SDK `sampleOffset`
+    /// carries, answered as the window-relative `i32` the plugin is told: `None`
+    /// for a negative frame, one before the window's start or one at or past
+    /// its end. The window's end is judged here, against the window's own
+    /// length; [`block_offset`](Self::block_offset) is the other direction,
+    /// from the window-relative stamp back to a block offset.
     #[must_use]
     pub fn sample_offset(self, at: i32) -> Option<i32> {
         let at = Offset::new(
@@ -54,6 +58,18 @@ impl Window {
         )?;
         let rest = self.offset(at)?;
         Some(i32::try_from(rest.get()).unwrap_or(i32::MAX))
+    }
+
+    /// The inverse of [`sample_offset`](Self::sample_offset): a window-relative
+    /// `stamp` as a block [`Offset`], or `None` for a negative stamp or one at
+    /// or past the window's length. The bound is checked once, by
+    /// [`Offset::new`] against the window's end (`start + len`, at most the
+    /// block's); [`sample_offset`](Self::sample_offset) is the other direction.
+    #[must_use]
+    pub fn block_offset(self, stamp: i32) -> Option<Offset> {
+        let end = self.start.get().checked_add(self.len.get())?;
+        let frame = self.start.get().checked_add(usize::try_from(stamp).ok()?)?;
+        Offset::new(Samples::new(frame), Samples::new(end))
     }
 }
 
@@ -269,5 +285,20 @@ mod tests {
         assert_eq!(window().sample_offset(48), None);
         assert_eq!(window().sample_offset(-1), None);
         assert_eq!(Window::default().sample_offset(i32::MAX), Some(i32::MAX));
+    }
+
+    #[test]
+    fn sample_offset_of_block_offset_is_the_stamp_inside_the_window_and_none_outside() {
+        for stamp in [0, 1, 15] {
+            let at = window().block_offset(stamp).expect("inside");
+            assert_eq!(at.index(), 32 + stamp as usize);
+            assert_eq!(
+                window().sample_offset(i32::try_from(at.get()).unwrap()),
+                Some(stamp)
+            );
+        }
+        for stamp in [-1, 16, 17, i32::MAX] {
+            assert_eq!(window().block_offset(stamp), None, "stamp {stamp}");
+        }
     }
 }

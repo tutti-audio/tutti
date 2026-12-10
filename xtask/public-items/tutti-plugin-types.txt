@@ -529,6 +529,7 @@ fn parameters::ParameterInfo::with_unit
 fn parameters::PluginParamRange::bounds
 fn parameters::PluginParamRange::default_value
 fn pieces::Pieces::new
+fn pieces::Window::block_offset
 fn pieces::Window::offset
 fn pieces::Window::sample_offset
 fn pipeline::ChunkCounters::attach
@@ -579,6 +580,7 @@ fn points::PointPool::lend
 fn points::PointPool::new
 fn points::PointPool::storage
 fn points::PointPool::try_give_back
+fn points::replace_latest_by
 fn presets::PluginPreset::in_bank
 fn presets::PluginPreset::new
 fn presets::PresetId::number

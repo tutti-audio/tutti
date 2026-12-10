@@ -1,16 +1,16 @@
-//! `IParameterChanges`: a pool of preallocated queues the plugin reads (input)
-//! or fills through `addParameterData` (output) during one `process` call.
+//! The host's input `IParameterChanges`: a pool of preallocated queues the
+//! plugin reads during one `process` call. The list the plugin fills is
+//! [`OutputParameterChangesImpl`](super::OutputParameterChangesImpl).
 //!
 //! The list's state sits in an [`AudioThreadCell`] and each queue's in its own
-//! (see [`super::event_list`] and [`super::param_queue`]); the host takes every
+//! (see [`super::super::event_list`] and [`super::param_queue`]); the host takes every
 //! borrow with `try_` and skips the block, counted, when a plugin thread holds
 //! one ([`ParameterChangesImpl::try_begin`]).
 //! Queues are built once, one per parameter as the SDK's own host does
 //! (`ParameterChanges::setMaxParameters`): a block uses the first `live` of
 //! them and the rest stay allocated, so a block with fewer queues than the
 //! last frees nothing and the next with more allocates nothing. Past the
-//! queues nothing grows: a refill drops the surplus, counted, and the
-//! plugin's `addParameterData` returns null.
+//! queues nothing grows: a refill drops the surplus, counted.
 //!
 //! The host's input list pools its points in the chunk's layout
 //! (`ParameterChanges::point_layout`): each queue owns a floor of
@@ -21,7 +21,6 @@
 //! ([`points_dropped`](ParameterChangesImpl::points_dropped)).
 
 use super::Lost;
-use crate::guard::Out;
 use tutti_derive::OpaqueDebug;
 use tutti_rt::PanicTally;
 use vst3::Steinberg::Vst::{IParamValueQueue, IParameterChanges, IParameterChangesTrait};
@@ -32,31 +31,28 @@ use tutti_graph_node::Offset;
 use tutti_plugin_types::PointPool;
 use tutti_plugin_types::Window;
 use tutti_plugin_types::{ParameterChanges, ParameterPoint, ParameterQueue};
+use tutti_units::Normalized;
 use tutti_units::ParamId;
-use tutti_units::{Normalized, Samples};
 
 use tutti_rt::{AudioThreadCell, BorrowGuard};
 
-/// The host's `IParameterChanges`: a pool of preallocated queues the plugin
-/// reads (input) or fills through `addParameterData` (output) during one
-/// `process` call. Nothing allocates after construction.
+/// The host's input `IParameterChanges`: a pool of preallocated queues the
+/// plugin reads during one `process` call. Nothing allocates after
+/// construction.
 ///
 /// The host reaches the list only through [`try_begin`](Self::try_begin)'s
-/// [`ParamStaging`] (to stage a block) or
-/// [`fill_changes`](Self::fill_changes) (to read what the plugin
-/// wrote); both take `try_` borrows and count a refusal in
+/// [`ParamStaging`] (to stage a block); it takes `try_` borrows and counts a refusal in
 /// [`busy`](Self::busy), so a plugin thread still inside the list or one of
 /// its queues costs the host a skipped block, never a wait or a panic.
 #[derive(OpaqueDebug)]
 pub struct ParameterChangesImpl {
-    /// `live` and the point pool: what a plugin thread's `addParameterData` and
-    /// the host's staging both change.
+    /// `live` and the point pool: what the host's staging changes and a plugin
+    /// thread's reads share.
     inner: AudioThreadCell<Inner>,
     /// The pool of queues, built once and never resized, so the counts below
     /// read without a borrow. The first `inner.live` are this block's.
     queues: Box<[ComWrapper<ParamValueQueueImpl>]>,
-    /// Points a refill or `addParameterData` could not hand on whole. Atomic, not in
-    /// `inner`, so a COM entry that finds `inner` borrowed still counts its refusal.
+    /// Points a refill or `prepend` could not hand on whole.
     dropped: Lost,
     /// Calls the audio thread skipped because a plugin thread held the list or
     /// one of its queues ([`busy`](Self::busy)).
@@ -89,12 +85,9 @@ impl ParameterChangesImpl {
     /// contained by `panics`. Allocates; call it off the audio thread with
     /// every queue a block can carry.
     ///
-    /// The host's input list is laid out as the host's chunk is
+    /// The list is laid out as the host's chunk is
     /// (`ParameterChanges::point_layout` for the chunk's queues and room,
-    /// blocks of `room + 1`). The output list, which the plugin fills
-    /// through `addPoint` and so cannot borrow, has no per-chunk figure and
-    /// gives every queue [`MIN_POINT_ROOM`](super::MIN_POINT_ROOM) and no
-    /// pool.
+    /// blocks of `room + 1`).
     pub fn with_queues(
         queues: usize,
         floor: usize,
@@ -116,18 +109,16 @@ impl ParameterChangesImpl {
     /// Points the list could not hand on whole since it was built: a
     /// refill's points past a queue's room, or past its own floor with the
     /// pool spent (each point that gave way to its parameter's latest
-    /// value), and every point of a queue past the list's; the plugin's
-    /// `addPoint` past a queue's room and each `addParameterData` refused
-    /// (the output list). Zero while the host (or the plugin) stays within
-    /// the room the list was built for.
+    /// value), every point of a queue past the list's, and each point
+    /// [`prepend`](ParamStaging::prepend) or
+    /// [`count_unheld`](Self::count_unheld) could not place. Zero while the host
+    /// stays within the room the list was built for.
     pub fn points_dropped(&self) -> u64 {
-        let added: u64 = self.queues.iter().map(|q| q.points_dropped()).sum();
-        self.dropped.get() + added
+        self.dropped.get()
     }
 
     /// How many calls the host skipped because a plugin thread held the list
-    /// or one of its queues ([`try_begin`](Self::try_begin),
-    /// [`fill_changes`](Self::fill_changes)).
+    /// or one of its queues ([`try_begin`](Self::try_begin)).
     pub fn busy(&self) -> u64 {
         self.busy.get()
     }
@@ -206,51 +197,6 @@ impl ParameterChangesImpl {
         all
     }
 
-    /// Appends the plugin's emitted parameter changes to a caller-supplied
-    /// pooled [`ParameterChanges`], each point `start` frames later: the
-    /// frames of the block that precede the call's own. The caller clears `out`
-    /// ([`ParameterChanges::clear`], which hands its queues back to its spares
-    /// with their point storage kept) once per block, so a block rendered in
-    /// several calls collects every call's points in order, and for an `out`
-    /// built [`ParameterChanges::reserved`] this never allocates: past a
-    /// queue's room with `out`'s pool spent, the queue keeps the parameter's
-    /// latest value, counted in [`ParameterChanges::points_overflowed`].
-    ///
-    /// `false`, counted in [`busy`](Self::busy) (which also counts the refused
-    /// [`try_begin`](Self::try_begin)s, so a caller reports a refused read from
-    /// this answer, not from `busy`'s change), while a plugin thread is
-    /// inside the list or one of its queues: the read yields nothing, and `out`
-    /// keeps what it held before the call ([`ParameterChanges::append_all_or_none`]),
-    /// the points of the calls before this one.
-    #[must_use = "a refused read yields nothing"]
-    pub fn fill_changes(&self, out: &mut ParameterChanges, start: Samples) -> bool {
-        let start = u32::try_from(start.get()).unwrap_or(u32::MAX);
-        let read = out.append_all_or_none(|out| {
-            let Some(inner) = self.inner.try_borrow() else {
-                self.count_busy();
-                return None;
-            };
-            for queue in self.queues.iter().take(inner.live) {
-                let Some(state) = queue.try_stage() else {
-                    self.count_busy();
-                    return None;
-                };
-                // The plugin answered with a bare `ParamID`, and VST3 ids are opaque: tag it.
-                let param_id = state.param_id();
-                state.for_each_point(|point| {
-                    // The block is not known here, as in `addPoint`: any frame is in range.
-                    let at = Offset::clamped(
-                        point.sample_offset.get().saturating_add(start),
-                        Samples::new(i32::MAX as usize),
-                    );
-                    out.add_change(param_id, at, point.value);
-                });
-            }
-            Some(())
-        });
-        read.is_some()
-    }
-
     /// Counts the points of `changes` that `block` holds none of (a frame past
     /// its end) as dropped ([`points_dropped`](Self::points_dropped)): the
     /// block's pieces are windows of it, so no call is handed such a point.
@@ -281,11 +227,9 @@ impl ParameterChangesImpl {
         self.queues.len()
     }
 
-    /// A hold on queue `index` as a plugin thread inside `getPoint` has one,
-    /// for a conformance test of what the host does while the plugin holds it.
-    #[cfg(any(test, feature = "conformance"))]
-    #[doc(hidden)]
-    pub fn hold_queue_as_plugin(&self, index: usize) -> impl Sized + '_ {
+    /// A hold on queue `index` as a plugin thread inside `getPoint` has one.
+    #[cfg(test)]
+    pub(crate) fn hold_queue_as_plugin(&self, index: usize) -> impl Sized + '_ {
         self.queues[index].hold_as_plugin()
     }
 }
@@ -442,13 +386,13 @@ impl ParamStaging<'_> {
     }
 }
 
-/// Every entry point takes its borrow with `try_`: a plugin whose worker
+/// Every reading entry point takes its borrow with `try_`: a plugin whose worker
 /// threads read the list during `process` share the borrow, and one that
-/// reads it while another of its threads adds to it gets the method's failure
-/// value (zero, null), where a panicking borrow would unwind into the
-/// plugin's C++ frame and abort the process.
+/// reads it while the host stages gets the method's failure value (zero,
+/// null), where a panicking borrow would unwind into the plugin's C++ frame
+/// and abort the process.
 impl IParameterChangesTrait for ParameterChangesImpl {
-    /// Zero while another thread is adding to the list.
+    /// Zero while the host stages the list.
     unsafe fn getParameterCount(&self) -> i32 {
         self.panics.run(0, || {
             self.inner
@@ -457,7 +401,7 @@ impl IParameterChangesTrait for ParameterChangesImpl {
         })
     }
 
-    /// Null while another thread is adding to the list.
+    /// Null while the host stages the list.
     unsafe fn getParameterData(&self, index: i32) -> *mut IParamValueQueue {
         self.panics.run(std::ptr::null_mut(), || {
             let Some(inner) = self.inner.try_borrow() else {
@@ -477,59 +421,17 @@ impl IParameterChangesTrait for ParameterChangesImpl {
         })
     }
 
-    /// The queue for `id` this block, as the SDK's own host answers: the
-    /// live one already filed under `id`, or the next of the list's queues,
-    /// emptied for it. Past the list's queues it returns null, the failure
-    /// the SDK's samples check for (`again.cpp`), counted in
-    /// [`points_dropped`](ParameterChangesImpl::points_dropped); it never
-    /// allocates, as the plugin calls it on the audio thread. It also returns
-    /// null, counted when the count is free, while another thread reads or adds
-    /// to the list.
-    unsafe fn addParameterData(&self, id: *const u32, index: *mut i32) -> *mut IParamValueQueue {
-        // SAFETY: a COM out-parameter: null or valid for this call.
-        let index = unsafe { Out::new(index) };
-        self.panics.run(std::ptr::null_mut(), || {
-            if id.is_null() {
-                return std::ptr::null_mut();
-            }
-            // SAFETY: `id` is non-null (checked above) and, by the ABI, valid for
-            // a read of one `ParamID` for this call.
-            let param_id = ParamId::new(unsafe { *id });
-            let Some(mut inner) = self.inner.try_borrow_mut() else {
-                self.count_dropped(1);
-                return std::ptr::null_mut();
-            };
-            let live = inner.live;
-            let at = match self.queues[..live]
-                .iter()
-                .position(|q| q.try_param_id() == Some(param_id))
-            {
-                Some(at) => at,
-                None if live < self.queues.len() => {
-                    let Some(mut state) = self.queues[live].try_stage() else {
-                        self.count_dropped(1);
-                        return std::ptr::null_mut();
-                    };
-                    state.reset(param_id);
-                    inner.live = live + 1;
-                    live
-                }
-                None => {
-                    self.count_dropped(1);
-                    return std::ptr::null_mut();
-                }
-            };
-            index.set(i32::try_from(at).unwrap_or(i32::MAX));
-            self.queues[at]
-                .as_com_ref::<IParamValueQueue>()
-                .map_or(std::ptr::null_mut(), |r| r.as_ptr())
-        })
+    /// Null: the list is the host's input, which the plugin reads and never
+    /// writes (it adds its changes to the output list,
+    /// [`OutputParameterChangesImpl`](super::OutputParameterChangesImpl)).
+    unsafe fn addParameterData(&self, _id: *const u32, _index: *mut i32) -> *mut IParamValueQueue {
+        std::ptr::null_mut()
     }
 }
 
 /// Raw `IParameterChanges*` for `ProcessData`, or null if the wrapper can't
-/// expose the interface. Used by the realtime `process` path for both the
-/// input and output parameter-change slots.
+/// expose the interface. Used by the realtime `process` path for the input
+/// parameter-change slot.
 pub(crate) fn param_changes_ptr(
     changes: &ComWrapper<ParameterChangesImpl>,
 ) -> *mut IParameterChanges {

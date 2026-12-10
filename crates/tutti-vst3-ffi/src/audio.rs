@@ -13,7 +13,10 @@ use vst3::Steinberg::Vst::{
 use vst3::{ComPtr, ComWrapper};
 
 use crate::bus_buffers::BoundBuses;
-use crate::com::{EventList, ParameterChangesImpl, event_list_ptr, param_changes_ptr};
+use crate::com::{
+    EventList, OutputParameterChangesImpl, ParameterChangesImpl, event_list_ptr,
+    output_param_changes_ptr, param_changes_ptr,
+};
 use crate::error::{Vst3Error, check};
 use crate::types::ProcessMode;
 
@@ -231,7 +234,7 @@ pub struct ProcessIo<'a> {
     /// optional in `ProcessData` (ivstaudioprocessor.h).
     pub input_params: &'a ComWrapper<ParameterChangesImpl>,
     /// The parameter changes the plugin writes.
-    pub output_params: &'a ComWrapper<ParameterChangesImpl>,
+    pub output_params: &'a ComWrapper<OutputParameterChangesImpl>,
     /// The transport and time.
     pub context: &'a mut ProcessContext,
     /// The setup the plugin was given, which the conformance observer reports
@@ -310,7 +313,7 @@ impl AudioSide {
             inputs: io.inputs.finish(),
             outputs: io.outputs.finish(),
             inputParameterChanges: param_changes_ptr(io.input_params),
-            outputParameterChanges: param_changes_ptr(io.output_params),
+            outputParameterChanges: output_param_changes_ptr(io.output_params),
             inputEvents: event_list_ptr(io.input_events),
             outputEvents: event_list_ptr(io.output_events),
             processContext: io.context,
@@ -338,7 +341,7 @@ pub struct FlushIo<'a> {
     /// The parameter changes to deliver.
     pub input_params: &'a ComWrapper<ParameterChangesImpl>,
     /// The parameter changes the plugin writes, which a flush ignores.
-    pub output_params: &'a ComWrapper<ParameterChangesImpl>,
+    pub output_params: &'a ComWrapper<OutputParameterChangesImpl>,
 }
 
 impl AudioSide {
@@ -370,7 +373,7 @@ impl AudioSide {
             inputs: std::ptr::null_mut(),
             outputs: std::ptr::null_mut(),
             inputParameterChanges: param_changes_ptr(io.input_params),
-            outputParameterChanges: param_changes_ptr(io.output_params),
+            outputParameterChanges: output_param_changes_ptr(io.output_params),
             inputEvents: std::ptr::null_mut(),
             outputEvents: std::ptr::null_mut(),
             processContext: std::ptr::null_mut(),
@@ -523,7 +526,7 @@ mod tests {
         in_events: ComWrapper<EventList>,
         out_events: ComWrapper<EventList>,
         in_params: ComWrapper<ParameterChangesImpl>,
-        out_params: ComWrapper<ParameterChangesImpl>,
+        out_params: ComWrapper<OutputParameterChangesImpl>,
     }
 
     fn rig(width: SampleWidth, max_block: usize) -> Rig {
@@ -557,10 +560,9 @@ mod tests {
                 PointPool::default(),
                 tutti_fixtures::panic_tally(),
             ),
-            out_params: ParameterChangesImpl::with_queues(
+            out_params: OutputParameterChangesImpl::with_queues(
                 1,
                 16,
-                PointPool::default(),
                 tutti_fixtures::panic_tally(),
             ),
         }

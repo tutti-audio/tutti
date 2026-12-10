@@ -118,7 +118,7 @@ use std::time::Duration;
 use tutti_au_ffi::Property;
 use tutti_au_ffi::property::{BypassEffect, Latency, PresentPreset};
 use tutti_platform::Instant;
-use tutti_rt::Mutex;
+use tutti_rt::{Mutex, RenderGate};
 
 mod support;
 use support::corpus::{DELAY, DISTORTION, MULTI_CHANNEL_MIXER, N_BAND_EQ};
@@ -813,7 +813,7 @@ fn the_mixer_strip_arity_differs_between_input_and_output_scope() {
 #[test]
 fn is_recording_and_is_cycling_read_their_own_flags() {
     for (recording, cycling) in [(false, false), (true, false), (false, true), (true, true)] {
-        let state = TransportState::new(tutti_fixtures::panic_tally());
+        let state = TransportState::new(tutti_fixtures::panic_tally(), Arc::new(RenderGate::new()));
         let mut info = TransportInfo::new(tutti_units::SampleRate::SR_48K)
             .playing(true)
             .recording(recording);
@@ -856,7 +856,7 @@ fn is_recording_and_is_cycling_read_their_own_flags() {
 /// would make a plugin arm itself on load.
 #[test]
 fn a_fresh_transport_state_is_stopped() {
-    let state = TransportState::new(tutti_fixtures::panic_tally());
+    let state = TransportState::new(tutti_fixtures::panic_tally(), Arc::new(RenderGate::new()));
     assert!(!state.is_playing(), "a fresh transport is stopped");
     assert!(!state.is_recording(), "a fresh transport is not recording");
     assert!(!state.is_cycling(), "a fresh transport is not cycling");
