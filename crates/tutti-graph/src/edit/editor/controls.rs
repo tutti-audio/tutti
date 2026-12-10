@@ -11,7 +11,7 @@ use super::{CommitError, Editor, write};
 use crate::EdgeId;
 use crate::model::bus_edge::{BusOutputPort, NodeBus};
 use crate::model::gain::{EdgeFade, EdgeGain, EdgeGainError, GainCell};
-use crate::model::mode::{MixError, ModeCell, ModeError, NodeMix, NodeMode};
+use crate::model::mode::{MixError, ModeCell, ModeError, NodeMode};
 use crate::model::param_cells::{
     EffectiveCell, MixIn, ParamIn, ParamRangeError, RangedInput, range_view,
 };
@@ -548,16 +548,12 @@ impl<F: Float> Editor<F> {
     /// # Errors
     ///
     /// [`MixError::NoSuchNode`] when the spec has no node at `key`,
-    /// [`MixError::OutOfRange`] for a mix that is NaN or outside `0..=1`
-    /// (make one with [`Mix::new_clamped`]), [`MixError::Unplaced`] for a mix
+    /// [`MixError::Unplaced`] for a mix
     /// short of [`Mix::WET`] on a node with no pass
     /// ([`check_pass`](Self::check_pass)); nothing changes.
     pub fn set_mix(&mut self, key: NodeKey, mix: Mix) -> Result<(), MixError> {
         if !self.spec.topology.nodes.contains_key(&key) {
             return Err(MixError::NoSuchNode { node: key });
-        }
-        if !NodeMix::is_sound(mix) {
-            return Err(MixError::OutOfRange);
         }
         if mix != Mix::WET
             && let Err(error) = self.check_pass(key)

@@ -10,18 +10,19 @@
 //!
 //! # Some units are labels, some are checked
 //!
-//! A `unit!` type is a name on a float, not a validated value: `Mix::new(-3.0)`
+//! A `unit!` type is a name on a float, not a validated value: `Confidence::new(-3.0)`
 //! builds. The range such a type documents is what its named constructors and
 //! methods produce (`new_clamped`, `wrapped`, `wrap`), not what a value built
 //! with `new` holds. The range-checked units (`new` returns an `Option`) are
-//! [`Bpm`], [`Bipolar`], [`Pan`], [`Balance`], [`Spread`], [`Feedback`], [`BitDepth`] and
+//! [`Bpm`], [`Bipolar`], [`Pan`], [`Balance`], [`Spread`], [`Feedback`], [`Mix`], [`BitDepth`] and
 //! [`HoldFactor`], which no hand-built value leaves. Those with a declared
 //! neutral also saturate through [`Unit::from_raw`], a NaN reading the neutral
 //! and an infinity the nearer bound.
 //!
 //! # Non-finite input
 //!
-//! One rule for every `new_clamped` (the units `unit!` builds): a NaN comes out as
+//! One rule for every `new_clamped` (`Confidence`, `Correlation`, `StereoBalance`, `Velocity`,
+//! `StretchFactor`, `CompressionRatio` and `Q`, the units `unit!` builds): a NaN comes out as
 //! NaN, and an infinity saturates at the bound on its side (an unbounded side stays
 //! infinite). A constructor never invents a finite value for a NaN, so a caller that guards
 //! non-finite values downstream, by holding the last good one, still sees the
@@ -82,8 +83,8 @@ use crate::samples::Samples;
 
 pub use amounts::{
     Balance, BalanceOutOfRange, Bipolar, BipolarOutOfRange, BitDepth, BitDepthOutOfRange, Drive,
-    Feedback, FeedbackOutOfRange, Mix, Pan, PanOutOfRange, Spread, SpreadOutOfRange, StereoWidth,
-    StereoWidthOutOfRange,
+    Feedback, FeedbackOutOfRange, Mix, MixOutOfRange, Pan, PanOutOfRange, Spread, SpreadOutOfRange,
+    StereoWidth, StereoWidthOutOfRange,
 };
 pub use angles::{
     ArcDegrees, Azimuth, Direction, Elevation, ElevationOutOfRange, Phase, PhaseIncrement,

@@ -145,7 +145,7 @@ impl SpringControls {
         } else {
             d.tone.get()
         };
-        let dispersion = Mix::new_clamped(self.dispersion.get());
+        let dispersion = self.dispersion;
         (Seconds::new(decay), Hz::new(tone), dispersion)
     }
 }

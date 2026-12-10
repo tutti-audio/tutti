@@ -159,7 +159,7 @@ fn the_schroeder_integral_falls_60_db_in_the_designed_rt60() {
         for diffusion in [0.0, 1.0] {
             let c = still(|c| {
                 c.decay = [Seconds::new(rt60); 3];
-                c.diffusion = Mix::new(diffusion);
+                c.diffusion = Mix::clamped(diffusion);
             });
             let (mut bank, mut ramps) = at_rest(&l, RATE, &c);
             let frames = (2.0 * rt60 * RATE.get()) as usize;
@@ -221,7 +221,7 @@ fn each_band_decays_at_its_designed_rt60() {
     let l = layout(2);
     let c = still(|c| {
         c.decay = [Seconds::new(1.5), Seconds::new(3.0), Seconds::new(0.6)];
-        c.diffusion = Mix::new(0.0);
+        c.diffusion = Mix::of(0.0);
         c.pre_delay = Seconds::ZERO;
         c.width = StereoWidth::of(1.0);
         c.wet = Db::UNITY;
@@ -277,12 +277,12 @@ fn each_band_decays_at_its_designed_rt60() {
 #[test]
 fn a_frozen_network_keeps_its_energy() {
     let l = layout(8);
-    let c = controls(|c| c.diffusion = Mix::new(1.0));
+    let c = controls(|c| c.diffusion = Mix::of(1.0));
     let (mut bank, mut ramps) = at_rest(&l, RATE, &c);
     run(&mut bank, &mut ramps, &noise(1, 24_000), 64);
     bank.retarget(
         &mut ramps,
-        &controls(|c| c.diffusion = Mix::new(1.0)),
+        &controls(|c| c.diffusion = Mix::of(1.0)),
         &FROZEN,
     );
     // Past the ramp to the frozen gains.
@@ -302,7 +302,7 @@ fn a_frozen_network_keeps_its_energy() {
 #[test]
 fn a_diffusion_ramp_keeps_a_frozen_tails_energy() {
     let l = layout(8);
-    let at = |diffusion: f64| still(|c| c.diffusion = Mix::new(diffusion));
+    let at = |diffusion: f64| still(|c| c.diffusion = Mix::clamped(diffusion));
     let (mut bank, mut ramps) = at_rest(&l, RATE, &at(0.0));
     run(&mut bank, &mut ramps, &noise(5, 48_000), 64);
     bank.retarget(&mut ramps, &at(0.0), &FROZEN);
@@ -326,7 +326,7 @@ fn a_diagonal_network_is_the_identity_a_comb_a_line_with_a_positive_sign() {
     let l = layout(8);
     let c = still(|c| {
         c.decay = [Seconds::new(2.0); 3];
-        c.diffusion = Mix::new(0.0);
+        c.diffusion = Mix::of(0.0);
         c.pre_delay = Seconds::ZERO;
         c.width = StereoWidth::of(1.0);
     });
@@ -412,8 +412,8 @@ fn any_split_of_the_stream_gives_the_same_bits() {
     let a = controls(|_| {});
     let b = controls(|c| {
         c.decay = [Seconds::new(4.0), Seconds::new(5.0), Seconds::new(2.0)];
-        c.size = Mix::new(0.8);
-        c.diffusion = Mix::new(0.3);
+        c.size = Mix::of(0.8);
+        c.diffusion = Mix::of(0.3);
         c.pre_delay = Seconds::new(0.01);
         c.rate = Hz::new(3.0);
         c.width = StereoWidth::of(0.5);
@@ -591,7 +591,7 @@ fn the_reported_tail_covers_the_ring_out_of_the_worst_inputs() {
             two,
             controls(|c| {
                 c.decay = [Seconds::new(0.05); 3];
-                c.size = Mix::new(0.0);
+                c.size = Mix::of(0.0);
             }),
             &rates,
         ),
@@ -601,7 +601,7 @@ fn the_reported_tail_covers_the_ring_out_of_the_worst_inputs() {
             two,
             controls(|c| {
                 c.decay = [Seconds::new(2.0); 3];
-                c.size = Mix::new(1.0);
+                c.size = Mix::of(1.0);
                 c.pre_delay = MAX_PRE_DELAY;
             }),
             &rates,
@@ -612,7 +612,7 @@ fn the_reported_tail_covers_the_ring_out_of_the_worst_inputs() {
             two,
             still(|c| {
                 c.decay = [Seconds::new(2.0); 3];
-                c.size = Mix::new(0.0);
+                c.size = Mix::of(0.0);
             }),
             &one,
         ),
@@ -664,8 +664,8 @@ fn the_reported_tail_covers_the_ring_out_of_the_worst_inputs() {
             two,
             controls(|c| {
                 c.decay = [Seconds::new(2.0); 3];
-                c.size = Mix::new(1.0);
-                c.diffusion = Mix::new(0.0);
+                c.size = Mix::of(1.0);
+                c.diffusion = Mix::of(0.0);
             }),
             &rates,
         ),
@@ -675,7 +675,7 @@ fn the_reported_tail_covers_the_ring_out_of_the_worst_inputs() {
             Seconds::new(8.0),
             controls(|c| {
                 c.decay = [Seconds::new(8.0); 3];
-                c.size = Mix::new(1.0);
+                c.size = Mix::of(1.0);
             }),
             &slow,
         ),
@@ -736,8 +736,8 @@ fn the_reported_tail_covers_the_ring_out_where_the_echoes_of_lines_sum() {
             eight,
             still(|c| {
                 c.decay = [eight; 3];
-                c.size = Mix::new(0.0);
-                c.diffusion = Mix::new(0.0);
+                c.size = Mix::of(0.0);
+                c.diffusion = Mix::of(0.0);
             }),
             &slow,
         ),
@@ -747,7 +747,7 @@ fn the_reported_tail_covers_the_ring_out_where_the_echoes_of_lines_sum() {
             two,
             controls(|c| {
                 c.decay = [two; 3];
-                c.size = Mix::new(1.0);
+                c.size = Mix::of(1.0);
             }),
             &one,
         ),
@@ -936,7 +936,7 @@ fn a_size_on_the_move_keeps_its_rt60_in_every_band() {
     let bands = |size: f64| {
         still(|c| {
             c.decay = [Seconds::new(1.5), Seconds::new(3.0), Seconds::new(0.6)];
-            c.size = Mix::new(size);
+            c.size = Mix::clamped(size);
         })
     };
     let (mut bank, mut ramps) = at_rest(&l, RATE, &bands(1.0));
@@ -1021,8 +1021,8 @@ fn the_tail_owes_the_pre_delay_still_to_fall() {
 fn a_length_moves_half_a_frame_a_chunk_and_lands_exactly() {
     let l = layout(8);
     let (a, b) = (
-        still(|c| c.size = Mix::new(0.2)),
-        still(|c| c.size = Mix::new(0.3)),
+        still(|c| c.size = Mix::of(0.2)),
+        still(|c| c.size = Mix::of(0.3)),
     );
     let (mut bank, mut ramps) = at_rest(&l, RATE, &a);
     let (from, to) = (
@@ -1133,7 +1133,7 @@ fn an_f64_fdn_is_linear() {
     let y: Vec<f64> = x.iter().rev().map(|v| v - 0.3).collect();
     let (a, b) = (1.0 / 3.0, -std::f64::consts::PI / 7.0);
     let mix: Vec<f64> = x.iter().zip(&y).map(|(x, y)| a * x + b * y).collect();
-    let c = still(|c| c.diffusion = Mix::new(0.6));
+    let c = still(|c| c.diffusion = Mix::of(0.6));
     let l = layout(8);
     let render = |input: &[f64]| {
         let mut bank = FdnBank::<f64, FdnLayout>::new(&l, RATE);
@@ -1213,8 +1213,8 @@ fn the_longest_decay_at_192_khz_on_the_shortest_line_holds_its_closed_form_rt60_
     let l = FdnLayout::new(2, decay).unwrap();
     let c = still(|c| {
         c.decay = [decay.get(); 3];
-        c.size = Mix::new(0.0);
-        c.diffusion = Mix::new(0.0);
+        c.size = Mix::of(0.0);
+        c.diffusion = Mix::of(0.0);
     });
     let frames_per_line = fdn_of(&design(&l, rate, &c)).lines[0].length.get() as usize;
     let trips = (decay.get().get() * rate.get() / frames_per_line as f64) as usize - 2;
@@ -1282,7 +1282,7 @@ fn at_zero_cents_the_echoes_are_the_feedback_and_its_delayed_copy() {
     let k = 0.5;
     let c = still(|c| {
         c.decay = [Seconds::new(2.0); 3];
-        c.diffusion = Mix::new(0.0);
+        c.diffusion = Mix::of(0.0);
         c.pre_delay = Seconds::ZERO;
         c.width = StereoWidth::of(1.0);
         c.wet = Db::UNITY;
@@ -1549,7 +1549,7 @@ fn the_design_holds_each_lines_peak_response_to_its_longest_band() {
     let mut worst_short = 0.0f64;
     let mut check = |rate: SampleRate, size: f64, d: [f64; 3], points: u32| {
         let c = controls(|c| {
-            c.size = Mix::new(size);
+            c.size = Mix::clamped(size);
             c.decay = d.map(Seconds::new);
         });
         let n = design(&layout, rate, &c);
@@ -1632,7 +1632,7 @@ fn a_profile_that_rises_decays_no_slower_at_its_peak_than_its_longest_band() {
     let l = FdnLayout::new(2, MaxDecay::new(Seconds::new(2.0)).unwrap()).unwrap();
     let c = still(|c| {
         c.decay = [Seconds::new(2.0), Seconds::new(0.05), Seconds::new(2.0)];
-        c.diffusion = Mix::new(0.0);
+        c.diffusion = Mix::of(0.0);
         c.pre_delay = Seconds::ZERO;
         c.width = StereoWidth::of(1.0);
         c.wet = Db::UNITY;
@@ -1718,8 +1718,8 @@ fn the_tail_of_any_controls_is_under_the_layouts_ceiling() {
                     for size in [0.0, 0.5, 1.0] {
                         let c = controls(|c| {
                             c.decay = [a, b, d].map(Seconds::new);
-                            c.size = Mix::new(size);
-                            c.diffusion = Mix::new(1.0);
+                            c.size = Mix::clamped(size);
+                            c.diffusion = Mix::of(1.0);
                             c.modulation = Bipolar::of(1.0);
                             c.pre_delay = MAX_PRE_DELAY;
                         });

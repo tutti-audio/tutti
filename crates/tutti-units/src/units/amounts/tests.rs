@@ -7,8 +7,8 @@ use super::*;
 /// - `Bipolar + Bipolar`, `Bipolar * f64` — a sum or a scaled amount can leave
 ///   `-1..=1`. Do the arithmetic on the raw number and call `Bipolar::new` (or
 ///   `clamped`). `Neg` stays: the other sign of an amount is in range.
-/// - `Mix + Mix`, `Mix * f64` — a blend *position* does
-///   not compose or scale; half of a crossfade point is not a crossfade
+/// - `Mix + Mix`, `Mix * f64`, `-Mix` — a blend *position* does
+///   not compose, scale or negate (the derive emits `Neg` only for a symmetric range); half of a crossfade point is not a crossfade
 ///   point. (`Bipolar` has a sign, and its own range check — that is the difference
 ///   between a position and a signed magnitude.)
 /// - `Pan * f64`, `Pan + Pan` — a position on a segment, so the same argument
@@ -36,14 +36,6 @@ use super::*;
 /// The body is empty and this test cannot fail; see the note in `units/tests.rs`.
 #[test]
 fn omitted_operators_are_documented() {}
-
-#[test]
-fn mix_clamps_into_range_and_refuses_to_scale() {
-    assert_eq!(Mix::new_clamped(1.5), Mix::WET);
-    assert_eq!(Mix::new_clamped(-0.5), Mix::DRY);
-    // `Mix * f64` and `Mix + Mix` are deliberately absent — see the
-    // omission ledger.
-}
 
 #[test]
 fn cross_coupled_feedback_is_bounded_as_a_pair() {

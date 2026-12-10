@@ -379,10 +379,10 @@ fn a_bounce_ends_at_the_tail_the_reverb_reports_for_its_room() {
             .key::<tutti_nodes::FreeverbConfig>(&"verb")
             .expect("declared");
         session
-            .set(verb.room_size().to(tutti_units::Mix::new(room)))
+            .set(verb.room_size().to(tutti_units::Mix::clamped(room)))
             .unwrap();
         let controls = tutti_nodes::FreeverbControls {
-            room: tutti_units::Mix::new(room),
+            room: tutti_units::Mix::clamped(room),
             ..tutti_nodes::FreeverbControls::GENERAL_MIDI
         };
         let Tail::Finite(report) = bank.tail_of(&controls) else {

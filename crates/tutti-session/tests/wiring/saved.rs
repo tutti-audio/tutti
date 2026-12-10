@@ -239,7 +239,7 @@ fn a_removed_nodes_mode_mix_and_sync_are_found_by_its_node() {
         .unwrap();
     let delay = s.key::<DelayConfig>(&"delay").unwrap();
     s.set((
-        delay.mix().to(Mix::new(0.5)),
+        delay.mix().to(Mix::of(0.5)),
         delay.sync().to(DelaySync::Synced),
     ))
     .unwrap();

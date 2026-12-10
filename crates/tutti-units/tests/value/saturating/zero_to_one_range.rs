@@ -1,12 +1,12 @@
-//! `Spread` and `Resonance`, the units over `0.0..=1.0`, and `Feedback`, over `0.0..=0.99`, keep the range-checked contract: `new`
+//! `Spread`, `Resonance` and `Mix`, the units over `0.0..=1.0`, and `Feedback`, over `0.0..=0.99`, keep the range-checked contract: `new`
 //! refuses, `TryFrom` and serde agree with it, and `Unit::from_raw` saturates.
 
 #[cfg(feature = "serde")]
 use tutti_fixtures::check_range_serde;
 use tutti_fixtures::{RangeContract, check_range_contract};
 use tutti_units::{
-    Feedback, FeedbackOutOfRange, Interval, Resonance, ResonanceOutOfRange, Spread,
-    SpreadOutOfRange, Unit,
+    Feedback, FeedbackOutOfRange, Interval, Mix, MixOutOfRange, Resonance, ResonanceOutOfRange,
+    Spread, SpreadOutOfRange, Unit,
 };
 
 /// A spread is finite and within `0.0..=1.0`, both ends included.
@@ -146,4 +146,57 @@ fn the_default_is_none_and_the_ceiling_decays() {
     assert_eq!(Feedback::default(), Feedback::NONE);
     assert_eq!(Feedback::new(0.0), Some(Feedback::default()));
     assert!(Feedback::MAX_STABLE.get() < 1.0);
+}
+
+/// A mix is finite and within `0.0..=1.0`, both ends included.
+#[test]
+fn a_mix_is_finite_and_within_zero_to_one() {
+    let c = RangeContract {
+        new: Mix::new,
+        get: Mix::get,
+        of: Some(Mix::of),
+        valid: &[0.0, f64::MIN_POSITIVE, 0.5, 1.0],
+        invalid: &[
+            -f64::MIN_POSITIVE,
+            1.0000001,
+            2.0,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            f64::NAN,
+        ],
+    };
+    check_range_contract(&c);
+    #[cfg(feature = "serde")]
+    check_range_serde(&c);
+    assert_eq!(Mix::try_from(1.5), Err(MixOutOfRange(1.5)));
+    assert_eq!(Mix::new(0.0), Some(Mix::DRY));
+    assert_eq!(Mix::new(1.0), Some(Mix::WET));
+}
+
+/// `from_raw` holds the range whatever it is handed: a value past an end lands on that end,
+/// an infinity on its nearer end, and a NaN reads the neutral, which is wet.
+#[test]
+fn a_mix_from_raw_saturates_and_a_nan_reads_wet() {
+    assert_eq!(Mix::from_raw(1.5), Mix::WET);
+    assert_eq!(Mix::from_raw(-0.5), Mix::DRY);
+    assert_eq!(Mix::from_raw(f64::INFINITY), Mix::WET);
+    assert_eq!(Mix::from_raw(f64::NEG_INFINITY), Mix::DRY);
+    assert_eq!(Mix::from_raw(f64::NAN), Mix::WET);
+    assert_eq!(Mix::from_raw(0.25).get(), 0.25);
+}
+
+/// The default is wet, the node as it is, and it is a valid value; the ends are the consts.
+#[test]
+fn a_mix_default_is_the_valid_wet() {
+    assert_eq!(Mix::default(), Mix::WET);
+    assert_eq!(Mix::new(1.0), Some(Mix::default()));
+    assert_eq!((Mix::DRY, Mix::WET), (Mix::MIN, Mix::MAX));
+}
+
+/// The type orders by its raw.
+#[test]
+fn a_mix_orders_by_its_raw() {
+    assert!(Mix::DRY < Mix::WET);
+    assert_eq!(Mix::DRY.min(Mix::WET), Mix::DRY);
+    assert_eq!(Mix::of(0.5).clamp(Mix::DRY, Mix::of(0.25)), Mix::of(0.25));
 }

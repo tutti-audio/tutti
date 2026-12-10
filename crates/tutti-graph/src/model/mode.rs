@@ -219,13 +219,6 @@ impl NodeMix {
             circular => circular,
         }
     }
-
-    /// Whether `mix` can be one: finite and in `0..=1` (what
-    /// [`Mix::new_clamped`] makes).
-    #[must_use]
-    pub(crate) fn is_sound(mix: Mix) -> bool {
-        (0.0..=1.0).contains(&mix.get())
-    }
 }
 
 /// Why [`Editor::set_mix`](crate::Editor::set_mix) refused.
@@ -238,10 +231,6 @@ pub enum MixError {
         /// The key.
         node: NodeKey,
     },
-    /// The mix is not in `0..=1` (or is NaN): a blend position off the ends of
-    /// the blend, which is [`Mix::new_clamped`]'s to make, not the graph's.
-    #[error("a mix must be in 0..=1")]
-    OutOfRange,
     /// A mix short of [`Mix::WET`] on a node with no pass
     /// ([`PassError`](crate::PassError)): its dry side would be a guess.
     #[error("node {} cannot be mixed with its input: {error}", .node.0)]
@@ -327,7 +316,7 @@ impl ModeCell {
     /// The mix now. Wait-free.
     #[inline]
     pub(crate) fn load_mix(&self) -> Mix {
-        Mix::new(self.mix.load(Ordering::Acquire))
+        Mix::clamped(self.mix.load(Ordering::Acquire))
     }
 }
 
@@ -1118,7 +1107,7 @@ mod tests {
 
     /// A unit of `shape` at `mix`, steady Active, after the block's snapshot.
     fn at(shape: &Shape, mix: f64) -> (ModeCell, ModeState<f32>) {
-        let cell = ModeCell::new(NodeMode::Active, Mix::new(mix), &mut Collector::new());
+        let cell = ModeCell::new(NodeMode::Active, Mix::clamped(mix), &mut Collector::new());
         let mut state = ModeState::new(cell.clone(), shape, 64);
         state.snapshot();
         (cell, state)
@@ -1198,7 +1187,7 @@ mod tests {
     #[test]
     fn the_mix_advances_every_block_called_or_not() {
         let (cell, mut state) = at(&shape(0), 1.0);
-        cell.store_mix(Mix::new(0.25));
+        cell.store_mix(Mix::of(0.25));
         state.snapshot();
         state.snapshot(); // a block the node was not called in
         assert_eq!(

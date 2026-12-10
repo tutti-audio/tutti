@@ -162,7 +162,7 @@ fn diffusion_scales_every_lattice_coefficient_and_zero_makes_them_delays() {
     let gains = |k: f64| {
         let mut n = Box::new(Network::new(SampleRate::SR_48K));
         let c = PlateControls {
-            diffusion: Mix::new(k),
+            diffusion: Mix::clamped(k),
             ..PlateControls::DEFAULT
         };
         c.design_into(SampleRate::SR_48K, &mut n);
@@ -200,31 +200,17 @@ fn the_network_is_stable_wet_only_and_finite() {
 #[test]
 fn non_finite_controls_are_the_default_and_wild_ones_are_clamped() {
     let rate = SampleRate::SR_48K;
-    let with_default_damping = |c: PlateControls| {
-        design(
-            &PlateControls {
-                damping: Mix::new(0.0005),
-                ..c
-            },
-            rate,
-        )
-    };
     let wild = PlateControls {
         decay: Seconds::new(f64::NAN),
-        damping: Mix::new(f64::INFINITY),
         bandwidth: Hz::new(f64::NAN),
         pre_delay: Seconds::new(f64::NAN),
-        diffusion: Mix::new(f64::NAN),
         ..PlateControls::DEFAULT
     };
-    assert_eq!(
-        *with_default_damping(wild),
-        *with_default_damping(PlateControls::DEFAULT)
-    );
+    assert_eq!(*design(&wild, rate), *design(&PlateControls::DEFAULT, rate));
     assert_eq!(wild.bandwidth_at(rate), PlateControls::DEFAULT.bandwidth);
     let huge = PlateControls {
         decay: Seconds::new(1.0e9),
-        damping: Mix::new(5.0),
+        damping: Mix::WET,
         ..PlateControls::DEFAULT
     };
     let n = design(&huge, rate);

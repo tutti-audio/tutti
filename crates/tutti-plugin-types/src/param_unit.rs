@@ -217,8 +217,9 @@ impl PlainUnit for Mix {
     }
     /// A percentage as a position on `0..=1`; a negative percentage is not one.
     fn from_plain(unit: ParamUnit, plain: f64) -> Option<Self> {
-        let fraction = plain / 100.0;
-        (unit == ParamUnit::Percent && (0.0..=1.0).contains(&fraction)).then(|| Self::new(fraction))
+        (unit == ParamUnit::Percent)
+            .then(|| plain / 100.0)
+            .and_then(Self::new)
     }
     fn to_plain(self, _unit: ParamUnit) -> f64 {
         self.get() * 100.0
@@ -428,8 +429,8 @@ mod tests {
         let percent = ParameterInfo::new(ParamId::new(1), "Mix")
             .with_plain_range(0.0, 100.0, 0.0)
             .with_measures(Some(ParamUnit::Percent));
-        assert_eq!(percent.typed::<Mix>(25.0), Some(Mix::new(0.25)));
-        assert_eq!(percent.typed::<Mix>(100.0), Some(Mix::new(1.0)));
+        assert_eq!(percent.typed::<Mix>(25.0), Some(Mix::of(0.25)));
+        assert_eq!(percent.typed::<Mix>(100.0), Some(Mix::of(1.0)));
 
         let ms = ParameterInfo::new(ParamId::new(2), "Attack")
             .with_plain_range(0.0, 500.0, 0.0)

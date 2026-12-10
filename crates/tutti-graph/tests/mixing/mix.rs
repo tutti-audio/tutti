@@ -181,7 +181,7 @@ fn wet_is_the_nodes_output_bit_for_bit() {
                 assert_eq!(y.to_bits(), (3.0 * x(n as u64)).to_bits(), "frame {n}");
             }
             for from in [0.5, 0.0] {
-                let mut rig = Rig::new(workers, &kind, Some(Mix::new(from)), None);
+                let mut rig = Rig::new(workers, &kind, Some(Mix::clamped(from)), None);
                 rig.frames(BLOCK, &x);
                 rig.mix(Mix::WET);
                 // One block of ramp, then steady WET.
@@ -265,7 +265,7 @@ fn dry_is_the_aligned_input_bit_for_bit_and_the_node_keeps_running() {
         );
         assert_eq!(bits(&[o.clone()]), bits(std::slice::from_ref(&input)));
     }
-    ed.set_mix(key(1), Mix::new(0.5)).expect("a node");
+    ed.set_mix(key(1), Mix::of(0.5)).expect("a node");
     // The ramp block, then a steady one: `y = 3 x`, `x̂ = x` (no latency).
     exec.process(
         BLOCK,
@@ -326,7 +326,7 @@ fn a_mix_between_the_ends_blends_the_output_with_the_aligned_input() {
     for workers in WORKERS {
         for blocks in [vec![BLOCK; 24], vec![100; 16], vec![7; 220]] {
             for m in [0.25f64, 0.5, 0.875] {
-                let mut rig = Rig::new(workers, &latent(), Some(Mix::new(m)), None);
+                let mut rig = Rig::new(workers, &latent(), Some(Mix::clamped(m)), None);
                 let got = rig.run(&blocks, &wave);
                 for (n, &y) in got.iter().enumerate() {
                     let x_hat = if n >= L { wave((n - L) as u64) } else { 0.0 };
@@ -344,7 +344,7 @@ fn a_mix_between_the_ends_blends_the_output_with_the_aligned_input() {
 #[test]
 fn the_first_block_has_no_ramp_and_a_plain_node_blends_with_its_input() {
     for workers in WORKERS {
-        let mut rig = Rig::new(workers, &plain(), Some(Mix::new(0.25)), None);
+        let mut rig = Rig::new(workers, &plain(), Some(Mix::of(0.25)), None);
         let got = rig.frames(256, &wave);
         for (n, &y) in got.iter().enumerate() {
             let want = blend(3.0 * wave(n as u64), wave(n as u64), 0.25);
@@ -359,7 +359,7 @@ fn the_first_block_has_no_ramp_and_a_plain_node_blends_with_its_input() {
 #[test]
 fn a_move_ramps_over_one_block_per_the_formula() {
     for workers in WORKERS {
-        let mut rig = Rig::new(workers, &plain(), Some(Mix::new(0.75)), None);
+        let mut rig = Rig::new(workers, &plain(), Some(Mix::of(0.75)), None);
         let m_at = |rig: &mut Rig, frames: usize, from: f64, to: f64| {
             let start = rig.frame;
             let got = rig.run(&[frames], &wave);
@@ -375,16 +375,16 @@ fn a_move_ramps_over_one_block_per_the_formula() {
             }
         };
         m_at(&mut rig, BLOCK, 0.75, 0.75);
-        rig.mix(Mix::new(0.25));
+        rig.mix(Mix::of(0.25));
         m_at(&mut rig, BLOCK, 0.75, 0.25);
         m_at(&mut rig, BLOCK, 0.25, 0.25);
-        rig.mix(Mix::new(0.5));
+        rig.mix(Mix::of(0.5));
         m_at(&mut rig, 100, 0.25, 0.5);
         m_at(&mut rig, 100, 0.5, 0.5);
         // Two moves in one block: the last wins, from what the previous block
         // was given.
         rig.mix(Mix::DRY);
-        rig.mix(Mix::new(0.125));
+        rig.mix(Mix::of(0.125));
         m_at(&mut rig, BLOCK, 0.5, 0.125);
     }
 }
@@ -406,7 +406,7 @@ fn the_mode_wins_over_the_mix() {
             let mut rig = Rig::new(
                 workers,
                 &latent(),
-                Some(Mix::new(m)),
+                Some(Mix::clamped(m)),
                 Some(NodeMode::Bypassed),
             );
             let got = rig.frames(1024, &wave);
@@ -414,7 +414,12 @@ fn the_mode_wins_over_the_mix() {
                 let want = if n >= L { wave((n - L) as u64) } else { 0.0 };
                 assert_eq!(y.to_bits(), want.to_bits(), "bypassed, mix {m}, frame {n}");
             }
-            let mut rig = Rig::new(workers, &plain(), Some(Mix::new(m)), Some(NodeMode::Muted));
+            let mut rig = Rig::new(
+                workers,
+                &plain(),
+                Some(Mix::clamped(m)),
+                Some(NodeMode::Muted),
+            );
             let got = rig.frames(256, &wave);
             assert!(got.iter().all(|y| y.to_bits() == 0), "muted, mix {m}");
         }
@@ -432,7 +437,12 @@ fn a_fade_runs_against_the_weights_of_the_mix() {
     // The oracle runs in the `f32` graph's float.
     let m = M as f32;
     for workers in WORKERS {
-        let mut rig = Rig::new(workers, &plain(), Some(Mix::new(M)), Some(NodeMode::Muted));
+        let mut rig = Rig::new(
+            workers,
+            &plain(),
+            Some(Mix::clamped(M)),
+            Some(NodeMode::Muted),
+        );
         rig.frames(BLOCK, &wave);
         rig.mode(NodeMode::Active);
         let start = rig.frame;
@@ -480,17 +490,12 @@ fn a_fade_runs_against_the_weights_of_the_mix() {
 #[test]
 fn a_mix_moving_during_a_fade_follows_frame_by_frame() {
     for workers in WORKERS {
-        let mut rig = Rig::new(
-            workers,
-            &plain(),
-            Some(Mix::new(0.5)),
-            Some(NodeMode::Muted),
-        );
+        let mut rig = Rig::new(workers, &plain(), Some(Mix::of(0.5)), Some(NodeMode::Muted));
         rig.frames(BLOCK, &wave);
         rig.mode(NodeMode::Active);
         let fade_start = rig.frame;
         rig.frames(BLOCK, &wave);
-        rig.mix(Mix::new(1.0));
+        rig.mix(Mix::of(1.0));
         let start = rig.frame;
         let got = rig.frames(BLOCK, &wave);
         for (i, &y) in got.iter().enumerate() {
@@ -536,7 +541,7 @@ fn a_mix_stored_mid_block_lands_on_the_next_block() {
             // `process`, then lets the block go.
             scope.spawn(|| {
                 handle.store_while_inside(|| {
-                    ed.set_mix(key(2), Mix::new(0.5)).expect("a node");
+                    ed.set_mix(key(2), Mix::of(0.5)).expect("a node");
                 });
             });
             for _ in 0..8 {
@@ -610,13 +615,13 @@ fn set_mix_does_not_change_the_plan() {
         Arc::clone(ed.base().expect("planned")),
         Arc::clone(exec.plan().expect("running")),
     );
-    ed.set_mix(key(1), Mix::new(0.25)).expect("a node");
+    ed.set_mix(key(1), Mix::of(0.25)).expect("a node");
     ed.commit().expect("commits");
     exec.apply_pending();
     ed.collect();
     assert!(Arc::ptr_eq(&ed_plan, ed.base().expect("planned")));
     assert!(Arc::ptr_eq(&exec_plan, exec.plan().expect("running")));
-    assert_eq!(ed.mix(key(1)), Mix::new(0.25));
+    assert_eq!(ed.mix(key(1)), Mix::of(0.25));
     assert_eq!(ed.mix(key(9)), Mix::WET, "absent is WET");
     // Back to WET, and on to DRY: a commit between them still has nothing to send.
     ed.set_mix(key(1), Mix::WET).expect("a node");
@@ -643,20 +648,16 @@ fn set_mix_does_not_change_the_plan() {
     );
 }
 
-/// `set_mix` refuses a key with no node and a mix off `0..=1` (NaN, negative,
-/// above one), and removing the node takes its mix with it, so a node inserted
-/// at the key again is WET. A refusal changes nothing.
+/// `set_mix` refuses a key with no node, and removing the node takes its mix
+/// with it, so a node inserted at the key again is WET. A refusal changes nothing.
 #[test]
-fn mixes_name_nodes_and_stay_in_range() {
-    let (mut ed, _exec) = solo(Some(Mix::new(0.5)));
+fn mixes_name_nodes() {
+    let (mut ed, _exec) = solo(Some(Mix::of(0.5)));
     assert_eq!(
         ed.set_mix(key(7), Mix::DRY),
         Err(MixError::NoSuchNode { node: key(7) })
     );
-    for bad in [f64::NAN, -0.01, 1.5, f64::INFINITY] {
-        assert_eq!(ed.set_mix(key(1), Mix::new(bad)), Err(MixError::OutOfRange));
-    }
-    assert_eq!(ed.mix(key(1)), Mix::new(0.5), "a refusal changes nothing");
+    assert_eq!(ed.mix(key(1)), Mix::of(0.5), "a refusal changes nothing");
 
     ed.remove(key(1));
     assert_eq!(ed.mix(key(1)), Mix::WET);
@@ -667,7 +668,7 @@ fn mixes_name_nodes_and_stay_in_range() {
 /// first block: its output is the node's own, `3 * x`, bit for bit.
 #[test]
 fn a_node_inserted_at_a_removed_nodes_key_starts_active_and_wet() {
-    let (mut ed, mut exec) = solo(Some(Mix::new(0.5)));
+    let (mut ed, mut exec) = solo(Some(Mix::of(0.5)));
     ed.set_mode(key(1), NodeMode::Muted).expect("a node");
     ed.remove(key(1));
     ed.commit().expect("commits");
@@ -716,11 +717,11 @@ fn a_mix_set_while_a_commit_is_in_flight_is_read_back_and_lands_on_the_unit() {
     .unwrap();
     ed.wire_declared_outputs(vec![out(1, 0)]).unwrap();
     ed.commit().expect("commits");
-    ed.set_mix(key(1), Mix::new(0.5)).expect("a node");
-    assert_eq!(ed.mix(key(1)), Mix::new(0.5));
+    ed.set_mix(key(1), Mix::of(0.5)).expect("a node");
+    assert_eq!(ed.mix(key(1)), Mix::of(0.5));
     exec.apply_pending();
     ed.collect();
-    assert_eq!(ed.mix(key(1)), Mix::new(0.5));
+    assert_eq!(ed.mix(key(1)), Mix::of(0.5));
 
     let input: Vec<f32> = (0..BLOCK as u64).map(wave).collect();
     let mut o = vec![0.0f32; BLOCK];
@@ -754,7 +755,7 @@ fn a_fork_copies_the_mix() {
         &[&input],
         &mut [&mut o[..]],
     );
-    ed.set_mix(key(1), Mix::new(0.5)).expect("a node");
+    ed.set_mix(key(1), Mix::of(0.5)).expect("a node");
     exec.process(
         BLOCK,
         &TransportPosition::default(),
@@ -768,7 +769,7 @@ fn a_fork_copies_the_mix() {
             prepare(MAX_BLOCK).with_render_mode(RenderMode::Offline),
         )
         .expect("forks");
-    assert_eq!(fed.mix(key(1)), Mix::new(0.5));
+    assert_eq!(fed.mix(key(1)), Mix::of(0.5));
     let mut f = vec![0.0f32; BLOCK];
     fexec.process(
         BLOCK,
@@ -839,7 +840,7 @@ fn a_mix_of_a_node_with_no_pass_is_refused() {
         outputs: 2,
     };
     assert_eq!(
-        ed.set_mix(key(1), Mix::new(0.5)),
+        ed.set_mix(key(1), Mix::of(0.5)),
         Err(MixError::Unplaced {
             node: key(1),
             error: no_pass
@@ -864,7 +865,7 @@ fn a_mix_of_a_node_with_no_pass_is_refused() {
         }))
     };
     ed.insert(key(1), "gain", Unforkable(TestNode::new(plain())));
-    ed.set_mix(key(1), Mix::new(0.5))
+    ed.set_mix(key(1), Mix::of(0.5))
         .expect("a node with a pass");
     ed.insert(key(1), "split", split());
     assert_eq!(ed.commit(), refused, "a mix held for a node with no pass");

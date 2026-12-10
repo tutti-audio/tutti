@@ -200,8 +200,7 @@ impl<F: FftFloat> Node<F> for HrtfBinauralNode<F> {
             self.declared_param::<{ UnitParam::Elevation as u16 }, _>(&io)
                 .last_frame(),
         ]);
-        // `Mix::new_clamped` passes a NaN through, so the blend is held too.
-        let blend = Mix::new(
+        let blend = Mix::clamped(
             self.good.blend.block(
                 self.declared_param::<{ UnitParam::Wet as u16 }, _>(&io)
                     .last_frame(),

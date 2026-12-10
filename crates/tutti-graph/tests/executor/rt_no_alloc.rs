@@ -1943,7 +1943,7 @@ fn moving_mixes_are_allocation_free_on(workers: usize) {
     for block in 0..120usize {
         for k in 1..=9u64 {
             let at = block / (1 + k as usize % 3) + k as usize;
-            ed.set_mix(NodeKey(k), Mix::new(mixes[at % mixes.len()]))
+            ed.set_mix(NodeKey(k), Mix::clamped(mixes[at % mixes.len()]))
                 .expect("a node");
             if k % 3 == 0 {
                 let mode = match (block / 7 + k as usize) % 3 {
@@ -2019,7 +2019,7 @@ fn driven_mixes_are_allocation_free_on(workers: usize) {
         }
         for k in 1..=9u64 {
             let at = block / (1 + k as usize % 3) + k as usize;
-            ed.set_mix(NodeKey(k), Mix::new(mixes[at % mixes.len()]))
+            ed.set_mix(NodeKey(k), Mix::clamped(mixes[at % mixes.len()]))
                 .expect("a node");
             if k >= 5 && block % 11 == k as usize {
                 let (min, max) = ranges[(block / 11 + k as usize) % ranges.len()];

@@ -289,7 +289,7 @@ pub(crate) fn pick_mix(desc: &Desc, rng: &mut Rng) -> Option<(NodeKey, tutti_uni
         6 => 0.875,
         _ => rng.below(1000) as f64 / 999.0,
     };
-    Some((key, tutti_units::Mix::new(mix)))
+    Some((key, tutti_units::Mix::clamped(mix)))
 }
 
 // ---- driven mixes -----------------------------------------------------------

@@ -331,7 +331,7 @@ mod tests {
                     for other in grid {
                         for third in grid {
                             let mut c = FdnNodeControls::<FdnLayout>::DEFAULT;
-                            c.network.size = Mix::new(size);
+                            c.network.size = Mix::clamped(size);
                             c.network.decay[(band + 1) % 3] = Seconds::new(other);
                             c.network.decay[(band + 2) % 3] = Seconds::new(third);
                             c.network.decay[band] = Seconds::new(MaxDecay::CAP.get());

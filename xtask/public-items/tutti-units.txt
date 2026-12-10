@@ -166,7 +166,6 @@ fn unit_param::UnitParam::is_circular
 fn unit_param::UnitParam::wrap
 fn units::amounts::Balance::gains
 fn units::amounts::Feedback::stable_pair
-fn units::amounts::Mix::new_clamped
 fn units::angles::Azimuth::lerp_shortest
 fn units::angles::Azimuth::rotate_by
 fn units::angles::Azimuth::shortest_arc_to

@@ -615,8 +615,8 @@ fn each_config_lists_its_values_and_compares_its_structure() {
     // Reverbs.
     let network = FdnControls {
         decay: [Seconds::new(3.0), Seconds::new(2.0), Seconds::new(1.0)],
-        size: Mix::new(0.4),
-        diffusion: Mix::new(0.3),
+        size: Mix::of(0.4),
+        diffusion: Mix::of(0.3),
         pre_delay: Seconds::new(0.02),
         modulation: Bipolar::of(0.2),
         rate: Hz::new(0.7),
@@ -638,8 +638,8 @@ fn each_config_lists_its_values_and_compares_its_structure() {
         "freeverb",
         &freeverb,
         Some(&freeverb.controls(FreeverbControls {
-            room: Mix::new(0.9),
-            damp: Mix::new(0.1),
+            room: Mix::of(0.9),
+            damp: Mix::of(0.1),
         })),
         &[],
     );
@@ -650,10 +650,10 @@ fn each_config_lists_its_values_and_compares_its_structure() {
         Some(
             &plate
                 .decay(Seconds::new(4.0))
-                .damping(Mix::new(0.3))
+                .damping(Mix::of(0.3))
                 .predelay(Seconds::new(0.02))
                 .bandwidth(Hz::new(6000.0))
-                .diffusion(Mix::new(0.5))
+                .diffusion(Mix::of(0.5))
                 .modulation(Bipolar::of(0.3)),
         ),
         &[],
@@ -681,7 +681,7 @@ fn each_config_lists_its_values_and_compares_its_structure() {
             &spring
                 .decay(Seconds::new(3.0))
                 .tone(Hz::new(3000.0))
-                .dispersion(Mix::new(0.4)),
+                .dispersion(Mix::of(0.4)),
         ),
         &[
             SpringReverbConfig::new(stereo()),
@@ -942,7 +942,7 @@ fn each_config_lists_its_values_and_compares_its_structure() {
                 .clone()
                 .azimuth(Azimuth::new(45.0))
                 .elevation(Elevation::of(10.0))
-                .blend(Mix::new(0.5)),
+                .blend(Mix::of(0.5)),
         ),
         &[HrtfBinauralConfig::new(sphere(48_000))],
     );

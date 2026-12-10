@@ -157,12 +157,6 @@ impl Slot<Mix> for MixSlot {
     }
 
     fn check(&self, value: &Mix) -> Result<(), SetRefusal> {
-        if !value.get().is_finite() {
-            return Err(SetRefusal::NotFinite);
-        }
-        if !(0.0..=1.0).contains(&value.get()) {
-            return Err(SetRefusal::OutOfRange);
-        }
         match self.0.state.lock().no_pass {
             Some(error) if *value != Mix::WET => Err(SetRefusal::Unplaced(error)),
             _ => Ok(()),
@@ -242,10 +236,9 @@ impl kind::Sealed for ModeKind {
 /// ignores it. A route onto the mix ([`MixEnd`](crate::MixEnd)) modulates
 /// around this value.
 ///
-/// Stored and landed as [`ModeKind`]'s target is. NaN and infinity are refused
-/// with [`SetRefusal::NotFinite`], a mix outside `0..=1` with
-/// [`SetRefusal::OutOfRange`], and one short of [`Mix::WET`] on a node
-/// with no pass with [`SetRefusal::Unplaced`].
+/// Stored and landed as [`ModeKind`]'s target is. A [`Mix`] is in `0..=1` by
+/// its type, so the one refusal is a mix short of [`Mix::WET`] on a node with
+/// no pass, [`SetRefusal::Unplaced`].
 #[derive(Clone, Copy, Debug)]
 pub enum MixKind {}
 

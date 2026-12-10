@@ -751,7 +751,7 @@ fn a_built_mix_short_of_wet_on_a_node_with_no_pass_is_refused() {
             .mix(split, mix);
         (split, g.build(prepare(64)).map(|_| ()))
     };
-    let (split, refused) = build(tutti_units::Mix::new(0.5));
+    let (split, refused) = build(tutti_units::Mix::of(0.5));
     assert_eq!(
         refused,
         Err(tutti_graph::CommitError::Unplaced {

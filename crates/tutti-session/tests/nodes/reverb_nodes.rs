@@ -57,14 +57,10 @@ fn the_plate_is_a_session_node_with_its_params_and_ceiling() {
         .unwrap();
     let node = s.key::<PlateReverbConfig>(&"plate").expect("declared");
     s.set(node.decay().to(Seconds::new(5.0))).unwrap();
-    s.set(node.diffusion().to(Mix::new(0.25))).unwrap();
+    s.set(node.diffusion().to(Mix::of(0.25))).unwrap();
     assert_eq!(s.get(node.decay()).unwrap(), Seconds::new(5.0));
-    assert_eq!(s.get(node.diffusion()).unwrap(), Mix::new(0.25));
-    assert_eq!(
-        s.get(node.damping()).unwrap(),
-        Mix::new(0.0005),
-        "untouched"
-    );
+    assert_eq!(s.get(node.diffusion()).unwrap(), Mix::of(0.25));
+    assert_eq!(s.get(node.damping()).unwrap(), Mix::of(0.0005), "untouched");
     let _ = s.update();
     let Tail::Finite(n) = s.node(&"plate").unwrap().tail() else {
         panic!("finite")

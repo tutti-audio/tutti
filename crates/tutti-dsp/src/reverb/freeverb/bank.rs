@@ -211,8 +211,8 @@ impl<F: Float + Lerp> FreeverbBank<F> {
     #[must_use]
     pub fn tail(&self) -> Tail {
         let room_one = FreeverbControls {
-            room: Mix::new(1.0),
-            damp: Mix::new(0.0),
+            room: Mix::of(1.0),
+            damp: Mix::of(0.0),
         };
         self.tail_of(&room_one)
     }

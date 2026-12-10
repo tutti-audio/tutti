@@ -209,6 +209,27 @@ fn a_reset_node_renders_as_a_fresh_one() {
     assert!(a.iter().flatten().flatten().any(|&s| s != 0.0));
 }
 
+/// A non-finite write to any cell reads as unchanged: the damping and the diffusion cells
+/// each hold a `Mix`, which cannot be NaN, so the node reads the last good one and the render
+/// equals one that never saw the write.
+#[test]
+fn a_non_finite_write_is_ignored() {
+    let x = noise(4, 4_096);
+    let (mut hostile, mut calm) = (
+        Rig::new(PlateReverbConfig::new()),
+        Rig::new(PlateReverbConfig::new()),
+    );
+    let set = hostile.node.param_set();
+    for (i, chunk) in x.chunks(BLOCK).enumerate() {
+        if i == 3 {
+            for addr in set.params().collect::<Vec<_>>() {
+                tutti_nodes::testing::write_cell(&set, addr, f64::NAN);
+            }
+        }
+        assert_eq!(hostile.block(chunk).audio, calm.block(chunk).audio);
+    }
+}
+
 /// A moved cell lands on the 32-frame grid and the bank's ramps are on the stream's chunks,
 /// not a block's: a move mid-stream gives the same render in blocks of 1, 16, 64 and 128 as in
 /// one block of 1024, and the move is heard.
@@ -224,7 +245,7 @@ fn a_moved_cell_lands_on_the_grid_whatever_the_blocks() {
             if moved && i * block == 1_024 {
                 assert_eq!(set.set(UnitParam::Decay, 5.0), Ok(()));
                 assert_eq!(set.set(UnitParam::Damping, 0.6), Ok(()));
-                assert_eq!(set.set(UnitParam::Diffusion, Mix::new(0.2).get()), Ok(()));
+                assert_eq!(set.set(UnitParam::Diffusion, Mix::of(0.2).get()), Ok(()));
             }
             for (o, y) in out.iter_mut().zip(drive(
                 &mut n,

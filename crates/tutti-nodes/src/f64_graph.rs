@@ -379,8 +379,8 @@ fn the_linear_nodes_satisfy_superposition() {
     assert_linear(
         || {
             FreeverbNode::<f64>::from(FreeverbConfig::new().controls(FreeverbControls {
-                room: Mix::new(0.7),
-                damp: Mix::new(0.3),
+                room: Mix::of(0.7),
+                damp: Mix::of(0.3),
             }))
         },
         SampleRate::SR_44K1,

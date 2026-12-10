@@ -767,7 +767,7 @@ fn a_clone_starts_silent_and_shares_the_cells() {
 fn a_size_on_the_move_is_not_parked_while_it_still_rings() {
     let c = FdnControls {
         decay: [Seconds::new(1.0); 3],
-        size: Mix::new(1.0),
+        size: Mix::of(1.0),
         modulation: Bipolar::of(0.0),
         ..FdnControls::DEFAULT
     };

@@ -216,7 +216,7 @@ fn render_mix(node: NodeParts<()>, mix: MixIs) -> Vec<Vec<f32>> {
         g.connect_output(n, c, c);
     }
     if let MixIs::Set(v) = mix {
-        g.mix(n, Mix::new(v));
+        g.mix(n, Mix::clamped(v));
     }
     let mut r = g
         .renderer(Prepare::new(

@@ -269,9 +269,7 @@ fn the_graphs_mix_is_aligned_to_the_kernels_latency() {
         kernel_node(Echo::new(claimed, claimed, latency)),
         Prepare::new(SR, MaxBlock::of(Samples::new(BLOCK))),
     );
-    solo.editor_mut()
-        .set_mix(key, Mix::new(0.5))
-        .expect("a mix");
+    solo.editor_mut().set_mix(key, Mix::of(0.5)).expect("a mix");
     let mut x = vec![0.0; BLOCK];
     x.extend(impulse_block());
     let out = solo.render_input(Planes::new(&[&x]).unwrap()).remove(0);

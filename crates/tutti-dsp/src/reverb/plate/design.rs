@@ -200,11 +200,11 @@ impl PlateControls {
     /// pre-delay and half the modulation depth.
     pub const DEFAULT: PlateControls = PlateControls {
         decay: Seconds::new(1.8),
-        damping: Mix::new(0.0005),
+        damping: Mix::of(0.0005),
         bandwidth: Hz::new(20_000.0),
         pre_delay: Seconds::ZERO,
         modulation: Bipolar::of(0.5),
-        diffusion: Mix::new(1.0),
+        diffusion: Mix::of(1.0),
     };
 }
 
@@ -238,11 +238,7 @@ impl PlateControls {
             d.decay
         }
         .clamp(MIN_DECAY, MAX_PLATE_DECAY);
-        let damping = self
-            .damping
-            .finite_or(d.damping)
-            .get()
-            .clamp(0.0, MAX_DAMPING);
+        let damping = self.damping.get().min(MAX_DAMPING);
         let pre = if self.pre_delay.get().is_finite() {
             self.pre_delay
         } else {
@@ -251,7 +247,7 @@ impl PlateControls {
         .clamp(Seconds::ZERO, MAX_PRE_DELAY);
         let depth = self.modulation.get().abs().min(1.0);
         // `diffusion` is an `f32` unit: it widens once into the `f64` design.
-        let diffusion = self.diffusion.finite_or(d.diffusion).get().clamp(0.0, 1.0);
+        let diffusion = self.diffusion.get();
 
         let total = SampleSpan::clamped(loop_frames(rate));
         let loop_gain = loop_gain(total, rt60, rate).get();
@@ -336,7 +332,7 @@ impl PlateControls {
             decay: MAX_PLATE_DECAY,
             pre_delay: MAX_PRE_DELAY,
             modulation: Bipolar::of(1.0),
-            damping: Mix::new(MAX_DAMPING),
+            damping: Mix::of(MAX_DAMPING),
             ..Self::DEFAULT
         };
         let mut network = Box::new(Network::new(rate));
