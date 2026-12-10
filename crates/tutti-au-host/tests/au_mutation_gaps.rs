@@ -39,8 +39,8 @@
 //!   silence-vs-signal difference on a channel an AU pulls beyond its declared
 //!   input width, and no installed unit does that: every corpus effect is 2-in,
 //!   the instruments are 0-in with no input element, and AUSpatialMixer
-//!   (1-in / 2-out, the one unit where the two counts differ) already renders
-//!   silence for channel 1 with the over-allocation in place. So the
+//!   (32 mono input elements) is refused by the shared load with
+//!   `PluginTooWide`, so it never renders. So the
 //!   line is dead weight rather than a fix, and its comment overstates it.
 //!
 //! Races, which are unfalsifiable in kind rather than for want of a plugin:
