@@ -17,9 +17,9 @@ impl<T: Read + Seek + Send + ?Sized> ReadSeek for T {}
 
 /// A cache key for one source: two equal identities name the same content.
 ///
-/// It is opaque. A path's identity carries its file's stamp (length and modification time), so a file that changed
-/// is another identity; a source of bytes carries an id minted once per source,
-/// never an address, so a freed source's key is not reused.
+/// It is opaque. A path's identity carries its file's stamp (length and modification
+/// time), so a file that changed is another identity; a source of bytes carries an id
+/// minted once per source, never an address, so a freed source's key is not reused.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Identity(Key);
 

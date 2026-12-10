@@ -9,7 +9,6 @@ use std::io::Cursor;
 use std::io::{Seek, Write};
 use tutti_buffers::ChannelSet;
 use tutti_buffers::FloatWidth;
-use tutti_platform::InPlace;
 use tutti_units::SampleRate;
 
 /// Every format this build writes, at 16 bits where it has a width, with the
@@ -542,7 +541,7 @@ fn an_in_place_file_is_at_its_path_during_the_write() {
         let path = dir.path().join(format!("take.{ext}"));
         let spec = spec(format, 2);
         let mut encoder = EncoderOptions::new(&spec)
-            .file(InPlace::new(&path))
+            .file(DiskTarget::from(&path).in_place())
             .create()
             .unwrap();
         assert!(path.exists(), "{ext}: there from the start");
@@ -566,7 +565,7 @@ fn an_in_place_failure_is_kept_at_the_path() {
     let path = dir.path().join("take.wav");
     let spec = spec(Format::Wav(crate::Pcm::Float(FloatWidth::F32)), 2);
     let mut encoder = EncoderOptions::new(&spec)
-        .file(InPlace::new(&path))
+        .file(DiskTarget::from(&path).in_place())
         .create()
         .unwrap();
     encoder
@@ -601,7 +600,7 @@ fn a_dropped_in_place_encoder_leaves_a_wav_whose_header_describes_the_frames() {
         2,
     );
     let mut encoder = EncoderOptions::new(&spec)
-        .file(InPlace::new(&path))
+        .file(DiskTarget::from(&path).in_place())
         .create()
         .unwrap();
     encoder
@@ -626,7 +625,7 @@ fn a_leaked_in_place_encoder_leaves_a_header_refreshed_every_two_seconds_of_audi
         let path = dir.path().join(format!("crash.{ext}"));
         let spec = at_rate(format, 8_000.0);
         let mut encoder = EncoderOptions::new(&spec)
-            .file(InPlace::new(&path))
+            .file(DiskTarget::from(&path).in_place())
             .create()
             .unwrap();
         let block = saw(2, BLOCK);
@@ -680,7 +679,7 @@ fn a_spec_that_cannot_be_written_creates_no_in_place_file() {
             SampleRate::SR_44K1,
         );
         EncoderOptions::new(&zero)
-            .file(InPlace::new(&path))
+            .file(DiskTarget::from(&path).in_place())
             .create()
             .map(drop)
             .expect_err("no channels");

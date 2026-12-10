@@ -105,7 +105,6 @@ fn a_refused_commit_keeps_the_complete_file_and_leaves_the_target() {
     let kept = err.kept().to_path_buf();
     assert_eq!(err.kind(), ErrorKind::AlreadyExists);
     assert!(err.to_string().contains(&kept.display().to_string()));
-    assert_eq!(err.kind(), ErrorKind::AlreadyExists);
     assert_eq!(
         std::fs::read(&kept).unwrap(),
         b"new",

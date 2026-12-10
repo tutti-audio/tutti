@@ -48,8 +48,7 @@
 //!   with [`create_new`](WriteTarget::create_new)), or a borrowed writer;
 //!   [`Staged`] opens the temporary beside a path that a write target writes through, a
 //!   [`StagedFile`] that syncs, closes and renames on `commit`, keeping the file in a
-//!   [`StagedCommitError`] if that fails; [`InPlace`] opens a file at its path from the
-//!   start, which nothing removes. The path implementations fail at `open` on the web.
+//!   [`StagedCommitError`] if that fails. The path implementations fail at `open` on the web.
 //! - [`temp_beside`] — the [`NamedTempFile`] in a target's directory that every atomic
 //!   replace of a file writes, syncs and persists: random name, the umask's mode, removed
 //!   on drop.
@@ -107,7 +106,7 @@ mod instant;
 mod thread;
 
 pub use asset::{
-    Asset, Identity, InPlace, Open, ReadSeek, Staged, StagedCommitError, StagedFile, StagedKeep,
+    Asset, Identity, Open, ReadSeek, Staged, StagedCommitError, StagedFile, StagedKeep,
     WriteTarget, temp_beside,
 };
 pub use clock::{instant_of_monotonic_ns, monotonic_ns, monotonic_ns_of, sleep_until_ns};

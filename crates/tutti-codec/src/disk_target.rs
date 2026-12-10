@@ -1,10 +1,10 @@
 //! [`DiskTarget`]: where a file lands, written beside its path or at it.
 
 use std::path::{Path, PathBuf};
-use tutti_platform::{InPlace, Staged};
+use tutti_platform::Staged;
 
 /// Where a file's bytes go: beside a path and put in place when whole ([`Staged`]), or at the
-/// path from the start ([`InPlace`]).
+/// path from the start ([`DiskTarget::InPlace`]).
 ///
 /// The two behave differently after a failure (a staged file is removed, an in-place file is
 /// left), so they are two types and this is the closed pair a file is written to. Both replace
@@ -24,7 +24,12 @@ pub enum DiskTarget {
     /// Written beside the path and put in place when whole.
     Staged(Staged),
     /// Written at the path from the start.
-    InPlace(InPlace),
+    InPlace {
+        /// The path the file is opened at.
+        path: PathBuf,
+        /// Whether an existing file at the path is refused instead of truncated.
+        create_new: bool,
+    },
 }
 
 impl DiskTarget {
@@ -33,7 +38,10 @@ impl DiskTarget {
     pub fn create_new(self) -> Self {
         match self {
             Self::Staged(staged) => Self::Staged(staged.create_new()),
-            Self::InPlace(in_place) => Self::InPlace(in_place.create_new()),
+            Self::InPlace { path, .. } => Self::InPlace {
+                path,
+                create_new: true,
+            },
         }
     }
 
@@ -46,7 +54,7 @@ impl DiskTarget {
     pub fn in_place(self) -> Self {
         match self {
             Self::Staged(staged) => Self::at(staged.target(), true, staged.refuses_existing()),
-            in_place @ Self::InPlace(_) => in_place,
+            in_place @ Self::InPlace { .. } => in_place,
         }
     }
 
@@ -54,7 +62,7 @@ impl DiskTarget {
     pub(crate) fn with_path(&self, path: &Path) -> Self {
         Self::at(
             path,
-            matches!(self, Self::InPlace(_)),
+            matches!(self, Self::InPlace { .. }),
             self.refuses_existing(),
         )
     }
@@ -62,13 +70,16 @@ impl DiskTarget {
     fn refuses_existing(&self) -> bool {
         match self {
             Self::Staged(staged) => staged.refuses_existing(),
-            Self::InPlace(in_place) => in_place.refuses_existing(),
+            Self::InPlace { create_new, .. } => *create_new,
         }
     }
 
     fn at(path: &Path, in_place: bool, refuses: bool) -> Self {
         let target = if in_place {
-            Self::InPlace(InPlace::new(path))
+            Self::InPlace {
+                path: path.to_path_buf(),
+                create_new: false,
+            }
         } else {
             Self::Staged(Staged::new(path))
         };
@@ -80,7 +91,7 @@ impl DiskTarget {
     pub fn path(&self) -> &Path {
         match self {
             Self::Staged(staged) => staged.target(),
-            Self::InPlace(in_place) => in_place.path(),
+            Self::InPlace { path, .. } => path,
         }
     }
 }
@@ -88,12 +99,6 @@ impl DiskTarget {
 impl From<Staged> for DiskTarget {
     fn from(staged: Staged) -> Self {
         Self::Staged(staged)
-    }
-}
-
-impl From<InPlace> for DiskTarget {
-    fn from(in_place: InPlace) -> Self {
-        Self::InPlace(in_place)
     }
 }
 

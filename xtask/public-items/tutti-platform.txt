@@ -7,11 +7,6 @@ enum current_thread::priority::PriorityOutcome
 enum current_thread::priority::PriorityRequest
 enum current_thread::priority::Scheduling
 enum executor::Unjoined
-fn asset::in_place::InPlace::create_new
-fn asset::in_place::InPlace::new
-fn asset::in_place::InPlace::open
-fn asset::in_place::InPlace::path
-fn asset::in_place::InPlace::refuses_existing
 fn asset::source::Asset::extension
 fn asset::source::Asset::hint
 fn asset::source::Asset::identity
@@ -91,7 +86,6 @@ fn thread::ThreadHandle::stop_within
 fn thread::ThreadHandle::token
 fn thread::panic_message
 fn thread::spawn_named
-struct asset::in_place::InPlace
 struct asset::source::Asset
 struct asset::source::Identity
 struct asset::staged::Staged

@@ -35,12 +35,12 @@ use crate::monotonic_ns;
 /// use std::io::Write;
 /// use tutti_platform::Staged;
 ///
-/// # fn main() -> std::io::Result<()> {
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// let dir = tempfile::tempdir()?;
 /// let target = dir.path().join("out.txt");
 /// let mut file = Staged::new(&target).open()?;
 /// file.write_all(b"whole")?;
-/// file.commit().map_err(|e| io::Error::from(e.kind()))?;
+/// file.commit()?;
 /// assert_eq!(std::fs::read(&target)?, b"whole");
 /// # Ok(())
 /// # }
