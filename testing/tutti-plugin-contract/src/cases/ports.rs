@@ -2,7 +2,10 @@
 
 use super::{BLOCK, active_in, ramp};
 use crate::spec::{self, Mode};
-use crate::{Active, Format, Hosting, RATE, Render, prepare, set_ports, set_pulls, transcript};
+use crate::{
+    Active, Format, ForwardsInputFlags, Hosting, RATE, Render, prepare, set_ports, set_pulls,
+    transcript,
+};
 use tutti_buffers::FloatWidth;
 use tutti_plugin_types::ProcessContext;
 
@@ -26,7 +29,7 @@ fn active_with_ports<F: Format, H: Hosting<F>>(ports: u32) -> Active<H::L> {
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: tutti.ports.silence#1
-pub fn an_output_flag_is_never_trusted_over_the_buffer<F: Format, H: Hosting<F, L = F::L>>() {
+pub fn an_output_flag_is_never_trusted_over_the_buffer<F: Format, H: Hosting<F>>() {
     let mut a = active_with_ports::<F, H>(spec::PORTS_RAISE_OUTPUT_FLAG);
     let ins = [ramp(BLOCK, 0.25), ramp(BLOCK, 0.5)];
     for block in 0..2 {
@@ -55,7 +58,7 @@ pub fn an_output_flag_is_never_trusted_over_the_buffer<F: Format, H: Hosting<F, 
 /// Spec: tutti.ports.silence#1, tutti.ports.unfed#1
 pub fn an_unfed_input_channel_is_flagged_constant_over_silence<
     F: Format,
-    H: Hosting<F, L = F::L>,
+    H: ForwardsInputFlags<F>,
 >() {
     let mut a = active_in::<F, H>(Mode::Tag);
     let fed = ramp(BLOCK, 0.25);
@@ -93,7 +96,7 @@ pub fn an_unfed_input_channel_is_flagged_constant_over_silence<
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: tutti.ports.inplace#1
-pub fn a_declared_port_pair_shares_one_buffer<F: Format, H: Hosting<F, L = F::L>>() {
+pub fn a_declared_port_pair_shares_one_buffer<F: Format, H: Hosting<F>>() {
     for (ports, aliased) in [(0, 0b00), (spec::PORTS_PAIRED, 0b11)] {
         let mut a = active_with_ports::<F, H>(ports);
         let ins = [ramp(BLOCK, 0.25), ramp(BLOCK, 0.5)];
@@ -127,10 +130,7 @@ pub fn a_declared_port_pair_shares_one_buffer<F: Format, H: Hosting<F, L = F::L>
 /// Panics when an assertion of the case fails.
 ///
 /// Spec: tutti.process.au#1, tutti.process.au#2
-pub fn a_pull_past_the_hosts_answers_is_one_refused_pull_per_block<
-    F: Format,
-    H: Hosting<F, L = F::L>,
->() {
+pub fn a_pull_past_the_hosts_answers_is_one_refused_pull_per_block<F: Format, H: Hosting<F>>() {
     let mut loaded = H::load();
     set_pulls::<F, _>(&mut H::loaded_shell(&mut loaded), spec::PULLS_PAST_SLOTS);
     let mut a = Active::activate(loaded, prepare(RATE, BLOCK, FloatWidth::F32))
