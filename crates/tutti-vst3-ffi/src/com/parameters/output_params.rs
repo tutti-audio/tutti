@@ -257,15 +257,16 @@ impl OutputParameterChangesImpl {
         self.busy.get()
     }
 
-    /// Points lost to the room since the list was built: the plugin's
-    /// `addPoint` past a queue's room or while the queue was held, and each
-    /// `addParameterData` refused. Zero while the plugin stays within the room
-    /// the list was built for. A stamp outside the block is no loss of this
-    /// kind ([`points_outside_block`](Self::points_outside_block)). Each is
-    /// [`Losses::evicted`]: the plugin emitted it and the list had no room.
+    /// Points lost to the room since the list was built, by kind: the
+    /// plugin's `addPoint` past a queue's room or while the queue was held is
+    /// [`Losses::evicted`] (the list took the call and had no room), and each
+    /// `addParameterData` refused is [`Losses::refused`] (the list never took
+    /// it). Zero while the plugin stays within the room the list was built
+    /// for. A stamp outside the block is no loss of this kind
+    /// ([`points_outside_block`](Self::points_outside_block)).
     pub fn points_dropped(&self) -> Losses {
         let added: u64 = self.queues.iter().map(|q| q.dropped.get()).sum();
-        Losses::evicted(self.refused.get() + added)
+        Losses::evicted(added) + Losses::refused(self.refused.get())
     }
 
     /// Points read by [`fill_changes`](Self::fill_changes) whose stamp was
@@ -302,7 +303,7 @@ impl OutputParameterChangesImpl {
                 return None;
             };
             for queue in self.queues.iter().take(*live) {
-                let read = queue.append_to(out, |stamp| self.place(window, stamp, &mut outside));
+                let read = queue.append_to(out, |stamp| Self::place(window, stamp, &mut outside));
                 if read.is_none() {
                     self.busy.add(1);
                     return None;
@@ -320,7 +321,7 @@ impl OutputParameterChangesImpl {
     /// The frame of the block `stamp` names in `window`, clamped to its first
     /// or last frame (and counted in `outside`) when it is outside; `None`
     /// for a window with no frame.
-    fn place(&self, window: Window, stamp: i32, outside: &mut u64) -> Option<Offset> {
+    fn place(window: Window, stamp: i32, outside: &mut u64) -> Option<Offset> {
         window.block_offset(stamp).or_else(|| {
             *outside += 1;
             let edge = if stamp < 0 {

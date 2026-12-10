@@ -157,8 +157,8 @@ impl OutputStaging {
     }
 
     /// Appends the plugin's emitted events from the COM output lists to the
-    /// return pools, each placed in the block through the call's `window`. [`clear_emitted`](Self::clear_emitted) empties
-    /// the pools once per block, so a block rendered in several calls collects
+    /// return pools, each placed in the block through the call's `window`.
+    /// [`clear_emitted`](Self::clear_emitted) empties the pools once per block, so a block rendered in several calls collects
     /// every call's events in order, and the losses of every call add up. The
     /// pools keep their heap capacity, so this is allocation-free after warmup.
     pub(super) fn drain_emitted(&mut self, window: Window) {
@@ -948,11 +948,13 @@ impl<T: Vst3Sample> Vst3Processor<T> {
     }
 
     /// Points the plugin emitted that the host could not hold whole since
-    /// activation: past an output queue's `MIN_POINT_ROOM` as the plugin
-    /// added them (`addPoint`), or past it in the drained output set with
-    /// the set's pool spent. Each time the parameter kept its latest value,
-    /// and each is [`Losses::evicted`]. A stamp outside the block is no such
-    /// loss ([`output_param_points_outside_block`](Self::output_param_points_outside_block)).
+    /// activation, by kind. [`Losses::evicted`]: an `addPoint` past an output
+    /// queue's `MIN_POINT_ROOM` or while the queue was held, or a point past
+    /// the drained output set's spent pool; each time the parameter kept its
+    /// latest value. [`Losses::refused`]: an `addParameterData` the list
+    /// refused (past its queues or while held), whose points the plugin never
+    /// got to add. A stamp outside the block is no such loss
+    /// ([`output_param_points_outside_block`](Self::output_param_points_outside_block)).
     /// Read on this instance only, like
     /// [`param_points_dropped`](Self::param_points_dropped).
     pub fn output_param_points_dropped(&self) -> Losses {
@@ -1476,6 +1478,52 @@ mod tests {
         assert_eq!(frames(&out), [3, 11, 15]);
         assert_eq!(out.param_changes.points_outside_block(), Losses::late(1));
         assert_eq!(out.param_changes.points_dropped(), Losses::NONE);
+    }
+
+    /// **A point past a queue's room is evicted and a queue past the list's
+    /// queues is refused, each once and neither under the other's kind**: the
+    /// list holds one queue of `MIN_POINT_ROOM` points.
+    /// Spec: vst3.IParamValueQueue.addPoint, vst3.IParameterChanges.addParameterData
+    #[test]
+    fn an_evicted_point_and_a_refused_queue_are_counted_as_their_own_kinds() {
+        let out = output_staging();
+        let room = i32::try_from(tutti_vst3_ffi::MIN_POINT_ROOM).expect("a room");
+        for stamp in 0..room {
+            plugin_writes_a_point(&out, 7, stamp);
+        }
+        assert_eq!(out.param_changes.points_dropped(), Losses::NONE);
+        let list = out
+            .param_changes
+            .as_com_ref::<vst3::Steinberg::Vst::IParameterChanges>()
+            .expect("the list is an IParameterChanges");
+        assert!(tutti_fixtures::plugin_emits_point(list, 7, room - 1, 0.5));
+        assert_eq!(out.param_changes.points_dropped(), Losses::evicted(1));
+        assert!(!tutti_fixtures::plugin_emits_point(list, 9, 0, 0.5));
+        assert_eq!(
+            out.param_changes.points_dropped(),
+            Losses::evicted(1) + Losses::refused(1)
+        );
+    }
+
+    /// **A refused read of the output parameter list in a failed block is no
+    /// busy read of the next**: the list's own `busy` counts the refusal, but
+    /// the block that met it reported nothing of it, and the next block's read
+    /// of the free list is no refusal.
+    #[test]
+    fn a_refused_begin_of_a_failed_block_is_no_busy_read_of_the_next() {
+        let mut out = output_staging();
+        plugin_writes_a_point(&out, 7, 3);
+        let told = out.told();
+        {
+            let list = out.param_changes.clone();
+            let _plugin_in_addparameterdata = list.hold_list();
+            out.drain_emitted(window(0, 8));
+        }
+        assert_eq!(out.param_changes.busy(), 1);
+
+        out.discard_emitted(told);
+        out.drain_emitted(window(0, 8));
+        assert_eq!(out.emitted_busy, 0, "the free list's read is no refusal");
     }
 
     /// **A parameter read refused while a plugin thread holds the output list

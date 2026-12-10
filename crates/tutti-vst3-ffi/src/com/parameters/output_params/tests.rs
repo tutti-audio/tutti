@@ -224,7 +224,25 @@ fn add_parameter_data_past_the_queues_is_null_counted() {
     });
     assert_eq!(got, [(true, 0), (true, 1), (true, 0), (false, -1)]);
     assert_eq!(changes.len(), 2);
+    assert_eq!(changes.points_dropped(), Losses::refused(1));
+}
+
+/// **Each loss reads as its own kind, once**: an `addParameterData` past the
+/// list's queues is refused, an `addPoint` past a queue's room is evicted, and
+/// neither is counted under the other.
+/// Spec: vst3.IParameterChanges.addParameterData, vst3.IParamValueQueue.addPoint
+#[test]
+fn a_refused_queue_and_an_evicted_point_read_as_their_own_kinds() {
+    let changes = list(1, 1);
+    assert_eq!(plugin_emits(&changes, 7, &[(1, 0.1)]), kResultOk);
+    assert_eq!(changes.points_dropped(), Losses::NONE);
+    assert_eq!(plugin_emits(&changes, 7, &[(0, 0.2)]), kResultFalse);
     assert_eq!(changes.points_dropped(), Losses::evicted(1));
+    assert!(plugin_queue(&changes, 9).0.is_none());
+    assert_eq!(
+        changes.points_dropped(),
+        Losses::evicted(1) + Losses::refused(1)
+    );
 }
 
 /// **A pooled queue is reused block after block without allocating**: each
