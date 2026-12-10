@@ -1,7 +1,6 @@
 //! Unit tests for the CLAP host's event translation.
 
 use std::ffi::c_void;
-use tutti_units::ParamId;
 
 use clap_sys::events::{
     CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI, CLAP_EVENT_NOTE_CHOKE, CLAP_EVENT_NOTE_END,
@@ -30,7 +29,7 @@ use crate::support;
 use support::main_thread;
 #[allow(unused_imports)]
 use support::raw::{HostRaw, InputListRaw, InputStreamRaw, OutputListRaw, OutputStreamRaw};
-use support::{midi_events, note_expressions, param_changes};
+use support::{midi_events, note_expressions};
 use tutti_fixtures::midi;
 
 /// Note events pushed through `InputEventList::add_midi` should appear in
@@ -282,6 +281,10 @@ fn each_core_event_a_plugin_pushes_is_held_as_its_own_variant() {
         unreachable!("checked above");
     };
     assert_eq!(cc.data, [0xB2, 74, 100]);
+    let ClapEvent::ParamValue(v) = &events[6] else {
+        unreachable!("checked above");
+    };
+    assert_eq!((v.param_id, v.value), (7, 0.42));
     let ClapEvent::ParamMod(m) = &events[7] else {
         unreachable!("checked above");
     };
@@ -301,15 +304,6 @@ fn each_core_event_a_plugin_pushes_is_held_as_its_own_variant() {
         unreachable!("checked above");
     };
     assert_eq!((b.param_id, e.param_id), (15, 15));
-
-    let changes = param_changes(&list);
-    assert_eq!(
-        changes.queues.len(),
-        1,
-        "only the value is a parameter queue"
-    );
-    assert_eq!(changes.queues[0].param_id, ParamId::new(7u32));
-    assert!((changes.queues[0].points[0].value.get() - 0.42).abs() < 0.001);
 
     let expressions = note_expressions(&list);
     assert_eq!(expressions.len(), 1);

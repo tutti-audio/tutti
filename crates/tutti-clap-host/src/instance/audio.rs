@@ -4,7 +4,7 @@ use super::ClapProcessor;
 use super::config::AudioScratch;
 use crate::ParamBounds;
 use crate::error::{ClapError, Result};
-use crate::events::{ClapEvent, EventList};
+use crate::events::{BegunBlock, ClapEvent, EventList};
 use crate::types::{ClapNoteExpression, ParameterChanges, TransportInfo};
 use clap_sys::events::{
     CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_TRANSPORT, CLAP_TRANSPORT_HAS_BEATS_TIMELINE,
@@ -295,8 +295,10 @@ impl ClapProcessor {
     /// a value for one of the plugin's own parameters is not refused but kept
     /// as that parameter's latest (the points it displaces are counted in
     /// [`output_param_points_dropped`](Self::output_param_points_dropped));
-    /// one for an unknown id is refused. Zero while the plugin stays within
-    /// its rooms and the block's time order.
+    /// one for an unknown id is refused. A stored point at or past the block's
+    /// end is skipped and counted here, apart from the points lost past the
+    /// room. Zero while the plugin stays within its rooms and the block's time
+    /// order.
     pub fn output_events_refused(&self) -> u64 {
         self.scratch.output_events.events_refused()
     }
@@ -411,9 +413,9 @@ impl ClapProcessor {
         self.scratch.input_events.clamp_times(num_samples);
         self.scratch.input_events.sort_by_time();
 
-        self.scratch.output_events.begin_block(num_samples);
+        let block = self.scratch.output_events.begin_block(num_samples);
 
-        self.do_process(audio, num_samples, transport, helpers, drained)
+        self.do_process(audio, num_samples, block, transport, helpers, drained)
     }
 
     /// Delivers `changes` between blocks with `clap.params.flush`, the
@@ -520,6 +522,7 @@ impl ClapProcessor {
         &mut self,
         audio: Planar<'_, '_>,
         num_samples: u32,
+        block: BegunBlock,
         transport: Option<&TransportInfo>,
         helpers: Option<&dyn Helpers>,
         drained: Generation,
@@ -603,7 +606,7 @@ impl ClapProcessor {
             }
         }
         *out_midi_lost = output_events.fill_midi_events(out_translator, out_midi);
-        *out_param_points_dropped += output_events.fill_param_changes(out_param_changes);
+        *out_param_points_dropped += output_events.fill_param_changes(out_param_changes, block);
         output_events.fill_note_expressions(out_note_expressions);
 
         Ok(ProcessOutputRef {

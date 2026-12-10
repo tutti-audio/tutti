@@ -57,7 +57,8 @@ pub(crate) struct AudioScratch {
     pub out_midi_lost: usize,
     /// Reserved at activation, one queue per parameter with a block's point
     /// room, and filled within that room (`fill_param_changes`); points past
-    /// it are counted in `out_param_points_dropped`.
+    /// it are counted in `out_param_points_dropped`. A stored point past the
+    /// block is skipped and counted in `events_refused`, not there.
     pub out_param_changes: ParameterChanges,
     /// Output parameter points `fill_param_changes` could not keep whole
     /// since activation: see

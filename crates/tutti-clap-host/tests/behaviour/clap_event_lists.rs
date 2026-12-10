@@ -8,7 +8,6 @@
 
 use std::ptr;
 use tutti_graph_node::UmpAt;
-use tutti_units::ParamId;
 
 use crate::support::midi_events;
 use clap_sys::events::{
@@ -23,13 +22,11 @@ use tutti_clap_ffi::{
     EventSink, EventSource, header_size, input_raw_for_test, output_raw_for_test,
 };
 use tutti_clap_host::{
-    ClapEvent, EventList, FlushEvents, InputEventList, InputRooms, NoteExpressionType,
-    OutputEventList, OutputRooms,
+    ClapEvent, FlushEvents, InputEventList, InputRooms, NoteExpressionType, OutputEventList,
+    OutputRooms,
 };
 use tutti_graph_node::Offset;
-use tutti_plugin_types::{
-    ParameterChanges, ParameterQueue, RtMidiEvents, WireMidi, sysex_assembler,
-};
+use tutti_plugin_types::{RtMidiEvents, WireMidi, sysex_assembler};
 use tutti_ump::{SysexStep, Ump};
 use tutti_units::Samples;
 
@@ -72,10 +69,6 @@ fn core_event_size(type_: u16) -> Option<u32> {
         CLAP_EVENT_MIDI_SYSEX => header_size::<clap_event_midi_sysex>(),
         _ => return None,
     })
-}
-
-fn pooled_value(id: u32, k: usize) -> f64 {
-    ((id as usize + k) % 7) as f64 / 8.0
 }
 
 #[test]
@@ -178,19 +171,6 @@ fn gesture_and_mod_events_are_held_beside_the_value() {
             .any(|e| matches!(e, ClapEvent::ParamGestureEnd(_)))
     );
     assert!(gestures.iter().any(|e| matches!(e, ClapEvent::ParamMod(_))));
-
-    // fill_param_changes only picks up the PARAM_VALUE, not gestures/mods.
-    // Reserved: `fill_param_changes` fills within the set's room, and an
-    // unreserved set has none. Two queues, so a gesture or mod event
-    // wrongly queued would show as a second one.
-    let mut changes = ParameterChanges::reserved(2, 10);
-    assert_eq!(
-        output.fill_param_changes(&mut changes),
-        0,
-        "nothing past the room"
-    );
-    assert_eq!(changes.queues.len(), 1, "only the PARAM_VALUE queued");
-    assert_eq!(changes.queues[0].param_id, ParamId::new(5u32));
 }
 
 #[test]
@@ -577,86 +557,6 @@ fn test_output_events_push_sysex_null_buffer() {
         assert!(result);
     }
     assert!(output.events().is_empty());
-}
-
-/// **The plugin's output at the pool budget is grouped into the pooled
-/// queues without allocating, each per parameter and time-ordered; one
-/// point past it is counted.** The output list and its queues reserved
-/// as activation reserves them for 2 000 parameters at 512 frames; the
-/// plugin pushes `POOLED_QUEUES` parameters at full room and every other
-/// one at its floor, interleaved frame by frame, inside the gate. Then
-/// one more parameter pushes a point past its floor: past the list's parameter
-/// room it is kept as that parameter's latest, and with the queues' pool
-/// spent it replaces the queue's last point, counted once.
-#[test]
-fn plugin_output_at_the_pool_budget_groups_without_allocating() {
-    const PARAMS: u32 = 2_000;
-    let room = ParameterQueue::chunk_room(512);
-    let budget = ParameterChanges::point_budget(PARAMS as usize, room);
-    let ids: Vec<ParamId> = (0..PARAMS).map(ParamId::new).collect();
-    let mut output = OutputEventList::new(OutputRooms::new(16).params(budget, &ids));
-    let mut changes = ParameterChanges::reserved(PARAMS as usize, room);
-    let (floor, _) = ParameterChanges::point_layout(PARAMS as usize, room);
-    // The raw list is made once, outside the gate: building it allocates.
-    let list = raw_out(&mut output);
-    let push = |event: &ClapEvent| {
-        // SAFETY: `list` is `output`'s own vtable, live for the test, and
-        // `event` a whole `PARAM_VALUE` event.
-        unsafe { (*list).try_push.expect("try_push")(list, event.header()) }
-    };
-    let block = |output: &mut OutputEventList, changes: &mut ParameterChanges, extra: bool| {
-        output.clear();
-        for k in 0..room {
-            for id in 0..PARAMS {
-                let moving = (id as usize) < ParameterChanges::POOLED_QUEUES;
-                let third = extra && id == PARAMS - 1 && k == floor;
-                if k >= floor && !moving && !third {
-                    continue;
-                }
-                let e = ClapEvent::param_value(3 * k as u32, id, pooled_value(id, k));
-                assert!(push(&e));
-            }
-        }
-        output.fill_param_changes(changes)
-    };
-    assert_eq!(block(&mut output, &mut changes, false), 0);
-    assert_no_alloc::assert_no_alloc(|| {
-        for _ in 0..3 {
-            assert_eq!(block(&mut output, &mut changes, false), 0);
-        }
-    });
-    assert_eq!(changes.queues.len(), PARAMS as usize);
-    for q in &changes.queues {
-        let id = q.param_id.get();
-        let n = if (id as usize) < ParameterChanges::POOLED_QUEUES {
-            room
-        } else {
-            floor
-        };
-        let want: Vec<(u32, f64)> = (0..n)
-            .map(|k| (3 * k as u32, pooled_value(id, k)))
-            .collect();
-        let got: Vec<(u32, f64)> = q
-            .points
-            .iter()
-            .map(|p| (p.sample_offset.get(), p.value.get()))
-            .collect();
-        assert_eq!(got, want, "parameter {id}");
-    }
-
-    let mut dropped = 0;
-    assert_no_alloc::assert_no_alloc(|| dropped = block(&mut output, &mut changes, true));
-    assert_eq!(dropped, 1);
-    let last = changes.queue(ParamId::new(PARAMS - 1)).expect("queued");
-    assert_eq!(last.points.len(), floor);
-    let k = floor;
-    assert_eq!(
-        last.points
-            .last()
-            .map(|p| (p.sample_offset.get(), p.value.get())),
-        Some((3 * k as u32, pooled_value(PARAMS - 1, k))),
-        "ends on its latest"
-    );
 }
 
 /// An event a plugin builds at a 4-aligned address (the header's own

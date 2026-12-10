@@ -16,9 +16,7 @@
 //! function-wide allow silently re-permits the very wrap it should prevent.
 #![deny(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
 
-use crate::types::{
-    ClapNoteExpression, NoteExpressionType, NoteSend, ParameterChanges, ParameterPoint,
-};
+use crate::types::{ClapNoteExpression, NoteExpressionType, NoteSend, ParameterChanges};
 use clap_sys::events::{
     CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_DONT_RECORD, CLAP_EVENT_MIDI, CLAP_EVENT_MIDI_SYSEX,
     CLAP_EVENT_NOTE_CHOKE, CLAP_EVENT_NOTE_END, CLAP_EVENT_NOTE_EXPRESSION, CLAP_EVENT_NOTE_OFF,
@@ -1551,8 +1549,8 @@ impl InputEventList {
         self
     }
 
-    /// Flatten every [`ParameterPoint`] in `changes` into a CLAP `PARAM_VALUE`
-    /// event and append.
+    /// Flatten every [`ParameterPoint`](tutti_plugin_types::ParameterPoint) in
+    /// `changes` into a CLAP `PARAM_VALUE` event and append.
     ///
     /// Host-side automation authors values normalized `0..1`, but CLAP events
     /// carry the plugin's **plain** value (CLAP has no normalization). Each
@@ -1955,14 +1953,21 @@ impl OutputRooms {
     /// and the points a block can carry for one parameter), with the latest
     /// value of each of `ids` kept past it: a flood loses middle points
     /// (counted), never a parameter's final value, which
-    /// [`fill_param_changes`](OutputEventList::fill_param_changes) folds in as
-    /// its last point. A push for any other id past the room is refused.
+    /// `OutputEventList::fill_param_changes` folds in as its last point. A push
+    /// for any other id past the room is refused.
     #[must_use]
     pub fn params(mut self, points: usize, ids: &[ParamId]) -> Self {
         self.param_points = points;
         self.param_ids = ids.to_vec();
         self
     }
+}
+
+/// The proof that an [`OutputEventList`] was begun for a block, and the block's
+/// length: the one entry the length takes, required by `fill_param_changes`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BegunBlock {
+    frames: Samples,
 }
 
 /// Owned list that collects events produced by the plugin during
@@ -2008,8 +2013,7 @@ pub struct OutputEventList {
     /// Reserved for every parameter, so pushing never grows it.
     touched: Vec<u32>,
     /// `latest` values overwritten by a later one this block: points lost
-    /// in a flood, which [`fill_param_changes`](Self::fill_param_changes)
-    /// adds to the count it returns.
+    /// in a flood, which `fill_param_changes` adds to the count it returns.
     coalesced: u64,
     /// Pushes `try_push` refused since the list was built: see
     /// [`events_refused`](Self::events_refused).
@@ -2076,9 +2080,15 @@ impl OutputEventList {
     /// `frames`, or earlier than one already kept, is refused. A note end is
     /// exempt from both checks and does not move the order. A list without a
     /// block (a flush) takes any time in any order.
-    pub(crate) fn begin_block(&mut self, frames: u32) {
+    ///
+    /// The returned [`BegunBlock`] is the proof a block was begun, and
+    /// carries its length.
+    pub(crate) fn begin_block(&mut self, frames: u32) -> BegunBlock {
         self.clear();
         self.block_end = Some(frames);
+        BegunBlock {
+            frames: Samples::new(frames as usize),
+        }
     }
 
     /// The order mark the list takes if `event` is kept, or `None` when it is
@@ -2124,8 +2134,10 @@ impl OutputEventList {
     }
 
     /// Pushes the plugin's `try_push` refused (the plugin was told `false`),
-    /// counted since the list was built; zero while the plugin stays within
-    /// the room and the block's time order.
+    /// plus the stored `PARAM_VALUE` points at or past the block's end that
+    /// `fill_param_changes` skipped (the plugin was not told), counted since
+    /// the list was built; zero while the plugin stays within the room and the
+    /// block's time order.
     ///
     /// Refused for time order: an event at or past the end of the block, or
     /// earlier than one already kept in the block (a note end is exempt and
@@ -2249,8 +2261,16 @@ impl OutputEventList {
     /// room ([`OutputRooms::params`]) is folded in after the
     /// list's points, as its last. Returns how many points were lost any of
     /// those ways (or overwritten in that table), for the caller to count.
+    ///
+    /// A stored point at or past `block`'s end (one `push` would have
+    /// refused) is skipped and counted in [`events_refused`](Self::events_refused),
+    /// never in the figure returned.
     #[must_use = "the points lost past the room; a caller counts them"]
-    pub fn fill_param_changes(&self, out: &mut ParameterChanges) -> u64 {
+    pub(crate) fn fill_param_changes(
+        &mut self,
+        out: &mut ParameterChanges,
+        block: BegunBlock,
+    ) -> u64 {
         debug_assert!(
             out.capacity() > 0 || self.param_points().next().is_none(),
             "fill_param_changes into a set with no reserved room drops every \
@@ -2258,7 +2278,12 @@ impl OutputEventList {
         );
         out.clear();
         let mut dropped = self.coalesced;
-        for (addr, point) in self.param_points() {
+        let mut refused = 0;
+        for (addr, time, value) in self.param_points() {
+            let Some(sample_offset) = Offset::new(Samples::new(time as usize), block.frames) else {
+                refused += 1;
+                continue;
+            };
             // Linear scan: distinct param_ids per block are typically few, and
             // the scan touches only the queues opened this block.
             let i = match out.queues.iter().position(|q| q.param_id == addr) {
@@ -2271,17 +2296,18 @@ impl OutputEventList {
             };
             // Room of its own, or a block from `out`'s shared point pool;
             // past both the queue keeps its latest value.
-            if !out.push_point(i, point.sample_offset, point.value) {
+            if !out.push_point(i, sample_offset, value) {
                 dropped += 1;
             }
         }
+        self.refused += refused;
         dropped
     }
 
-    /// Each `PARAM_VALUE` event in the list as the queue it belongs to and
-    /// the point it adds, in list order, then each parameter's latest value
-    /// pushed past the parameter room.
-    fn param_points(&self) -> impl Iterator<Item = (ParamId, ParameterPoint)> + '_ {
+    /// Each `PARAM_VALUE` event in the list as the queue it belongs to, its
+    /// frame as the plugin wrote it and its value, in list order, then each
+    /// parameter's latest value pushed past the parameter room.
+    fn param_points(&self) -> impl Iterator<Item = (ParamId, u32, Normalized)> + '_ {
         let listed = self.events.iter().filter_map(|event| match event {
             ClapEvent::ParamValue(e) => Some(e),
             _ => None,
@@ -2291,17 +2317,15 @@ impl OutputEventList {
             .iter()
             .filter_map(|&i| self.latest[i as usize].as_ref());
         listed.chain(latest).map(|e| {
-            let point = ParameterPoint {
-                // The block's length is `clamp_times`'s to enforce; any `u32`
-                // frame count is in range here.
-                sample_offset: Offset::clamped(e.header.time, Samples::new(u32::MAX as usize)),
-                // Inbound from the plugin: clamped at the boundary, since a
-                // plugin's output event is as untrusted as any other input.
-                value: Normalized::clamped(e.value),
-            };
             // Outbound: a CLAP id is opaque, so it is tagged as such rather
             // than travelling as a number the receiver has to guess about.
-            (ParamId::new(e.param_id), point)
+            // Inbound from the plugin: the value is clamped at the boundary,
+            // since a plugin's output event is as untrusted as any other input.
+            (
+                ParamId::new(e.param_id),
+                e.header.time,
+                Normalized::clamped(e.value),
+            )
         })
     }
 
@@ -4664,6 +4688,164 @@ mod tests {
 
     fn pooled_value(id: u32, k: usize) -> f64 {
         ((id as usize + k) % 7) as f64 / 8.0
+    }
+
+    /// A `PARAM_VALUE` at `time`, as the plugin pushes it.
+    fn value_at(time: u32, id: u32, value: f64) -> PluginEvent<'static> {
+        match ClapEvent::param_value(time, id, value) {
+            ClapEvent::ParamValue(e) => PluginEvent::ParamValue(e),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Each point's `(offset, value)` in the queue of `id`.
+    fn queue_of(changes: &ParameterChanges, id: u32) -> Vec<(u32, f64)> {
+        changes
+            .queue(ParamId::new(id))
+            .expect("queued")
+            .points
+            .iter()
+            .map(|p| (p.sample_offset.get(), p.value.get()))
+            .collect()
+    }
+
+    /// **An output point's offset is the event's frame against the block the
+    /// list was begun with.** In a list begun with 64 frames, a `PARAM_VALUE`
+    /// at 0 and one at 63 keep offsets 0 and 63, and so does a value at 63
+    /// past the list's parameter room, kept as the parameter's latest and
+    /// folded in last.
+    #[test]
+    fn output_param_points_keep_their_frames_in_the_begun_block() {
+        let mut list = OutputEventList::new(OutputRooms::new(8).params(2, &[ParamId::new(9)]));
+        let block = list.begin_block(64);
+        assert!(list.push(value_at(0, 3, 0.25)));
+        assert!(list.push(value_at(63, 3, 0.5)));
+        assert!(list.push(value_at(63, 9, 0.75)), "kept as the latest");
+        let mut changes = ParameterChanges::reserved(4, 8);
+        assert_eq!(list.fill_param_changes(&mut changes, block), 0);
+        assert_eq!(queue_of(&changes, 3), [(0, 0.25), (63, 0.5)]);
+        assert_eq!(queue_of(&changes, 9), [(63, 0.75)]);
+        assert_eq!(list.events_refused(), 0);
+    }
+
+    /// **A stored point outside the block is skipped and counted in
+    /// `events_refused`, never in the figure the fill returns.** A
+    /// `PARAM_VALUE` written into the list at frame 64 of a 64-frame block,
+    /// past the push that would refuse it, queues nothing and counts once.
+    #[test]
+    fn a_stored_param_point_past_the_block_is_skipped_and_counted_as_refused() {
+        let mut list = OutputEventList::new(OutputRooms::new(8).params(4, &[]));
+        let block = list.begin_block(64);
+        list.events.push(ClapEvent::param_value(64, 3, 0.5));
+        list.events.push(ClapEvent::param_value(63, 4, 0.5));
+        let mut changes = ParameterChanges::reserved(4, 8);
+        assert_eq!(list.fill_param_changes(&mut changes, block), 0);
+        assert!(changes.queue(ParamId::new(3)).is_none());
+        assert_eq!(queue_of(&changes, 4), [(63, 0.5)]);
+        assert_eq!(list.events_refused(), 1);
+    }
+
+    /// **Only `PARAM_VALUE` becomes a parameter queue; a gesture and a
+    /// modulation stay in the list.** A value, a gesture begin and end and a
+    /// modulation for other parameters fill one queue.
+    #[test]
+    fn only_param_value_events_fill_parameter_queues() {
+        use clap_sys::events::{clap_event_param_gesture, clap_event_param_mod};
+        let ClapEvent::ParamValue(value) = ClapEvent::param_value(3, 5, 0.9) else {
+            unreachable!()
+        };
+        let gesture = clap_event_param_gesture {
+            header: value.header,
+            param_id: 7,
+        };
+        let modulation = clap_event_param_mod {
+            header: value.header,
+            param_id: 9,
+            cookie: ptr::null_mut(),
+            note_id: -1,
+            port_index: -1,
+            channel: -1,
+            key: -1,
+            amount: 0.25,
+        };
+        let mut list = OutputEventList::new(OutputRooms::new(8).params(4, &[]));
+        let block = list.begin_block(64);
+        list.events.push(ClapEvent::ParamGestureBegin(gesture));
+        list.events.push(ClapEvent::ParamMod(modulation));
+        list.events.push(ClapEvent::ParamValue(value));
+        list.events.push(ClapEvent::ParamGestureEnd(gesture));
+        let mut changes = ParameterChanges::reserved(2, 10);
+        assert_eq!(list.fill_param_changes(&mut changes, block), 0);
+        assert_eq!(changes.queues.len(), 1, "only the PARAM_VALUE queued");
+        assert_eq!(changes.queues[0].param_id, ParamId::new(5));
+        assert_eq!(list.events().len(), 4, "the others stay in the list");
+    }
+
+    /// **The plugin's output at the pool budget is grouped into the pooled
+    /// queues without allocating, each per parameter and time-ordered; one
+    /// point past it is counted.** The output list and its queues reserved as
+    /// activation reserves them for 2 000 parameters at 512 frames; the plugin
+    /// pushes `POOLED_QUEUES` parameters at full room and every other one at
+    /// its floor, interleaved frame by frame, inside the gate. Then one more
+    /// parameter pushes a point past its floor: past the list's parameter room
+    /// it is kept as that parameter's latest, and with the queues' pool spent
+    /// it replaces the queue's last point, counted once.
+    #[test]
+    fn plugin_output_at_the_pool_budget_groups_without_allocating() {
+        const PARAMS: u32 = 2_000;
+        let room = ParameterQueue::chunk_room(512);
+        let budget = ParameterChanges::point_budget(PARAMS as usize, room);
+        let ids: Vec<ParamId> = (0..PARAMS).map(ParamId::new).collect();
+        let mut output = OutputEventList::new(OutputRooms::new(16).params(budget, &ids));
+        let mut changes = ParameterChanges::reserved(PARAMS as usize, room);
+        let (floor, _) = ParameterChanges::point_layout(PARAMS as usize, room);
+        let frames = (3 * room) as u32;
+        let block = |output: &mut OutputEventList, changes: &mut ParameterChanges, extra: bool| {
+            let begun = output.begin_block(frames);
+            for k in 0..room {
+                for id in 0..PARAMS {
+                    let moving = (id as usize) < ParameterChanges::POOLED_QUEUES;
+                    let third = extra && id == PARAMS - 1 && k == floor;
+                    if k >= floor && !moving && !third {
+                        continue;
+                    }
+                    assert!(output.push(value_at(3 * k as u32, id, pooled_value(id, k))));
+                }
+            }
+            output.fill_param_changes(changes, begun)
+        };
+        assert_eq!(block(&mut output, &mut changes, false), 0);
+        assert_no_alloc::assert_no_alloc(|| {
+            for _ in 0..3 {
+                assert_eq!(block(&mut output, &mut changes, false), 0);
+            }
+        });
+        assert_eq!(changes.queues.len(), PARAMS as usize);
+        for q in &changes.queues {
+            let id = q.param_id.get();
+            let n = if (id as usize) < ParameterChanges::POOLED_QUEUES {
+                room
+            } else {
+                floor
+            };
+            let want: Vec<(u32, f64)> = (0..n)
+                .map(|k| (3 * k as u32, pooled_value(id, k)))
+                .collect();
+            assert_eq!(queue_of(&changes, id), want, "parameter {id}");
+        }
+
+        let mut dropped = 0;
+        assert_no_alloc::assert_no_alloc(|| dropped = block(&mut output, &mut changes, true));
+        assert_eq!(dropped, 1);
+        let last = queue_of(&changes, PARAMS - 1);
+        assert_eq!(last.len(), floor);
+        let k = floor;
+        assert_eq!(
+            last.last(),
+            Some(&(3 * k as u32, pooled_value(PARAMS - 1, k))),
+            "ends on its latest"
+        );
+        assert_eq!(output.events_refused(), 0);
     }
 
     /// Each parameter's `(time, value)` events in list order.

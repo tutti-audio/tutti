@@ -46,7 +46,6 @@ fn events::OutputEventList::events
 fn events::OutputEventList::events_refused
 fn events::OutputEventList::fill_midi_events
 fn events::OutputEventList::fill_note_expressions
-fn events::OutputEventList::fill_param_changes
 fn events::OutputEventList::new
 fn events::OutputEventList::ports_dropped
 fn events::OutputEventList::take_events
