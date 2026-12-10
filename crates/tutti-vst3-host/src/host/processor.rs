@@ -1189,6 +1189,8 @@ impl<T: Vst3Sample> Vst3Processor<T> {
         ) {
             Ok(output) => {
                 copy_process_output(output, out);
+                // `fault` counts every fault kind in one bare integer, so the
+                // unit stops here.
                 out.fault(
                     tutti_plugin_types::PluginFault::OutputListBusy,
                     usize::try_from(self.audio.output.emitted_busy.get()).unwrap_or(usize::MAX),

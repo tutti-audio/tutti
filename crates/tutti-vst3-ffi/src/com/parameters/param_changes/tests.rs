@@ -505,7 +505,7 @@ fn staging_while_a_plugin_holds_a_queue_or_the_list_is_refused_and_counted() {
     list.begin()
         .refill(&changes_with(2, 1), Window::default())
         .unwrap();
-    assert_eq!(list.busy(), Calls::new(0));
+    assert_eq!(list.busy(), Calls::ZERO);
 
     {
         let _plugin_in_getpoint = list.hold_queue_as_plugin(0);
