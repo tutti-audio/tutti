@@ -730,3 +730,46 @@ fn vbap<F: tutti_buffers::Float>(bed: tutti_buffers::Bed) -> crate::VbapPannerNo
     let bed = tutti_dsp::BedLayout::try_from(bed).expect("a bed with speakers to pan between");
     crate::VbapPannerNode::from(crate::VbapPannerConfig::new(bed))
 }
+
+/// A spread, width or elevation cell written NaN renders as the value it held, never as the
+/// unit's neutral or NaN.
+#[test]
+fn a_nan_spread_width_or_elevation_holds_the_last_one() {
+    let mut panner = prep(vbap::<f32>(tutti_buffers::Bed::Surround514));
+    let set = panner.param_set();
+    aim(&set, Azimuth::new(20.0), Elevation::of(30.0));
+    panner.cells.spread.store(Spread::of(0.6));
+    panner.cells.width.store(StereoWidth::of(3.0));
+    // Every channel's last frame after the gains' ramps have settled: a grid point is
+    // 16 frames, so a block of 64 reads the cells at four.
+    let settled = |panner: &mut VbapPannerNode<f32>| {
+        let one = [1.0f32; 64];
+        let mut last = Vec::new();
+        for _ in 0..4 {
+            let planes = [&one[..], &one[..]];
+            let input = Planes::new(&planes).unwrap();
+            last = drive(panner, RATE, input, &[])
+                .iter()
+                .map(|c| c[63])
+                .collect();
+        }
+        last
+    };
+    let held = settled(&mut panner);
+    for param in [
+        UnitParam::Spread,
+        UnitParam::StereoWidth,
+        UnitParam::Elevation,
+    ] {
+        crate::testing::write_cell(&set, param, f64::NAN);
+    }
+    let after = settled(&mut panner);
+    assert!(
+        after.iter().all(|s| s.is_finite()),
+        "NaN reached the output"
+    );
+    assert_eq!(
+        after, held,
+        "the cells should have held 0.6, 3.0 and 30 degrees"
+    );
+}

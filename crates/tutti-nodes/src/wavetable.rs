@@ -158,7 +158,7 @@ impl<F: Float> Node<F> for WavetableNode<F> {
             .declared_param::<{ UnitParam::Position as u16 }, _>(&io)
             .narrowed();
         let mut hz = self.good_frequency.read(self.cells.frequency.load().get());
-        let mut at = self.good_position.read(self.cells.position.load().get());
+        let mut at = self.good_position.read(self.cells.position.load_raw());
         let table = Arc::clone(self.wave.table());
         let design = |hz: f64, at: f64| {
             WavetableStep::new(&table, Hz::new(hz), rate, Normalized::clamped(at))
