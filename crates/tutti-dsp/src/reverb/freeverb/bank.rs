@@ -39,7 +39,7 @@ use crate::BlockMismatch;
 use crate::block::expect_output_width;
 use core::num::NonZeroUsize;
 use tutti_buffers::{Float, InputOutput};
-use tutti_units::{Feedback, Gain, Mix, SampleRate, Seconds, Tail};
+use tutti_units::{Bipolar, Feedback, Gain, Mix, SampleRate, Seconds, Tail};
 
 use super::design::FreeverbControls;
 use crate::delay::{ring_seconds, trips};
@@ -47,7 +47,7 @@ use crate::reverb::{CHUNK, ramp};
 use crate::{AllPassFilter, AllPassForm, CombFilter, CombForm, Lerp, Ramp, Steps, TAIL_FLOOR};
 
 /// The all-pass feedback.
-const ALLPASS_FEEDBACK: Feedback = Feedback::new(0.5);
+const ALLPASS_GAIN: Gain = Gain::new(0.5);
 /// How many frames longer the right channel's lines are, at 44.1 kHz.
 const STEREO_SPREAD: usize = 23;
 /// The comb lengths of the left channel at 44.1 kHz.
@@ -141,14 +141,14 @@ impl<F: Float + Lerp> FreeverbBank<F> {
                         CombFilter::new(
                             CombForm::Feedback,
                             scale_tuning(rate, t + spread),
-                            Feedback::NONE,
+                            Bipolar::ZERO,
                         )
                     })
                     .collect::<Vec<_>>(),
                 ALL_PASSES
                     .iter()
                     .map(|&t| {
-                        AllPassFilter::new(scale_tuning(rate, t + spread), ALLPASS_FEEDBACK)
+                        AllPassFilter::new(scale_tuning(rate, t + spread), ALLPASS_GAIN)
                             .form(AllPassForm::Freeverb)
                     })
                     .collect::<Vec<_>>(),
@@ -238,7 +238,7 @@ impl<F: Float + Lerp> FreeverbBank<F> {
         let chain = self.all_passes[1]
             .iter()
             .map(|a| a.delay().get())
-            .map(|d| ring_seconds(d, trips(ALLPASS_FEEDBACK.get(), TAIL_FLOOR), self.rate));
+            .map(|d| ring_seconds(d, trips(ALLPASS_GAIN.get(), TAIL_FLOOR), self.rate));
         let total = chain.fold(comb, |sum, s| Seconds::new(sum.get() + s.get()));
         Tail::Finite(total.to_samples_ceil(self.rate))
     }

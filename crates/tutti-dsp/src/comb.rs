@@ -17,7 +17,7 @@ use crate::BlockMismatch;
 use crate::block::tick_channels;
 use core::num::NonZeroUsize;
 use tutti_buffers::{ChannelLayout, Float, InputOutput};
-use tutti_units::{Feedback, Ranged, SampleRate, Samples, Seconds, Tail};
+use tutti_units::{Bipolar, Feedback, Interval, Ranged, SampleRate, Samples, Seconds, Tail};
 
 use crate::MaxDelay;
 use crate::TAIL_FLOOR;
@@ -62,21 +62,21 @@ pub enum CombForm {
 }
 
 impl CombForm {
-    /// The coefficient of a comb of this form that a driven `gain` is held to: a gain that is
-    /// not finite is 0, a feedforward comb's is within `-1..=1` (`1 + g z^-D` is a valid
-    /// filter of either sign: a negative gain moves the notches to where the peaks were) and a
-    /// feedback comb's is within `0..=`[`Feedback::MAX_STABLE`] (the loop must decay; a
-    /// negative feedback is stable too, but [`Feedback`] is a non-negative coefficient).
+    /// The coefficient of a comb of this form that a driven `gain` is held to: a feedforward
+    /// comb's is within `-1..=1` (`1 + g z^-D` is a valid filter of either sign: a negative gain
+    /// moves the notches to where the peaks were), a feedback comb's within
+    /// `0..=`[`Feedback::MAX_STABLE`] (the loop must decay; a negative feedback is stable too,
+    /// but [`Feedback`] is a non-negative coefficient).
     ///
     /// The hold of a coefficient driven live (a cell or a control signal sets it with no
     /// control side to refuse a value): [`CombBank::retarget`] applies it.
     #[must_use]
-    pub fn held(self, gain: Feedback) -> Feedback {
-        let gain = gain.get();
-        let gain = if gain.is_finite() { gain } else { 0.0 };
+    pub fn held(self, gain: Bipolar) -> Bipolar {
         match self {
-            Self::Feedforward => Feedback::new(gain.clamp(-1.0, 1.0)),
-            Self::Feedback => Feedback::new_clamped(gain),
+            Self::Feedforward => gain,
+            Self::Feedback => {
+                gain.clamp(Bipolar::ZERO, Bipolar::clamped(Feedback::MAX_STABLE.get()))
+            }
         }
     }
 }
@@ -97,14 +97,13 @@ pub struct CombFilter<F: Float> {
 
 impl<F: Float> CombFilter<F> {
     /// A silent comb of `form`, its delay `delay` frames and `gain` as its
-    /// coefficient (a feedback comb needs it below 1: [`Feedback`]'s own contract), with no
-    /// damping.
+    /// coefficient held by the form ([`CombForm::held`]), with no damping.
     #[must_use]
-    pub fn new(form: CombForm, delay: NonZeroUsize, gain: Feedback) -> Self {
+    pub fn new(form: CombForm, delay: NonZeroUsize, gain: Bipolar) -> Self {
         Self {
             form,
             ring: DelayRing::new(delay.get()),
-            gain: F::from_unit(gain),
+            gain: F::from_unit(form.held(gain)),
             damp: F::ZERO,
             pass: F::ONE,
             store: F::ZERO,
@@ -176,16 +175,16 @@ impl<F: Float> CombFilter<F> {
 /// The controls of a [`CombBank`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CombControls {
-    /// The coefficient `g`, driven live and held by the comb's form ([`CombForm::held`]): one
-    /// that is not finite reads as 0, a feedforward comb's is inside `-1..=1` and a feedback
-    /// comb's is inside [`Feedback::MAX_STABLE`] (the loop must decay).
-    pub gain: Feedback,
+    /// The coefficient `g`, driven live and held by the comb's form ([`CombForm::held`]): a
+    /// feedforward comb's is inside `-1..=1` and a feedback comb's is inside
+    /// [`Feedback::MAX_STABLE`] (the loop must decay).
+    pub gain: Bipolar,
 }
 
 impl CombControls {
     /// Half the coefficient's range: a comb that is heard without ringing for long.
     pub const DEFAULT: Self = Self {
-        gain: Feedback::new(0.5),
+        gain: Bipolar::of(0.5),
     };
 }
 
@@ -205,7 +204,7 @@ pub struct CombBank<F: Float> {
 impl<F: Float> CombBank<F> {
     /// `width` silent combs (an empty layout has none) of `form` and `delay`, at `gain`. Allocates.
     #[must_use]
-    pub fn new(form: CombForm, delay: NonZeroUsize, gain: Feedback, width: ChannelLayout) -> Self {
+    pub fn new(form: CombForm, delay: NonZeroUsize, gain: Bipolar, width: ChannelLayout) -> Self {
         Self {
             combs: vec![CombFilter::new(form, delay, gain); usize::from(width.count())],
         }
@@ -224,12 +223,12 @@ impl<F: Float> CombBank<F> {
     /// feedforward comb's delay, and a feedback comb's echoes (`1 + trips` periods of the
     /// delay, as [`FreeverbBank::tail`](crate::FreeverbBank::tail) counts them).
     #[must_use]
-    pub fn tail(&self, gain: Feedback, rate: SampleRate) -> Tail {
+    pub fn tail(&self, gain: Bipolar, rate: SampleRate) -> Tail {
         let frames = self.delay().get();
         match self.combs[0].form {
             CombForm::Feedforward => Tail::Finite(Samples::new(frames)),
             CombForm::Feedback => {
-                let trips = trips(gain.get().min(Feedback::MAX_STABLE.get()), TAIL_FLOOR);
+                let trips = trips(CombForm::Feedback.held(gain).get(), TAIL_FLOOR);
                 Tail::Finite(ring_seconds(frames, trips, rate).to_samples_ceil(rate))
             }
         }

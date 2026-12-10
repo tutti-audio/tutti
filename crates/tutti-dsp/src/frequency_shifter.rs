@@ -24,7 +24,7 @@ use crate::BlockMismatch;
 use crate::block::expect_widths;
 use core::num::NonZeroUsize;
 use tutti_buffers::{ChannelLayout, Float, InputOutput};
-use tutti_units::{Feedback, Hz, Phase, Radians, SampleRate, Samples, Tail};
+use tutti_units::{Gain, Hz, Phase, Radians, SampleRate, Samples, Tail};
 
 use crate::delay::{ring_seconds, trips};
 use crate::{AllPassFilter, Oscillator, OscillatorStep, OscillatorWave, TAIL_FLOOR};
@@ -87,7 +87,7 @@ const TWO: NonZeroUsize = NonZeroUsize::new(2).unwrap();
 
 impl<F: Float> Network<F> {
     fn new() -> Self {
-        let chain = |a: [f64; 4]| a.map(|a| AllPassFilter::new(TWO, Feedback::new(a * a)));
+        let chain = |a: [f64; 4]| a.map(|a| AllPassFilter::new(TWO, Gain::new(a * a)));
         Self {
             first: chain(FIRST),
             second: chain(SECOND),

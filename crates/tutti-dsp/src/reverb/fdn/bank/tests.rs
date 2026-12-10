@@ -1289,7 +1289,7 @@ fn at_zero_cents_the_echoes_are_the_feedback_and_its_delayed_copy() {
     });
     let shimmer = ShimmerControls {
         pitch: Cents::new(0.0),
-        send: Feedback::new_clamped(k),
+        send: Feedback::clamped(k),
     };
     let mut net = Box::new(Network::new(RATE));
     l.design_into(&c, RATE, &mut net);
@@ -1340,11 +1340,11 @@ fn a_send_is_held_under_the_stable_bound() {
         ramps.shimmer.now()
     };
     let held = Feedback::MAX_STABLE.get() as f32;
-    assert_eq!(target(&shimmering(8), Feedback::new(5.0)), held);
-    assert_eq!(target(&shimmering(8), Feedback::new(1.0)), held);
-    assert_eq!(target(&shimmering(8), Feedback::new(f64::NAN)), 0.0);
-    assert_eq!(target(&shimmering(8), Feedback::new(-1.0)), 0.0);
-    assert_eq!(target(&shimmering(8), Feedback::new(0.5)), 0.5);
+    assert_eq!(target(&shimmering(8), Feedback::clamped(5.0)), held);
+    assert_eq!(target(&shimmering(8), Feedback::clamped(1.0)), held);
+    assert_eq!(target(&shimmering(8), Feedback::clamped(f64::NAN)), 0.0);
+    assert_eq!(target(&shimmering(8), Feedback::clamped(-1.0)), 0.0);
+    assert_eq!(target(&shimmering(8), Feedback::of(0.5)), 0.5);
     let gain = 1.0 - Feedback::MAX_STABLE.get() * (1.0 - 1.0 / b);
     assert!(gain < 1.0, "{gain}");
 }
@@ -1359,7 +1359,7 @@ fn the_tail_of_a_shimmer_holds_the_shifters_delay_and_covers_the_ring_out() {
     let c = still(|c| c.decay = [Seconds::new(1.0); 3]);
     let k = |send: f64| ShimmerControls {
         pitch: Cents::new(1200.0),
-        send: Feedback::new_clamped(send),
+        send: Feedback::clamped(send),
     };
     let mut probe = Shimmering::new(&l, RATE);
     let ramps = probe.ramps();
@@ -1437,7 +1437,7 @@ fn the_shimmer_tail_covers_the_ring_out_of_the_worst_inputs() {
             let c = still(|c| c.decay = [Seconds::new(decay); 3]);
             let k = ShimmerControls {
                 pitch: Cents::new(pitch),
-                send: Feedback::new_clamped(send),
+                send: Feedback::clamped(send),
             };
             let (mut bank, mut ramps) = at_rest_shimmer(&l, rate, &c, &k);
             let Tail::Finite(tail) = bank.tail_of(&ramps, &c, &k) else {
@@ -1465,7 +1465,7 @@ fn the_tail_keeps_the_shifters_delay_until_the_send_ramp_reaches_zero() {
     let c = still(|c| c.decay = [Seconds::new(1.0); 3]);
     let k = |send: f64| ShimmerControls {
         pitch: Cents::new(1200.0),
-        send: Feedback::new_clamped(send),
+        send: Feedback::clamped(send),
     };
     let (mut bank, mut ramps) = at_rest_shimmer(&l, RATE, &c, &k(0.99));
     let mut x = impulse(Samples::new(4_000));

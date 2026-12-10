@@ -167,8 +167,7 @@ pub struct PhaserControls {
     /// [`Bipolar`] is in `-1..=1` and finite by its type.
     pub depth: Bipolar,
     /// How much of the chain's output recirculates into its input: deepens and sharpens the
-    /// notches. Clamped into `0..=`[`Feedback::MAX_STABLE`]; one that is not finite is not
-    /// taken: the node holds the last finite one (the default's before any).
+    /// notches. Within `0..=`[`Feedback::MAX_STABLE`] by its type.
     pub feedback: Feedback,
 }
 
@@ -178,7 +177,7 @@ impl PhaserControls {
     pub const DEFAULT: Self = Self {
         rate: Hz::new(0.3),
         depth: Bipolar::of(0.5),
-        feedback: Feedback::new(0.5),
+        feedback: Feedback::of(0.5),
     };
 }
 

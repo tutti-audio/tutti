@@ -236,7 +236,7 @@ fn the_feedback_closes_the_loop_at_dc_and_nyquist_and_peaks_at_dc() {
     let sr = RATE.get();
     for stages in [2usize, 3, 6, 7] {
         for q in [0.0, 0.5, 0.9, Feedback::MAX_STABLE.get()] {
-            let g = Feedback::new(q);
+            let g = Feedback::of(q);
             let len = if q > 0.95 { 262_144 } else { 16_384 };
             let h = held_response(stages, allpass_complement(Hz::new(900.0), RATE), g, len);
             let nyquist = if stages % 2 == 0 {
@@ -302,7 +302,7 @@ fn the_loop_decays_at_the_greatest_stable_feedback_with_the_time_constant_its_de
 #[test]
 fn the_feedback_response_is_the_closed_loop_of_the_stages() {
     let sr = RATE.get();
-    let (stages, g) = (4usize, Feedback::new(0.8));
+    let (stages, g) = (4usize, Feedback::of(0.8));
     let c = textbook_c(2_000.0, sr);
     let h = held_response(
         stages,
@@ -324,8 +324,8 @@ fn the_feedback_response_is_the_closed_loop_of_the_stages() {
 #[test]
 fn feedback_rings_as_a_train_of_the_loop_length() {
     for (stages, g) in [
-        (2usize, Feedback::new(0.6)),
-        (5, Feedback::new(0.9)),
+        (2usize, Feedback::of(0.6)),
+        (5, Feedback::of(0.9)),
         (12, Feedback::MAX_STABLE),
     ] {
         let y = held_response(stages, complement(0.0), g, 80);

@@ -1,7 +1,7 @@
 use super::*;
 use core::f64::consts::TAU;
 use tutti_buffers::{InputOutput, Planes, PlanesMut};
-use tutti_units::Seconds;
+use tutti_units::{Bipolar, Seconds};
 
 /// The magnitude of the DTFT `sum h[n] e^{-j w n}` of an impulse response at the angular
 /// frequency `w`, in radians a frame.
@@ -11,7 +11,7 @@ fn magnitude(h: &[f64], w: f64) -> f64 {
 
 fn impulse_response(form: CombForm, delay: usize, gain: f64, len: usize) -> Vec<f64> {
     let mut comb =
-        CombFilter::<f64>::new(form, NonZeroUsize::new(delay).unwrap(), Feedback::new(gain));
+        CombFilter::<f64>::new(form, NonZeroUsize::new(delay).unwrap(), Bipolar::of(gain));
     let mut h = vec![0.0; len];
     h[0] = 1.0;
     comb.process(&mut h);
@@ -84,12 +84,12 @@ fn a_bank_retargets_every_channel() {
     let mut bank = CombBank::<f32>::new(
         CombForm::Feedback,
         NonZeroUsize::new(4).unwrap(),
-        Feedback::new(0.5),
+        Bipolar::of(0.5),
         ChannelLayout::from_count(2),
     );
     assert_eq!(bank.delay(), Samples::new(4));
     bank.retarget(&CombControls {
-        gain: Feedback::new(0.25),
+        gain: Bipolar::of(0.25),
     });
     let mut x = vec![vec![0.0f32; 16]; 2];
     x[0][0] = 1.0;
@@ -117,10 +117,10 @@ fn the_tail_covers_the_ring_out_to_the_floor() {
     let bank = CombBank::<f64>::new(
         CombForm::Feedback,
         NonZeroUsize::new(d).unwrap(),
-        Feedback::new(g),
+        Bipolar::of(g),
         ChannelLayout::MONO,
     );
-    let Tail::Finite(tail) = bank.tail(Feedback::new(g), rate) else {
+    let Tail::Finite(tail) = bank.tail(Bipolar::of(g), rate) else {
         panic!("finite");
     };
     let h = impulse_response(CombForm::Feedback, d, g, tail.get() + d);
@@ -129,13 +129,10 @@ fn the_tail_covers_the_ring_out_to_the_floor() {
     let ff = CombBank::<f64>::new(
         CombForm::Feedforward,
         NonZeroUsize::new(d).unwrap(),
-        Feedback::new(g),
+        Bipolar::of(g),
         ChannelLayout::MONO,
     );
-    assert_eq!(
-        ff.tail(Feedback::new(g), rate),
-        Tail::Finite(Samples::new(d))
-    );
+    assert_eq!(ff.tail(Bipolar::of(g), rate), Tail::Finite(Samples::new(d)));
 }
 
 /// The delay is the frames asked for: one frame is one frame (a `NonZeroUsize` has no zero
@@ -143,7 +140,7 @@ fn the_tail_covers_the_ring_out_to_the_floor() {
 #[test]
 fn a_one_frame_comb_is_one_frame_and_the_response_has_its_closed_form() {
     let g = 0.5;
-    let comb = CombFilter::<f64>::new(CombForm::Feedback, NonZeroUsize::MIN, Feedback::new(g));
+    let comb = CombFilter::<f64>::new(CombForm::Feedback, NonZeroUsize::MIN, Bipolar::of(g));
     assert_eq!(comb.delay(), Samples::new(1));
     let h = impulse_response(CombForm::Feedback, 1, g, 5);
     for (n, got) in h.iter().enumerate() {
@@ -176,19 +173,25 @@ fn a_comb_delay_takes_exactly_the_finite_times_above_zero_to_the_cap() {
     assert_eq!((frames(0.004), frames(0.004_1), frames(1e-9)), (4, 5, 1));
 }
 
-/// A driven coefficient is held by the comb's form: not finite is 0, a feedforward comb's is
-/// within `-1..=1`, a feedback comb's is within `0..=MAX_STABLE`; a coefficient inside is
-/// unchanged, the bounds included.
+/// A driven coefficient is held by the comb's form: a feedforward comb's is within `-1..=1`, a
+/// feedback comb's is within `0..=MAX_STABLE`; a coefficient inside is unchanged, the bounds
+/// included. A cell holds any float, so the hostile values arrive through `Unit::from_raw`.
 #[test]
 fn a_driven_coefficient_is_held_by_the_form() {
-    let held = |form: CombForm, g: f64| form.held(Feedback::new(g)).get();
+    let held = |form: CombForm, g: f64| form.held(Bipolar::clamped(g)).get();
     for form in [CombForm::Feedforward, CombForm::Feedback] {
         assert_eq!(held(form, f64::NAN), 0.0);
-        assert_eq!(held(form, f64::INFINITY), 0.0);
         assert_eq!(held(form, 0.0), 0.0);
         assert_eq!(held(form, 0.5), 0.5);
         assert_eq!(held(form, 0.99), 0.99);
     }
+    assert_eq!(held(CombForm::Feedforward, f64::INFINITY), 1.0);
+    assert_eq!(held(CombForm::Feedforward, f64::NEG_INFINITY), -1.0);
+    assert_eq!(
+        held(CombForm::Feedback, f64::INFINITY),
+        Feedback::MAX_STABLE.get()
+    );
+    assert_eq!(held(CombForm::Feedback, f64::NEG_INFINITY), 0.0);
     // Feedforward holds `-1..=1`; feedback holds `0..=MAX_STABLE`.
     for (g, ff) in [(-0.5, -0.5), (-1.0, -1.0), (-3.0, -1.0), (3.0, 1.0)] {
         assert_eq!(held(CombForm::Feedforward, g), ff, "feedforward {g}");

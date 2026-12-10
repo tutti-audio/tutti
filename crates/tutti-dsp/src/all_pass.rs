@@ -10,7 +10,7 @@
 
 use core::num::NonZeroUsize;
 use tutti_buffers::Float;
-use tutti_units::{Feedback, Samples};
+use tutti_units::{Gain, Samples};
 
 use crate::AllPassForm;
 use crate::delay::DelayRing;
@@ -27,10 +27,9 @@ pub struct AllPassFilter<F: Float> {
 
 impl<F: Float> AllPassFilter<F> {
     /// A silent [`Lattice`](AllPassForm::Lattice) all-pass, its delay `delay`
-    /// frames and `gain` the coefficient `g`, below 1 ([`Feedback`]'s own
-    /// contract).
+    /// frames and `gain` the coefficient `g`, below 1 in magnitude.
     #[must_use]
-    pub fn new(delay: NonZeroUsize, gain: Feedback) -> Self {
+    pub fn new(delay: NonZeroUsize, gain: Gain) -> Self {
         Self {
             form: AllPassForm::Lattice,
             ring: DelayRing::new(delay.get()),
@@ -52,7 +51,7 @@ impl<F: Float> AllPassFilter<F> {
     }
 
     /// Takes the coefficient `gain`; the ring is kept. No allocation.
-    pub fn retarget(&mut self, gain: Feedback) {
+    pub fn retarget(&mut self, gain: Gain) {
         self.gain = F::from_unit(gain);
     }
 

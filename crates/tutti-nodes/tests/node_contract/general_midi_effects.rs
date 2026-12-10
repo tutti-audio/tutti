@@ -4,9 +4,12 @@
 //! copy, a reverb's reported tail covers its ring-out), not from another render.
 
 use crate::reported_latency::impulse_response;
+use std::sync::atomic::Ordering;
 use tutti_buffers::Planes;
 use tutti_buffers::{ChannelLayout, ChannelTopology};
-use tutti_graph_node::{Env, Node, ParamNode, PlayClock, TransportChanges, TransportPosition};
+use tutti_graph_node::{
+    Env, Node, ParamNode, PlayClock, SetError, TransportChanges, TransportPosition,
+};
 use tutti_node_contract::{assert_declared_tail, drive, drive_input, prepared};
 use tutti_nodes::{FreeverbConfig, FreeverbNode, ModDelayConfig, ModDelayNode};
 use tutti_units::{Frame, SampleRate, Samples, Tail, UnitParam};
@@ -57,17 +60,21 @@ fn the_general_midi_chorus_cannot_recirculate() {
     }
 }
 
-/// The ceiling holds against a raw write to the cell, which the kernel's own clamp
-/// meets: -0.9 (a negative would recirculate with a flipped sign) and 5.0 (past any
-/// ceiling) both leave the line a pure delay, so the declared finite tail stays true.
+/// The ceiling holds against a raw write to the cell, which a typed `set` refuses: -0.9 (a
+/// negative would recirculate with a flipped sign) and 5.0 (past any ceiling) both leave the
+/// line a pure delay, so the declared finite tail stays true.
 #[test]
 fn a_raw_write_cannot_make_the_general_midi_chorus_recirculate() {
     for raw in [-0.9f32, 5.0] {
         let node = chorus();
-        assert_eq!(
+        assert!(matches!(
             node.param_set().set(UnitParam::Feedback, f64::from(raw)),
-            Ok(())
-        );
+            Err(SetError::Refused { .. })
+        ));
+        node.param_set()
+            .cell(UnitParam::Feedback)
+            .unwrap()
+            .store(f64::from(raw), Ordering::Release);
         let out = impulse_response(node, 2_000);
         for channel in &out {
             let sounding = channel.iter().filter(|&&s| s != 0.0).count();

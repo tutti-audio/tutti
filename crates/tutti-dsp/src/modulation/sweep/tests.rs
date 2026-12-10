@@ -20,31 +20,25 @@ fn step(x: f64) -> Stagger {
 
 /// A [`Sweep`] refuses what its line could not hold, and never clamps: a base or depth that
 /// is not finite or is negative, a least depth above the greatest, a sweep that reaches
-/// past the line (`base + depth_max > max_delay`), and feedback outside `0..=MAX_STABLE`.
+/// past the line (`base + depth_max > max_delay`).
 #[test]
 fn a_sweep_refuses_what_its_line_cannot_hold() {
     let line = MaxDelay::of(Seconds::new(0.05));
-    let ok = |base: f64, lo: f64, hi: f64, fb: f64| {
+    let ok = |base: f64, lo: f64, hi: f64| {
         Sweep::builder(Seconds::new(base), line)
             .depth(Seconds::new(lo), Seconds::new(hi))
-            .feedback_max(Feedback::new(fb))
+            .feedback_max(Feedback::of(0.5))
             .build()
     };
     // The edge of each rule is in; the next value out is refused.
+    assert!(ok(0.01, 0.0, 0.04).is_ok(), "base + depth_max == max_delay");
     assert!(
-        ok(0.01, 0.0, 0.04, 0.99).is_ok(),
-        "base + depth_max == max_delay"
-    );
-    assert!(
-        ok(0.0, 0.0, 0.05, 0.0).is_ok(),
+        ok(0.0, 0.0, 0.05).is_ok(),
         "no base, the whole line of depth"
     );
-    assert!(
-        ok(0.01, 0.04, 0.04, 0.5).is_ok(),
-        "a depth range of one value"
-    );
+    assert!(ok(0.01, 0.04, 0.04).is_ok(), "a depth range of one value");
     assert_eq!(
-        ok(0.011, 0.0, 0.04, 0.5),
+        ok(0.011, 0.0, 0.04),
         Err(SweepError::Reach {
             base: Seconds::new(0.011),
             depth_max: Seconds::new(0.04),
@@ -54,7 +48,7 @@ fn a_sweep_refuses_what_its_line_cannot_hold() {
     );
     for bad in [f64::NAN, f64::INFINITY, -0.001] {
         assert!(
-            matches!(ok(bad, 0.0, 0.01, 0.5), Err(SweepError::Base(_))),
+            matches!(ok(bad, 0.0, 0.01), Err(SweepError::Base(_))),
             "{bad}"
         );
     }
@@ -67,14 +61,8 @@ fn a_sweep_refuses_what_its_line_cannot_hold() {
         (0.0, f64::INFINITY),
     ] {
         assert!(
-            matches!(ok(0.01, lo, hi, 0.5), Err(SweepError::Depth { .. })),
+            matches!(ok(0.01, lo, hi), Err(SweepError::Depth { .. })),
             "{lo}..{hi}"
-        );
-    }
-    for fb in [-0.01f64, 0.991, 5.0, f64::NAN, f64::INFINITY] {
-        assert!(
-            matches!(ok(0.01, 0.0, 0.01, fb), Err(SweepError::FeedbackMax(_))),
-            "{fb}"
         );
     }
     // The presets are inside their lines, and the accessors say what they were built to.

@@ -1300,11 +1300,25 @@ fn the_delay_corners_are_allocation_free() {
                     Ok(())
                 );
                 assert_eq!(
-                    cells.set(UnitParam::Feedback, if i & 2 == 2 { 1.0 } else { 0.0 }),
+                    cells.set(
+                        UnitParam::Feedback,
+                        if i & 2 == 2 {
+                            Feedback::MAX_STABLE.get()
+                        } else {
+                            0.0
+                        }
+                    ),
                     Ok(())
                 );
                 assert_eq!(
-                    cells.set(UnitParam::CrossFeedback, if i & 4 == 4 { 1.0 } else { 0.0 }),
+                    cells.set(
+                        UnitParam::CrossFeedback,
+                        if i & 4 == 4 {
+                            Feedback::MAX_STABLE.get()
+                        } else {
+                            0.0
+                        }
+                    ),
                     Ok(())
                 );
             };
@@ -1333,11 +1347,25 @@ fn the_delay_corners_are_allocation_free() {
         loop_bound(),
         |cells, i| {
             assert_eq!(
-                cells.set(UnitParam::Feedback, if i & 1 == 1 { 1.0 } else { 0.0 }),
+                cells.set(
+                    UnitParam::Feedback,
+                    if i & 1 == 1 {
+                        Feedback::MAX_STABLE.get()
+                    } else {
+                        0.0
+                    }
+                ),
                 Ok(())
             );
             assert_eq!(
-                cells.set(UnitParam::CrossFeedback, if i & 2 == 2 { 1.0 } else { 0.0 }),
+                cells.set(
+                    UnitParam::CrossFeedback,
+                    if i & 2 == 2 {
+                        Feedback::MAX_STABLE.get()
+                    } else {
+                        0.0
+                    }
+                ),
                 Ok(())
             );
         },
@@ -1360,8 +1388,8 @@ fn the_synced_delay_following_a_moving_tempo_is_allocation_free_and_finite() {
         .unwrap();
     let node = DelayNode::<f32>::from(DelayConfig::new(layout).controls(DelayControls {
         sync: tutti_units::DelaySync::Synced,
-        feedback: Feedback::new(0.5),
-        cross_feedback: Feedback::new(0.25),
+        feedback: Feedback::of(0.5),
+        cross_feedback: Feedback::of(0.25),
         ..DelayControls::DEFAULT
     }));
     let mut rig = Direct::new(node, SampleRate::SR_48K, 64);

@@ -1,4 +1,4 @@
-//! The range-checked units that saturate through `Unit::from_raw`: one file per type, `StereoWidth` and `Elevation` together in `spatial_range`, `Spread` and `Resonance` in `zero_to_one_range`.
+//! The range-checked units that saturate through `Unit::from_raw`: one file per type, `StereoWidth` and `Elevation` together in `spatial_range`, `Spread`, `Resonance` and `Feedback` in `zero_to_one_range`.
 
 mod balance_range;
 mod bit_depth_range;

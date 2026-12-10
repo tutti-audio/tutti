@@ -54,7 +54,7 @@ fn a_hostile_control_is_made_safe() {
     ] {
         let g = controls(room, 0.5).feedback();
         assert!(
-            g >= Feedback::new(0.7) && g <= Feedback::new(0.98),
+            g >= Feedback::of(0.7) && g <= Feedback::of(0.98),
             "room {room}: {g:?}"
         );
     }

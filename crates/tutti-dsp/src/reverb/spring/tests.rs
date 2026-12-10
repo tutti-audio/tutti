@@ -1,6 +1,6 @@
 use tutti_buffers::{ChannelLayout, Planes, PlanesMut};
 use tutti_rt::SplitMix64;
-use tutti_units::{Feedback, Hz, Mix, SampleRate, Seconds, Tail};
+use tutti_units::{Hz, Mix, SampleRate, Seconds, Tail};
 
 use super::*;
 use crate::tail_probe;
@@ -70,7 +70,7 @@ fn stage_delay(g: f64, k: usize, w: f64) -> f64 {
 fn the_cascades_group_delay_is_the_sum_of_the_stages() {
     let k = STRETCH.get();
     for (m, g) in [(6u16, 0.6), (9, 0.3), (1, 0.0)] {
-        let mut stages = cascade::<f64>(SpringStages::of(m), Feedback::new(g));
+        let mut stages = cascade::<f64>(SpringStages::of(m), Gain::new(g));
         let mut h = impulse(8000);
         for stage in &mut stages {
             stage.process(&mut h);
@@ -91,7 +91,7 @@ fn the_cascades_group_delay_is_the_sum_of_the_stages() {
 #[test]
 fn a_low_frequency_arrives_after_a_high_one() {
     let (m, g, k) = (6u16, 0.6, STRETCH.get());
-    let mut stages = cascade::<f64>(SpringStages::of(m), Feedback::new(g));
+    let mut stages = cascade::<f64>(SpringStages::of(m), Gain::new(g));
     let mut h = impulse(8000);
     for stage in &mut stages {
         stage.process(&mut h);
