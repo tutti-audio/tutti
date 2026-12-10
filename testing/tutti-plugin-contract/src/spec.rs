@@ -296,6 +296,10 @@ pub const LOG_LINE: &str = "shared plugin log line";
 /// of the state's mode word that selects them holds 15).
 pub const MAX_LOG_LINES: u32 = 15;
 
+/// Tasks the plugin asks the host's thread pool for, and runs itself when the
+/// host refuses (the state's pool behaviour, bit 31 of the mode word).
+pub const POOL_TASKS: u32 = 4;
+
 /// An id the plugin does not list.
 pub const UNLISTED: ParamId = ParamId::new(77);
 

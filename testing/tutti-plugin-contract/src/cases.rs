@@ -32,6 +32,7 @@ mod midi_learn;
 mod ports;
 mod requires_process;
 mod table_change;
+mod thread_pool;
 mod transport_change;
 pub use midi_learn::the_plugins_own_midi_learn_is_told_every_live_controller;
 pub use ports::{
@@ -44,6 +45,7 @@ pub use requires_process::{
     a_requires_process_write_is_stated_pending_until_a_block, assert_requires_process_write,
 };
 pub use table_change::a_changed_controller_table_reaches_the_app_unasked;
+pub use thread_pool::a_thread_pool_request_outside_process_is_refused_and_the_plugin_runs_its_tasks;
 pub use transport_change::{
     a_loop_wrap_inside_a_block_is_told_at_its_frame, a_seek_inside_a_block_is_told_at_its_frame,
     events_after_a_transport_change_keep_their_frames, transport_change_is_told_at_its_frame,

@@ -156,6 +156,10 @@
 //! count, at the format's warning severity. Only the CLAP shell has a host log
 //! to write to; the other shells keep the number and write nothing.
 //!
+//! # Pool
+//!
+//! Bit 31 of the mode word is the thread-pool behaviour, described in [`crate::pool`].
+//!
 //! # Notice
 //!
 //! The low two bits of the third byte of the mode word (`mode | editor << 8 | notice << 16`) are the
@@ -298,6 +302,7 @@ use std::sync::atomic::{
     AtomicU32, AtomicU64, Ordering::Acquire, Ordering::Relaxed, Ordering::Release,
 };
 
+use crate::pool::Pool;
 use crate::transcript::PortsSeen;
 
 /// Parameter ids.
@@ -719,6 +724,7 @@ pub struct Core {
     lines: AtomicU32,
     notice: AtomicU32,
     pulls: AtomicU32,
+    pool: Pool,
     table: AtomicU32,
     table_changed: AtomicU32,
     tail: AtomicU32,
@@ -867,6 +873,7 @@ impl Core {
             lines: z(),
             notice: z(),
             pulls: z(),
+            pool: Pool::default(),
             table: z(),
             table_changed: z(),
             tail: z(),
@@ -943,6 +950,18 @@ impl Core {
             }
         }
         self.pulled_n.store(n.saturating_add(1), Release);
+    }
+
+    /// The state's thread-pool behaviour, run once: asks for [`crate::pool::TASKS`] runs
+    /// through `request` (whether the host ran them) when the state selected
+    /// [`crate::pool::ON_LOAD`], and records the answer ([`crate::pool`]).
+    pub fn pool_on_load(&self, request: impl FnOnce(u32) -> bool) {
+        self.pool.on_load(request);
+    }
+
+    /// Records one `exec` call the host made for a thread-pool request.
+    pub fn note_pool_exec(&self) {
+        self.pool.note_exec();
     }
 
     /// The notice behaviour a state load selected (`NOTICE_*`).
@@ -1452,7 +1471,8 @@ impl Core {
             | self.notice.load(Relaxed) << 16
             | self.pulls.load(Relaxed) << 18
             | self.table.load(Relaxed) << 20
-            | (self.tail.load(Relaxed) | self.rings.load(Relaxed) << 4) << 24;
+            | (self.tail.load(Relaxed) | self.rings.load(Relaxed) << 4) << 24
+            | self.pool.word_bit();
         b.extend_from_slice(&word.to_le_bytes());
         b.extend_from_slice(&self.level.load(Relaxed).to_le_bytes());
         b.extend_from_slice(&self.aux.load(Relaxed).to_le_bytes());
@@ -1499,6 +1519,7 @@ impl Core {
                 b.extend_from_slice(&w.load(Relaxed).to_le_bytes());
             }
         }
+        self.pool.write(&mut b);
         b
     }
 
@@ -1544,7 +1565,7 @@ impl Core {
             (word(4) >> 18) & 0x3,
             (word(4) >> 20) & 0xF,
             (word(4) >> 24) & 0xF,
-            word(4) >> 28,
+            (word(4) >> 28) & 0x7,
             (word(4) >> 4) & 0x3,
         );
         let ports = (word(4) >> 6) & 0x3;
@@ -1564,6 +1585,7 @@ impl Core {
         self.lines.store(lines, Relaxed);
         self.notice.store(notice, Relaxed);
         self.pulls.store(pulls, Relaxed);
+        self.pool.read_word(word(4));
         if self.table.swap(table, Relaxed) != table {
             self.table_changed.store(1, Relaxed);
         }
@@ -1582,6 +1604,7 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pool::WORDS;
 
     const OVERFLOW_AT: usize = 56;
 
@@ -1682,7 +1705,7 @@ mod tests {
     }
 
     #[test]
-    fn the_pull_selection_round_trips_beside_the_notice_and_the_log_ends_the_blob() {
+    fn the_pull_selection_round_trips_beside_the_notice_and_the_pool_record_ends_the_blob() {
         let core = Core::new();
         let mut blob = core.save();
         blob[4..8]
@@ -1699,7 +1722,7 @@ mod tests {
 
         core.note_pull(1, 24, 40, 16, 3);
         let saved = core.save();
-        let n = saved.len();
+        let n = saved.len() - 4 * WORDS;
         assert_eq!(&saved[n - 24..n - 20], &1u32.to_le_bytes(), "one pull");
         let word = |at: usize| u32::from_le_bytes(saved[at..at + 4].try_into().unwrap());
         let words: Vec<u32> = (0..PULL_WORDS).map(|w| word(n - 20 + 4 * w)).collect();
@@ -1707,7 +1730,7 @@ mod tests {
         core.begin_pulls();
         let forgotten = core.save();
         assert_eq!(
-            &forgotten[forgotten.len() - 4..],
+            &forgotten[forgotten.len() - 4 * WORDS - 4..][..4],
             &0u32.to_le_bytes(),
             "a block's pulls are forgotten"
         );
@@ -1720,7 +1743,7 @@ mod tests {
         let core = Core::new();
         core.note_pull(0, 0, 8, 0, 8);
         let saved = core.save();
-        let _ = crate::transcript::Transcript::parse(&saved[..saved.len() - 2]);
+        let _ = crate::transcript::Transcript::parse(&saved[..saved.len() - 4 * WORDS - 2]);
     }
 
     #[test]
