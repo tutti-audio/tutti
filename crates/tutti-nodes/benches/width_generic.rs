@@ -106,7 +106,7 @@ fn ladder(c: &mut Criterion) {
                 LadderType::LP24,
             )
             .freq(Hz::new(1_000.0))
-            .res(Resonance::new(0.5)),
+            .res(Resonance::of(0.5)),
         );
         run_node(c, "ladder", w, node, None);
     }

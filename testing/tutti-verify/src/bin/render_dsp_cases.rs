@@ -174,7 +174,7 @@ fn ladder(dir: &Path, cases: &mut Cases) {
             let c = LadderControls {
                 ty,
                 freq: Hz::new(freq),
-                res: Resonance::new(res),
+                res: Resonance::of(res),
                 drive: Drive::UNITY,
             };
             let name = format!("ladder_{label}_{freq}_{res}");

@@ -3,7 +3,7 @@ use std::f64::consts::PI;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::{Planes, PlanesMut};
 use tutti_fixtures::signal::impulse;
-use tutti_units::{Drive, Hz, Resonance, SampleRate, Samples};
+use tutti_units::{Drive, Hz, Resonance, SampleRate, Samples, Unit};
 
 use super::*;
 use crate::Complex64;
@@ -22,7 +22,7 @@ fn design<F: Float + SimdLanes>(ty: LadderType, fc: f64, res: f64, drive: f64) -
     let controls = LadderControls {
         ty,
         freq: Hz::new(fc),
-        res: Resonance::new(res),
+        res: Resonance::of(res),
         drive: Drive::new(drive),
     };
     LadderBlend::from(&LadderModel::new(controls, RATE))
@@ -229,19 +229,24 @@ fn just_below_k_four_the_oscillation_decays_at_the_poles_modulus() {
     }
 }
 
-/// The resonance is held at 1: `LadderDesign` reads `k = 4 min(res, 1)`, `k = 4` being where
-/// the continuous poles reach the imaginary axis
-/// (`the_ladder_self_oscillates_at_the_cutoff_at_k_four`).
+/// The resonance ceiling is `k = 4`, where the continuous poles reach the imaginary axis
+/// (`the_ladder_self_oscillates_at_the_cutoff_at_k_four`): `k = 4 res`, a resonance past 1 is
+/// refused by `new`, and `from_raw` saturates it at 1.
 #[test]
 fn the_resonance_ceiling_is_k_four() {
-    for res in [1.0f64, 1.5, 2.0, 1e30, f64::INFINITY] {
+    assert_eq!(
+        LadderDesign::new(Hz::new(1_000.0), Resonance::SELF_OSCILLATION, RATE).k,
+        4.0
+    );
+    for res in [1.5f64, 2.0, 1e30, f64::INFINITY] {
+        assert_eq!(Resonance::new(res), None, "{res}");
         assert_eq!(
-            LadderDesign::new(Hz::new(1_000.0), Resonance::new(res), RATE).k,
-            4.0,
+            Resonance::from_raw(res),
+            Resonance::SELF_OSCILLATION,
             "{res}"
         );
     }
-    assert!(LadderDesign::new(Hz::new(1_000.0), Resonance::new(0.999), RATE).k < 4.0);
+    assert!(LadderDesign::new(Hz::new(1_000.0), Resonance::of(0.999), RATE).k < 4.0);
 }
 
 /// Past the knee the loop is bounded whatever the controls. The saturator limits the loop
@@ -535,7 +540,7 @@ fn a_five_hz_low_pass_at_192_khz_holds_its_gain_and_noise_in_f32() {
     let controls = LadderControls {
         ty: LadderType::LP24,
         freq: Hz::new(FC),
-        res: Resonance::new(0.0),
+        res: Resonance::of(0.0),
         drive: Drive::UNITY,
     };
     let w = 2.0 * PI * FC / FS;

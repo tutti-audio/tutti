@@ -18,8 +18,8 @@ fn types_errors_are_boxable() {
         BalanceOutOfRange, BeatsPerCycleOutOfRange, BipolarOutOfRange, BitDepthOutOfRange,
         BpmOutOfRange, ElevationOutOfRange, HoldFactorOutOfRange, InvalidBeatsPerBar,
         InvalidMaxBlock, InvalidNoteValue, LayoutError, LoopRangeError, MetresOutOfRange,
-        PanOutOfRange, SampleRateOutOfRange, SpeedOutOfRange, SpreadOutOfRange,
-        StereoWidthOutOfRange, TopologyError, UnitParamOutOfRange,
+        PanOutOfRange, ResonanceOutOfRange, SampleRateOutOfRange, SpeedOutOfRange,
+        SpreadOutOfRange, StereoWidthOutOfRange, TopologyError, UnitParamOutOfRange,
     };
     err::<BalanceOutOfRange>();
     err::<BitDepthOutOfRange>();
@@ -28,6 +28,7 @@ fn types_errors_are_boxable() {
     err::<SpreadOutOfRange>();
     err::<StereoWidthOutOfRange>();
     err::<ElevationOutOfRange>();
+    err::<ResonanceOutOfRange>();
     err::<BeatsPerCycleOutOfRange>();
     err::<BpmOutOfRange>();
     err::<TopologyError>();

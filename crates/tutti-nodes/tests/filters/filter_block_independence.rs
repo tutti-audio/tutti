@@ -180,7 +180,7 @@ fn the_ladder_renders_alike_at_every_block_length_with_signals() {
                 LadderFilterNode::<f32>::from(
                     LadderFilterConfig::new(ChannelLayout::STEREO, LadderType::LP24)
                         .freq(Hz::new(1_000.0))
-                        .res(Resonance::new(0.3)),
+                        .res(Resonance::of(0.3)),
                 ),
                 block,
                 &inputs,
@@ -196,7 +196,7 @@ fn the_ladder_renders_alike_at_every_block_length_with_signals() {
                 LadderFilterNode::<f32>::from(
                     LadderFilterConfig::new(ChannelLayout::MONO, LadderType::HP12)
                         .freq(Hz::new(2_000.0))
-                        .res(Resonance::new(0.4)),
+                        .res(Resonance::of(0.4)),
                 ),
                 block,
                 &inputs[..1],
@@ -229,7 +229,7 @@ fn a_drive_signal_step_is_in_the_render_within_one_segment() {
         let node = LadderFilterNode::<f32>::from(
             LadderFilterConfig::new(ChannelLayout::MONO, LadderType::HP24)
                 .freq(Hz::new(1_500.0))
-                .res(Resonance::new(0.2)),
+                .res(Resonance::of(0.2)),
         );
         let out = render(node, 64, &[x], &[None, None, Some(signal)], |_| {});
         f64::from(out[0][at])

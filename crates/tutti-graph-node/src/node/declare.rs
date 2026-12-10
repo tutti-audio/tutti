@@ -339,6 +339,7 @@ scalar_units!(
     ModulationIndex,
     Normalized,
     Pan,
+    Resonance,
     SampleSpan,
     Spread,
     StereoWidth,
@@ -356,7 +357,6 @@ scalar_units!(
     Hz,
     Mix,
     Q,
-    Resonance,
     Seconds,
     Semitones,
 );

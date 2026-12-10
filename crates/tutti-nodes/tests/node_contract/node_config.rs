@@ -258,7 +258,7 @@ fn each_config_lists_its_values_and_compares_its_structure() {
         Some(
             &ladder
                 .freq(Hz::new(800.0))
-                .res(Resonance::new(0.4))
+                .res(Resonance::of(0.4))
                 .drive(Drive::new(2.0)),
         ),
         &[

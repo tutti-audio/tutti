@@ -558,7 +558,7 @@ impl SynthVoice {
         }
         let base = self.base_filter_resonance.get();
         let max_res = 0.95;
-        Resonance::new(base + self.cc_resonance_value.get() * (max_res - base))
+        Resonance::clamped(base + self.cc_resonance_value.get() * (max_res - base))
     }
 
     /// CC 74 and CC 71 positions. Observability for tests.

@@ -846,7 +846,7 @@ fn ladder() {
         LadderFilterNode::<f32>::from(
             LadderFilterConfig::new(ChannelLayout::MONO, LadderType::LP12)
                 .freq(Hz::new(1_000.0))
-                .res(Resonance::new_clamped(0.3)),
+                .res(Resonance::of(0.3)),
         )
     })
     .control("cutoff", |l| {

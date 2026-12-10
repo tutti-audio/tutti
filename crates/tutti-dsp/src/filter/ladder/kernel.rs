@@ -97,7 +97,7 @@ impl LadderDesign {
     /// Computes ladder coefficients (pure function, no state).
     ///
     /// The cutoff is clamped to `1.0..=0.998 * Nyquist`, since `tan` diverges at
-    /// Nyquist itself, and the resonance to `0.0..=1.0`.
+    /// Nyquist itself.
     pub fn new(
         freq: impl Into<Hz>,
         resonance: impl Into<Resonance>,
@@ -110,7 +110,7 @@ impl LadderDesign {
         );
         LadderDesign {
             g: prewarp(fc, sample_rate),
-            k: 4.0 * resonance.get().clamp(0.0, 1.0),
+            k: 4.0 * resonance.get(),
         }
     }
 }

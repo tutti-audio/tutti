@@ -88,10 +88,6 @@ fn the_ratios_hold_full_f64_figures() {
     assert_eq!(CompressionRatio::new_clamped(fine).get(), fine);
     assert_eq!(HoldFactor::new(fine).map(HoldFactor::get), Some(fine));
     assert_eq!(Q::new_clamped(fine).get(), fine);
-    assert_eq!(
-        Resonance::new_clamped(1.0 - f64::EPSILON).get(),
-        1.0 - f64::EPSILON
-    );
     assert_eq!(Q::BUTTERWORTH.get(), core::f64::consts::FRAC_1_SQRT_2);
 }
 
@@ -102,9 +98,6 @@ fn the_three_ratios_have_disjoint_ranges() {
     assert_eq!(CompressionRatio::new_clamped(0.5), CompressionRatio::UNITY);
     assert_eq!(CompressionRatio::new_clamped(4.0), CompressionRatio(4.0));
 
-    assert_eq!(Resonance::new_clamped(4.0), Resonance::SELF_OSCILLATION);
-    assert_eq!(Resonance::new_clamped(-1.0), Resonance::NONE);
-
     // `Q` only has to stay above zero — it divides into the damping term.
     assert!(Q::new_clamped(0.0).get() > 0.0);
     assert!(Q::new_clamped(-5.0).get() > 0.0);
@@ -113,7 +106,7 @@ fn the_three_ratios_have_disjoint_ranges() {
     // The sharp case: 1.0 means "mild bell" as a Q and "self-oscillating"
     // as a ladder resonance. Same number, different instrument.
     assert!(Q(1.0) > Q::BUTTERWORTH);
-    assert_eq!(Resonance(1.0), Resonance::SELF_OSCILLATION);
+    assert_eq!(Resonance::of(1.0), Resonance::SELF_OSCILLATION);
 }
 
 /// 100 cents is one semitone, by the span's own converter.

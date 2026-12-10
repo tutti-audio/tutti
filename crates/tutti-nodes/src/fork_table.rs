@@ -151,7 +151,7 @@ fn a_fork_starts_from_the_values_set_and_shares_no_cell() {
             assert_param_fork(LadderFilterNode::<f32>::from(
                 LadderFilterConfig::new(ChannelLayout::STEREO, LadderType::LP24)
                     .freq(Hz::new(800.0))
-                    .res(Resonance::new(0.3)),
+                    .res(Resonance::of(0.3)),
             ))
         }),
         ("cut", || {
