@@ -956,10 +956,8 @@ impl<T: Vst3Sample> Vst3Processor<T> {
     /// Read on this instance only, like
     /// [`param_points_dropped`](Self::param_points_dropped).
     pub fn output_param_points_dropped(&self) -> Losses {
-        Losses::evicted(
-            self.audio.output.emitted_param_changes.points_overflowed()
-                + self.audio.output.param_changes.points_dropped(),
-        )
+        Losses::evicted(self.audio.output.emitted_param_changes.points_overflowed())
+            + self.audio.output.param_changes.points_dropped()
     }
 
     /// Points the plugin emitted since activation whose stamp was outside the
@@ -968,7 +966,7 @@ impl<T: Vst3Sample> Vst3Processor<T> {
     /// [`output_param_points_dropped`](Self::output_param_points_dropped).
     /// Read on this instance only.
     pub fn output_param_points_outside_block(&self) -> Losses {
-        Losses::late(self.audio.output.param_changes.points_outside_block())
+        self.audio.output.param_changes.points_outside_block()
     }
 
     /// Toggles between [`Realtime`](ProcessMode::Realtime) and
@@ -1476,7 +1474,29 @@ mod tests {
         plugin_writes_a_point(&out, 7, 8);
         out.drain_emitted(window(8, 8));
         assert_eq!(frames(&out), [3, 11, 15]);
-        assert_eq!(out.param_changes.points_outside_block(), 1);
-        assert_eq!(out.param_changes.points_dropped(), 0);
+        assert_eq!(out.param_changes.points_outside_block(), Losses::late(1));
+        assert_eq!(out.param_changes.points_dropped(), Losses::NONE);
+    }
+
+    /// **A parameter read refused while a plugin thread holds the output list
+    /// is one busy read of the block and adds no points**: the held read
+    /// leaves the emitted changes as they were, and the read after the hold
+    /// delivers the plugin's points without counting again.
+    #[test]
+    fn a_refused_output_parameter_read_reports_busy_and_adds_no_points() {
+        let mut out = output_staging();
+        let id = ParamId::new(7u32);
+        let points =
+            |out: &OutputStaging| out.emitted_param_changes.queue(id).map(|q| q.points.len());
+        plugin_writes_a_point(&out, 7, 3);
+        {
+            let list = out.param_changes.clone();
+            let _plugin_in_addparameterdata = list.hold_list();
+            out.drain_emitted(window(0, 8));
+        }
+        assert_eq!((points(&out), out.emitted_busy), (None, 1));
+
+        out.drain_emitted(window(0, 8));
+        assert_eq!((points(&out), out.emitted_busy), (Some(1), 1));
     }
 }

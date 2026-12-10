@@ -1,5 +1,5 @@
 use super::*;
-use tutti_units::Samples;
+use tutti_units::{Losses, Samples};
 use vst3::ComRef;
 
 /// A list of `queues` queues of `room` points each.
@@ -113,8 +113,8 @@ fn a_stamp_outside_the_call_is_clamped_into_it_and_counted_once() {
         )]
     );
     assert!(points[0].1.iter().all(|&(frame, _)| frame < 16 + 8));
-    assert_eq!(changes.points_outside_block(), 3);
-    assert_eq!(changes.points_dropped(), 0);
+    assert_eq!(changes.points_outside_block(), Losses::late(3));
+    assert_eq!(changes.points_dropped(), Losses::NONE);
     assert_eq!(
         plugin_reads(&changes, 0),
         emitted,
@@ -134,7 +134,7 @@ fn a_stamp_past_one_window_never_lands_in_the_next() {
     plugin_emits(&changes, 1, &[(0, 0.6)]);
     assert_eq!(changes.fill_changes(&mut out, window(4, 4)), Ok(()));
     assert_eq!(read(&out), [(1, vec![(3, 0.5), (4, 0.6)])]);
-    assert_eq!(changes.points_outside_block(), 1);
+    assert_eq!(changes.points_outside_block(), Losses::late(1));
 }
 
 /// A window with no frame holds no point: each is counted and dropped.
@@ -146,8 +146,8 @@ fn a_zero_length_window_counts_all_its_points() {
     let mut out = ParameterChanges::reserved(2, 4);
     assert_eq!(changes.fill_changes(&mut out, window(8, 0)), Ok(()));
     assert!(out.is_empty());
-    assert_eq!(changes.points_outside_block(), 3);
-    assert_eq!(changes.points_dropped(), 0);
+    assert_eq!(changes.points_outside_block(), Losses::late(3));
+    assert_eq!(changes.points_dropped(), Losses::NONE);
 }
 
 /// **A queue past its room keeps the plugin's latest point, counted**: a point
@@ -158,15 +158,23 @@ fn a_queue_past_its_room_keeps_the_latest_point_counted() {
     let changes = list(1, 2);
     assert_no_alloc::assert_no_alloc(|| {
         assert_eq!(plugin_emits(&changes, 1, &[(1, 0.1), (5, 0.2)]), kResultOk);
-        assert_eq!(changes.points_dropped(), 0);
+        assert_eq!(changes.points_dropped(), Losses::NONE);
         assert_eq!(plugin_emits(&changes, 1, &[(5, 0.3)]), kResultOk);
     });
     assert_eq!(plugin_reads(&changes, 0), [(1, 0.1), (5, 0.3)]);
-    assert_eq!(changes.points_dropped(), 1, "an equal stamp replaces");
+    assert_eq!(
+        changes.points_dropped(),
+        Losses::evicted(1),
+        "an equal stamp replaces"
+    );
     assert_eq!(plugin_emits(&changes, 1, &[(2, 0.4)]), kResultFalse);
     assert_eq!(plugin_reads(&changes, 0), [(1, 0.1), (5, 0.3)]);
-    assert_eq!(changes.points_dropped(), 2, "an earlier stamp is dropped");
-    assert_eq!(changes.points_outside_block(), 0);
+    assert_eq!(
+        changes.points_dropped(),
+        Losses::evicted(2),
+        "an earlier stamp is dropped"
+    );
+    assert_eq!(changes.points_outside_block(), Losses::late(0));
 }
 
 /// A queue a plugin thread is writing is a refused, counted read that leaves
@@ -198,7 +206,7 @@ fn a_held_queue_or_list_refuses_the_host_and_is_counted() {
     assert_eq!(changes.fill_changes(&mut out, window(0, 8)), Ok(()));
     assert_eq!(changes.clear(), Ok(()));
     assert_eq!(changes.busy(), 3, "released, nothing is counted");
-    assert_eq!(changes.points_outside_block(), 0);
+    assert_eq!(changes.points_outside_block(), Losses::late(0));
 }
 
 /// **`addParameterData` past the list's queues is null, counted, and leaves
@@ -216,7 +224,7 @@ fn add_parameter_data_past_the_queues_is_null_counted() {
     });
     assert_eq!(got, [(true, 0), (true, 1), (true, 0), (false, -1)]);
     assert_eq!(changes.len(), 2);
-    assert_eq!(changes.points_dropped(), 1);
+    assert_eq!(changes.points_dropped(), Losses::evicted(1));
 }
 
 /// **A pooled queue is reused block after block without allocating**: each
@@ -262,7 +270,7 @@ fn the_drain_into_a_reserved_set_does_not_allocate() {
         (0, vec![(2, 0.25), (5, 0.5), (5, 0.75)]),
         "the stamp 9 is clamped into the window"
     );
-    assert_eq!(changes.points_outside_block(), 4);
+    assert_eq!(changes.points_outside_block(), Losses::late(4));
 }
 
 /// **`addParameterData` hands the plugin a live queue and the index it was
@@ -313,7 +321,7 @@ fn a_refused_read_counts_no_point_outside_the_block() {
         assert_eq!(changes.fill_changes(&mut out, window(0, 8)), Err(Busy));
         assert_eq!(changes.fill_changes(&mut out, window(0, 8)), Err(Busy));
     }
-    assert_eq!(changes.points_outside_block(), 0);
+    assert_eq!(changes.points_outside_block(), Losses::late(0));
     assert_eq!(changes.fill_changes(&mut out, window(0, 8)), Ok(()));
-    assert_eq!(changes.points_outside_block(), 1);
+    assert_eq!(changes.points_outside_block(), Losses::late(1));
 }

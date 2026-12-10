@@ -21,7 +21,7 @@ use tutti_derive::OpaqueDebug;
 use tutti_graph_node::Offset;
 use tutti_plugin_types::{ParameterChanges, Window, replace_latest_by};
 use tutti_rt::{AudioThreadCell, CappedVec, PanicTally};
-use tutti_units::{Normalized, ParamId};
+use tutti_units::{Losses, Normalized, ParamId};
 use vst3::Steinberg::Vst::{
     IParamValueQueue, IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, kNoParamId,
 };
@@ -261,17 +261,19 @@ impl OutputParameterChangesImpl {
     /// `addPoint` past a queue's room or while the queue was held, and each
     /// `addParameterData` refused. Zero while the plugin stays within the room
     /// the list was built for. A stamp outside the block is no loss of this
-    /// kind ([`points_outside_block`](Self::points_outside_block)).
-    pub fn points_dropped(&self) -> u64 {
+    /// kind ([`points_outside_block`](Self::points_outside_block)). Each is
+    /// [`Losses::evicted`]: the plugin emitted it and the list had no room.
+    pub fn points_dropped(&self) -> Losses {
         let added: u64 = self.queues.iter().map(|q| q.dropped.get()).sum();
-        self.refused.get() + added
+        Losses::evicted(self.refused.get() + added)
     }
 
     /// Points read by [`fill_changes`](Self::fill_changes) whose stamp was
     /// outside the window (negative, or at or past its length), each placed on
-    /// the window's nearest frame, or dropped when the window has none.
-    pub fn points_outside_block(&self) -> u64 {
-        self.outside.get()
+    /// the window's nearest frame, or dropped when the window has none. Each is
+    /// [`Losses::late`].
+    pub fn points_outside_block(&self) -> Losses {
+        Losses::late(self.outside.get())
     }
 
     /// Appends the plugin's emitted parameter changes to a caller-supplied
@@ -330,9 +332,10 @@ impl OutputParameterChangesImpl {
         })
     }
 
-    /// A hold on the list as a plugin thread inside `addParameterData` has one.
-    #[cfg(test)]
-    pub(crate) fn hold_list(&self) -> impl Sized + '_ {
+    /// A hold on the list as a plugin thread inside `addParameterData` has one,
+    /// for a conformance test of what the host does while the plugin holds it.
+    #[cfg(any(test, feature = "conformance"))]
+    pub fn hold_list(&self) -> impl Sized + '_ {
         self.live.borrow_mut()
     }
 

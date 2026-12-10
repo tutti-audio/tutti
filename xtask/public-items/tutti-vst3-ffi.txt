@@ -76,6 +76,7 @@ fn com::event_list::Staging::room
 fn com::parameters::output_params::OutputParameterChangesImpl::busy
 fn com::parameters::output_params::OutputParameterChangesImpl::clear
 fn com::parameters::output_params::OutputParameterChangesImpl::fill_changes
+fn com::parameters::output_params::OutputParameterChangesImpl::hold_list
 fn com::parameters::output_params::OutputParameterChangesImpl::points_dropped
 fn com::parameters::output_params::OutputParameterChangesImpl::points_outside_block
 fn com::parameters::output_params::OutputParameterChangesImpl::with_queues
