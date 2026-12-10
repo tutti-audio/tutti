@@ -357,8 +357,8 @@ touched.
 - A timing rule (when a wait ends) is `tutti_platform::Deadline`: it takes the `now` and reads no clock.
 - A file tutti writes is written to `tutti_platform::temp_beside(target)` (a temporary in
   the target's directory), synced and persisted over the target; never `File::create` on the
-  target. The codec and `tutti-midi-file` still write through `tutti_platform::Staged` to a
-  `WriteTarget`.
+  target. `tutti-midi-file` writes through a `WriteTarget` and the codec through its own
+  `DiskTarget`, both over `tutti_platform::Staged`.
 - A plugin call that can be lost answers its own typed `Lost`, never a default value or
   another variant; a question its hosting answers later is a
   `tutti_plugin_types::Answer<T>`.

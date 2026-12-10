@@ -6,9 +6,9 @@ use tutti_platform::Staged;
 /// Where a file's bytes go: beside a path and put in place when whole ([`Staged`]), or at the
 /// path from the start ([`DiskTarget::InPlace`]).
 ///
-/// The two behave differently after a failure (a staged file is removed, an in-place file is
-/// left), so they are two types and this is the closed pair a file is written to. Both replace
-/// an existing file by default and refuse one under [`create_new`](Self::create_new). A path
+/// The two variants behave differently after a failure (a staged file is removed, an in-place
+/// file is left). Both replace an existing
+/// file by default and refuse one under [`create_new`](Self::create_new). A path
 /// ([`&Path`](Path), [`PathBuf`], [`&str`](str)) is the staged default.
 ///
 /// ```

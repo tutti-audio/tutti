@@ -218,12 +218,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("result");
         assert_eq!(read_result(&path), Ok(None));
-        std::fs::write(dir.path().join("result.tmp"), encode_result(&described())).unwrap();
+        let mut planted = tutti_platform::temp_beside(&path).unwrap();
+        planted.write_all(&encode_result(&described())).unwrap();
         assert_eq!(
             read_result(&path),
             Ok(None),
             "a file beside the result is not one"
         );
+        drop(planted);
     }
 
     #[cfg(unix)]
