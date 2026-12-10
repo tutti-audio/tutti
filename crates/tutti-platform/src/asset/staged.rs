@@ -40,7 +40,7 @@ use crate::monotonic_ns;
 /// let target = dir.path().join("out.txt");
 /// let mut file = Staged::new(&target).open()?;
 /// file.write_all(b"whole")?;
-/// file.commit().map_err(|e| e.into_source())?;
+/// file.commit().map_err(|e| io::Error::from(e.kind()))?;
 /// assert_eq!(std::fs::read(&target)?, b"whole");
 /// # Ok(())
 /// # }
@@ -133,7 +133,7 @@ pub struct StagedFile {
     temp: PathBuf,
     staged: Staged,
     /// Set when the file is to outlive the drop: a failed commit's, or a
-    /// [`keep`](Self::keep).
+    /// [`StagedKeep::keep`].
     keep: Arc<AtomicBool>,
 }
 
@@ -141,21 +141,6 @@ impl StagedFile {
     /// The temporary's path.
     pub fn temp(&self) -> &Path {
         &self.temp
-    }
-
-    /// Closes the file as it is and leaves it at its temporary path, returned
-    /// here: it is the caller's to move or delete, and nothing removes it. The
-    /// target is untouched.
-    ///
-    /// For a write that failed part way: the bytes written so far are the
-    /// caller's to keep. The file is synced on a best effort, and a failure of
-    /// the sync is not reported.
-    pub fn keep(mut self) -> PathBuf {
-        if let Some(file) = &self.file {
-            let _ = file.sync_all();
-        }
-        self.keep.store(true, Ordering::Release);
-        std::mem::take(&mut self.temp)
     }
 
     /// A handle that makes the drop of this file leave it, for a writer that
@@ -209,7 +194,7 @@ impl StagedFile {
 /// ([`StagedFile::keeper`]).
 ///
 /// A format writer owns the file's sink and drops it when it fails, so the
-/// caller no longer holds the file to [`keep`](StagedFile::keep). The handle is
+/// caller no longer holds the file to keep. The handle is
 /// a flag shared with the file that survives that drop: set it before the
 /// writer runs, and the drop leaves the file if the writer is lost.
 #[derive(Clone, Debug)]
@@ -251,11 +236,6 @@ impl StagedCommitError {
     /// when [`create_new`](Staged::create_new) refused an existing target.
     pub fn kind(&self) -> io::ErrorKind {
         self.source.kind()
-    }
-
-    /// The file system's error.
-    pub fn into_source(self) -> io::Error {
-        self.source
     }
 }
 

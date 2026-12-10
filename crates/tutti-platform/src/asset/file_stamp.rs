@@ -10,7 +10,7 @@ use std::time::SystemTime;
 /// as far as its length and modification time can tell. A stamp is taken before
 /// the file is read, so a change during the read shows at the next stamp.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct FileStamp {
+pub(crate) struct FileStamp {
     len: u64,
     modified: Option<SystemTime>,
 }
@@ -22,7 +22,7 @@ impl FileStamp {
     ///
     /// The metadata call's error: the path does not exist, or is unreadable. A
     /// target with no filesystem (the web) always fails.
-    pub fn of(path: &Path) -> io::Result<Self> {
+    pub(crate) fn of(path: &Path) -> io::Result<Self> {
         let meta = std::fs::metadata(path)?;
         Ok(Self {
             len: meta.len(),

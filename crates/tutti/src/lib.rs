@@ -368,9 +368,8 @@ pub mod types {
     };
     pub use tutti_music::{CONTROL_GRID, PlayGrid};
     pub use tutti_platform::{
-        Asset, FileStamp, Identity, InPlace, Instant, NamedTempFile, Open, Panicked,
-        PriorityRequest, ReadSeek, Staged, StagedCommitError, StagedFile, StagedKeep, WriteTarget,
-        temp_beside,
+        Asset, Identity, InPlace, Instant, NamedTempFile, Open, Panicked, PriorityRequest,
+        ReadSeek, Staged, StagedCommitError, StagedFile, StagedKeep, WriteTarget, temp_beside,
     };
     pub use tutti_rt::PushError;
     pub use tutti_rt::{

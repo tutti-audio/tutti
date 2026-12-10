@@ -44,6 +44,20 @@ fn the_temporary_lies_in_the_targets_directory_and_is_not_the_target() {
 }
 
 #[test]
+fn a_bare_name_gets_its_temporary_in_the_working_directory() {
+    let tmp = temp_beside(Path::new("out.wav")).unwrap();
+    let path = tmp.path().to_path_buf();
+    let cwd = std::env::current_dir().unwrap();
+    assert_eq!(path.parent(), Some(cwd.as_path()));
+    assert!(
+        std::fs::metadata(&path).is_ok(),
+        "{path:?} is in the working directory"
+    );
+    drop(tmp);
+    assert!(std::fs::metadata(&path).is_err());
+}
+
+#[test]
 fn two_temporaries_of_one_target_differ() {
     let dir = tempfile::tempdir().unwrap();
     let target = dir.path().join("a.wav");

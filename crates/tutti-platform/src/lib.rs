@@ -43,7 +43,7 @@
 //! - [`Asset`] — where bytes come from, as every file entry point takes it
 //!   (`impl Into<Asset>`): a path or shared bytes, or an app's own [`Open`]
 //!   source that opens again and again, with an [`Identity`] to cache by (a
-//!   path's carries its [`FileStamp`]). [`WriteTarget`] is where one write goes: a
+//!   path's carries its file's stamp). [`WriteTarget`] is where one write goes: a
 //!   path, written staged and replacing by default (or refusing an existing file
 //!   with [`create_new`](WriteTarget::create_new)), or a borrowed writer;
 //!   [`Staged`] opens the temporary beside a path that a write target writes through, a
@@ -107,8 +107,8 @@ mod instant;
 mod thread;
 
 pub use asset::{
-    Asset, FileStamp, Identity, InPlace, Open, ReadSeek, Staged, StagedCommitError, StagedFile,
-    StagedKeep, WriteTarget, temp_beside,
+    Asset, Identity, InPlace, Open, ReadSeek, Staged, StagedCommitError, StagedFile, StagedKeep,
+    WriteTarget, temp_beside,
 };
 pub use clock::{instant_of_monotonic_ns, monotonic_ns, monotonic_ns_of, sleep_until_ns};
 pub use current_thread::{
