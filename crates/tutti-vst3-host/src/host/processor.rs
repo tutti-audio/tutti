@@ -931,19 +931,20 @@ impl<T: Vst3Sample> Vst3Processor<T> {
         self.seq_truncated.get()
     }
 
-    /// Host parameter points not handed to the plugin whole since
-    /// activation: the input list holds a chunk's points as the host's chunk
-    /// does (a few per parameter and a shared pool of a chunk's room), and a
+    /// Host parameter points the input list had no room for since
+    /// activation: the list holds a chunk's points as the host's chunk does
+    /// (a few per parameter and a shared pool of a chunk's room), and a
     /// point past a queue's room, or past its own few with the pool spent,
-    /// gives way to its parameter's latest value and is counted here, as is
-    /// one the `IMidiMapping` route's merge of host automation and mapped
-    /// controllers could not hold. Zero while the host stays within the
-    /// room the instance was activated for. Each such point is
-    /// [`Losses::evicted`]. Read on this instance only: the
+    /// is refused and its parameter keeps the latest value; a point past the
+    /// block's end, and one the `IMidiMapping` route's merge of host
+    /// automation and mapped controllers could not hold, are counted here
+    /// too. Zero while the host stays within the room the instance was
+    /// activated for. Each such point is [`Losses::refused`]: the list
+    /// never held it. Read on this instance only: the
     /// plugin-server does not report it (as it does not report the CLAP
     /// host's `param_points_dropped`).
     pub fn param_points_dropped(&self) -> Losses {
-        Losses::evicted(self.audio.input.param_changes.points_dropped())
+        Losses::refused(self.audio.input.param_changes.points_dropped())
     }
 
     /// Points the plugin emitted that the host could not hold whole since

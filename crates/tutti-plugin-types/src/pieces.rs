@@ -47,7 +47,9 @@ impl Window {
     /// [`offset`](Self::offset) for the `i32` block frame an SDK `sampleOffset`
     /// carries, answered as the window-relative `i32` the plugin is told: `None`
     /// for a negative frame, one before the window's start or one at or past
-    /// its end. [`block_offset`](Self::block_offset) is the other direction.
+    /// its end. The window's end is judged here, against the window's own
+    /// length; [`block_offset`](Self::block_offset) is the other direction,
+    /// from the window-relative stamp back to a block offset.
     #[must_use]
     pub fn sample_offset(self, at: i32) -> Option<i32> {
         let at = Offset::new(
@@ -59,9 +61,10 @@ impl Window {
     }
 
     /// The inverse of [`sample_offset`](Self::sample_offset): a window-relative
-    /// `stamp` as a block [`Offset`], judged against the window's end (which is
-    /// at most the block's), or `None` for a negative stamp or one at or past
-    /// the window's length.
+    /// `stamp` as a block [`Offset`], or `None` for a negative stamp or one at
+    /// or past the window's length. The bound is checked once, by
+    /// [`Offset::new`] against the window's end (`start + len`, at most the
+    /// block's); [`sample_offset`](Self::sample_offset) is the other direction.
     #[must_use]
     pub fn block_offset(self, stamp: i32) -> Option<Offset> {
         let end = self.start.get().checked_add(self.len.get())?;

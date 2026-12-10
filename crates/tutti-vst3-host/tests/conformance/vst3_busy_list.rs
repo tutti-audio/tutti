@@ -261,7 +261,7 @@ fn render_block(
 /// **A parameter point past the block is counted once and the plugin never
 /// hears it** (notes.deliver#4): the block has points at frames 3 and 12 and
 /// two past its end, and is cut at frame 8. The plugin hears the first two, the
-/// second at frame 4 of its piece; the other two are counted dropped, once each
+/// second at frame 4 of its piece; the other two are counted refused, once each
 /// by the block and not again by either piece.
 /// Spec: tutti.notes.deliver#4
 #[test]
@@ -274,7 +274,7 @@ fn a_parameter_point_past_the_block_is_counted_once_and_never_told() {
     }
     render_cut_block(&mut plugin, &InputEvents::default(), &params);
 
-    assert_eq!(plugin.param_points_dropped(), Losses::evicted(2));
+    assert_eq!(plugin.param_points_dropped(), Losses::refused(2));
     let state = plugin
         .loaded_mut()
         .save_state(main_thread(), tutti_plugin_types::StateUse::Project)
