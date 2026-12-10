@@ -2132,8 +2132,12 @@ impl OutputEventList {
     }
 
     /// Pushes the plugin's `try_push` refused (the plugin was told `false`),
-    /// counted since the list was built; zero while the plugin stays within
-    /// the room and the block's time order.
+    /// plus stored `PARAM_VALUE` points `fill_param_changes`
+    /// skipped (the plugin was not told), counted since the list was built; zero
+    /// while the plugin stays within the room and the block's time order.
+    ///
+    /// Skipped without a push: a stored `PARAM_VALUE` at or past the end of the
+    /// block, which no `Window` offset can carry.
     ///
     /// Refused for time order: an event at or past the end of the block, or
     /// earlier than one already kept in the block (a note end is exempt and
