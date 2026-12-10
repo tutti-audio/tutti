@@ -515,20 +515,16 @@ impl<T: Vst3Sample> Vst3Processor<T> {
         }
         let (input, mut output) = buffer.split();
         let mut handed = false;
-        let mut outcome = Ok(());
-        for piece in Pieces::new(frames, transport, transport_changes) {
-            outcome = self.process_piece(
+        let outcome = first_failure(Pieces::new(frames, transport, transport_changes), |piece| {
+            self.process_piece(
                 input,
                 &mut output,
                 &piece,
                 events,
                 input_params,
                 &mut handed,
-            );
-            if outcome.is_err() {
-                break;
-            }
-        }
+            )
+        });
         // The plugin has the values the drain took once its first call returned,
         // whatever it answered; a block that left before the call leaves them
         // in `pending` for the next one.
@@ -603,9 +599,7 @@ impl<T: Vst3Sample> Vst3Processor<T> {
             self.audio.output.param_changes.clear()?;
             Ok::<(), Busy>(())
         })();
-        if staged.is_err() {
-            return Err(Vst3Error::ListBusy);
-        }
+        list_busy(staged)?;
 
         let mut process_context = to_process_context(
             piece.transport,
@@ -944,7 +938,8 @@ impl<T: Vst3Sample> Vst3Processor<T> {
     /// spent pool; each time the parameter kept its latest value.
     /// [`Losses::refused`]: an `addParameterData` the list refused (past its
     /// queues or while held), whose points the plugin never got to add, and
-    /// an `addPoint` that met a held queue. A stamp outside the block is no such loss
+    /// an `addPoint` that met a held queue. A stamp outside the block is no
+    /// such loss
     /// ([`output_param_points_outside_block`](Self::output_param_points_outside_block)).
     /// Read on this instance only, like
     /// [`param_points_dropped`](Self::param_points_dropped).
@@ -1289,9 +1284,49 @@ fn report_points(changes: &tutti_plugin_types::ParameterChanges, reports: &mut E
 const _: () = assert!(size_of::<ProcessorAny>() <= 4096);
 const _: () = assert!(size_of::<super::instance::Staged<f32>>() <= 4096);
 
+/// A refused list access fails the block as
+/// [`Vst3Error::ListBusy`](tutti_vst3_ffi::Vst3Error::ListBusy).
+fn list_busy(
+    staged: std::result::Result<(), Busy>,
+) -> std::result::Result<(), tutti_vst3_ffi::Vst3Error> {
+    staged.map_err(|Busy| tutti_vst3_ffi::Vst3Error::ListBusy)
+}
+
+/// Runs `step` over `pieces` in order and returns the first failure: the
+/// pieces after it never run.
+fn first_failure<P, E>(
+    pieces: impl IntoIterator<Item = P>,
+    step: impl FnMut(P) -> std::result::Result<(), E>,
+) -> std::result::Result<(), E> {
+    pieces.into_iter().try_for_each(step)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A refused list access fails the block as `ListBusy` and a granted one
+    /// passes**: the mapping is the only place a refusal becomes a block error.
+    #[test]
+    fn a_refused_list_access_is_list_busy_and_a_granted_one_is_ok() {
+        use tutti_vst3_ffi::Vst3Error;
+        assert!(matches!(list_busy(Err(Busy)), Err(Vst3Error::ListBusy)));
+        assert!(list_busy(Ok(())).is_ok());
+    }
+
+    /// **A busy list in the second of three pieces fails the whole block**: the
+    /// first piece ran, the third never did, and the result is `ListBusy`.
+    #[test]
+    fn a_busy_list_in_a_middle_piece_fails_the_block_and_skips_the_rest() {
+        use tutti_vst3_ffi::Vst3Error;
+        let mut ran = Vec::new();
+        let result = first_failure(1..=3, |piece| {
+            ran.push(piece);
+            list_busy(if piece == 2 { Err(Busy) } else { Ok(()) })
+        });
+        assert!(matches!(result, Err(Vst3Error::ListBusy)));
+        assert_eq!(ran, [1, 2]);
+    }
     use tutti_graph_node::Offset;
     use tutti_plugin_types::{ParamIds, ParameterChanges, PluginFault, edit_lane};
 
