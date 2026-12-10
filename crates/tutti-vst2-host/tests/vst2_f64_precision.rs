@@ -19,16 +19,18 @@
 //! declared `effFlagsCanDoubleReplacing` and was loaded with
 //! `FloatWidth::F64`; every other plugin is told 32.
 
-use std::path::{Path, PathBuf};
 use std::sync::MutexGuard;
 use tutti_buffers::FloatWidth;
 use tutti_rt::Mutex;
 
 use tutti_vst2_host::Vst2ProcessContext;
-use tutti_vst2_test_plugin::{ProcessCapture, ProcessEntry};
+use tutti_vst2_test_plugin::ProcessEntry;
 
 #[path = "support/active.rs"]
 mod active;
+#[path = "support/probe.rs"]
+mod probe;
+use probe::{read_capture, reset_probe};
 
 use active::{Active, ActiveExt};
 
@@ -72,67 +74,11 @@ fn clear_probe_env() {
     }
 }
 
-fn probe_call<F, R>(path: &Path, symbol: &[u8], f: F) -> R
-where
-    F: FnOnce(libloading::Symbol<'_, *mut std::ffi::c_void>) -> R,
-{
-    // SAFETY: the path is the cdylib this crate's dev-dependency built.
-    let lib = unsafe { libloading::Library::new(path) }
-        .unwrap_or_else(|e| panic!("re-open reference plugin at {path:?}: {e}"));
-    // SAFETY: the symbol names are the probe's `#[no_mangle]` exports.
-    let sym: libloading::Symbol<*mut std::ffi::c_void> =
-        unsafe { lib.get(symbol) }.unwrap_or_else(|e| {
-            panic!(
-                "probe missing symbol {}: {e}",
-                String::from_utf8_lossy(symbol)
-            )
-        });
-    let r = f(sym);
-
-    // Leak the handle, deliberately. The switches these helpers touch are
-    // `static`s inside the probe's image, and they only survive while that
-    // image stays mapped — dropping `lib` decrements the refcount that keeps it
-    // mapped. With no `Active` holding the probe open at that moment, the
-    // write is discarded with the unload and the next load maps a fresh image
-    // reading the default.
-    //
-    // Without the leak the lost write reads as flakiness, because it passes
-    // whenever another test's instance happens to keep the image resident.
-    std::mem::forget(lib);
-    r
-}
-
-fn reset_probe(path: &Path) {
-    probe_call(path, b"tutti_vst2_probe_reset_capture\0", |sym| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: extern "C" fn() = unsafe { std::mem::transmute(*sym) };
-        f();
-    });
-    probe_call(path, b"tutti_vst2_probe_reset_switches\0", |sym| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: extern "C" fn() = unsafe { std::mem::transmute(*sym) };
-        f();
-    });
-}
-
-fn read_capture(path: &Path) -> ProcessCapture {
-    let mut cap = ProcessCapture::empty();
-    probe_call(path, b"tutti_vst2_probe_capture\0", |sym| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: unsafe extern "C" fn(*mut ProcessCapture) -> bool =
-            unsafe { std::mem::transmute(*sym) };
-        // SAFETY: `f` is the probe's capture export; it writes one
-        // `ProcessCapture` through the pointer, and `cap` is a live local.
-        unsafe { f(&mut cap) }
-    });
-    cap
-}
-
 /// Load the probe, with `effFlagsCanDoubleReplacing` set or clear, telling it
 /// it will be processed at `precision`.
-fn load_probe(declares_f64: bool, precision: FloatWidth) -> (Active, PathBuf) {
+fn load_probe(declares_f64: bool, precision: FloatWidth) -> Active {
     let path = tutti_fixtures::vst2_probe().to_path_buf();
-    reset_probe(&path);
+    reset_probe();
     clear_probe_env();
     if declares_f64 {
         // SAFETY: the caller holds `PROBE_LOCK`.
@@ -143,7 +89,7 @@ fn load_probe(declares_f64: bool, precision: FloatWidth) -> (Active, PathBuf) {
     // The AEffect is built; clearing now keeps the variable from outliving
     // this load.
     clear_probe_env();
-    (instance, path)
+    instance
 }
 
 /// Render one f64 block of `input_value` on every channel, returning the
@@ -174,7 +120,7 @@ fn render_f64(instance: &mut Active, input_value: f64) -> Vec<Vec<f64>> {
 #[test]
 fn f64_capable_plugin_is_entered_through_the_f64_slot() {
     let _guard = lock_probe();
-    let (mut instance, path) = load_probe(true, FloatWidth::F64);
+    let mut instance = load_probe(true, FloatWidth::F64);
     assert!(
         instance.loaded().metadata().supports_f64,
         "the probe was asked to declare effFlagsCanDoubleReplacing but the \
@@ -183,7 +129,7 @@ fn f64_capable_plugin_is_entered_through_the_f64_slot() {
 
     let _ = render_f64(&mut instance, 0.0);
 
-    let cap = read_capture(&path);
+    let cap = read_capture();
     assert!(cap.valid, "probe observed no render");
     assert_eq!(
         cap.entry,
@@ -203,7 +149,7 @@ fn f64_capable_plugin_is_entered_through_the_f64_slot() {
 #[test]
 fn f64_render_preserves_precision_f32_cannot_carry() {
     let _guard = lock_probe();
-    let (mut instance, path) = load_probe(true, FloatWidth::F64);
+    let mut instance = load_probe(true, FloatWidth::F64);
 
     // Guard the fixture, per channel, against the tag rounding the difference
     // back off. Checking only the bare round trip is not enough: a narrowing
@@ -221,7 +167,7 @@ fn f64_render_preserves_precision_f32_cannot_carry() {
 
     let out = render_f64(&mut instance, NEEDS_F64);
 
-    let cap = read_capture(&path);
+    let cap = read_capture();
     assert!(cap.valid, "probe observed no render");
 
     for (ch, samples) in out.iter().enumerate() {
@@ -247,7 +193,7 @@ fn f64_render_preserves_precision_f32_cannot_carry() {
 #[test]
 fn plugin_without_f64_support_falls_back_to_the_f32_slot() {
     let _guard = lock_probe();
-    let (mut instance, path) = load_probe(false, FloatWidth::F64);
+    let mut instance = load_probe(false, FloatWidth::F64);
     assert!(
         !instance.loaded().metadata().supports_f64,
         "the default probe must not declare effFlagsCanDoubleReplacing"
@@ -255,7 +201,7 @@ fn plugin_without_f64_support_falls_back_to_the_f32_slot() {
 
     let out = render_f64(&mut instance, 0.0);
 
-    let cap = read_capture(&path);
+    let cap = read_capture();
     assert!(cap.valid, "probe observed no render");
     assert_eq!(
         cap.entry,
@@ -285,8 +231,8 @@ fn set_process_precision_announces_the_width_the_host_will_use() {
     let _guard = lock_probe();
 
     let announced = |declares_f64: bool, precision: FloatWidth| {
-        let (instance, path) = load_probe(declares_f64, precision);
-        let cap = read_capture(&path);
+        let instance = load_probe(declares_f64, precision);
+        let cap = read_capture();
         assert_eq!(
             cap.set_precision_count, 1,
             "effSetProcessPrecision was dispatched {} times at load; expected \
@@ -324,12 +270,12 @@ fn set_process_precision_announces_the_width_the_host_will_use() {
 #[test]
 fn a_plugin_told_32_bit_is_entered_through_the_f32_slot() {
     let _guard = lock_probe();
-    let (mut instance, path) = load_probe(true, FloatWidth::F32);
+    let mut instance = load_probe(true, FloatWidth::F32);
     assert!(instance.loaded().metadata().supports_f64, "fixture");
 
     let _ = render_f64(&mut instance, 0.0);
 
-    let cap = read_capture(&path);
+    let cap = read_capture();
     assert_eq!(cap.entry, ProcessEntry::Replacing);
 }
 
@@ -339,9 +285,9 @@ fn a_plugin_told_32_bit_is_entered_through_the_f32_slot() {
 #[test]
 fn set_process_precision_precedes_the_load_resume() {
     let _guard = lock_probe();
-    let (_instance, path) = load_probe(true, FloatWidth::F64);
+    let _instance = load_probe(true, FloatWidth::F64);
 
-    let cap = read_capture(&path);
+    let cap = read_capture();
     assert_eq!(cap.set_precision_count, 1);
     assert_eq!(
         cap.resume_count, 1,

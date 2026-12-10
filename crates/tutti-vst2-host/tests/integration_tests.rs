@@ -26,6 +26,9 @@ use tutti_vst2_host::Vst2ProcessContext;
 
 #[path = "support/active.rs"]
 mod active;
+#[path = "support/probe.rs"]
+mod probe;
+use probe::{preset_trace, probe_call};
 
 use active::{Active, ActiveExt, LoadError};
 
@@ -82,7 +85,7 @@ fn set_probe_env(pairs: &[(&str, &str)]) {
 /// clear them so the next load starts from the well-behaved defaults.
 fn load_probe_with(env: &[(&str, &str)]) -> Active {
     let path = tutti_fixtures::vst2_probe().to_path_buf();
-    reset_switches(&path);
+    reset_switches();
     set_probe_env(env);
     let instance = Active::load(&path, SAMPLE_RATE, BLOCK)
         .unwrap_or_else(|e| panic!("host failed to load reference plugin at {path:?}: {e:?}"));
@@ -97,43 +100,8 @@ fn load_probe() -> Active {
     load_probe_with(&[])
 }
 
-/// Call one of the probe's exported `#[no_mangle]` control functions.
-///
-/// Must go through `dlopen`, not the linked rlib: the rlib is a *different*
-/// image with its own statics, and only the cdylib's globals see the host's
-/// calls. `dlopen` on the same path returns the already-loaded image.
-fn probe_call<F, R>(path: &Path, symbol: &[u8], f: F) -> R
-where
-    F: FnOnce(libloading::Symbol<'_, *mut std::ffi::c_void>) -> R,
-{
-    // SAFETY: the path is the cdylib this crate's dev-dependency built.
-    let lib = unsafe { libloading::Library::new(path) }
-        .unwrap_or_else(|e| panic!("re-open reference plugin at {path:?}: {e}"));
-    // SAFETY: the symbol names are the probe's `#[no_mangle]` exports.
-    let sym: libloading::Symbol<*mut std::ffi::c_void> =
-        unsafe { lib.get(symbol) }.unwrap_or_else(|e| {
-            panic!(
-                "probe missing symbol {}: {e}",
-                String::from_utf8_lossy(symbol)
-            )
-        });
-    let r = f(sym);
-
-    // Leak the handle, deliberately. The switches these helpers set are
-    // `static`s inside the probe's image, and they only survive while that
-    // image stays mapped — dropping `lib` decrements the refcount that keeps it
-    // mapped. With no `Active` holding the probe open at that moment, the
-    // value is written and then discarded with the unload, and the next load
-    // maps a fresh image reading the default.
-    //
-    // Without the leak the lost write reads as flakiness, because it passes
-    // whenever another test's instance happens to keep the image resident.
-    std::mem::forget(lib);
-    r
-}
-
-fn reset_switches(path: &Path) {
-    probe_call(path, b"tutti_vst2_probe_reset_switches\0", |sym| {
+fn reset_switches() {
+    probe_call(b"tutti_vst2_probe_reset_switches\0", |sym| {
         // SAFETY: the probe exports this symbol with exactly this signature.
         let f: extern "C" fn() = unsafe { std::mem::transmute(*sym) };
         f();
@@ -141,8 +109,8 @@ fn reset_switches(path: &Path) {
 }
 
 /// Set the probe's `effCanDo` answer. `answer` is a `CanDoAnswer` discriminant.
-fn set_can_do(path: &Path, answer: i32, custom: isize) {
-    probe_call(path, b"tutti_vst2_probe_set_can_do\0", |sym| {
+fn set_can_do(answer: i32, custom: isize) {
+    probe_call(b"tutti_vst2_probe_set_can_do\0", |sym| {
         // SAFETY: the probe exports this symbol with exactly this signature.
         let f: extern "C" fn(i32, isize) = unsafe { std::mem::transmute(*sym) };
         f(answer, custom);
@@ -150,8 +118,8 @@ fn set_can_do(path: &Path, answer: i32, custom: isize) {
 }
 
 /// Make the probe accept (or keep refusing) `effSetBypass`.
-fn set_accept_soft_bypass(path: &Path, enable: bool) {
-    probe_call(path, b"tutti_vst2_probe_set_accept_soft_bypass\0", |sym| {
+fn set_accept_soft_bypass(enable: bool) {
+    probe_call(b"tutti_vst2_probe_set_accept_soft_bypass\0", |sym| {
         // SAFETY: the probe exports this symbol with exactly this signature.
         let f: extern "C" fn(bool) = unsafe { std::mem::transmute(*sym) };
         f(enable);
@@ -160,27 +128,12 @@ fn set_accept_soft_bypass(path: &Path, enable: bool) {
 
 /// The last `effSetBypass` value the probe was sent: `-1` never, `0` resume,
 /// `1` bypass.
-fn last_bypass(path: &Path) -> i32 {
-    probe_call(path, b"tutti_vst2_probe_last_bypass\0", |sym| {
+fn last_bypass() -> i32 {
+    probe_call(b"tutti_vst2_probe_last_bypass\0", |sym| {
         // SAFETY: the probe exports this symbol with exactly this signature.
         let f: extern "C" fn() -> i32 = unsafe { std::mem::transmute(*sym) };
         f()
     })
-}
-
-/// The probe's packed preset-opcode trace and its length.
-fn preset_trace(path: &Path) -> Vec<i32> {
-    let packed = probe_call(path, b"tutti_vst2_probe_preset_trace\0", |sym| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: extern "C" fn() -> i32 = unsafe { std::mem::transmute(*sym) };
-        f()
-    });
-    let len = probe_call(path, b"tutti_vst2_probe_preset_trace_len\0", |sym| {
-        // SAFETY: the probe exports this symbol with exactly this signature.
-        let f: extern "C" fn() -> i32 = unsafe { std::mem::transmute(*sym) };
-        f()
-    });
-    (0..len).map(|i| (packed >> (i * 2)) & 0b11).collect()
 }
 
 /// Preset-opcode trace values, mirrored from the probe's `switches.rs`.
@@ -288,8 +241,8 @@ fn opening_an_editor_on_an_editorless_plugin_says_so() {
 fn an_explicit_can_do_refusal_beats_the_synth_category() {
     let _guard = lock_probe();
     let path = tutti_fixtures::vst2_probe().to_path_buf();
-    reset_switches(&path);
-    set_can_do(&path, can_do::NO, 0);
+    reset_switches();
+    set_can_do(can_do::NO, 0);
 
     set_probe_env(&[("TUTTI_VST2_PROBE_IS_SYNTH", "1")]);
     let instance = Active::load(&path, SAMPLE_RATE, BLOCK).expect("probe should load");
@@ -308,7 +261,7 @@ fn an_explicit_can_do_refusal_beats_the_synth_category() {
     );
 
     drop(instance);
-    reset_switches(&path);
+    reset_switches();
 }
 
 /// `Maybe` (`0`, "don't know") must keep deferring to the category — the
@@ -317,8 +270,8 @@ fn an_explicit_can_do_refusal_beats_the_synth_category() {
 fn a_silent_can_do_still_defers_to_the_synth_category() {
     let _guard = lock_probe();
     let path = tutti_fixtures::vst2_probe().to_path_buf();
-    reset_switches(&path);
-    set_can_do(&path, can_do::MAYBE, 0);
+    reset_switches();
+    set_can_do(can_do::MAYBE, 0);
 
     set_probe_env(&[("TUTTI_VST2_PROBE_IS_SYNTH", "1")]);
     let instance = Active::load(&path, SAMPLE_RATE, BLOCK).expect("probe should load");
@@ -332,7 +285,7 @@ fn a_silent_can_do_still_defers_to_the_synth_category() {
     );
 
     drop(instance);
-    reset_switches(&path);
+    reset_switches();
 }
 
 /// `Yes` (`1`) asserts the capability even for a plain effect.
@@ -340,8 +293,8 @@ fn a_silent_can_do_still_defers_to_the_synth_category() {
 fn an_affirmative_can_do_beats_the_effect_category() {
     let _guard = lock_probe();
     let path = tutti_fixtures::vst2_probe().to_path_buf();
-    reset_switches(&path);
-    set_can_do(&path, can_do::YES, 0);
+    reset_switches();
+    set_can_do(can_do::YES, 0);
 
     let instance = Active::load(&path, SAMPLE_RATE, BLOCK).expect("probe should load");
     assert!(
@@ -350,7 +303,7 @@ fn an_affirmative_can_do_beats_the_effect_category() {
     );
 
     drop(instance);
-    reset_switches(&path);
+    reset_switches();
 }
 
 /// An undocumented `Custom(n)` return must not be read as an affirmative.
@@ -366,8 +319,8 @@ fn an_affirmative_can_do_beats_the_effect_category() {
 fn an_undocumented_can_do_answer_is_not_an_affirmative() {
     let _guard = lock_probe();
     let path = tutti_fixtures::vst2_probe().to_path_buf();
-    reset_switches(&path);
-    set_can_do(&path, can_do::CUSTOM, 42);
+    reset_switches();
+    set_can_do(can_do::CUSTOM, 42);
 
     set_probe_env(&[
         ("TUTTI_VST2_PROBE_MIDI_INPUTS", "0"),
@@ -383,7 +336,7 @@ fn an_undocumented_can_do_answer_is_not_an_affirmative() {
     );
 
     drop(instance);
-    reset_switches(&path);
+    reset_switches();
 }
 
 // ---------------------------------------------------------------------------
@@ -400,8 +353,8 @@ fn an_undocumented_can_do_answer_is_not_an_affirmative() {
 fn a_maybe_answer_with_declared_output_pins_emits_midi() {
     let _guard = lock_probe();
     let path = tutti_fixtures::vst2_probe().to_path_buf();
-    reset_switches(&path);
-    set_can_do(&path, can_do::MAYBE, 0);
+    reset_switches();
+    set_can_do(can_do::MAYBE, 0);
 
     set_probe_env(&[("TUTTI_VST2_PROBE_MIDI_OUTPUTS", "2")]);
     let instance = Active::load(&path, SAMPLE_RATE, BLOCK).expect("probe should load");
@@ -415,7 +368,7 @@ fn a_maybe_answer_with_declared_output_pins_emits_midi() {
     );
 
     drop(instance);
-    reset_switches(&path);
+    reset_switches();
 }
 
 /// The same plugin with no output pins declared is not a MIDI source.
@@ -428,8 +381,8 @@ fn a_maybe_answer_with_declared_output_pins_emits_midi() {
 fn a_maybe_answer_without_output_pins_does_not_emit_midi() {
     let _guard = lock_probe();
     let path = tutti_fixtures::vst2_probe().to_path_buf();
-    reset_switches(&path);
-    set_can_do(&path, can_do::MAYBE, 0);
+    reset_switches();
+    set_can_do(can_do::MAYBE, 0);
 
     set_probe_env(&[
         ("TUTTI_VST2_PROBE_MIDI_OUTPUTS", "0"),
@@ -445,7 +398,7 @@ fn a_maybe_answer_without_output_pins_does_not_emit_midi() {
     );
 
     drop(instance);
-    reset_switches(&path);
+    reset_switches();
 }
 
 /// Declared MIDI *input* pins make a plugin a MIDI receiver even when it is
@@ -458,8 +411,8 @@ fn a_maybe_answer_without_output_pins_does_not_emit_midi() {
 fn declared_input_pins_make_a_non_synth_a_midi_receiver() {
     let _guard = lock_probe();
     let path = tutti_fixtures::vst2_probe().to_path_buf();
-    reset_switches(&path);
-    set_can_do(&path, can_do::MAYBE, 0);
+    reset_switches();
+    set_can_do(can_do::MAYBE, 0);
 
     set_probe_env(&[("TUTTI_VST2_PROBE_MIDI_INPUTS", "1")]);
     let instance = Active::load(&path, SAMPLE_RATE, BLOCK).expect("probe should load");
@@ -473,7 +426,7 @@ fn declared_input_pins_make_a_non_synth_a_midi_receiver() {
     );
 
     drop(instance);
-    reset_switches(&path);
+    reset_switches();
 }
 
 /// A count outside the spec's `1..=15` is not an answer, and must not be read
@@ -490,7 +443,7 @@ fn declared_input_pins_make_a_non_synth_a_midi_receiver() {
 fn an_out_of_range_midi_count_is_not_an_answer() {
     let _guard = lock_probe();
     let path = tutti_fixtures::vst2_probe().to_path_buf();
-    reset_switches(&path);
+    reset_switches();
 
     set_probe_env(&[
         ("TUTTI_VST2_PROBE_MIDI_INPUTS", "0"),
@@ -512,7 +465,7 @@ fn an_out_of_range_midi_count_is_not_an_answer() {
     );
 
     drop(instance);
-    reset_switches(&path);
+    reset_switches();
 }
 
 /// A count inside `1..=15` is carried through verbatim.
@@ -523,7 +476,7 @@ fn an_out_of_range_midi_count_is_not_an_answer() {
 fn an_in_range_midi_count_is_reported_verbatim() {
     let _guard = lock_probe();
     let path = tutti_fixtures::vst2_probe().to_path_buf();
-    reset_switches(&path);
+    reset_switches();
 
     set_probe_env(&[
         ("TUTTI_VST2_PROBE_MIDI_INPUTS", "1"),
@@ -541,7 +494,7 @@ fn an_in_range_midi_count_is_reported_verbatim() {
     );
 
     drop(instance);
-    reset_switches(&path);
+    reset_switches();
 }
 
 /// An explicit `-1` still beats a declared pin.
@@ -553,8 +506,8 @@ fn an_in_range_midi_count_is_reported_verbatim() {
 fn an_explicit_refusal_beats_declared_midi_pins() {
     let _guard = lock_probe();
     let path = tutti_fixtures::vst2_probe().to_path_buf();
-    reset_switches(&path);
-    set_can_do(&path, can_do::NO, 0);
+    reset_switches();
+    set_can_do(can_do::NO, 0);
 
     set_probe_env(&[
         ("TUTTI_VST2_PROBE_MIDI_INPUTS", "4"),
@@ -571,7 +524,7 @@ fn an_explicit_refusal_beats_declared_midi_pins() {
     );
 
     drop(instance);
-    reset_switches(&path);
+    reset_switches();
 }
 
 // ---------------------------------------------------------------------------
@@ -861,7 +814,7 @@ fn load_and_metadata() {
 fn a_program_switch_is_bracketed_in_order() {
     let _guard = lock_probe();
     let path = tutti_fixtures::vst2_probe().to_path_buf();
-    reset_switches(&path);
+    reset_switches();
 
     let mut instance = Active::load(&path, SAMPLE_RATE, BLOCK).expect("probe should load");
     assert_eq!(
@@ -871,13 +824,13 @@ fn a_program_switch_is_bracketed_in_order() {
     );
 
     assert_eq!(
-        preset_trace(&path),
+        preset_trace(),
         vec![preset_event::BEGIN, preset_event::CHANGE, preset_event::END],
         "the switch must be bracketed begin -> change -> end"
     );
 
     drop(instance);
-    reset_switches(&path);
+    reset_switches();
 }
 
 /// **A program switch asks for the parameter values to be read again**: every
@@ -890,7 +843,7 @@ fn a_program_switch_raises_a_values_rescan() {
     use tutti_plugin_types::{Request, RescanScope};
     let _guard = lock_probe();
     let path = tutti_fixtures::vst2_probe().to_path_buf();
-    reset_switches(&path);
+    reset_switches();
 
     let mut instance = Active::load(&path, SAMPLE_RATE, BLOCK).expect("probe should load");
     let taken = |instance: &mut Active| {
@@ -914,7 +867,7 @@ fn a_program_switch_raises_a_values_rescan() {
     assert!(taken(&mut instance).contains(&Request::RescanParams(RescanScope::Values)));
 
     drop(instance);
-    reset_switches(&path);
+    reset_switches();
 }
 
 /// An out-of-range program dispatches nothing at all.
@@ -926,7 +879,7 @@ fn a_program_switch_raises_a_values_rescan() {
 fn an_out_of_range_program_dispatches_nothing() {
     let _guard = lock_probe();
     let path = tutti_fixtures::vst2_probe().to_path_buf();
-    reset_switches(&path);
+    reset_switches();
 
     let mut instance = Active::load(&path, SAMPLE_RATE, BLOCK).expect("probe should load");
     assert_eq!(
@@ -941,12 +894,12 @@ fn an_out_of_range_program_dispatches_nothing() {
     );
 
     assert!(
-        preset_trace(&path).is_empty(),
+        preset_trace().is_empty(),
         "a rejected switch must dispatch no opcode, not an empty bracket"
     );
 
     drop(instance);
-    reset_switches(&path);
+    reset_switches();
 }
 
 /// Programs are listed at the count the plugin declares, names included.
@@ -1010,8 +963,8 @@ fn an_unnamed_program_keeps_its_index() {
 fn an_accepted_soft_bypass_reaches_the_plugin() {
     let _guard = lock_probe();
     let path = tutti_fixtures::vst2_probe().to_path_buf();
-    reset_switches(&path);
-    set_accept_soft_bypass(&path, true);
+    reset_switches();
+    set_accept_soft_bypass(true);
 
     let mut instance = Active::load(&path, SAMPLE_RATE, BLOCK).expect("probe should load");
 
@@ -1020,7 +973,7 @@ fn an_accepted_soft_bypass_reaches_the_plugin() {
         "the probe accepts effSetBypass but the host reported a refusal"
     );
     assert_eq!(
-        last_bypass(&path),
+        last_bypass(),
         1,
         "the host must dispatch effSetBypass with value=1; -1 means it never \
          dispatched at all"
@@ -1031,13 +984,13 @@ fn an_accepted_soft_bypass_reaches_the_plugin() {
         "leaving bypass was refused"
     );
     assert_eq!(
-        last_bypass(&path),
+        last_bypass(),
         0,
         "leaving bypass must dispatch value=0, not repeat the 1"
     );
 
     drop(instance);
-    reset_switches(&path);
+    reset_switches();
 }
 
 /// A refusal is reported, not swallowed.
@@ -1050,8 +1003,8 @@ fn an_accepted_soft_bypass_reaches_the_plugin() {
 fn a_refused_soft_bypass_is_reported() {
     let _guard = lock_probe();
     let path = tutti_fixtures::vst2_probe().to_path_buf();
-    reset_switches(&path);
-    set_accept_soft_bypass(&path, false);
+    reset_switches();
+    set_accept_soft_bypass(false);
 
     let mut instance = Active::load(&path, SAMPLE_RATE, BLOCK).expect("probe should load");
 
@@ -1063,14 +1016,14 @@ fn a_refused_soft_bypass_is_reported() {
     );
     // The refusal is the plugin's, not a missing dispatch: the host did ask.
     assert_eq!(
-        last_bypass(&path),
+        last_bypass(),
         1,
         "the host must still dispatch — a refusal is the plugin's answer, not \
          a reason to skip the opcode"
     );
 
     drop(instance);
-    reset_switches(&path);
+    reset_switches();
 }
 
 /// `effCanDo("bypass")` is what a host checks before relying on soft bypass.
@@ -1083,8 +1036,8 @@ fn soft_bypass_support_is_advertised_not_assumed() {
     let _guard = lock_probe();
     let path = tutti_fixtures::vst2_probe().to_path_buf();
 
-    reset_switches(&path);
-    set_can_do(&path, can_do::YES, 0);
+    reset_switches();
+    set_can_do(can_do::YES, 0);
     let advertising = Active::load(&path, SAMPLE_RATE, BLOCK).expect("probe should load");
     assert!(
         advertising.loaded().supports_soft_bypass(main_thread()),
@@ -1092,8 +1045,8 @@ fn soft_bypass_support_is_advertised_not_assumed() {
     );
     drop(advertising);
 
-    reset_switches(&path);
-    set_can_do(&path, can_do::MAYBE, 0);
+    reset_switches();
+    set_can_do(can_do::MAYBE, 0);
     let silent = Active::load(&path, SAMPLE_RATE, BLOCK).expect("probe should load");
     assert!(
         !silent.loaded().supports_soft_bypass(main_thread()),
@@ -1102,7 +1055,7 @@ fn soft_bypass_support_is_advertised_not_assumed() {
     );
     drop(silent);
 
-    reset_switches(&path);
+    reset_switches();
 }
 
 /// `effGetEffectName` (45) is preferred over `effGetProductString` (48).

@@ -16,7 +16,6 @@
 //! spec'd success value rather than testing `!= 0`: a `!= 0` test reads the
 //! default probe as *successfully* reporting a program.
 
-use std::path::Path;
 use std::sync::MutexGuard;
 use tutti_fixtures::main_thread;
 use tutti_rt::Mutex;
@@ -27,6 +26,9 @@ use tutti_units::ParamId;
 
 #[path = "support/active.rs"]
 mod active;
+#[path = "support/probe.rs"]
+mod probe;
+use probe::probe_call;
 
 use active::{Active, ActiveExt};
 
@@ -46,43 +48,8 @@ fn lock_probe() -> MutexGuard<'static, ()> {
     PROBE_LOCK.lock()
 }
 
-/// Call one of the probe's `#[no_mangle]` switch functions.
-///
-/// Goes through `dlopen` rather than the linked rlib: the rlib is a separate
-/// image with separate statics, and only the cdylib's are the ones the host
-/// dispatches against. Same mechanism as `integration_tests.rs`.
-fn probe_call<F, R>(path: &Path, symbol: &[u8], f: F) -> R
-where
-    F: FnOnce(libloading::Symbol<'_, *mut std::ffi::c_void>) -> R,
-{
-    // SAFETY: the path is the cdylib this crate's dev-dependency built.
-    let lib = unsafe { libloading::Library::new(path) }
-        .unwrap_or_else(|e| panic!("re-open reference plugin at {path:?}: {e}"));
-    // SAFETY: the symbol names are the probe's `#[no_mangle]` exports.
-    let sym: libloading::Symbol<*mut std::ffi::c_void> =
-        unsafe { lib.get(symbol) }.unwrap_or_else(|e| {
-            panic!(
-                "probe missing symbol {}: {e}",
-                String::from_utf8_lossy(symbol)
-            )
-        });
-    let r = f(sym);
-
-    // Leak the handle, deliberately. The switches these helpers set are
-    // `static`s inside the probe's image, and they only survive while that
-    // image stays mapped — dropping `lib` decrements the refcount that keeps it
-    // mapped. With no `Active` holding the probe open at that moment, the
-    // value is written and then discarded with the unload, and the next load
-    // maps a fresh image reading the default.
-    //
-    // Without the leak the lost write reads as flakiness, because it passes
-    // whenever another test's instance happens to keep the image resident.
-    std::mem::forget(lib);
-    r
-}
-
-fn reset_switches(path: &Path) {
-    probe_call(path, b"tutti_vst2_probe_reset_switches\0", |sym| {
+fn reset_switches() {
+    probe_call(b"tutti_vst2_probe_reset_switches\0", |sym| {
         // SAFETY: the probe exports this as `extern "C" fn()`.
         let f: extern "C" fn() = unsafe { std::mem::transmute(*sym) };
         f();
@@ -90,36 +57,27 @@ fn reset_switches(path: &Path) {
 }
 
 /// Make the probe answer `effGetParameterProperties`.
-fn set_answer_param_properties(path: &Path, enable: bool) {
-    probe_call(
-        path,
-        b"tutti_vst2_probe_set_answer_param_properties\0",
-        |sym| {
-            // SAFETY: the probe exports this as `extern "C" fn(bool)`.
-            let f: extern "C" fn(bool) = unsafe { std::mem::transmute(*sym) };
-            f(enable);
-        },
-    );
+fn set_answer_param_properties(enable: bool) {
+    probe_call(b"tutti_vst2_probe_set_answer_param_properties\0", |sym| {
+        // SAFETY: the probe exports this as `extern "C" fn(bool)`.
+        let f: extern "C" fn(bool) = unsafe { std::mem::transmute(*sym) };
+        f(enable);
+    });
 }
 
 /// Make the probe answer the MIDI-metadata family, advertising
 /// `serviced_programs` programs.
-fn set_answer_midi_metadata(path: &Path, enable: bool, serviced_programs: i32) {
-    probe_call(
-        path,
-        b"tutti_vst2_probe_set_answer_midi_metadata\0",
-        |sym| {
-            // SAFETY: the probe exports this as `extern "C" fn(bool, i32)`.
-            let f: extern "C" fn(bool, i32) = unsafe { std::mem::transmute(*sym) };
-            f(enable, serviced_programs);
-        },
-    );
+fn set_answer_midi_metadata(enable: bool, serviced_programs: i32) {
+    probe_call(b"tutti_vst2_probe_set_answer_midi_metadata\0", |sym| {
+        // SAFETY: the probe exports this as `extern "C" fn(bool, i32)`.
+        let f: extern "C" fn(bool, i32) = unsafe { std::mem::transmute(*sym) };
+        f(enable, serviced_programs);
+    });
 }
 
 /// Make the probe's parameters take `effString2Parameter` text.
-fn set_accept_string_to_parameter(path: &Path, accept: bool) {
+fn set_accept_string_to_parameter(accept: bool) {
     probe_call(
-        path,
         b"tutti_vst2_probe_set_accept_string_to_parameter\0",
         |sym| {
             // SAFETY: the probe exports this as `extern "C" fn(bool)`.
@@ -130,12 +88,12 @@ fn set_accept_string_to_parameter(path: &Path, accept: bool) {
 }
 
 /// Load the probe with every switch at its default (declining) state.
-fn load_probe() -> (Active, std::path::PathBuf) {
+fn load_probe() -> Active {
     let path = tutti_fixtures::vst2_probe().to_path_buf();
-    reset_switches(&path);
-    let instance = Active::load(&path, SAMPLE_RATE, BLOCK)
-        .unwrap_or_else(|e| panic!("host failed to load reference plugin at {path:?}: {e:?}"));
-    (instance, path)
+    reset_switches();
+
+    Active::load(&path, SAMPLE_RATE, BLOCK)
+        .unwrap_or_else(|e| panic!("host failed to load reference plugin at {path:?}: {e:?}"))
 }
 
 /// The probe's own constants, so an expectation cannot drift from what the
@@ -153,7 +111,7 @@ use tutti_vst2_test_plugin::{
 #[test]
 fn a_default_plugin_declines_these_opcodes() {
     let _guard = lock_probe();
-    let (instance, _path) = load_probe();
+    let instance = load_probe();
 
     let count = instance.loaded().parameter_count() as i32;
     assert!(
@@ -210,8 +168,8 @@ fn a_default_plugin_declines_these_opcodes() {
 #[test]
 fn an_answering_plugin_round_trips_every_property_field() {
     let _guard = lock_probe();
-    let (instance, path) = load_probe();
-    set_answer_param_properties(&path, true);
+    let instance = load_probe();
+    set_answer_param_properties(true);
 
     let props = instance
         .loaded()
@@ -249,7 +207,7 @@ fn an_answering_plugin_round_trips_every_property_field() {
     assert_eq!(props.short_label, "P1");
     assert!(!props.label.contains('\0'));
 
-    reset_switches(&path);
+    reset_switches();
 }
 
 /// A parameter whose plugin sets only `USES_FLOAT_STEP` must not surface an
@@ -261,8 +219,8 @@ fn an_answering_plugin_round_trips_every_property_field() {
 #[test]
 fn ungated_integer_fields_are_not_reported_as_a_range() {
     let _guard = lock_probe();
-    let (instance, path) = load_probe();
-    set_answer_param_properties(&path, true);
+    let instance = load_probe();
+    set_answer_param_properties(true);
 
     // Parameter 0 is not the int-step one, so the probe reports float steps
     // only while leaving garbage in the integer fields.
@@ -288,7 +246,7 @@ fn ungated_integer_fields_are_not_reported_as_a_range() {
     assert_eq!(props.category, None);
     assert_eq!(props.display_index, None);
 
-    reset_switches(&path);
+    reset_switches();
 }
 
 /// An out-of-range parameter index must be refused by the host, not dispatched.
@@ -298,8 +256,8 @@ fn ungated_integer_fields_are_not_reported_as_a_range() {
 #[test]
 fn an_out_of_range_parameter_index_is_refused_before_dispatch() {
     let _guard = lock_probe();
-    let (instance, path) = load_probe();
-    set_answer_param_properties(&path, true);
+    let instance = load_probe();
+    set_answer_param_properties(true);
 
     let count = instance.loaded().parameter_count() as i32;
     assert!(
@@ -320,7 +278,7 @@ fn an_out_of_range_parameter_index_is_refused_before_dispatch() {
     assert_eq!(instance.loaded().parameter_properties(pid(-1)), None);
     assert_eq!(instance.loaded().parameter_properties(pid(i32::MIN)), None);
 
-    reset_switches(&path);
+    reset_switches();
 }
 
 /// The MIDI-program family decodes name, program number, bank pair and the
@@ -329,8 +287,8 @@ fn an_out_of_range_parameter_index_is_refused_before_dispatch() {
 #[test]
 fn midi_program_metadata_round_trips() {
     let _guard = lock_probe();
-    let (instance, path) = load_probe();
-    set_answer_midi_metadata(&path, true, 2);
+    let instance = load_probe();
+    set_answer_midi_metadata(true, 2);
 
     let (program, serviced) = instance
         .loaded()
@@ -360,7 +318,7 @@ fn midi_program_metadata_round_trips() {
     assert_eq!(omni.midi_program, base_program + 1);
     assert!(omni.is_omni);
 
-    reset_switches(&path);
+    reset_switches();
 }
 
 /// `effGetCurrentMidiProgram` returns the program *index*, not a boolean, and
@@ -371,8 +329,8 @@ fn midi_program_metadata_round_trips() {
 #[test]
 fn current_midi_program_zero_is_a_valid_answer_not_a_failure() {
     let _guard = lock_probe();
-    let (instance, path) = load_probe();
-    set_answer_midi_metadata(&path, true, 2);
+    let instance = load_probe();
+    set_answer_midi_metadata(true, 2);
 
     let current = instance
         .loaded()
@@ -381,7 +339,7 @@ fn current_midi_program_zero_is_a_valid_answer_not_a_failure() {
     assert_eq!(current.index, 0);
     assert_eq!(current.name, "Probe Program 0");
 
-    reset_switches(&path);
+    reset_switches();
 }
 
 /// A plugin that does NOT implement `effGetCurrentMidiProgram` must not be
@@ -401,7 +359,7 @@ fn current_midi_program_zero_is_a_valid_answer_not_a_failure() {
 #[test]
 fn a_declining_plugin_is_not_reported_as_sitting_on_program_zero() {
     let _guard = lock_probe();
-    let (instance, path) = load_probe();
+    let instance = load_probe();
 
     // The declining probe answers this opcode with 0 — indistinguishable, by
     // return value alone, from "currently on program 0".
@@ -414,7 +372,7 @@ fn a_declining_plugin_is_not_reported_as_sitting_on_program_zero() {
 
     // With the family switched on, index 0 must come back as real — proving the
     // gate rejects refusals without also rejecting genuine zeros.
-    set_answer_midi_metadata(&path, true, 2);
+    set_answer_midi_metadata(true, 2);
     let current = instance
         .loaded()
         .current_midi_program(main_thread(), 0)
@@ -422,7 +380,7 @@ fn a_declining_plugin_is_not_reported_as_sitting_on_program_zero() {
     assert_eq!(current.index, 0);
     assert!(!current.name.is_empty());
 
-    reset_switches(&path);
+    reset_switches();
 }
 
 /// A plugin advertising more programs than it will name must not yield blank
@@ -434,9 +392,9 @@ fn a_declining_plugin_is_not_reported_as_sitting_on_program_zero() {
 #[test]
 fn an_advertised_program_count_above_the_serviced_one_does_not_produce_blanks() {
     let _guard = lock_probe();
-    let (instance, path) = load_probe();
+    let instance = load_probe();
     // Advertise 5, name 2.
-    set_answer_midi_metadata(&path, true, 5);
+    set_answer_midi_metadata(true, 5);
 
     let (_, serviced) = instance
         .loaded()
@@ -455,7 +413,7 @@ fn an_advertised_program_count_above_the_serviced_one_does_not_produce_blanks() 
         "no entry may be a blank placeholder: {programs:?}"
     );
 
-    reset_switches(&path);
+    reset_switches();
 }
 
 /// Key names cover only the keys the plugin names; unnamed keys are omitted so
@@ -463,8 +421,8 @@ fn an_advertised_program_count_above_the_serviced_one_does_not_produce_blanks() 
 #[test]
 fn only_named_keys_are_reported() {
     let _guard = lock_probe();
-    let (instance, path) = load_probe();
-    set_answer_midi_metadata(&path, true, 2);
+    let instance = load_probe();
+    set_answer_midi_metadata(true, 2);
 
     let named = instance
         .loaded()
@@ -489,7 +447,7 @@ fn only_named_keys_are_reported() {
     );
     assert_eq!(all[0].key_number, PROBE_NAMED_KEY);
 
-    reset_switches(&path);
+    reset_switches();
 }
 
 /// Out-of-range channels and keys are refused before dispatch.
@@ -500,8 +458,8 @@ fn only_named_keys_are_reported() {
 #[test]
 fn out_of_range_midi_coordinates_are_refused() {
     let _guard = lock_probe();
-    let (instance, path) = load_probe();
-    set_answer_midi_metadata(&path, true, 2);
+    let instance = load_probe();
+    set_answer_midi_metadata(true, 2);
 
     // Channel 0 works, so the refusals below are about the range, not the
     // switch being off.
@@ -553,7 +511,7 @@ fn out_of_range_midi_coordinates_are_refused() {
     );
     assert!(!instance.loaded().midi_programs_changed(main_thread(), 16));
 
-    reset_switches(&path);
+    reset_switches();
 }
 
 /// `effHasMidiProgramsChanged` and `effGetMidiProgramCategory` reach the plugin
@@ -562,7 +520,7 @@ fn out_of_range_midi_coordinates_are_refused() {
 #[test]
 fn the_change_flag_and_category_query_reach_the_plugin() {
     let _guard = lock_probe();
-    let (instance, path) = load_probe();
+    let instance = load_probe();
 
     // Default (declining) probe: no change signalled, no category.
     assert!(!instance.loaded().midi_programs_changed(main_thread(), 0));
@@ -571,7 +529,7 @@ fn the_change_flag_and_category_query_reach_the_plugin() {
         None
     );
 
-    set_answer_midi_metadata(&path, true, 2);
+    set_answer_midi_metadata(true, 2);
     assert!(
         instance.loaded().midi_programs_changed(main_thread(), 0),
         "the answering probe returns 1"
@@ -591,7 +549,7 @@ fn the_change_flag_and_category_query_reach_the_plugin() {
         None
     );
 
-    reset_switches(&path);
+    reset_switches();
 }
 
 /// The switches must be genuinely load-bearing in both directions: the same
@@ -603,7 +561,7 @@ fn the_change_flag_and_category_query_reach_the_plugin() {
 #[test]
 fn the_probe_switches_gate_the_answers_both_ways() {
     let _guard = lock_probe();
-    let (instance, path) = load_probe();
+    let instance = load_probe();
 
     assert_eq!(
         instance.loaded().parameter_properties(pid(0)),
@@ -611,20 +569,20 @@ fn the_probe_switches_gate_the_answers_both_ways() {
         "off by default"
     );
 
-    set_answer_param_properties(&path, true);
+    set_answer_param_properties(true);
     assert!(
         instance.loaded().parameter_properties(pid(0)).is_some(),
         "switching on must change the answer on the same live instance"
     );
 
-    set_answer_param_properties(&path, false);
+    set_answer_param_properties(false);
     assert_eq!(
         instance.loaded().parameter_properties(pid(0)),
         None,
         "switching off must restore the declining behaviour"
     );
 
-    reset_switches(&path);
+    reset_switches();
 }
 
 // ---------------------------------------------------------------------------
@@ -648,8 +606,8 @@ fn the_probe_switches_gate_the_answers_both_ways() {
 #[test]
 fn a_declared_integer_range_reaches_the_shared_parameter_info() {
     let _guard = lock_probe();
-    let (instance, path) = load_probe();
-    set_answer_param_properties(&path, true);
+    let instance = load_probe();
+    set_answer_param_properties(true);
 
     let listed = instance.loaded().parameter_list();
     assert!(
@@ -710,8 +668,8 @@ fn a_declared_integer_range_reaches_the_shared_parameter_info() {
 #[test]
 fn a_declared_switch_reaches_the_shared_parameter_info_as_a_toggle() {
     let _guard = lock_probe();
-    let (instance, path) = load_probe();
-    set_answer_param_properties(&path, true);
+    let instance = load_probe();
+    set_answer_param_properties(true);
 
     let listed = instance.loaded().parameter_list();
     assert!(listed.len() > PROBE_SWITCH_PARAM as usize);
@@ -719,7 +677,7 @@ fn a_declared_switch_reaches_the_shared_parameter_info_as_a_toggle() {
     assert_eq!(switch.steps(), ParamSteps::Toggle);
     assert_eq!(switch.range().bounds(), None);
 
-    reset_switches(&path);
+    reset_switches();
 }
 
 /// A plugin that declines the opcode reports normalized bounds and unknown
@@ -727,7 +685,7 @@ fn a_declared_switch_reaches_the_shared_parameter_info_as_a_toggle() {
 #[test]
 fn a_declining_plugin_reports_no_range_and_no_steps() {
     let _guard = lock_probe();
-    let (instance, _path) = load_probe();
+    let instance = load_probe();
 
     let listed = instance.loaded().parameter_list();
     assert!(!listed.is_empty(), "the probe exposes no parameters");
@@ -764,7 +722,7 @@ fn a_declining_plugin_reports_no_range_and_no_steps() {
 #[test]
 fn the_automatable_flag_is_probed_rather_than_left_unasked() {
     let _guard = lock_probe();
-    let (instance, _path) = load_probe();
+    let instance = load_probe();
 
     let listed = instance.loaded().parameter_list();
     assert!(!listed.is_empty(), "the probe exposes no parameters");
@@ -811,7 +769,7 @@ fn the_automatable_flag_is_probed_rather_than_left_unasked() {
 #[test]
 fn an_out_of_range_id_never_reaches_the_plugin() {
     let _guard = lock_probe();
-    let (instance, _path) = load_probe();
+    let instance = load_probe();
 
     let count = instance.loaded().parameter_count() as i32;
     assert!(count > 0, "the probe exposes no parameters");
@@ -879,7 +837,7 @@ fn an_out_of_range_id_never_reaches_the_plugin() {
 #[test]
 fn a_parameter_display_carries_the_current_value_and_its_unit() {
     let _guard = lock_probe();
-    let (instance, _path) = load_probe();
+    let instance = load_probe();
 
     let count = instance.loaded().parameter_count() as i32;
     assert!(
@@ -944,8 +902,8 @@ fn a_parameter_display_carries_the_current_value_and_its_unit() {
 #[test]
 fn an_accepted_string_parse_reports_the_parsed_value_and_writes_it() {
     let _guard = lock_probe();
-    let (instance, path) = load_probe();
-    set_accept_string_to_parameter(&path, true);
+    let instance = load_probe();
+    set_accept_string_to_parameter(true);
     assert!(
         instance
             .loaded()
@@ -954,7 +912,7 @@ fn an_accepted_string_parse_reports_the_parsed_value_and_writes_it() {
 
     let parsed = instance.loaded().set_parameter_from_string(pid(0), "0.75");
     let refused = instance.loaded().set_parameter_from_string(pid(0), "loud");
-    set_accept_string_to_parameter(&path, false);
+    set_accept_string_to_parameter(false);
 
     assert_eq!(parsed, Some(Normalized::of(0.75)));
     assert_eq!(refused, None, "text that is no number is declined");
@@ -982,7 +940,7 @@ fn an_accepted_string_parse_reports_the_parsed_value_and_writes_it() {
 #[test]
 fn a_refused_string_parse_reports_none_and_writes_nothing() {
     let _guard = lock_probe();
-    let (instance, _path) = load_probe();
+    let instance = load_probe();
 
     assert!(
         instance
@@ -1037,7 +995,7 @@ fn a_refused_string_parse_reports_none_and_writes_nothing() {
 #[test]
 fn the_display_string_describes_only_the_current_value() {
     let _guard = lock_probe();
-    let (instance, _path) = load_probe();
+    let instance = load_probe();
 
     assert!(
         instance
@@ -1074,8 +1032,8 @@ fn the_display_string_describes_only_the_current_value() {
 #[test]
 fn a_plugins_echo_of_a_host_write_is_not_reported() {
     let _guard = lock_probe();
-    let (mut instance, path) = load_probe();
-    probe_call(&path, b"tutti_vst2_probe_set_echo_set_parameter\0", |sym| {
+    let mut instance = load_probe();
+    probe_call(b"tutti_vst2_probe_set_echo_set_parameter\0", |sym| {
         // SAFETY: the probe exports this as `extern "C" fn(bool)`.
         let f: extern "C" fn(bool) = unsafe { std::mem::transmute(*sym) };
         f(true);
@@ -1088,7 +1046,7 @@ fn a_plugins_echo_of_a_host_write_is_not_reported() {
     );
     let mut echoed = Vec::new();
     instance.take_reported_edits(main_thread(), &mut echoed);
-    reset_switches(&path);
+    reset_switches();
 
     assert_eq!(
         instance
@@ -1112,7 +1070,7 @@ fn a_plugins_echo_of_a_host_write_is_not_reported() {
 #[test]
 fn parameter_text_answers_for_the_f64_written_and_not_for_one_an_f32_step_away() {
     let _guard = lock_probe();
-    let (instance, _path) = load_probe();
+    let instance = load_probe();
     let written = Normalized::of(0.1 + 1e-12);
     assert!(instance.loaded().write_parameter(pid(0), written));
     let word = written.get() as f32;
