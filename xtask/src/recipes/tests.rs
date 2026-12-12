@@ -246,7 +246,10 @@ fn ci_runs_package() {
 fn deny_probes_cargo_deny_first() {
     let steps = plan("deny", &[], &ctx()).unwrap();
     assert_eq!(steps[0], Step::RequireCargoDeny);
-    assert_eq!(steps[1].display(), "cargo deny --locked check advisories");
+    assert_eq!(
+        steps[1].display(),
+        "cargo deny --locked check advisories bans"
+    );
 }
 
 #[test]
