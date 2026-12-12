@@ -98,8 +98,9 @@ The reviewer checks:
    two tags agree, is worth the two questions of the style guide's T19 before the tag
    or a split is accepted.
 5. **Breaking changes.** Marked `!` in the title, the migration in "Breaking changes and
-   migration", and the old shape deleted by the last pull request of its series; a
-   `#[deprecated]` alias or shim between the pull requests of one series is fine.
+   migration", and the old shape deleted in the same pull request: no alias, shim or
+   `#[deprecated]` twin. A rename or removal whose callers wait is recorded with its
+   callers for one later bulk update.
 6. **Documentation.** Every public item documented, with `# Errors` and `# Panics`
    where they apply and an example for an entry point; CHANGELOG.md has the change a
    user sees.

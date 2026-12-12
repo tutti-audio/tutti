@@ -9,7 +9,7 @@ Where this file is silent, write normal Rust: the Rust API Guidelines for names 
 shapes, `clippy -D warnings` for mechanical style, a dependency used directly (re-export
 it only when your public API exposes its types), a newtype where a value crosses an API,
 `thiserror` or a hand `Error` impl, a struct with `Default` or a builder for
-configuration, and `#[deprecated]` for a short migration. A rule below exists because it
+configuration. A rule below exists because it
 protects an invariant the compiler and clippy cannot see.
 
 ## Commands
@@ -330,8 +330,9 @@ Use the type of the crate that owns the thing; review catches a hand-rolled copy
 - `tutti` is a facade and holds no logic: a piece with one owner goes to that crate, a piece
   composing several goes to `tutti-session`. A pure algorithm over `tutti_buffers` views goes
   in `tutti-dsp`.
-- A refactor removes the shape it replaces. A `#[deprecated]` alias or shim is fine between
-  the PRs of one migration series and is deleted by the last PR.
+- A refactor removes the shape it replaces: no alias, shim or `#[deprecated]` twin. A rename
+  or removal whose callers are not updated in the same PR is recorded with its callers and
+  applied later in one bulk update.
 - One entry per fact: a fact something follows (a render mode, a rate, a tempo or loop
   reading, a plan, a value) reaches it through one trait method, hook, setter, phase or
   handle. Before adding another, name the fact and grep for what delivers it.
