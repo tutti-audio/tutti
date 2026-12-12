@@ -3938,7 +3938,7 @@ dependencies = [
  "tutti-platform",
  "tutti-ump",
  "windows-collections",
- "windows-core 0.62.2",
+ "windows-core 0.100.0",
 ]
 
 [[package]]
