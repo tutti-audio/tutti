@@ -82,26 +82,6 @@ impl Toml {
         strings(self.value("package", "name")?).into_iter().next()
     }
 
-    /// Every key of every dependency table as written (a `package =` rename is
-    /// not applied), `[workspace.dependencies]` and `[dependencies.name]` tables
-    /// included.
-    pub(super) fn dependency_keys(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        for s in &self.sections {
-            if s.header.ends_with("dependencies") {
-                out.extend(
-                    s.entries
-                        .iter()
-                        .map(|(k, _)| unquote(k.split('.').next().unwrap_or(k)))
-                        .filter(|k| !k.is_empty()),
-                );
-            } else if let Some((_, name)) = s.header.split_once("dependencies.") {
-                out.push(name.to_owned());
-            }
-        }
-        out
-    }
-
     pub(super) fn section(&self, header: &str) -> Option<&Section> {
         self.sections.iter().find(|s| s.header == header)
     }
@@ -317,11 +297,7 @@ f = "1"
     }
 
     #[test]
-    fn dependency_keys_are_the_keys_as_written_workspace_table_included() {
-        assert_eq!(
-            Toml::parse(M).dependency_keys(),
-            ["a", "b", "c", "d", "e", "f"]
-        );
+    fn the_package_name_is_the_package_tables_name() {
         assert_eq!(Toml::parse(M).package_name().as_deref(), Some("p"));
     }
 

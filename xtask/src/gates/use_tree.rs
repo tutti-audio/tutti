@@ -6,10 +6,10 @@
 //! is an `as`) and whether it re-exports a crate or module whole. `pub(crate) use`
 //! is not a re-export.
 //!
-//! One walker serves every reader: `check-session` reads the whole-crate leaves of
-//! each statement ([`statements`]) and `umbrella-api` the exported items ([`uses`]).
+//! One walker serves every reader: the statements of `pub use` ([`statements`]) and the
+//! exported items `umbrella-api` reads ([`uses`]).
 
-use super::lex::{blank, find_word_from, line_of, matching, word};
+use super::lex::{blank, find_word_from, matching, word};
 
 /// `(::|\w+|[{},*])` tokens of a `use` body.
 fn tokens(body: &str) -> Vec<&str> {
@@ -98,13 +98,6 @@ impl Leaf {
     pub(super) fn krate(&self) -> &str {
         self.path.first().map_or("", String::as_str)
     }
-
-    /// The item's full path, crate, modules and name.
-    pub(super) fn item(&self) -> String {
-        let mut p = self.path.clone();
-        p.push(self.source.clone());
-        p.join("::")
-    }
 }
 
 /// The leaves of the use tree in `t` at `*k` under the prefix `pre`.
@@ -171,8 +164,6 @@ fn leaves(t: &[&str], k: &mut usize, pre: &[String], out: &mut Vec<Leaf>) {
 
 /// A `pub use` statement of lexed code: where it sits and its leaves.
 pub(super) struct Statement {
-    /// Offset of the `pub`.
-    pub(super) at: usize,
     pub(super) leaves: Vec<Leaf>,
 }
 
@@ -185,39 +176,9 @@ pub(super) fn statements(code: &str) -> Vec<Statement> {
             let t = tokens(&body["use".len()..]);
             let mut leaves_ = Vec::new();
             leaves(&t, &mut 0, &[], &mut leaves_);
-            Statement {
-                at,
-                leaves: leaves_,
-            }
+            Statement { leaves: leaves_ }
         })
         .collect()
-}
-
-/// Every `use` statement of lexed `code` (public or not), as `(offset of the `use`, its
-/// leaves)`.
-pub(super) fn item_uses(code: &str) -> Vec<(usize, Vec<Leaf>)> {
-    let b = code.as_bytes();
-    let mut out = Vec::new();
-    let mut from = 0;
-    while let Some(at) = find_word_from(code, "use", from) {
-        from = at + 3;
-        let before = code[..at].trim_end();
-        let starts_item = match before.as_bytes().last() {
-            None => true,
-            Some(b';' | b'}' | b'{' | b']' | b')') => true,
-            Some(_) => before.ends_with("pub"),
-        };
-        if !starts_item || b.get(from).is_some_and(|c| word(*c)) {
-            continue;
-        }
-        let Some(semi) = code[from..].find(';') else {
-            continue;
-        };
-        let mut found = Vec::new();
-        leaves(&tokens(&code[from..from + semi]), &mut 0, &[], &mut found);
-        out.push((at, found));
-    }
-    out
 }
 
 /// The `pub use` leaves of the source `src`.
@@ -226,36 +187,6 @@ pub(super) fn uses(src: &str) -> Vec<Leaf> {
         .into_iter()
         .flat_map(|s| s.leaves)
         .collect()
-}
-
-/// A `pub use` leaf and where it stands.
-pub(super) struct Use {
-    pub(super) leaf: Leaf,
-    /// The inline `mod` blocks around it, outermost first.
-    pub(super) module: Vec<String>,
-    /// Its line, 1-based.
-    pub(super) line: usize,
-}
-
-/// The `pub use` leaves of the source `src` with their inline modules and lines.
-pub(super) fn placed_uses(src: &str) -> Vec<Use> {
-    let code = blank(src);
-    let mods = inline_mods(&code);
-    let mut out = Vec::new();
-    for s in statements(&code) {
-        let module: Vec<String> = mods
-            .iter()
-            .filter(|(_, open, close)| *open < s.at && s.at < *close)
-            .map(|(n, ..)| n.clone())
-            .collect();
-        let line = line_of(&code, s.at);
-        out.extend(s.leaves.into_iter().map(|leaf| Use {
-            leaf,
-            module: module.clone(),
-            line,
-        }));
-    }
-    out
 }
 
 /// The inline `mod NAME { .. }` blocks of lexed `code`, as `(name, open, close)`.
@@ -342,28 +273,7 @@ mod tests {
     }
 
     #[test]
-    fn a_statement_knows_where_it_sits() {
-        let code = blank("// c\npub use tutti_x::{A, B};\n");
-        let s = statements(&code);
-        assert_eq!(s.len(), 1);
-        assert!(code[s[0].at..].starts_with("pub use tutti_x::{A, B};"));
-        assert_eq!(s[0].leaves.len(), 2);
-    }
-
-    #[test]
     fn comments_and_strings_are_not_code() {
         assert!(uses("// pub use a::A;\nconst S: &str = \"pub use b::B;\";\n").is_empty());
-    }
-
-    #[test]
-    fn an_inline_module_and_the_line_are_kept() {
-        let u = placed_uses(
-            "pub use a::A;\npub mod m {\n    pub mod n {\n        pub use b::B;\n    }\n}\n",
-        );
-        assert_eq!((u[0].module.clone(), u[0].line), (vec![], 1));
-        assert_eq!(
-            (u[1].module.clone(), u[1].line),
-            (vec!["m".to_owned(), "n".to_owned()], 4)
-        );
     }
 }

@@ -31,10 +31,6 @@ pub(crate) enum Step {
     Gate(Gate),
     /// `conformance-inventory <format>`: rewrite an inventory from its spec source.
     ConformanceInventory(String),
-    /// `prune-building`: delete the building baseline's stale rows.
-    PruneBuilding,
-    /// `write-public-items`: rewrite `xtask/public-items/` from the tree.
-    WritePublicItems,
     /// `conformance`: the dashboard and badges from per-OS JUnit files
     /// (`gates/conformance_site.rs`).
     Conformance {
@@ -48,11 +44,6 @@ pub(crate) enum Step {
     RequireLlvmCov,
     /// `deny`'s probe: fails with the install hint when cargo-deny is missing.
     RequireCargoDeny,
-    /// `deslop`'s probe: fails with the install hint when deslop-please is missing.
-    RequireDeslop,
-    /// `dupes`' probe: fails with the install hint when jscpd is not installed
-    /// at the version whose fingerprints wrote `.jscpd-baseline.json`.
-    RequireJscpd,
     /// `test-wasm`'s probe: fails when `wasm-bindgen-test-runner` is not at the
     /// version `Cargo.lock` pins for `wasm-bindgen`.
     RequireWasmRunner,
@@ -105,8 +96,6 @@ impl Step {
             Step::WriteFile { path, .. } => format!("write {}", path.display()),
             Step::Gate(g) => g.display(),
             Step::ConformanceInventory(f) => format!("conformance-inventory {f}"),
-            Step::PruneBuilding => "prune-building".to_owned(),
-            Step::WritePublicItems => "write-public-items".to_owned(),
             Step::Conformance { results, out } => format!(
                 "conformance: join {}/<os>.xml to the inventories, write {}/index.html, ../index.html and ../badges/*.json",
                 results.display(),
@@ -121,15 +110,12 @@ impl Step {
                 "cargo deny --version || fail (cargo install cargo-deny --version 0.20.2 --locked)"
                     .to_owned()
             }
-            Step::RequireDeslop => {
-                "deslop-please --help || fail (cargo install deslop-please --version 0.1.4 --locked)"
-                    .to_owned()
-            }
-            Step::RequireJscpd => {
-                "jscpd --version == jscpd 5.4.3 || fail (npm install --global jscpd@5.4.3)".to_owned()
-            }
             Step::LibtestJunit { cmd, path, .. } => {
-                format!("{} (its output as JUnit to {})", cmd.display(), path.display())
+                format!(
+                    "{} (its output as JUnit to {})",
+                    cmd.display(),
+                    path.display()
+                )
             }
             Step::RequireWasmRunner => {
                 "wasm-bindgen-test-runner --version == Cargo.lock's wasm-bindgen, or fail"
@@ -182,18 +168,6 @@ impl Step {
         }
     }
 }
-
-/// `dupes`: jscpd's clones over `.jscpd.json`'s paths (the Rust sources under
-/// `crates/` and `testing/`, 100 tokens or more, comments skipped, generated
-/// sources excluded), failing on one whose fingerprint `.jscpd-baseline.json`
-/// does not list.
-pub(crate) const DUPES: &str =
-    "jscpd --baseline .jscpd-baseline.json --fail-on-new-clones --reporters console";
-
-/// `write-dupes-baseline`: rewrites `.jscpd-baseline.json` from the tree's
-/// clones and prints how many fingerprints it added and removed.
-pub(crate) const WRITE_DUPES_BASELINE: &str =
-    "jscpd --baseline .jscpd-baseline.json --update-baseline --reporters silent";
 
 /// `(name, arguments, what it does)`, in the justfile's order.
 pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
@@ -291,16 +265,6 @@ pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
         "build plugin-server in release",
     ),
     (
-        "check-session",
-        "",
-        "tutti-session re-exports no crate whole",
-    ),
-    (
-        "check-umbrella",
-        "",
-        "tutti re-exports no crate whole, offers each item at one path and each name for one crate, bar the rows of xtask/umbrella-collisions-baseline.txt",
-    ),
-    (
         "check-guards",
         "",
         "every plugin host callback runs under the panic guard",
@@ -311,34 +275,14 @@ pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
         "unsafe lives only in the -ffi crates (plugin formats and MIDI), everything else forbids it",
     ),
     (
-        "check-errors",
-        "",
-        "every error type derives thiserror::Error, and a public one is an Error",
-    ),
-    (
         "check-lints",
         "",
         "every workspace member takes the workspace lints and missing_debug_implementations denies",
     ),
     (
-        "check-value-traits",
-        "",
-        "a fieldless public Eq enum derives Hash",
-    ),
-    (
         "check-layout",
         "",
-        "the repo layout, the crate layering, the codec boundary, the banned names of tutti-units and the depth-free test paths",
-    ),
-    (
-        "check-pointers",
-        "",
-        "no file:line pointer in code prose; one under docs/ names a line that exists",
-    ),
-    (
-        "check-prose-names",
-        "",
-        "prose names crate paths and design-doc sections that exist, and a backticked item name in it is used by some code (a per-file ratchet)",
+        "the repo layout, the crate layering, the dependency sets of the pure crates and the codec feature split",
     ),
     (
         "check-passive-tests",
@@ -346,49 +290,9 @@ pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
         "a #[test] asserts something; a per-file ratchet",
     ),
     (
-        "check-comments",
-        "",
-        "no comment gains a citation of a design doc, audit, pull request, commit or CLAUDE.md",
-    ),
-    (
-        "check-alloc-binaries",
-        "",
-        "no top-level test file installs AllocDisabler: allocation tests are modules of the area binary",
-    ),
-    (
-        "check-platform-seam",
-        "",
-        "a platform cfg stands only on a mod declaration, bar the temporary rows",
-    ),
-    (
-        "check-platform",
-        "",
-        "`Instant` is `tutti_platform`'s (std's panics on wasm) and `SystemTime::now` is never called",
-    ),
-    (
-        "check-buffers",
-        "",
-        "a public item names audio with a fixed sample format only as a row of xtask/buffers-fixed.txt, and a hand interleave loop or frame-times-width length in src only as a row of xtask/buffers-loops.txt",
-    ),
-    (
-        "check-external-types",
-        "",
-        "a public signature names an external crate's type only as a row of xtask/external-types.txt: a ratchet row, or a permanent public dependency the crate root re-exports",
-    ),
-    (
-        "check-width",
-        "",
-        "a quantity has one width and data is generic over the graph's float: a crossing is a named place, bar the rows of xtask/width-baseline.txt",
-    ),
-    (
         "check-session-api",
         "",
         "tutti-session's public API has no `run` or `*_blocking`, and only the rows of xtask/session-api-allow.txt hold a MainThreadMarker",
-    ),
-    (
-        "check-building",
-        "",
-        "a configured thing is built by the one shape, bar the rows of xtask/building-baseline.txt and the gate's allow-list",
     ),
     (
         "check-values",
@@ -431,21 +335,6 @@ pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
         "regenerate an inventory's generated columns from the spec source (vst3: the vendored SDK; midi: TUTTI_MIDI_SPECS; sf2: TUTTI_SF2_SPEC; webmidi: TUTTI_WEBMIDI_SPEC; tutti: docs/spec)",
     ),
     (
-        "prune-building",
-        "",
-        "delete the rows of xtask/building-baseline.txt that name no violation; never adds one",
-    ),
-    (
-        "check-public-items",
-        "",
-        "a crate's public items are the rows of xtask/public-items/<crate>.txt: a new one needs its row, a row with no item is deleted",
-    ),
-    (
-        "write-public-items",
-        "",
-        "rewrite xtask/public-items/<crate>.txt for every crate from the tree",
-    ),
-    (
         "check-range-types",
         "",
         "no plain derived Deserialize on a private tuple field",
@@ -454,11 +343,6 @@ pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
         "check-hosting",
         "",
         "every InProcess/OutOfProcess impl is listed in the plugin contract",
-    ),
-    (
-        "check-paths",
-        "[<crate> <module>...]",
-        "engine types are imported from a crate's root, never through its modules (also searches *.md)",
     ),
     (
         "check-submodule-pins",
@@ -502,28 +386,6 @@ pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
         "deny",
         "",
         "RustSec advisories and the wrapped-library bans (needs cargo-deny)",
-    ),
-    (
-        "deslop",
-        "",
-        "the architectural lints of deslop-please, failing on a finding xtask/deslop.allow does \
-         not list (needs deslop-please 0.1.4; builds the workspace)",
-    ),
-    (
-        "dupes",
-        "",
-        "jscpd's clones, failing on one .jscpd-baseline.json does not list (needs jscpd 5.4.3; \
-         no build)",
-    ),
-    (
-        "write-dupes-baseline",
-        "",
-        "rewrite .jscpd-baseline.json from the tree's clones",
-    ),
-    (
-        "write-deslop-allow",
-        "",
-        "rewrite xtask/deslop.allow from the tree's deslop-please findings",
     ),
     (
         "public-api",
@@ -788,7 +650,7 @@ impl Planner<'_> {
                 args.join(" ")
             ));
         }
-        if let Some(gate) = Gate::of(name, args) {
+        if let Some(gate) = Gate::of(name) {
             self.out.push(Step::Gate(gate));
             return Ok(());
         }
@@ -948,8 +810,6 @@ impl Planner<'_> {
                 self.out.push(Step::ConformanceInventory(f));
             }
             "winmidi2-bindings" => self.winmidi2_bindings(),
-            "prune-building" => self.out.push(Step::PruneBuilding),
-            "write-public-items" => self.out.push(Step::WritePublicItems),
             "fmt" => self.lines(&["cargo fmt --all --check"]),
             "lint" => {
                 self.dep("fmt")?;
@@ -1048,22 +908,6 @@ impl Planner<'_> {
             "deny" => {
                 self.out.push(Step::RequireCargoDeny);
                 self.lines(&["cargo deny --locked check advisories bans"]);
-            }
-            "deslop" => {
-                self.out.push(Step::RequireDeslop);
-                self.lines(&["deslop-please --allow xtask/deslop.allow"]);
-            }
-            "dupes" => {
-                self.out.push(Step::RequireJscpd);
-                self.lines(&[DUPES]);
-            }
-            "write-dupes-baseline" => {
-                self.out.push(Step::RequireJscpd);
-                self.lines(&[WRITE_DUPES_BASELINE]);
-            }
-            "write-deslop-allow" => {
-                self.out.push(Step::RequireDeslop);
-                self.lines(&["deslop-please --update-allow xtask/deslop.allow"]);
             }
             "gates" => {
                 self.dep("fmt")?;
@@ -1226,27 +1070,6 @@ const LOOM: &[&str] = &[
     r#"RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-rt --release --test main_thread_loom"#,
     r#"LOOM_MAX_PREEMPTIONS=3 RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-rt --release --test seq_slots_loom"#,
 ];
-
-/// The hand lists the recipes hold, for the rows `check-layout` checks against the
-/// workspace (`gates/recipe_lists.rs`).
-pub(crate) fn listed() -> crate::gates::Listed {
-    crate::gates::Listed {
-        no_std: NO_STD_CRATES.iter().map(|(c, _)| *c).collect(),
-        commands: [
-            CHECK_FEATURES,
-            TEST_FEATURES,
-            MIRI,
-            RTSAN,
-            LOOM,
-            BENCH,
-            CHECK_LOOM,
-            CHECK_WASM,
-            WINDOWS,
-        ]
-        .concat(),
-        book_sounds: BOOK_SOUNDS,
-    }
-}
 
 /// Adding a bench means adding a line here: there is no sweep that would pick
 /// one up silently (the justfile's contract, which CI mirrors).

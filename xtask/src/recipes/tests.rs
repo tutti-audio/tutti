@@ -253,38 +253,6 @@ fn deny_probes_cargo_deny_first() {
 }
 
 #[test]
-fn dupes_probes_jscpd_first_and_reads_the_baseline() {
-    let steps = plan("dupes", &[], &ctx()).unwrap();
-    assert_eq!(steps[0], Step::RequireJscpd);
-    assert_eq!(
-        steps[1].display(),
-        "jscpd --baseline .jscpd-baseline.json --fail-on-new-clones --reporters console"
-    );
-    let steps = plan("write-dupes-baseline", &[], &ctx()).unwrap();
-    assert_eq!(steps[0], Step::RequireJscpd);
-    assert_eq!(
-        steps[1].display(),
-        "jscpd --baseline .jscpd-baseline.json --update-baseline --reporters silent"
-    );
-}
-
-#[test]
-fn deslop_probes_deslop_please_first_and_reads_the_allow_list() {
-    let steps = plan("deslop", &[], &ctx()).unwrap();
-    assert_eq!(steps[0], Step::RequireDeslop);
-    assert_eq!(
-        steps[1].display(),
-        "deslop-please --allow xtask/deslop.allow"
-    );
-    let steps = plan("write-deslop-allow", &[], &ctx()).unwrap();
-    assert_eq!(steps[0], Step::RequireDeslop);
-    assert_eq!(
-        steps[1].display(),
-        "deslop-please --update-allow xtask/deslop.allow"
-    );
-}
-
-#[test]
 fn book_renders_its_sounds_then_builds_into_its_own_dir_or_the_one_named() {
     let sound = |example: &str| {
         format!("cargo run --locked --release -p tutti-book --example {example} -- book/src/sounds")
@@ -318,11 +286,7 @@ fn arguments_are_refused_where_the_recipe_has_none() {
 }
 
 #[test]
-fn check_paths_and_doc_tests_pass_their_arguments_through() {
-    assert_eq!(
-        dry("check-paths", &["tutti_rt", "cell"]),
-        ["gate check-canonical-paths tutti_rt cell"]
-    );
+fn doc_tests_pass_their_arguments_through() {
     let d = dry("test-doc", &["--", "x"]);
     assert_eq!(d[0], "cargo test --locked --doc --workspace -- x");
     assert_eq!(

@@ -56,7 +56,7 @@
 //! thread until an update's commit sends it.
 //!
 //! Like `tutti-graph`, every module is private: everything is
-//! `tutti_session::Item`. The crate re-exports no crate whole (`cargo xtask check-session`).
+//! `tutti_session::Item`. The crate re-exports no crate whole.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]

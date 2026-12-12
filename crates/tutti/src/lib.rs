@@ -61,8 +61,7 @@
 //!
 //! Every item is reachable at one path. What an application writes is at the
 //! crate's root, so one `use tutti::{Session, SessionEvent, MainOutput, Samples};`
-//! covers a program: the root is the shrink-only list `xtask/umbrella-root.txt`, held
-//! by `cargo xtask check-umbrella`, and a name joins it when a program writes it. The
+//! covers a program: the root holds the names a program writes. The
 //! rest is in a module that groups it by what it is, each item listed by name:
 //!
 //! | module | what it holds | feature |
@@ -84,8 +83,7 @@
 //! | `tutti::soundfont` | the SoundFont playback node and its config | `soundfont` |
 //! | `tutti::plugin` | hosting settings, the main-thread proof, the plugin catalog and the state, preset and failure types a plugin call reports | `plugin` + a format |
 //!
-//! `cargo xtask check-umbrella` holds the rule: no crate is re-exported whole,
-//! and no item is exported twice.
+//! No crate is re-exported whole, and no item is exported twice.
 //! Every type in the signature of an exported item is nameable somewhere in the
 //! umbrella, not necessarily at the root, bar the internals of the engine, the
 //! graph compiler and the plugin host that a few items still name;
@@ -136,8 +134,7 @@
 // no glob. A name is here when an example, the book or a test writes it, or when a
 // program authors a binding or signature over it; the host plumbing and the types
 // only a signature reaches are in the modules below. Each group is behind the feature
-// that gates it. `xtask/umbrella-root.txt` lists the names, and `check-umbrella` holds
-// the list. A name here is in no module below. `Result`, `Sample` and `Unit` are not
+// that gates it. A name here is in no module below. `Result`, `Sample` and `Unit` are not
 // here: each would shadow a name a program already has.
 
 #[cfg(feature = "codec")]

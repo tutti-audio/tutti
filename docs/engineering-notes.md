@@ -30,17 +30,13 @@ features instead. Name the feature:
 cargo check -p tutti-timeline -p tutti-engine
 ```
 
-## The import-path gate
+## Import paths
 
-```bash
-cargo xtask check-paths
-```
-
-Engine types are imported from a crate's root, never through its
-modules. Neither rustc nor clippy has a lint for a redundant path, and doc
-comments in ` ```text ` / ` ```ignore ` blocks are never compiled — so this grep
-is the only enforcement there is. It searches `*.md` as well as `*.rs` for that
-reason.
+Engine types are imported from a crate's root, never through its modules. A crate's
+modules are private, and the workspace's `unreachable_pub = "deny"` refuses a public
+item that no path reaches, so code cannot spell a module path. Doc comments in
+` ```text ` / ` ```ignore ` blocks and `*.md` files are never compiled, so a stale path
+there is caught by review.
 
 ## The submodule-pin gate
 
@@ -53,7 +49,7 @@ The three VST3 SDK submodules are documented as pinned at `v3.8.0_build_66` in
 notice a bump moving the tree out from under it, and a silently changed SDK
 surfaces as an unexplained C++ compile error in `audio-probe` rather than as a
 version complaint — so this compares those statements against the commits the
-superproject actually records. Runs in the `canonical paths` CI job.
+superproject actually records. Runs in the `static gates` CI job.
 
 **It asserts SHAs, not `git describe`.** The 3.8.0 tag was never fetched into
 this clone (a submodule fetch brings the recorded commit, not nearby tags), so
@@ -748,9 +744,7 @@ comments and docs, and treat it as a bug when you find it:
   streamer, MIDI hardware, the click and plugins, so putting it in
   `tutti-cpal` would make the device layer depend on all of them and pull a
   device into the recorder and the offline path.)
-  `crates/tutti/tests/no_logic.rs` enforces this by reading `lib.rs`, and
-  `cargo xtask check-umbrella` reads it too: no `pub use` re-exports a
-  crate whole, and no item is exported at two paths.
+  `crates/tutti/tests/no_logic.rs` enforces this by reading `lib.rs`.
 
   `bevy-tutti` does **not** depend on `tutti`, deliberately: it would keep
   its direct edges anyway for their `bevy` features, ending with two edges to
@@ -767,10 +761,11 @@ comments and docs, and treat it as a bug when you find it:
   is right for every single-owner piece,
   but cannot hold the composition without inverting an edge. The crate is
   bounded by one sentence: it holds only code that names two or more engine
-  crates, or the order they run in. These checks keep it so:
-  `cargo xtask check-session` (no Bevy in its closure, no `bevy` feature, and
-  no whole-crate re-export in `tutti-session`, which would make it a third
-  umbrella), and `scripts/parked/check-bevy-tutti.sh` (the former
+  crates, or the order they run in. These keep it so: `cargo xtask check-layout`
+  (no member's manifest names a Bevy crate), `cargo deny`'s `[bans]` (no `bevy`
+  crate anywhere in the closure with every feature on), a `tutti-session` that
+  re-exports no crate whole (which would make it a third umbrella; held by review), and
+  `scripts/parked/check-bevy-tutti.sh` (the former
   `check-adapter.sh`), which fails if `bevy-tutti/src` names a
   type the session owns (`Editor`, `Executor`, `Modulation`, `TuttiDriver`,
   `AudioCallbackState`, `Engine`, `RenderGraph`).

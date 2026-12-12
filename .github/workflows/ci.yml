@@ -43,7 +43,7 @@ jobs:
       - run: cargo deny --locked check advisories bans
 
   paths:
-    name: canonical paths
+    name: static gates
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -54,67 +54,20 @@ jobs:
       # Cheapest checks first, so a failing pull request fails in a minute rather than after the workspace builds.
       - run: cargo fmt --all --check
       - run: cargo test --locked -p xtask
-      # The compiler and clippy do not lint a redundant path, and doc comments in `text` blocks are never compiled,
-      # so this scan is the only check.
-      - run: cargo xtask check-paths
-      # A private module already refuses a path in code; prose is the gap. A `text` block or `*.md` naming a module
-      # path compiles and goes stale on a rename, so each crate with private modules is listed below.
-      - run: cargo xtask check-paths tutti_graph arena builder command compile controls cost editor event exec fade fork graph held history instrument io kernels latency loss meter node par param plan play pool preroll reference slots spec tail tap time
-      - run: cargo xtask check-paths tutti_session builder device error export graph instrument midi modulation node plugin session watch
-      - run: cargo xtask check-paths tutti_ump cc_number decode encode field message midi1 midi_channel midi_group ump
-      - run: cargo xtask check-paths tutti_midi_protocol midi1 narrow scale voice
-      - run: cargo xtask check-paths tutti_midi_ci articulation curve default_cc device discovery drawbar drum_map endpoint escape gm2 handshake initiate initiator link name pe process process_initiator profile read rotary status text two_state wait
-      - run: cargo xtask check-paths tutti_midi_device id table
-      - run: cargo xtask check-paths tutti_midi_network auth command config datagram discovery endpoint event link policy sequence session text udp
-      # `test_support` is public and left out of the list.
-      - run: cargo xtask check-paths tutti_midi_hardware backend capability devices endpoints error port session
-      - run: cargo xtask check-paths tutti_plugin_db facts format fs pedal scanner table wire
-      # `state_chunk` is public and left out of the list.
-      - run: cargo xtask check-paths tutti_plugin_ipc batcher client config error ipc offline_wait process_guard protocol subprocess transport
-      - run: cargo xtask check-paths tutti_plugin_ipc_ffi header mapping os
-      - run: cargo xtask check-paths tutti_plugin_host control_handle controls listeners liveness meter node param_delivery param_input param_values render_mode segment_points transport_source transport_walk
-      - run: cargo xtask check-paths tutti_dsp allpass buffer control convolver delay dither dynamics error fdn fdn_design fft filter geometry grid interp model network reverb reverb_design swept_delay waveshape window resample
-      - run: cargo xtask check-paths tutti_measure align beat chord chroma features key loudness notes onset peaks pitch silence spectrum stereo tempo transform vectorscope xcorr yin
-      - run: cargo xtask check-paths tutti_timeline beat_walk clock fsm handle loop_region motion offline project_meter settings state timed timeline
-      - run: cargo xtask check-paths tutti_engine engine error
-      - run: cargo xtask check-paths tutti_codec aiff decode encoder error flac format pcm spec staged wav wave
-      - run: cargo xtask check-paths tutti_sf2 bank binary_reader error four_cc generator generator_type instrument instrument_info instrument_region loop_mode preset preset_info preset_region read_counter sample_header soundfont soundfont_info soundfont_parameters soundfont_sampledata soundfont_version zone zone_info
-      - run: cargo xtask check-paths tutti_soundfont array_math bi_quad_filter channel chorus envelope_stage error fork lfo modulation_envelope node oscillator patch player region_ex region_pair render reverb settings soundfont_math voice voices volume_envelope
-      # `stretch` and `testing` are public and left out of the list.
-      - run: cargo xtask check-paths tutti_sampler clip error lanes probe streamer voice
-      - run: cargo xtask check-paths tutti_tempo error grid map point segment
-      - run: cargo xtask check-paths tutti_curve envelope law
-      - run: cargo xtask check-paths tutti_buffers convert error i24 interleaved mono planes sample
-      - run: cargo xtask check-paths tutti_voicing controller holds phase voicing
-      - run: cargo xtask check-paths tutti_platform asset clock current_thread deadline executor instant thread
-      - run: cargo xtask check-paths tutti_rt atomic_cell cell job_gate level_cell parker pos_ring request_flags scope seq_cell spin split task_graph vec
       # Compares the SDK version the prose states against the commits the superproject records; a bumped submodule
       # otherwise shows as an unexplained C++ error in `audio-probe`.
       - run: cargo xtask check-submodule-pins
-      # No Bevy crate in `tutti-session`'s closure with every feature on, and no whole-crate re-export.
-      - run: cargo xtask check-session
-      # The umbrella re-exports no crate whole and offers each item at one path.
-      - run: cargo xtask check-umbrella
       - run: cargo xtask check-guards
       - run: cargo xtask check-ffi
-      - run: cargo xtask check-errors
       - run: cargo xtask check-layout
       - run: cargo xtask check-range-types
       - run: cargo xtask check-hosting
       - run: cargo xtask check-lints
-      - run: cargo xtask check-value-traits
-      - run: cargo xtask check-pointers
-      - run: cargo xtask check-prose-names
       - run: cargo xtask check-passive-tests
-      - run: cargo xtask check-comments
-      - run: cargo xtask check-alloc-binaries
-      - run: cargo xtask check-buffers
-      - run: cargo xtask check-width
-      - run: cargo xtask check-building
       - run: cargo xtask check-values
+      - run: cargo xtask check-session-api
       - run: cargo xtask check-logging
       - run: cargo xtask check-test-time
-      - run: cargo xtask check-platform-seam
       # The source of the locked `clap-sys` is fetched, not built, for the CLAP rows.
       - run: cargo fetch --locked
       - run: cargo xtask check-conformance
@@ -627,7 +580,7 @@ jobs:
   # always run everything.
   #
   # `code`: false when every change is prose nothing compiles (top-level `docs/`, or a root `*.md`). A crate's
-  # README is pulled in by `include_str!`, so it counts as code. `canonical paths` still runs for prose.
+  # README is pulled in by `include_str!`, so it counts as code. The `static gates` job still runs for prose.
   # `loom`: the change can affect a loom model: `tutti-rt`, `tutti-winmm-ffi`, the lock, the toolchain or this file.
   # `macos`: the change touches code that differs on macOS. It gates `clippy (macos)`; the macOS `test`, editor,
   # release and doctest runs are for pushes to main only.

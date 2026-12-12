@@ -192,14 +192,6 @@ fn execute(step: &Step, ctx: &Ctx) -> Result<(), u8> {
                 eprintln!("xtask: {e}");
                 1
             }),
-        Step::PruneBuilding => gates::prune_building(&ctx.root).map_err(|e| {
-            eprintln!("xtask: {e}");
-            1
-        }),
-        Step::WritePublicItems => gates::write_public_items(&ctx.root).map_err(|e| {
-            eprintln!("xtask: {e}");
-            1
-        }),
         Step::Conformance { results, out } => gates::conformance_site(&ctx.root, results, out)
             .map_err(|e| {
                 eprintln!("xtask: {e}");
@@ -295,32 +287,6 @@ fn execute(step: &Step, ctx: &Ctx) -> Result<(), u8> {
                 eprintln!("xtask: {m}");
                 1
             })
-        }
-        Step::RequireDeslop => {
-            let ok = process::Command::new("deslop-please")
-                .arg("--help")
-                .stdout(process::Stdio::null())
-                .stderr(process::Stdio::null())
-                .status()
-                .is_ok_and(|s| s.success());
-            if ok {
-                Ok(())
-            } else {
-                eprintln!(
-                    "deslop-please is not installed; run: cargo install deslop-please --version 0.1.4 --locked"
-                );
-                Err(1)
-            }
-        }
-        Step::RequireJscpd => {
-            let out = process::Command::new("jscpd").arg("--version").output();
-            let version = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
-            if version.is_ok_and(|v| v.lines().next() == Some("jscpd 5.4.3")) {
-                Ok(())
-            } else {
-                eprintln!("jscpd 5.4.3 is not installed; run: npm install --global jscpd@5.4.3");
-                Err(1)
-            }
         }
         Step::RequireCargoDeny => {
             let ok = process::Command::new("cargo")

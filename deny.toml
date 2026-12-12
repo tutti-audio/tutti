@@ -17,6 +17,9 @@ multiple-versions = "allow"
 # browser-binding and `coreaudio-sys` libraries have third-party dependents too, so
 # a wrapper row for them would list those crates.
 deny = [
+    # The engine stays usable without Bevy: nothing in the workspace's closure, with every
+    # feature on, is a Bevy crate (`bevy-tutti` is its own repository).
+    { crate = "bevy" },
     { crate = "symphonia", wrappers = ["tutti-codec", "tutti-export"] },
     { crate = "flacenc", wrappers = ["tutti-codec"] },
     { crate = "aifc", wrappers = ["tutti-codec"] },
