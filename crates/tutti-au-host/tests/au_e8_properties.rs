@@ -424,6 +424,7 @@ fn dependent_parameter_matches_the_c_abi() {
         mParameterID: 0xDEAD_BEEF,
     };
     // Field order, not just size: a swapped binding would still be 8 bytes.
+    // SAFETY: `AUDependentParameter` is two `u32`s with no padding (size 8 and align 4, asserted above), so every byte is initialized.
     let bytes: [u8; 8] = unsafe { std::mem::transmute(probe) };
     assert_eq!(
         u32::from_ne_bytes(bytes[0..4].try_into().unwrap()),

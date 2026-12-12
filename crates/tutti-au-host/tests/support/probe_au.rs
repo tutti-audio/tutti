@@ -46,6 +46,10 @@
 //! that behaviour at construction, so no locking or env-var juggling is needed.
 
 #![cfg(target_os = "macos")]
+#![allow(
+    clippy::undocumented_unsafe_blocks,
+    reason = "this module is an AudioUnit written in Rust: its blocks are the C ABI's vtable and callbacks, called by the OS as a plugin's are"
+)]
 
 use std::os::raw::c_void;
 use std::sync::OnceLock;

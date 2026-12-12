@@ -420,6 +420,7 @@ fn an_out_of_range_render_quality_is_refused_by_the_host() {
     // through the raw property write rather than the host method, precisely
     // because the host method is what is being justified.
     let enforcing = ENFORCES_RENDER_QUALITY_RANGE.open(RATE, BLOCK);
+    // SAFETY: `enforcing` is a live unit opened above.
     let st = unsafe { raw_set_render_quality(enforcing.unit().as_raw(), 999) };
     assert_eq!(
         st, PARAM_ERR,
@@ -430,6 +431,7 @@ fn an_out_of_range_render_quality_is_refused_by_the_host() {
 
     // AUMatrixReverb: the non-enforcing case, which is the majority.
     let lax = crate::support::corpus::MATRIX_REVERB.open(RATE, BLOCK);
+    // SAFETY: `lax` is a live unit opened above.
     let st = unsafe { raw_set_render_quality(lax.unit().as_raw(), 999) };
     let read_back = lax.render_quality().unwrap();
     assert_eq!(
@@ -449,6 +451,7 @@ fn an_out_of_range_render_quality_is_refused_by_the_host() {
 /// `unit` must be a live `AudioUnit`. The property's value type is `UInt32`, which
 /// is what is written.
 unsafe fn raw_set_render_quality(unit: coreaudio_sys::AudioUnit, quality: u32) -> i32 {
+    // SAFETY: the caller guarantees `unit` is live; the value written is a `UInt32`, the property's type.
     unsafe {
         coreaudio_sys::AudioUnitSetProperty(
             unit,
