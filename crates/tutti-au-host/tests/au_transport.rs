@@ -43,6 +43,10 @@
 //! ```
 
 #![cfg(target_os = "macos")]
+#![allow(
+    clippy::undocumented_unsafe_blocks,
+    reason = "this suite calls the host's transport callbacks through their C ABI, as an AU does; the calls are the test"
+)]
 
 use std::os::raw::c_void;
 use std::sync::Arc;

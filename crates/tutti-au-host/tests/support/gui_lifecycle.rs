@@ -73,6 +73,7 @@ fn ready(unit: &AuRef) -> Au {
 /// # Safety
 /// `view` must be null or a live Objective-C object pointer.
 unsafe fn retain_count(view: *mut std::os::raw::c_void) -> usize {
+    // SAFETY: the caller's contract: `view` is null or a live object, and `retainCount` takes no arguments.
     unsafe { send(view, c"retainCount") }
 }
 
@@ -81,6 +82,7 @@ unsafe fn retain_count(view: *mut std::os::raw::c_void) -> usize {
 /// # Safety
 /// `view` must be null or a live Objective-C object pointer.
 unsafe fn retain(view: *mut std::os::raw::c_void) {
+    // SAFETY: the caller's contract: `view` is null or a live object, and `retain` takes no arguments.
     unsafe { send(view, c"retain") };
 }
 
@@ -90,6 +92,7 @@ unsafe fn retain(view: *mut std::os::raw::c_void) {
 /// `view` must be null or a live object for which the caller holds a reference,
 /// and must not be read afterwards.
 unsafe fn release(view: *mut std::os::raw::c_void) {
+    // SAFETY: the caller's contract: `view` is null or a live object it owns a reference to, given up here.
     unsafe { send(view, c"release") };
 }
 
@@ -113,6 +116,7 @@ unsafe fn send(view: *mut std::os::raw::c_void, sel: &std::ffi::CStr) -> usize {
             -> usize;
         fn sel_registerName(name: *const std::os::raw::c_char) -> *const std::os::raw::c_void;
     }
+    // SAFETY: `sel` is a NUL-terminated selector of a no-argument method returning a word, and `view` is null or live (the caller's contract).
     unsafe { objc_msgSend(view, sel_registerName(sel.as_ptr())) }
 }
 
@@ -365,8 +369,10 @@ fn repeated_open_close_cycles_stay_balanced() {
             // SAFETY: `view` is the live view `open_headless` just returned. The
             // retain is balanced by the `release` below.
             unsafe { retain(view) };
+            // SAFETY: `view` is the live view the editor returned, retained on the line above.
             let before = unsafe { retain_count(view) };
             editor.close(on_main());
+            // SAFETY: `view` is still retained by this test, so it is live after the close.
             let after = unsafe { retain_count(view) };
             if before < DRIFT_ATTRIBUTABLE_BELOW {
                 assert_eq!(
@@ -459,6 +465,7 @@ fn dropping_off_the_main_thread_defers_and_counts_the_close() {
     // SAFETY: `view` is the live view `open_headless` just returned; the retain
     // is balanced by the `release` below.
     unsafe { retain(view) };
+    // SAFETY: `view` is the live view the editor returned, retained on the line above.
     let held = unsafe { retain_count(view) };
 
     let before = work.deferred_drops();
@@ -479,6 +486,7 @@ fn dropping_off_the_main_thread_defers_and_counts_the_close() {
         "{}: the deferred close is the one unit of work",
         unit.label
     );
+    // SAFETY: `view` is still retained by this test until the `release` below, so it is live.
     let after = unsafe { retain_count(view) };
     // Counts near the drift floor jitter with AppKit activity (see
     // `repeated_open_close_cycles_stay_balanced`).
