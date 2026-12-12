@@ -36,7 +36,7 @@ tutti-dsp = { path = "../../crates/tutti-dsp", optional = true }
 tutti-units = { path = "../../crates/tutti-units", optional = true }
 # `=0.65.0`: its output is on `windows-core` 0.62, the runtime `tutti-platform`'s `windows`
 # already links. A newer generator brings a second WinRT runtime.
-windows-bindgen = { version = "=0.65.0", optional = true }
+windows-bindgen = { version = "=0.102.0", optional = true }
 
 [dev-dependencies]
 # The `hrir` feature on, so the conversion suite runs on every plain run: a dev-dependency
