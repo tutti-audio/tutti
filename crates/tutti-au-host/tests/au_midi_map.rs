@@ -227,6 +227,7 @@ fn nothing_implements_the_deprecated_midi_control_mapping_property() {
                 // Raw, because there is no wrapper for a property this crate
                 // deliberately does not support — the whole point of the test is
                 // to check nothing needs one.
+                // SAFETY: `au` is a live, initialized unit; `size` and `writable` are valid out-pointers.
                 let status = unsafe {
                     coreaudio_sys::AudioUnitGetPropertyInfo(
                         au.unit().as_raw(),
@@ -913,6 +914,7 @@ fn an_unarmed_hot_map_read_answers_noerr_not_the_documented_error() {
         // `midi_map::tests::the_mapping_struct_matches_the_c_abi`.
         let mut buf = [0u8; 32];
         let mut size = buf.len() as u32;
+        // SAFETY: `au` is a live, initialized unit; `buf` and `size` are writable and `size` is `buf`'s length.
         let status = unsafe {
             coreaudio_sys::AudioUnitGetProperty(
                 au.unit().as_raw(),
