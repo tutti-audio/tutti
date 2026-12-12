@@ -89,18 +89,15 @@ The reviewer checks:
    the common traits (`Debug`, `Clone`, `PartialEq`, `Default` where they make sense;
    `From`/`TryFrom` over ad-hoc converters), `#[must_use]` where dropping loses
    something, `#[non_exhaustive]` on what will grow, `Send` and `Sync` stated. By
-   tutti's own rules, an error type derives `thiserror::Error` and a standalone one
-   ends in `Error`, and a call never hands out a lower crate's object that skips the
-   checks the call makes, so there is one way in. A method documented as answering
-   `None`, `false` or "ignored" for one kind of its receiver, or an `unreachable!` that
-   says two tags agree, is a finding: the reviewer asks the two questions of the style
-   guide's T19 before accepting either the tag or a split.
-   An added row in `xtask/public-items/` is argued in the pull request's description (what
-   calls the item from outside its crate, and which existing item was considered first), and a
-   row for an item only tests call is a finding.
+   tutti's own rules, an error type implements `std::error::Error` (`thiserror` or by
+   hand), and a call never hands out a lower crate's object that skips the checks the
+   call makes, so there is one way in. A method documented as answering `None`,
+   `false` or "ignored" for one kind of its receiver, or an `unreachable!` that says
+   two tags agree, is worth the two questions of the style guide's T19 before the tag
+   or a split is accepted.
 5. **Breaking changes.** Marked `!` in the title, the migration in "Breaking changes and
-   migration", and the old shape deleted in the same pull request, with no
-   compatibility shim.
+   migration", and the old shape deleted by the last pull request of its series; a
+   `#[deprecated]` alias or shim between the pull requests of one series is fine.
 6. **Documentation.** Every public item documented, with `# Errors` and `# Panics`
    where they apply and an example for an entry point; CHANGELOG.md has the change a
    user sees.
@@ -110,19 +107,18 @@ The reviewer checks:
 8. **Performance.** A change on a hot path (the executor, a node's `process`, a DSP
    kernel) carries before-and-after numbers from the crate's benches.
 9. **Platforms.** `cargo xtask check-windows` for shared code, macOS for AU and
-   CoreMIDI, and a platform difference behind one module seam.
-10. **Scope.** One concern; the CLAUDE.md lines it makes false are updated in it and
-    listed in the description; a change of the agreed plan is raised before merge, not
-    after.
+   CoreMIDI, and a platform difference in one `cfg`-selected module where it can be.
+10. **Scope.** One concern; the CLAUDE.md lines it makes false are updated in it; a
+    change of the agreed plan is raised before merge, not after.
 11. **Coherence.** One concept has one name and one type across the workspace (the
     units, the buffer views such as `Interleaved`, `Samples` for a count of frames,
     `Source` for audio, not events). The change adds no second way to do what an
-    existing item does and duplicates no helper. It uses the crate's constructor, error
-    and module shapes. A new pattern replaces the old one everywhere in the same pull
-    request, or is not introduced. For each new trait method, hook, phase, setter or
-    handle field, the reviewer names the fact it carries and finds every other entry
-    that already delivers that fact; a second entry is blocking, even when it carries
-    the fact to another place, time or thread.
+    existing item does and duplicates no helper (`cargo xtask find` lists what exists). It
+    uses the crate's constructor, error and module shapes. A new pattern replaces the
+    old one everywhere by the end of its series. For each new trait method, hook, phase,
+    setter or handle field, the reviewer names the fact it carries and finds every other
+    entry that already delivers that fact; a second entry is a finding, even when it
+    carries the fact to another place, time or thread.
 12. **Idiomatic Rust.** `rustfmt` and `clippy -D warnings` clean; `?`, iterators and
     borrowing where they fit; generics and `impl Trait` as the guidelines advise; no
     `unwrap` or `expect` in library code except on a stated invariant; no `as` cast
