@@ -27,10 +27,10 @@ env:
 # Miri names its nightly, which overrides the file.
 
 jobs:
-  # The advisory DB is fetched fresh; a failed fetch fails the job. Pull requests run it only when the
-  # dependencies change; every push to main runs it, which is where a new advisory against an unchanged lock shows.
+  # The advisory DB is fetched fresh; a failed fetch fails the job; `bans` holds the wrapped libraries to their home crates.
+  # Pull requests run it only when the dependencies change; every push to main runs it, which is where a new advisory against an unchanged lock shows.
   deny:
-    name: cargo deny (advisories)
+    name: cargo deny (advisories, bans)
     needs: changes
     if: needs.changes.outputs.deps == 'true'
     runs-on: ubuntu-24.04
