@@ -49,7 +49,7 @@ The three VST3 SDK submodules are documented as pinned at `v3.8.0_build_66` in
 notice a bump moving the tree out from under it, and a silently changed SDK
 surfaces as an unexplained C++ compile error in `audio-probe` rather than as a
 version complaint — so this compares those statements against the commits the
-superproject actually records. Runs in the `canonical paths` CI job.
+superproject actually records. Runs in the `static gates` CI job.
 
 **It asserts SHAs, not `git describe`.** The 3.8.0 tag was never fetched into
 this clone (a submodule fetch brings the recorded commit, not nearby tags), so
@@ -762,8 +762,9 @@ comments and docs, and treat it as a bug when you find it:
   but cannot hold the composition without inverting an edge. The crate is
   bounded by one sentence: it holds only code that names two or more engine
   crates, or the order they run in. These keep it so: `cargo xtask check-layout`
-  (no member names Bevy, so no Bevy in its closure), a `tutti-session` that
-  re-exports no crate whole (which would make it a third umbrella), and
+  (no member's manifest names a Bevy crate), `cargo deny`'s `[bans]` (no `bevy`
+  crate anywhere in the closure with every feature on), a `tutti-session` that
+  re-exports no crate whole (which would make it a third umbrella; held by review), and
   `scripts/parked/check-bevy-tutti.sh` (the former
   `check-adapter.sh`), which fails if `bevy-tutti/src` names a
   type the session owns (`Editor`, `Executor`, `Modulation`, `TuttiDriver`,

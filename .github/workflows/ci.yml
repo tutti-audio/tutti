@@ -43,7 +43,7 @@ jobs:
       - run: cargo deny --locked check advisories bans
 
   paths:
-    name: canonical paths
+    name: static gates
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -580,7 +580,7 @@ jobs:
   # always run everything.
   #
   # `code`: false when every change is prose nothing compiles (top-level `docs/`, or a root `*.md`). A crate's
-  # README is pulled in by `include_str!`, so it counts as code. `canonical paths` still runs for prose.
+  # README is pulled in by `include_str!`, so it counts as code. The `static gates` job still runs for prose.
   # `loom`: the change can affect a loom model: `tutti-rt`, `tutti-winmm-ffi`, the lock, the toolchain or this file.
   # `macos`: the change touches code that differs on macOS. It gates `clippy (macos)`; the macOS `test`, editor,
   # release and doctest runs are for pushes to main only.

@@ -114,7 +114,18 @@ or clippy already enforces is not a gate. The gates are `check-guards`, `check-f
 - Every node is a `tutti_graph_node::Node`; the crate docs' "Writing a node" is the guide.
 - A node is `Node<F>` for any `F`; an f32 graph and an f64 graph never mix. Units are `f64`;
   node data is generic over `F` and crosses with `F::from_unit`/`F::lit`.
-- A param is smoothed by the graph or by its node, never both.
+- `Shape::tail` is a ceiling: a node whose ring-out follows its params narrows it per block
+  with `Io::report_tail`, covering the ring-out and erring long. A finite ceiling past
+  `MAX_NODE_TAIL` counts as unbounded; nothing clamps it. Musical delay is not latency:
+  report only processing latency.
+- A param is smoothed by the graph or by its node, never both. A cheap node declares its
+  cost (`Shape::cost`); one that declares none is `Heavy`.
+- A node that changes width declares its buses; the graph never guesses a dry path. Summing
+  is the graph's: several sources into one port sum, so never add a node to sum.
+- `GraphSpec` holds structure only: a node's mode and mix, an edge's gain base, range and
+  fade, and a param's range are values the editor holds (`Editor::set_*`).
+- A transport command meant for playback takes an `At`. A node reads the transport at a
+  frame through `Env::transport_at`; a block is never split for it.
 - Nodes communicate only through ports. Two nodes sharing mutable state outside the graph
   are unordered on the parallel executor: share through an edge, or make it one node.
 - Op code reaches the arena, event slots, units, rings and outputs only through
@@ -130,6 +141,9 @@ or clippy already enforces is not a gate. The gates are `check-guards`, `check-f
 - A node enters through a declaration (`Session::patch` over a `NodeDecl` or `PluginDecl`)
   and keys are typed (`Key<N>`). Wiring is a declared wire over ports taken from keys;
   params are methods of the key.
+- The session graph declicks wiring (`connect` fades in unless `.unfaded()`); a test that
+  renders a session wire for another reason wires `.unfaded()`. An inlet whose rate is not
+  the graph's is refused, never resampled.
 - **One failure rule:** a call that names a node or port that does not exist fails at the
   call with a named error, never later and never as a default. A port that goes missing
   after a successful call reads silence, except a tap whose every source was removed: it
@@ -288,6 +302,9 @@ Use the type of the crate that owns the thing; review catches a hand-rolled copy
 ### Plugins
 
 - A main-thread entry takes a `tutti_platform::MainThreadMarker`; holding one is the proof.
+- A format host is a `Loaded` typestate whose `activate` splits a plugin into a realtime
+  `Processor` and a main-thread `Controller`. The plugin-server is one
+  `Server<L: OutOfProcess>`; VST2 is not hosted out of process.
 - A plugin load, state save or restore, and preset load is a value split by where the plugin
   runs: `InProcess` runs on main (`run(main)`), `OutOfProcess` is a `Send` future the IPC
   reply fills. Both hostings behave the same; a difference the process boundary forces is
@@ -320,6 +337,8 @@ Use the type of the crate that owns the thing; review catches a hand-rolled copy
   handle. Before adding another, name the fact and grep for what delivers it.
 - A kind is a type and a setting is a value (`docs/style-guide.md` T19): two things that
   differ in what they own or can do are two types, not one type with a tag.
+- Look for a helper before writing one, in a test or not (`cargo xtask find`): a helper that
+  repeats another is a missing constructor or fixture, so add that.
 - Prefer a trait, generic or const table to a `macro_rules!`; a macro stays for what those
   cannot say.
 - Persistent types derive `Serialize`/`Deserialize` behind an opt-in `serde` feature and the
@@ -371,8 +390,9 @@ adapter is [tutti-audio/bevy-tutti](https://github.com/tutti-audio/bevy-tutti).
   libraries and the platform libraries (`web-time`, `thread-priority`), and `check-layout`
   holds `winnow`, the WinRT runtime libraries and the browser bindings (`web-sys`, `js-sys`,
   `wasm-bindgen`), whose third-party dependents a `[bans]` row cannot list. `check-layout`
-  also holds the layering, the dependency sets of the pure crates and the Bevy ban;
-  `check-lints` that every member takes the workspace lints.
+  also holds the layering, the dependency sets of the pure crates and the Bevy ban in
+  manifests (`deny.toml` bans `bevy` in the closure); `check-lints` that every member takes
+  the workspace lints.
 - A normal or build dependency on a workspace crate carries `version = "0.0.1"` beside
   `path`; a new crate takes `version.workspace = true`.
 - A codec format is a cargo feature (`encode-*`, `decode-*`), none on by default; a decode

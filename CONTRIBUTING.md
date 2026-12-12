@@ -37,7 +37,9 @@ reasons behind the rules are in
 - A test asserts a spec property, an analytic figure or an invariant, and it
   can fail. A failing test is fixed at its cause, never weakened.
 - Nothing allocates, locks or waits on the audio thread.
-- `unsafe` lives only in the `-ffi` crates. Every other crate forbids it.
+- `unsafe` lives only in the `-ffi` crates, `tutti-rt`, `tutti-platform` and the few
+  others `xtask/src/gates/ffi.rs` lists (`tutti-plugin-types`, and `tutti-fixtures` for
+  tests). Every other crate forbids it.
 - A comment states what the code does and the invariant it holds, in the
   present tense.
 
@@ -123,7 +125,8 @@ The reviewer checks:
     borrowing where they fit; generics and `impl Trait` as the guidelines advise; no
     `unwrap` or `expect` in library code except on a stated invariant; no `as` cast
     that can truncate or wrap silently; types that make a wrong state unwritable; a
-    lint silenced only with `#[expect(.., reason = "..")]`.
+    lint silenced only with `#[expect(.., reason = "..")]`, bar a test crate's or test
+    suite's root `#![allow(.., reason = "..")]`.
 
 ### Landing
 
