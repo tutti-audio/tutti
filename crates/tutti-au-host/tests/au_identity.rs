@@ -365,6 +365,7 @@ fn the_overview_decodes_every_entry_the_au_reported() {
         // The AU's own byte count, decoded independently of the module under test.
         let mut size: u32 = 0;
         let mut writable: u8 = 0;
+        // SAFETY: `au` is a live, initialized unit; `size` and `writable` are valid out-pointers.
         let st = unsafe {
             coreaudio_sys::AudioUnitGetPropertyInfo(
                 au.unit().as_raw(),

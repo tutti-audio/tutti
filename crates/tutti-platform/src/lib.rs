@@ -82,7 +82,7 @@
 #![deny(clippy::undocumented_unsafe_blocks, clippy::missing_safety_doc)]
 #![allow(
     clippy::disallowed_types,
-    reason = "layer 0, below tutti-rt: the executor and thread edges wrap std's locks themselves"
+    reason = "layer 0, below tutti-rt: the executor and thread edges wrap std's locks themselves, and `Instant` wraps std's"
 )]
 #![cfg_attr(
     test,

@@ -5,9 +5,10 @@
 //! exists from macOS 15: the test asserts it is there on 15 or later, and that
 //! `ump_endpoints` says `Unsupported` before it.
 #![cfg(target_os = "macos")]
-// SAFETY arguments are on each block; the calls are Objective-C initialisers
-// with no preconditions beyond valid arguments.
-#![allow(clippy::undocumented_unsafe_blocks)]
+#![allow(
+    clippy::undocumented_unsafe_blocks,
+    reason = "the calls are Objective-C initialisers with no preconditions beyond valid arguments"
+)]
 
 use std::ffi::c_void;
 use std::ptr::NonNull;

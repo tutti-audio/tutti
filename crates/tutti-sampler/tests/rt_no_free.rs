@@ -38,8 +38,10 @@ thread_local! {
 
 struct CountFrees;
 
+// SAFETY: forwards every call to `System` unchanged; the counters are the only addition.
 unsafe impl GlobalAlloc for CountFrees {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        // SAFETY: `layout` is the caller's, passed to `System` as `GlobalAlloc::alloc` requires.
         unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
@@ -50,6 +52,7 @@ unsafe impl GlobalAlloc for CountFrees {
                 let _ = BIGGEST.try_with(|b| b.set(b.get().max(layout.size())));
             }
         });
+        // SAFETY: `ptr` and `layout` are the pair the caller got from `alloc`.
         unsafe { System.dealloc(ptr, layout) }
     }
 }

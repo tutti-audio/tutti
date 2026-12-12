@@ -498,7 +498,11 @@ pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
         "[OUT=/tmp/tutti-verify]",
         "render the audio cases and verify them with the Python checks (needs uv)",
     ),
-    ("deny", "", "RustSec advisories (needs cargo-deny)"),
+    (
+        "deny",
+        "",
+        "RustSec advisories and the wrapped-library bans (needs cargo-deny)",
+    ),
     (
         "deslop",
         "",
@@ -1043,7 +1047,7 @@ impl Planner<'_> {
             }
             "deny" => {
                 self.out.push(Step::RequireCargoDeny);
-                self.lines(&["cargo deny --locked check advisories"]);
+                self.lines(&["cargo deny --locked check advisories bans"]);
             }
             "deslop" => {
                 self.out.push(Step::RequireDeslop);

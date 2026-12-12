@@ -10,6 +10,7 @@ disallowed-methods = [
     { path = "std::thread::Builder::spawn", reason = "spawn a future on tutti_platform::Executor (spawn, spawn_dedicated)" },
     { path = "std::thread::Builder::spawn_scoped", reason = "spawn a future on tutti_platform::Executor (spawn, spawn_dedicated)" },
     { path = "tutti_platform::spawn_named", allow-invalid = true, reason = "spawn a future on tutti_platform::Executor (spawn, spawn_dedicated)" },
+    { path = "std::time::SystemTime::now", reason = "tutti has no wall clock; read time through tutti_platform (std's panics on wasm32-unknown-unknown)" },
 ]
 
 # A blocking lock is `tutti_rt::{Mutex, RwLock, Condvar}`, which refuses a wait inside a
@@ -17,8 +18,13 @@ disallowed-methods = [
 # `tutti_fixtures::Record` or `Shared`. The crates below `tutti-rt` (layer 0) and the test
 # plugins, which stand in for a third party's code, allow the lint at their root, and
 # `tutti-rt`'s own wrappers and `tutti_fixtures::Shared` in the module that wraps them.
+# Time is `tutti_platform::Instant`: std's panics on wasm32-unknown-unknown, so
+# `tutti-platform`, which wraps it, allows the lint at its root. `SystemTime` as a value
+# (a file's modified time) stays std's; reading the wall clock (`SystemTime::now`, above)
+# does not.
 disallowed-types = [
     { path = "std::sync::Mutex", reason = "use tutti_rt::Mutex (or tutti_fixtures::Record/Shared in a test node)" },
     { path = "std::sync::RwLock", reason = "use tutti_rt::RwLock" },
     { path = "std::sync::Condvar", reason = "use tutti_rt::Condvar" },
+    { path = "std::time::Instant", reason = "use tutti_platform::Instant (std's panics on wasm32-unknown-unknown)" },
 ]

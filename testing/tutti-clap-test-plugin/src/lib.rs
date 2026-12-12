@@ -27,6 +27,10 @@
     reason = "test support: it starts the threads its tests race"
 )]
 #![allow(
+    clippy::undocumented_unsafe_blocks,
+    reason = "a test plugin stands in for a third party's plugin: its FFI shims are the format's C ABI throughout"
+)]
+#![allow(
     clippy::disallowed_types,
     reason = "a test plugin stands in for a third party's plugin, whose locks are its own"
 )]

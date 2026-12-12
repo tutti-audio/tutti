@@ -1,4 +1,4 @@
-# cargo-deny policy: `cargo deny check advisories`.
+# cargo-deny policy: `cargo deny check advisories bans`.
 
 [graph]
 all-features = true
@@ -9,3 +9,17 @@ all-features = true
 unmaintained = "all"
 yanked = "deny"
 ignore = []
+
+[bans]
+multiple-versions = "allow"
+# A wrapped library is named by its home crate alone. `tutti-export` reads symphonia only
+# in its tests, to verify what it wrote (a dev-dependency). The WinRT, `winnow`,
+# browser-binding and `coreaudio-sys` libraries have third-party dependents too, so
+# a wrapper row for them would list those crates.
+deny = [
+    { crate = "symphonia", wrappers = ["tutti-codec", "tutti-export"] },
+    { crate = "flacenc", wrappers = ["tutti-codec"] },
+    { crate = "aifc", wrappers = ["tutti-codec"] },
+    { crate = "web-time", wrappers = ["tutti-platform"] },
+    { crate = "thread-priority", wrappers = ["tutti-platform"] },
+]

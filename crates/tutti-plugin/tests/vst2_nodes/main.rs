@@ -1,4 +1,8 @@
 //! VST2: the in-process node (feature `vst2`).
+#![allow(
+    clippy::undocumented_unsafe_blocks,
+    reason = "this suite calls a plugin's C ABI directly, as a host does; the calls are the test"
+)]
 
 /// An allocation inside an `RtScope` aborts the running test.
 #[global_allocator]
