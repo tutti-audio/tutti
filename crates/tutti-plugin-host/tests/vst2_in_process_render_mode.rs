@@ -23,7 +23,10 @@
 //! that never asked and a host that answered `0` (unknown) both leave
 //! `process_level` at zero — and only one of those is a bug in what is under
 //! test.
-
+#![allow(
+    clippy::undocumented_unsafe_blocks,
+    reason = "this suite calls a plugin's C ABI directly, as a host does; the calls are the test"
+)]
 #![allow(
     clippy::disallowed_methods,
     reason = "a test starts the thread that asks off the main thread, outside any executor"

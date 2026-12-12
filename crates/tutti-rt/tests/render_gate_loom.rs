@@ -31,17 +31,17 @@ use tutti_rt::{GateState, RenderGate};
 /// What the OS init and uninit write and a render reads.
 struct Plugin(UnsafeCell<u32>);
 
-// SAFETY (test): shared across threads only through the gate's protocol, which
+// SAFETY: shared across threads only through the gate's protocol, which
 // is what the model checks.
 unsafe impl Sync for Plugin {}
 
 impl Plugin {
     fn read(&self) -> u32 {
-        // SAFETY (test): a shared access loom checks.
+        // SAFETY: a shared access loom checks.
         self.0.with(|p| unsafe { *p })
     }
     fn write(&self, v: u32) {
-        // SAFETY (test): an exclusive access loom checks.
+        // SAFETY: an exclusive access loom checks.
         self.0.with_mut(|p| unsafe { *p = v });
     }
 }

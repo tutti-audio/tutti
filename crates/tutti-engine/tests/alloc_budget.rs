@@ -68,9 +68,11 @@ unsafe impl GlobalAlloc for Counting {
             ALLOCS.fetch_add(1, Ordering::Relaxed);
             BYTES.fetch_add(layout.size(), Ordering::Relaxed);
         }
+        // SAFETY: `layout` is the caller's, passed to `System` as `GlobalAlloc::alloc` requires.
         unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: `ptr` and `layout` are the pair the caller got from `alloc`/`realloc`.
         unsafe { System.dealloc(ptr, layout) }
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
@@ -78,6 +80,7 @@ unsafe impl GlobalAlloc for Counting {
             ALLOCS.fetch_add(1, Ordering::Relaxed);
             BYTES.fetch_add(new_size.saturating_sub(layout.size()), Ordering::Relaxed);
         }
+        // SAFETY: `ptr`, `layout` and `new_size` are the caller's, as `GlobalAlloc::realloc` requires.
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 }

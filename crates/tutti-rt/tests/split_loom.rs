@@ -27,7 +27,7 @@ use tutti_rt::{ClaimTable, Held, SplitMut, SplitRw};
 
 struct Elem(UnsafeCell<u32>);
 
-// SAFETY (test): the splits share elements across threads only under a
+// SAFETY: the splits share elements across threads only under a
 // claim, which is exactly what the model checks: loom flags every access
 // pair not ordered by happens-before.
 unsafe impl Sync for Elem {}
@@ -37,11 +37,11 @@ impl Elem {
         Self(UnsafeCell::new(0))
     }
     fn read(&self) -> u32 {
-        // SAFETY (test): a shared access loom checks.
+        // SAFETY: a shared access loom checks.
         self.0.with(|p| unsafe { *p })
     }
     fn bump(&self) {
-        // SAFETY (test): an exclusive access loom checks.
+        // SAFETY: an exclusive access loom checks.
         self.0.with_mut(|p| unsafe { *p += 1 })
     }
 }

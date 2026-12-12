@@ -39,7 +39,7 @@ struct Borrowed {
     ran: [AtomicU32; 3],
 }
 
-// SAFETY (test): shared only through the gate, which is what loom checks.
+// SAFETY: shared only through the gate, which is what loom checks.
 unsafe impl Sync for Borrowed {}
 
 #[test]
@@ -66,7 +66,7 @@ fn a_helper_never_outlives_the_call() {
             let bb = &b;
             gate.run(
                 &move |i| {
-                    // SAFETY (test): a shared read of the borrowed cell.
+                    // SAFETY: a shared read of the borrowed cell.
                     let v = bb.value.with(|p| unsafe { *p });
                     assert_eq!(v, round, "a job read another call's state");
                     assert_eq!(
@@ -78,7 +78,7 @@ fn a_helper_never_outlives_the_call() {
                 || {},
             );
             // The borrow ends: overwrite, as a drop would.
-            // SAFETY (test): exclusive, and loom checks it against every
+            // SAFETY: exclusive, and loom checks it against every
             // helper read.
             b.value.with_mut(|p| unsafe { *p = u32::MAX });
             assert_eq!(b.ran[0].load(Ordering::Relaxed), 1);
@@ -167,7 +167,7 @@ fn two_helpers(participants: usize) {
         gate.run(
             &move |i| {
                 assert!(i < participants, "index {i} is outside the gate");
-                // SAFETY (test): a shared read of the borrowed cell.
+                // SAFETY: a shared read of the borrowed cell.
                 assert_eq!(bb.value.with(|p| unsafe { *p }), 7);
                 assert_eq!(
                     bb.ran[i].fetch_add(1, Ordering::Relaxed),
@@ -177,7 +177,7 @@ fn two_helpers(participants: usize) {
             },
             || {},
         );
-        // SAFETY (test): exclusive, and loom checks it against every helper
+        // SAFETY: exclusive, and loom checks it against every helper
         // read.
         b.value.with_mut(|p| unsafe { *p = u32::MAX });
         assert_eq!(b.ran[0].load(Ordering::Relaxed), 1);

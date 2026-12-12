@@ -22,6 +22,10 @@
 //! plugin wrote, and silence past the channels it hands the plugin. The last
 //! counts the parameter reports a burst from `process` loses, on the handle.
 #![allow(
+    clippy::undocumented_unsafe_blocks,
+    reason = "this suite calls a plugin's C ABI directly, as a host does; the calls are the test"
+)]
+#![allow(
     clippy::disallowed_methods,
     reason = "a test starts the threads it races, outside any executor"
 )]

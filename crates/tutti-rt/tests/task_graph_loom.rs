@@ -36,9 +36,10 @@ use tutti_rt::{BlockWaits, Participant, TaskGraph};
 
 struct Cells(Vec<UnsafeCell<u32>>);
 
-// SAFETY (test): tasks touch cells only as the graph orders them, which is
+// SAFETY: tasks touch cells only as the graph orders them, which is
 // what loom checks.
 unsafe impl Sync for Cells {}
+// SAFETY: as for `Sync`; the cells hold plain integers.
 unsafe impl Send for Cells {}
 
 /// 0 → {1, 2} → 3.
@@ -46,11 +47,11 @@ const PREDS: [&[u32]; 4] = [&[], &[0], &[0], &[1, 2]];
 
 fn run_task(cells: &Cells, t: u32, block: u32) {
     for &p in PREDS[t as usize] {
-        // SAFETY (test): a shared read loom orders against the write.
+        // SAFETY: a shared read loom orders against the write.
         let v = cells.0[p as usize].with(|x| unsafe { *x });
         assert_eq!(v, block, "task {t} ran before its predecessor {p}");
     }
-    // SAFETY (test): the task's own cell.
+    // SAFETY: the task's own cell.
     cells.0[t as usize].with_mut(|x| unsafe { *x += 1 });
 }
 
@@ -75,7 +76,7 @@ fn diamond_two_participants() {
             });
             assert!(shared.done());
             for c in &cells.0 {
-                // SAFETY (test): after `work` returned on this participant.
+                // SAFETY: after `work` returned on this participant.
                 assert_eq!(c.with(|x| unsafe { *x }), block);
             }
             helper.join().unwrap();
@@ -99,7 +100,7 @@ fn the_caller_sees_every_task_through_the_sinks() {
         g.begin();
         let g = Arc::new(g);
         let write = |cells: &Cells, t: u32| {
-            // SAFETY (test): the task's own cell.
+            // SAFETY: the task's own cell.
             cells.0[t as usize].with_mut(|x| unsafe { *x += 1 });
         };
         let helper = {
@@ -115,7 +116,7 @@ fn the_caller_sees_every_task_through_the_sinks() {
         });
         assert!(g.done());
         for (t, c) in cells.0.iter().enumerate() {
-            // SAFETY (test): after `work` returned on this participant.
+            // SAFETY: after `work` returned on this participant.
             assert_eq!(c.with(|x| unsafe { *x }), 1, "task {t}");
         }
         helper.join().unwrap();

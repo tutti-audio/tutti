@@ -84,6 +84,7 @@ fn two_writers_never_alias_and_each_sees_the_last_write() {
         let guard = cell
             .try_borrow_mut()
             .expect("free once every guard dropped");
+        // SAFETY: a read through the exclusive guard; loom checks it against every other access.
         let count = guard.0.with(|p| unsafe { *p });
         assert_eq!(count, u32::from(mine) + u32::from(theirs));
     });
