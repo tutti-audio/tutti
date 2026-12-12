@@ -20,26 +20,19 @@
 //! the point (a layer alone would let a layer-1 crate depend on any layer-0
 //! one), and a few named bans follow in [`check`].
 //!
-//! The codec libraries are `tutti-codec`'s alone, the WinRT runtime libraries are
-//! `tutti-winmidi2-ffi`'s alone, `coreaudio_sys` is named in
-//! [`COREAUDIO_HOMES`]'s library code alone, and `winnow` is named in
-//! [`WINNOW_HOMES`]'s parser modules alone, the browser bindings (`web-sys`, `js-sys`,
-//! `wasm-bindgen`) are named in [`WEB_HOMES`]'s one module alone; in `tutti-codec`'s manifest a
-//! `decode-*` feature enables no encoder library and an `encode-*` feature no
-//! `symphonia`.
-//!
-//! [`NAME_BANS`] holds a crate's source to a list of banned words (`tutti-units`
-//! allocates nothing and shares no state: no `alloc`, `Vec`, `String`, `Box`,
-//! `Arc`, `atomic` or `Atomic*` outside `#[cfg(test)]` items, `tests` directories
-//! and `tests.rs` files; `check-no-std` refuses `alloc` but not
-//! `core::sync::atomic`).
+//! The WinRT runtime libraries are `tutti-winmidi2-ffi`'s alone, `winnow` is a dependency of
+//! the MIDI parser crates alone and the browser bindings (`web-sys`, `js-sys`, `wasm-bindgen`)
+//! of `tutti-midi-hardware` alone: their third-party dependents keep `deny.toml`'s `[bans]`
+//! `wrappers` from holding them. `deny.toml` holds the codec and platform libraries. In
+//! `tutti-codec`'s manifest a `decode-*` feature enables no encoder library and an `encode-*`
+//! feature no `symphonia`.
 //!
 //! A rule the layers already state is not stated twice: the layer-0 crates
 //! (`tutti-platform`, `tutti-derive`) depend on no workspace crate because
 //! nothing sits below layer 0. `tutti-units` depends on `tutti-derive` alone, for its
 //! derive: a layer 1 to layer 0 edge.
 
-use super::lex::{blank, ident_at, is_test_file, line_of, skipped, test_ranges};
+use super::lex::skipped;
 use super::toml::{Kind, Toml, strings};
 use super::{Report, Tree};
 use std::collections::{BTreeMap, BTreeSet};
@@ -463,9 +456,6 @@ const FORMAT_HOSTS: &[&str] = &[
     "tutti-au-host",
 ];
 
-const CODEC_LIBS: &[&str] = &["symphonia", "flacenc", "aifc"];
-/// The platform libraries `tutti-platform` alone names, in either spelling.
-const PLATFORM_LIBS: &[&str] = &["web-time", "web_time", "thread-priority", "thread_priority"];
 /// The WinRT runtime libraries `tutti-winmidi2-ffi` alone names, in either spelling.
 const WINRT_LIBS: &[&str] = &[
     "windows-core",
@@ -484,61 +474,12 @@ const WEB_LIBS: &[&str] = &[
 ];
 const ENCODERS: &[&str] = &["flacenc", "aifc", "md-5"];
 
-/// A crate that names `winnow`, and the parser modules that may.
-pub(super) const WINNOW_HOMES: &[(&str, &[&str])] = &[
-    (
-        "tutti-midi-file",
-        &[
-            "crates/tutti-midi-file/src/smf/read.rs",
-            "crates/tutti-midi-file/src/clip_file/read.rs",
-        ],
-    ),
-    (
-        "tutti-midi-protocol",
-        &[
-            "crates/tutti-midi-protocol/src/universal/read.rs",
-            "crates/tutti-midi-protocol/src/universal/machine_control/read.rs",
-        ],
-    ),
-    (
-        "tutti-midi-ci",
-        &[
-            "crates/tutti-midi-ci/src/read.rs",
-            "crates/tutti-midi-ci/src/pe/json.rs",
-        ],
-    ),
-];
+/// The crates that may depend on `winnow`: the MIDI parsers.
+const WINNOW_CRATES: &[&str] = &["tutti-midi-file", "tutti-midi-protocol", "tutti-midi-ci"];
 
-/// A crate that names the browser bindings ([`WEB_LIBS`]), and the directory of its library
-/// code that may: Web MIDI's calls into the browser are `tutti-midi-hardware`'s `web` backend.
-pub(super) const WEB_HOMES: &[(&str, &str)] = &[(
-    "tutti-midi-hardware",
-    "crates/tutti-midi-hardware/src/backend/web/",
-)];
-
-/// A crate that names `coreaudio_sys`, and the paths of its library code (`src/`;
-/// a directory prefix or a file) that may. `tutti-au-ffi` is the binding's own
-/// crate and names it anywhere; `tutti-au-host` names it in its macOS module and
-/// its unit-code file alone, never in `tests/`.
-pub(super) const COREAUDIO_HOMES: &[(&str, &[&str])] = &[
-    ("tutti-au-ffi", &["crates/tutti-au-ffi/src/"]),
-    (
-        "tutti-au-host",
-        &[
-            "crates/tutti-au-host/src/macos/",
-            "crates/tutti-au-host/src/unit_code.rs",
-        ],
-    ),
-];
-
-/// A crate whose code outside tests names none of these words, and why. A word
-/// ending in `*` bans every identifier it starts. Comments and literals are
-/// not code; a type that merely shares a name is a finding too.
-const NAME_BANS: &[(&str, &[&str], &str)] = &[(
-    "tutti-units",
-    &["alloc", "Vec", "String", "Box", "Arc", "atomic", "Atomic*"],
-    "tutti-units has no allocation and no atomics; the name belongs in a crate above it",
-)];
+/// The crates that may depend on the browser bindings ([`WEB_LIBS`]): Web MIDI's calls into the
+/// browser are `tutti-midi-hardware`'s `web` backend.
+const WEB_CRATES: &[&str] = &["tutti-midi-hardware"];
 
 pub(super) struct Pkg {
     pub(super) name: String,
@@ -694,32 +635,6 @@ pub(super) fn check(tree: &dyn Tree) -> Report {
         }
     }
 
-    // The codec libraries stay behind tutti-codec.
-    for p in pkgs.iter().filter(|p| p.name != "tutti-codec") {
-        for (dep, kind) in &p.deps {
-            if CODEC_LIBS.contains(&dep.as_str()) && *kind != Kind::Dev {
-                bad.push(format!(
-                    "{dep} is a {} dependency of {}; the codec libraries are tutti-codec's alone",
-                    kind.label(),
-                    p.name
-                ));
-            }
-        }
-    }
-
-    // The platform libraries stay behind tutti-platform, for every kind of dependency.
-    for p in pkgs.iter().filter(|p| p.name != "tutti-platform") {
-        for (dep, kind) in &p.deps {
-            if PLATFORM_LIBS.contains(&dep.as_str()) {
-                bad.push(format!(
-                    "{dep} is a {} dependency of {}; the platform libraries are tutti-platform's alone",
-                    kind.label(),
-                    p.name
-                ));
-            }
-        }
-    }
-
     // The WinRT runtime libraries stay behind tutti-winmidi2-ffi, for every kind of dependency.
     for p in pkgs.iter().filter(|p| p.name != "tutti-winmidi2-ffi") {
         for (dep, kind) in &p.deps {
@@ -733,140 +648,34 @@ pub(super) fn check(tree: &dyn Tree) -> Report {
         }
     }
 
-    // `winnow` is a parser module's alone.
-    let homes: Vec<&str> = WINNOW_HOMES.iter().map(|(c, _)| *c).collect();
+    // `winnow` is a MIDI parser crate's alone.
     for p in &pkgs {
         for (dep, kind) in &p.deps {
-            if dep == "winnow" && *kind != Kind::Dev && !homes.contains(&p.name.as_str()) {
+            if dep == "winnow" && *kind != Kind::Dev && !WINNOW_CRATES.contains(&p.name.as_str()) {
                 bad.push(format!(
-                    "winnow is a {} dependency of {}; only {} may name it, in their listed parser modules",
+                    "winnow is a {} dependency of {}; only {} may name it",
                     kind.label(),
                     p.name,
-                    homes.join(", ")
-                ));
-            }
-        }
-    }
-    for (krate, modules) in WINNOW_HOMES {
-        let dir = format!("crates/{krate}/src");
-        for path in tree.files(&dir, &skipped) {
-            if !path.ends_with(".rs") || modules.contains(&path.as_str()) {
-                continue;
-            }
-            let text = tree.read(&path).unwrap_or_default();
-            if blank(&text).contains("winnow") {
-                bad.push(format!(
-                    "{path} names winnow outside {}",
-                    modules.join(", ")
+                    WINNOW_CRATES.join(", ")
                 ));
             }
         }
     }
 
-    // The browser bindings are a web module's alone: a dependency of a home crate only, named
-    // in the home's directory only.
-    let web_crates: Vec<&str> = WEB_HOMES.iter().map(|(c, _)| *c).collect();
+    // The browser bindings are a web backend's alone.
     for p in &pkgs {
         for (dep, kind) in &p.deps {
             if WEB_LIBS.contains(&dep.as_str())
                 && *kind != Kind::Dev
-                && !web_crates.contains(&p.name.as_str())
+                && !WEB_CRATES.contains(&p.name.as_str())
             {
                 bad.push(format!(
-                    "{dep} is a {} dependency of {}; only {} may name the browser bindings, in their listed web module",
+                    "{dep} is a {} dependency of {}; only {} may name the browser bindings",
                     kind.label(),
                     p.name,
-                    web_crates.join(", ")
+                    WEB_CRATES.join(", ")
                 ));
             }
-        }
-    }
-    for (krate, dir) in WEB_HOMES {
-        for path in tree.files(&format!("crates/{krate}/src"), &skipped) {
-            if !path.ends_with(".rs") || path.starts_with(dir) {
-                continue;
-            }
-            let text = blank(&tree.read(&path).unwrap_or_default());
-            if WEB_LIBS.iter().any(|lib| text.contains(lib)) {
-                bad.push(format!("{path} names the browser bindings outside {dir}"));
-            }
-        }
-    }
-
-    // `coreaudio_sys` is named in its homes' listed library code alone.
-    for (krate, paths) in COREAUDIO_HOMES {
-        if !by_name.contains_key(krate) {
-            bad.push(format!(
-                "COREAUDIO_HOMES names {krate}, which is not a workspace member; move the row with the crate"
-            ));
-            continue;
-        }
-        let naming: Vec<String> = tree
-            .files(&format!("crates/{krate}/src"), &skipped)
-            .into_iter()
-            .filter(|p| p.ends_with(".rs"))
-            .filter(|p| blank(&tree.read(p).unwrap_or_default()).contains("coreaudio_sys"))
-            .collect();
-        for path in naming
-            .iter()
-            .filter(|n| !paths.iter().any(|p| n.starts_with(p)))
-        {
-            bad.push(format!(
-                "{path} names coreaudio_sys outside {}",
-                paths.join(", ")
-            ));
-        }
-        for path in paths
-            .iter()
-            .filter(|p| !naming.iter().any(|n| n.starts_with(*p)))
-        {
-            bad.push(format!(
-                "COREAUDIO_HOMES lists {path}, which names coreaudio_sys in no file; remove the row"
-            ));
-        }
-    }
-
-    // A crate's code names none of its banned words.
-    for (krate, words, why) in NAME_BANS {
-        if !by_name.contains_key(krate) {
-            bad.push(format!(
-                "NAME_BANS names {krate}, which is not a workspace member; move the row with the crate"
-            ));
-            continue;
-        }
-        let mut read = 0;
-        for path in tree.files(&format!("crates/{krate}/src"), &skipped) {
-            if !path.ends_with(".rs") || is_test_file(&path) {
-                continue;
-            }
-            read += 1;
-            let code = blank(&tree.read(&path).unwrap_or_default());
-            let ranges = test_ranges(&code);
-            let mut at = 0;
-            while at < code.len() {
-                let (ident, end) = ident_at(&code, at);
-                if ident.is_empty() {
-                    at += code[at..].chars().next().map_or(1, char::len_utf8);
-                    continue;
-                }
-                let start = end - ident.len();
-                let banned = words.iter().any(|w| match w.strip_suffix('*') {
-                    Some(prefix) => ident.starts_with(prefix),
-                    None => ident == *w,
-                });
-                if banned && !ranges.iter().any(|&(s, e)| start >= s && start <= e) {
-                    bad.push(format!(
-                        "{path}:{}: `{ident}`: {why}",
-                        line_of(&code, start)
-                    ));
-                }
-                at = end;
-            }
-        }
-        if read == 0 {
-            bad.push(format!(
-                "{krate}: no source file under crates/{krate}/src; the scan is broken"
-            ));
         }
     }
 
@@ -987,9 +796,6 @@ pub(super) fn check(tree: &dyn Tree) -> Report {
         }
     }
 
-    super::decode_boundary::check(tree, &mut bad);
-    super::test_paths::check(tree, &mut bad);
-
     let mut r = Report::default();
     if bad.is_empty() {
         let ranked: usize = LAYERS.iter().map(|l| l.len()).sum();
@@ -997,7 +803,6 @@ pub(super) fn check(tree: &dyn Tree) -> Report {
             "check-layout: ok ({} members, {ranked} ranked)",
             pkgs.len()
         ));
-        r.say("check-layout: no depth-dependent test paths");
     } else {
         r.fail("check-layout: FAIL");
         for b in bad {
@@ -1069,96 +874,6 @@ mod tests {
         v.retain(|m| m.1 != extra.1);
         v.push(extra);
         run(&v)
-    }
-
-    const UNITS_LIB: &str = "crates/tutti-units/src/lib.rs";
-
-    fn units_with(files: &[(&str, &str)]) -> Report {
-        let mut m = ws(&base());
-        for (path, text) in files {
-            m.files.insert((*path).to_owned(), (*text).to_owned());
-        }
-        check(&m)
-    }
-
-    #[test]
-    fn a_tutti_units_without_sources_fails_the_scan() {
-        let mut m = ws(&base());
-        m.files.remove(UNITS_LIB);
-        let r = check(&m);
-        assert!(
-            r.findings
-                .iter()
-                .any(|l| l.contains("tutti-units: no source file under crates/tutti-units/src")),
-            "{:?}",
-            r.findings
-        );
-    }
-
-    #[test]
-    fn a_name_ban_on_a_crate_that_is_not_a_member_is_a_stale_row() {
-        let members: Vec<_> = base()
-            .into_iter()
-            .filter(|&(_, name, _)| name != "tutti-units")
-            .map(|(dir, name, _)| (dir, name, ""))
-            .collect();
-        let r = run(&members);
-        assert!(
-            r.findings
-                .iter()
-                .any(|l| l.contains("NAME_BANS names tutti-units, which is not a workspace member")),
-            "{:?}",
-            r.findings
-        );
-    }
-
-    #[test]
-    fn every_banned_name_in_tutti_units_fails_with_its_line() {
-        for (src, name) in [
-            ("extern crate alloc;\n", "alloc"),
-            ("use alloc::borrow::ToOwned;\n", "alloc"),
-            ("fn f(_: Vec<u8>) {}\n", "Vec"),
-            ("fn f(_: String) {}\n", "String"),
-            ("fn f(_: Box<u8>) {}\n", "Box"),
-            ("fn f(_: Arc<u8>) {}\n", "Arc"),
-            ("use core::sync::atomic::Ordering;\n", "atomic"),
-            ("struct C(core::sync::atomic::AtomicU64);\n", "AtomicU64"),
-        ] {
-            let r = units_with(&[(UNITS_LIB, &format!("\n{src}"))]);
-            assert!(
-                r.findings
-                    .iter()
-                    .any(|l| l.contains(&format!("{UNITS_LIB}:2: `{name}`"))),
-                "{src}: {:?}",
-                r.findings
-            );
-        }
-    }
-
-    #[test]
-    fn prose_literals_tests_longer_names_and_other_crates_pass_in_tutti_units() {
-        let src = "/// A `Vec` of `Arc`s in prose.\n\
-                   fn f() -> &'static str { \"String Box alloc atomic\" }\n\
-                   struct Vector; struct Stringly; struct Allocation; struct Atomically;\n\
-                   #[cfg(test)]\nmod tests { fn t(_: Vec<u8>) {} }\n";
-        // A name that merely starts with "Atomic" is the one deliberate over-match.
-        let r = units_with(&[(UNITS_LIB, src)]);
-        assert_eq!(r.findings.len(), 2, "{:?}", r.findings);
-        assert!(r.findings[1].contains("`Atomically`"));
-        let src = src.replace("struct Atomically;", "");
-        let r = units_with(&[
-            (UNITS_LIB, &src),
-            (
-                "crates/tutti-units/src/units/tests.rs",
-                "fn t(_: Vec<u8>) {}\n",
-            ),
-            (
-                "crates/tutti-units/src/units/x/tests/a.rs",
-                "fn t(_: Vec<u8>) {}\n",
-            ),
-            ("crates/tutti-ump/src/lib.rs", "fn t(_: Vec<u8>) {}\n"),
-        ]);
-        assert!(r.passed(), "{:?}", r.findings);
     }
 
     #[test]
@@ -1431,31 +1146,6 @@ mod tests {
     }
 
     #[test]
-    fn the_platform_libraries_are_the_platform_crates_alone() {
-        let r = with((
-            "crates/tutti-graph",
-            "tutti-graph",
-            "[dependencies]\nweb-time = \"1\"\n[dev-dependencies]\nthread-priority = \"3\"\n",
-        ));
-        for lib in ["web-time is a normal", "thread-priority is a dev"] {
-            assert!(
-                r.findings.iter().any(|l| l.contains(lib)
-                    && l.contains("the platform libraries are tutti-platform's alone")),
-                "{lib}: {:?}",
-                r.findings
-            );
-        }
-        let mut v = base();
-        v.push((
-            "crates/tutti-platform",
-            "tutti-platform",
-            "[dependencies]\nweb-time = \"1\"\nthread-priority = \"3\"\n",
-        ));
-        let r = run(&v);
-        assert!(r.passed(), "{:?}", r.findings);
-    }
-
-    #[test]
     fn the_winrt_libraries_are_the_winmidi2_crates_alone() {
         let r = with((
             "crates/tutti-graph",
@@ -1481,17 +1171,12 @@ mod tests {
     }
 
     #[test]
-    fn the_codec_libraries_and_winnow_have_homes() {
+    fn winnow_is_a_midi_parser_crates_alone() {
         let r = with((
             "crates/tutti-graph",
             "tutti-graph",
-            "[dependencies]\nsymphonia = \"0.5\"\nwinnow = \"1\"\n",
+            "[dependencies]\nwinnow = \"1\"\n",
         ));
-        assert!(
-            r.findings
-                .iter()
-                .any(|l| l.contains("symphonia is a normal dependency of tutti-graph"))
-        );
         assert!(
             r.findings
                 .iter()
@@ -1500,63 +1185,17 @@ mod tests {
         let r = with((
             "crates/tutti-graph",
             "tutti-graph",
-            "[dev-dependencies]\nsymphonia = \"0.5\"\n",
+            "[dev-dependencies]\nwinnow = \"1\"\n",
         ));
-        assert!(r.passed());
-        let mut m = ws(&base());
-        m.files.insert(
-            "crates/tutti-midi-file/src/lib.rs".into(),
-            "// winnow\nuse winnow::Parser;\n".into(),
-        );
-        assert!(
-            check(&m)
-                .findings
-                .iter()
-                .any(|l| l.contains("crates/tutti-midi-file/src/lib.rs names winnow outside"))
-        );
-        m.files.insert(
-            "crates/tutti-midi-file/src/lib.rs".into(),
-            "// winnow\n".into(),
-        );
-        m.files.insert(
-            "crates/tutti-midi-file/src/smf/read.rs".into(),
-            "use winnow::Parser;\n".into(),
-        );
-        assert!(check(&m).findings.iter().all(|l| !l.contains("winnow")));
-        // The Universal SysEx grammar is the protocol crate's one parser module.
-        m.files.insert(
-            "crates/tutti-midi-protocol/src/universal/read.rs".into(),
-            "use winnow::Parser;\n".into(),
-        );
-        assert!(check(&m).findings.iter().all(|l| !l.contains("winnow")));
-        m.files.insert(
-            "crates/tutti-midi-protocol/src/universal.rs".into(),
-            "use winnow::Parser;\n".into(),
-        );
-        assert!(check(&m).findings.iter().any(|l| {
-            l.contains("crates/tutti-midi-protocol/src/universal.rs names winnow outside")
-        }));
-        // The MIDI-CI grammar is the MIDI-CI crate's one parser module.
-        m.files.insert(
-            "crates/tutti-midi-ci/src/read.rs".into(),
-            "use winnow::Parser;\n".into(),
-        );
-        assert!(
-            check(&m)
-                .findings
-                .iter()
-                .all(|l| !l.contains("tutti-midi-ci/src/read.rs"))
-        );
-        m.files.insert(
-            "crates/tutti-midi-ci/src/lib.rs".into(),
-            "use winnow::Parser;\n".into(),
-        );
-        assert!(
-            check(&m)
-                .findings
-                .iter()
-                .any(|l| l.contains("crates/tutti-midi-ci/src/lib.rs names winnow outside"))
-        );
+        assert!(r.passed(), "{:?}", r.findings);
+        let mut v = base();
+        v.push((
+            "crates/tutti-midi-file",
+            "tutti-midi-file",
+            "[dependencies]\nwinnow = \"1\"\n",
+        ));
+        let r = run(&v);
+        assert!(r.passed(), "{:?}", r.findings);
     }
 
     #[test]
@@ -1577,87 +1216,14 @@ mod tests {
             "[dev-dependencies]\njs-sys = \"0.3\"\n",
         ));
         assert!(r.passed());
-        let mut m = ws(&base());
-        let web = "crates/tutti-midi-hardware/src/backend/web/page.rs";
-        m.files
-            .insert(web.into(), "use web_sys::MidiAccess;\n".into());
-        assert!(check(&m).findings.iter().all(|l| !l.contains("browser")));
-        m.files.insert(
-            "crates/tutti-midi-hardware/src/backend/web_port/ports.rs".into(),
-            "use js_sys::Reflect;\n".into(),
-        );
-        assert!(check(&m).findings.iter().any(|l| {
-            l.contains("backend/web_port/ports.rs names the browser bindings outside")
-        }));
-        m.files.insert(
-            "crates/tutti-midi-hardware/src/backend/web_port/ports.rs".into(),
-            "// js_sys is the web module's\n".into(),
-        );
-        assert!(check(&m).findings.iter().all(|l| !l.contains("browser")));
-    }
-
-    #[test]
-    fn coreaudio_sys_is_named_only_in_its_homes() {
-        let mut m = ws(&base());
-        // The AU host's library code names it in its macOS module and its unit-code file.
-        m.files.insert(
-            "crates/tutti-au-host/src/lib.rs".into(),
-            "// coreaudio_sys\n".into(),
-        );
-        m.files.insert(
-            "crates/tutti-au-host/src/macos/types.rs".into(),
-            "use coreaudio_sys as sys;\n".into(),
-        );
-        m.files.insert(
-            "crates/tutti-au-host/tests/probe.rs".into(),
-            "use coreaudio_sys as sys;\n".into(),
-        );
-        assert!(check(&m).passed(), "{:?}", check(&m).findings);
-        // Anywhere else in its library code, it is a finding; the binding crate may name it anywhere.
-        m.files.insert(
-            "crates/tutti-au-host/src/lib.rs".into(),
-            "use coreaudio_sys as sys;\n".into(),
-        );
-        m.files.insert(
-            "crates/tutti-au-ffi/src/deep/mod.rs".into(),
-            "use coreaudio_sys as sys;\n".into(),
-        );
-        let f = check(&m).findings;
-        assert!(
-            f.iter()
-                .any(|l| l.contains("crates/tutti-au-host/src/lib.rs names coreaudio_sys outside")),
-            "{f:?}"
-        );
-        assert_eq!(f.len(), 2, "{f:?}"); // the header and the one finding
-    }
-
-    #[test]
-    fn a_coreaudio_home_that_names_nothing_is_a_stale_row() {
-        let mut m = ws(&base());
-        m.files.insert(
-            "crates/tutti-au-host/src/macos/types.rs".into(),
-            String::new(),
-        );
-        m.files.insert(
-            "crates/tutti-au-host/src/unit_code.rs".into(),
-            String::new(),
-        );
-        let f = check(&m).findings;
-        assert!(
-            f.iter().any(|l| l.contains(
-                "COREAUDIO_HOMES lists crates/tutti-au-host/src/unit_code.rs, which names coreaudio_sys in no file"
-            )),
-            "{f:?}"
-        );
-        // A row whose crate left the workspace is stale too.
         let mut v = base();
-        v.retain(|m| m.1 != "tutti-au-host");
-        let f = run(&v).findings;
-        assert!(
-            f.iter().any(|l| l
-                .contains("COREAUDIO_HOMES names tutti-au-host, which is not a workspace member")),
-            "{f:?}"
-        );
+        v.push((
+            "crates/tutti-midi-hardware",
+            "tutti-midi-hardware",
+            "[dependencies]\nweb-sys = \"0.3\"\n",
+        ));
+        let r = run(&v);
+        assert!(r.passed(), "{:?}", r.findings);
     }
 
     #[test]

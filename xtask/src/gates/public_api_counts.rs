@@ -3,15 +3,13 @@
 //!
 //! Part of `doc`, not a gate: it needs the docs nightly and `cargo-public-api`. A crate's
 //! count is the number of lines of `cargo public-api --all-features -s` for it, one per
-//! item, method, derive and trait impl line. It is a report, not a ratchet: two pull
-//! requests that each add an item to a crate pass alone and would fail together on the
-//! merged count, and an auto-trait or derive line moves it with no item added.
-//! `check-public-items` is the ratchet.
+//! item, method, derive and trait impl line. It is a report, not a ratchet: an auto-trait
+//! or derive line moves it with no item added.
 
 use std::collections::BTreeMap;
 
 /// The crates the table leaves out, each with why: their code is compiled out on other
-/// hosts, so their count would be a fact about the host. `xtask/public-items/` lists them.
+/// hosts, so their count would be a fact about the host.
 pub(crate) const SKIPPED: &[(&str, &str)] = &[
     ("tutti-au-ffi", "compiled only on macOS"),
     ("tutti-coremidi-ffi", "compiled only on macOS"),
@@ -44,7 +42,7 @@ pub(crate) fn table(actual: &BTreeMap<String, usize>) -> Vec<String> {
         .map(|(k, why)| format!("{k} ({why})"))
         .collect();
     out.push(format!(
-        "public-api: not counted on this host: {} (`xtask/public-items/` lists them)",
+        "public-api: not counted on this host: {}",
         left.join(", ")
     ));
     out
@@ -72,8 +70,7 @@ mod tests {
                 "public-api: total  7",
                 "public-api: not counted on this host: tutti-au-ffi (compiled only on macOS), \
                  tutti-coremidi-ffi (compiled only on macOS), tutti-winmm-ffi (compiled only on Windows), \
-                 tutti-winmidi2-ffi (compiled only on Windows) \
-                 (`xtask/public-items/` lists them)",
+                 tutti-winmidi2-ffi (compiled only on Windows)",
             ]
         );
     }

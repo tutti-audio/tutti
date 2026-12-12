@@ -1,8 +1,8 @@
 # The API layer: the cross-crate composition. `tutti` depends on it.
 #
-# Not an umbrella: it re-exports no crate whole (`cargo xtask check-session`
-# fails on `pub use tutti_x as …;`, `pub use tutti_x;` and
-# `pub use tutti_x::*;`), only the single items its own signatures take.
+# Not an umbrella: it re-exports no crate whole (`pub use tutti_x as …;`,
+# `pub use tutti_x;` and `pub use tutti_x::*;`), only the single items its own
+# signatures take.
 [package]
 name = "tutti-session"
 version.workspace = true

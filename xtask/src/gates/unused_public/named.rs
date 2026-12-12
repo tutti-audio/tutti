@@ -10,7 +10,7 @@
 
 use super::{Item, Kind};
 use crate::gates::Tree;
-use crate::gates::building::macro_bodies;
+use crate::gates::item_scan::macro_bodies;
 use crate::gates::lex::{blank, line_of, skipped, word};
 
 /// A line of text and where it is.

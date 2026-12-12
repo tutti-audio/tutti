@@ -36,7 +36,7 @@ mod named;
 pub(crate) use app::app_report;
 use named::{Corpus, Hit};
 
-use super::public_items::scan;
+use super::item_scan;
 use super::scip::{self, Document};
 use super::{Tree, lex};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -567,8 +567,8 @@ fn gather<'a>(
     // Pass 1: the definitions in the named crates' production files.
     let mut items: HashMap<String, Item> = HashMap::new();
     // The public items of the source, by where they are declared.
-    let scanned = scan::items(tree);
-    let listed: HashMap<(&str, usize), &scan::Item> = scanned
+    let scanned = item_scan::items(tree);
+    let listed: HashMap<(&str, usize), &item_scan::Item> = scanned
         .values()
         .flatten()
         .map(|i| ((i.file.as_str(), i.line), i))

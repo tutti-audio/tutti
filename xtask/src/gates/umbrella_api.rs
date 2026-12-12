@@ -1,9 +1,8 @@
 //! `umbrella-api`: every type in the public signature of an item the umbrella
 //! exports is nameable through the umbrella.
 //!
-//! The companion of `check-umbrella`, which holds that each item sits at one
-//! path; this reads the other way, that no type a caller needs is missing. It is
-//! a recipe and not a gate: it needs the docs nightly and `cargo-public-api`.
+//! That no type a caller needs is missing from the umbrella. It is a recipe and not a
+//! gate: it needs the docs nightly and `cargo-public-api`.
 //!
 //! The input is `cargo public-api --all-features -s` text for crates and the
 //! umbrella's `lib.rs`. A type or item is named by its crate, the modules on its

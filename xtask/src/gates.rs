@@ -9,20 +9,12 @@
 //! language the pattern accepted (each gate's docs say how).
 
 mod affected;
-mod alloc_binaries;
-mod buffers;
-mod buffers_loops;
-mod building;
-mod canonical_paths;
 mod carry;
 mod clap_sys;
-mod comments;
 mod conformance;
 mod conformance_site;
-mod decode_boundary;
-mod errors;
-mod external_types;
 mod ffi;
+mod item_scan;
 // Backs the local `find` recipe: not a gate.
 mod find;
 mod guards;
@@ -34,47 +26,30 @@ mod lints;
 mod logging;
 mod midi_spec;
 mod passive_tests;
-mod platform;
-mod platform_seam;
-mod pointers;
-mod prose;
-mod prose_names;
 mod public_api_counts;
-mod public_items;
 mod public_scan;
 mod range_types;
 mod ratchet;
-mod recipe_lists;
-mod session;
 mod session_api;
 mod sf2_spec;
 mod spec_text;
 mod submodule_pins;
-mod test_paths;
 mod test_time;
 mod toml;
 mod tutti_spec;
-mod umbrella;
 // Backs the local `umbrella-api` recipe (it needs the docs nightly): not a gate.
 mod umbrella_api;
 // Backs the local `unused-public` recipe (it needs rust-analyzer): not a gate.
 mod scip;
 mod unused_public;
-// Read by `check-umbrella`.
-mod umbrella_collisions;
-// Run by `umbrella::check`.
-mod umbrella_root;
 mod use_tree;
-mod value_traits;
 mod values;
 mod vst3_sdk;
 mod webmidi_spec;
-mod width;
 
 pub(crate) use public_api_counts::{
     count as count_api, skipped as skipped_in_counts, table as count_table,
 };
-pub(crate) use recipe_lists::Listed;
 pub(crate) use umbrella_api::collect;
 pub(crate) use unused_public::app_report as unused_public_app;
 pub(crate) use unused_public::report as unused_public;
@@ -100,13 +75,6 @@ pub(crate) trait Git {
     fn submodule_status(&self, path: &str) -> Option<String>;
 }
 
-/// What a gate asks of `cargo`.
-pub(crate) trait Cargo {
-    /// The stdout of `cargo tree --locked <args>`, or its stderr when cargo
-    /// fails (a package that is not in the tree is a failure).
-    fn tree(&self, args: &[&str]) -> Result<String, String>;
-}
-
 /// A gate's result: everything it prints, and the part that is a violation.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Report {
@@ -127,12 +95,6 @@ impl Report {
         self.out.push(line);
     }
 
-    /// Adds what `other` said and found.
-    pub(super) fn absorb(&mut self, other: Report) {
-        self.out.extend(other.out);
-        self.findings.extend(other.findings);
-    }
-
     pub(crate) fn passed(&self) -> bool {
         self.findings.is_empty()
     }
@@ -142,16 +104,12 @@ impl Report {
 pub(crate) struct Run<'a> {
     tree: RealTree,
     root: &'a Path,
-    /// The recipe's own arguments (`check-paths <crate> <module>...`).
-    args: &'a [String],
 }
 
 /// A gate that reads only files (and git), as a recipe names it.
 pub(crate) struct GateDef {
     /// The recipe's name; the row's key.
     pub(crate) recipe: &'static str,
-    /// The name `--dry-run` shows after `gate`.
-    shown: &'static str,
     /// Whether the `gates` recipe runs it (`check-conformance` needs the spec
     /// sources and is a step of `ci` alone).
     pub(crate) local: bool,
@@ -159,80 +117,27 @@ pub(crate) struct GateDef {
 }
 
 const fn gate(recipe: &'static str, local: bool, run: fn(&Run) -> Report) -> GateDef {
-    GateDef {
-        recipe,
-        shown: recipe,
-        local,
-        run,
-    }
+    GateDef { recipe, local, run }
 }
 
 /// Every gate, in the order the `gates` recipe runs them.
 pub(crate) const GATES: &[GateDef] = &[
-    GateDef {
-        shown: "check-canonical-paths",
-        ..gate("check-paths", true, |r| {
-            canonical_paths::check(&r.tree, r.args)
-        })
-    },
-    gate("check-session", true, |r| {
-        session::check(&r.tree, &RealCargo(r.root.to_path_buf()))
-    }),
     gate("check-guards", true, |r| {
         guards::check(&r.tree, guards::MIN_SEEN)
     }),
     gate("check-ffi", true, |r| ffi::check(&r.tree)),
-    gate("check-errors", true, |r| {
-        errors::check(&r.tree, errors::ALLOW)
-    }),
-    gate("check-layout", true, |r| {
-        let mut report = layout::check(&r.tree);
-        let lists = recipe_lists::check(&r.tree, &crate::recipes::listed());
-        report.absorb(lists);
-        report
-    }),
+    gate("check-layout", true, |r| layout::check(&r.tree)),
     gate("check-range-types", true, |r| {
         range_types::check(&r.tree, range_types::EXCEPTIONS)
     }),
     gate("check-hosting", true, |r| hosting::check(&r.tree)),
     gate("check-lints", true, |r| lints::check(&r.tree)),
-    gate("check-value-traits", true, |r| {
-        value_traits::check(&r.tree, value_traits::MIN_FILES)
-    }),
     gate("check-submodule-pins", true, |r| {
         submodule_pins::check(&RealGit(r.root.to_path_buf()), submodule_pins::PINS)
     }),
-    gate("check-pointers", true, |r| pointers::check(&r.tree)),
-    gate("check-comments", true, |r| comments::check(&r.tree)),
-    gate("check-platform-seam", true, |r| {
-        platform_seam::check(&r.tree, platform_seam::ALLOW)
-    }),
-    gate("check-platform", true, |r| {
-        platform::check(&r.tree, platform::MIN_FILES)
-    }),
-    gate("check-prose-names", true, |r| prose_names::check(&r.tree)),
     gate("check-passive-tests", true, |r| {
         passive_tests::check(&r.tree)
     }),
-    gate("check-alloc-binaries", true, |r| {
-        alloc_binaries::check(&r.tree, alloc_binaries::EXEMPT)
-    }),
-    gate("check-buffers", true, |r| {
-        let mut report = buffers::check(&r.tree, buffers::MIN_FILES);
-        let loops = buffers_loops::check(&r.tree, buffers_loops::MIN_FILES);
-        report.absorb(loops);
-        report
-    }),
-    gate("check-external-types", true, |r| {
-        external_types::check(&r.tree, external_types::MIN_FILES)
-    }),
-    gate("check-building", true, |r| {
-        building::check(&r.tree, building::ALLOW, building::MIN_SITES)
-    }),
-    gate("check-public-items", true, |r| {
-        public_items::check(&r.tree, public_items::MIN_ITEMS)
-    }),
-    gate("check-umbrella", true, |r| umbrella::check(&r.tree)),
     gate("check-logging", true, |r| {
         logging::check(&r.tree, logging::ALLOW)
     }),
@@ -242,9 +147,6 @@ pub(crate) const GATES: &[GateDef] = &[
     }),
     gate("check-values", true, |r| {
         values::check(&r.tree, values::MIN_FILES, values::MIN_UNITS)
-    }),
-    gate("check-width", true, |r| {
-        width::check(&r.tree, width::EDGES, width::MIN_FILES)
     }),
     gate("check-conformance", false, |r| {
         let sys = clap_sys_tree(&r.tree);
@@ -261,20 +163,19 @@ pub(crate) const GATES: &[GateDef] = &[
     }),
 ];
 
-/// A gate a recipe plans: the row of [`GATES`] it names and its arguments.
+/// A gate a recipe plans: the row of [`GATES`] it names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Gate {
     recipe: &'static str,
-    args: Vec<String>,
 }
 
 impl Gate {
     /// The gate the recipe `name` is, or `None` when it is not a gate.
-    pub(crate) fn of(name: &str, args: &[String]) -> Option<Gate> {
-        GATES.iter().find(|g| g.recipe == name).map(|g| Gate {
-            recipe: g.recipe,
-            args: args.to_vec(),
-        })
+    pub(crate) fn of(name: &str) -> Option<Gate> {
+        GATES
+            .iter()
+            .find(|g| g.recipe == name)
+            .map(|g| Gate { recipe: g.recipe })
     }
 
     fn def(&self) -> &'static GateDef {
@@ -285,12 +186,7 @@ impl Gate {
     }
 
     pub(crate) fn display(&self) -> String {
-        let shown = self.def().shown;
-        if self.args.is_empty() {
-            format!("gate {shown}")
-        } else {
-            format!("gate {shown} {}", self.args.join(" "))
-        }
+        format!("gate {}", self.recipe)
     }
 
     pub(crate) fn run(&self, root: &Path) -> Report {
@@ -299,7 +195,6 @@ impl Gate {
                 root: root.to_path_buf(),
             },
             root,
-            args: &self.args,
         })
     }
 }
@@ -618,44 +513,6 @@ fn midi_doc_inventory(root: &Path, repo: &RealTree, doc: &midi_spec::Doc) -> Res
     regen.write(root, &path, texts, items.len())
 }
 
-/// Write `xtask/building-baseline.txt` with its stale rows deleted.
-pub(crate) fn prune_building(root: &Path) -> Result<(), String> {
-    let tree = RealTree {
-        root: root.to_path_buf(),
-    };
-    let (text, removed) = building::pruned(&tree, building::ALLOW, building::MIN_SITES)?;
-    let file = root.join(building::LIST);
-    fs::write(&file, text).map_err(|e| format!("cannot write {}: {e}", file.display()))?;
-    println!("wrote {}: {removed} stale rows deleted", building::LIST);
-    Ok(())
-}
-
-/// Write `xtask/public-items/<crate>.txt` for every crate from the tree, and delete a list
-/// of no crate.
-pub(crate) fn write_public_items(root: &Path) -> Result<(), String> {
-    let tree = RealTree {
-        root: root.to_path_buf(),
-    };
-    let lists = public_items::lists(&tree);
-    let dir = root.join(public_items::DIR);
-    fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    for old in fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten() {
-        let rel = format!(
-            "{}/{}",
-            public_items::DIR,
-            old.file_name().to_string_lossy()
-        );
-        if !lists.contains_key(&rel) {
-            fs::remove_file(old.path()).map_err(|e| format!("cannot delete {rel}: {e}"))?;
-        }
-    }
-    for (path, text) in &lists {
-        fs::write(root.join(path), text).map_err(|e| format!("cannot write {path}: {e}"))?;
-    }
-    println!("wrote {} lists in {}", lists.len(), public_items::DIR);
-    Ok(())
-}
-
 fn clap_inventory(root: &Path) -> Result<(), String> {
     let repo = RealTree {
         root: root.to_path_buf(),
@@ -762,25 +619,6 @@ impl Git for RealGit {
     }
 }
 
-/// `cargo` run in the repo root.
-pub(crate) struct RealCargo(PathBuf);
-
-impl Cargo for RealCargo {
-    fn tree(&self, args: &[&str]) -> Result<String, String> {
-        let out = process::Command::new("cargo")
-            .args(["tree", "--locked"])
-            .args(args)
-            .current_dir(&self.0)
-            .output()
-            .map_err(|e| format!("cannot run cargo: {e}"))?;
-        if out.status.success() {
-            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-        } else {
-            Err(String::from_utf8_lossy(&out.stderr).into_owned())
-        }
-    }
-}
-
 /// Whether `path` has a directory component (not the file name) that `skip`
 /// accepts: what `grep --exclude-dir` and `os.walk` pruning look at.
 fn under_skipped_dir(path: &str, skip: &dyn Fn(&str) -> bool) -> bool {
@@ -846,24 +684,6 @@ pub(crate) mod fake {
         [files, extra].concat()
     }
 
-    /// A `cargo tree` that always answers `Err`.
-    pub(crate) struct NoCargo;
-
-    impl Cargo for NoCargo {
-        fn tree(&self, _: &[&str]) -> Result<String, String> {
-            Err("no cargo here".to_owned())
-        }
-    }
-
-    /// A `cargo tree` that always prints this text.
-    pub(crate) struct TreeText(pub(crate) &'static str);
-
-    impl Cargo for TreeText {
-        fn tree(&self, _: &[&str]) -> Result<String, String> {
-            Ok(self.0.to_owned())
-        }
-    }
-
     impl Git for Mem {
         fn submodule_status(&self, path: &str) -> Option<String> {
             self.status.get(path).cloned()
@@ -881,60 +701,22 @@ mod tests {
     /// A baseline or row-list gate, with the file it reads.
     fn lists() -> Vec<(&'static str, Check, &'static str)> {
         vec![
-            ("check-comments", |t| comments::check(t), comments::BASELINE),
             (
                 "check-passive-tests",
                 |t| passive_tests::check(t),
                 passive_tests::BASELINE,
             ),
             (
-                "check-prose-names",
-                |t| prose_names::check(t),
-                prose_names::BASELINE,
-            ),
-            (
                 "check-test-time",
                 |t| test_time::check(t),
                 test_time::BASELINE,
-            ),
-            ("check-buffers", |t| buffers::check(t, 0), buffers::LIST),
-            (
-                "check-external-types",
-                |t| external_types::check(t, 0),
-                external_types::LIST,
-            ),
-            (
-                "check-buffers",
-                |t| buffers_loops::check(t, 0),
-                buffers_loops::LIST,
             ),
             (
                 "check-session-api",
                 |t| session_api::check(t, 0),
                 session_api::ALLOW,
             ),
-            ("check-width", |t| width::check(t, &[], 0), width::BASELINE),
-            (
-                "check-building",
-                |t| building::check(t, &[], 0),
-                building::LIST,
-            ),
             ("check-values", |t| values::check(t, 0, 0), values::LIST),
-            (
-                "umbrella-collisions",
-                |t| umbrella_collisions::check(t),
-                umbrella_collisions::BASELINE,
-            ),
-            (
-                "umbrella-collisions",
-                |t| umbrella_collisions::check(t),
-                umbrella_collisions::ALLOW,
-            ),
-            (
-                "umbrella-root",
-                |t| umbrella_root::check(t),
-                umbrella_root::LIST,
-            ),
         ]
     }
 

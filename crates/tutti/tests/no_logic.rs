@@ -3,8 +3,7 @@
 //! `src/lib.rs` must contain nothing but `pub use` and documentation. Logic
 //! that wires subsystems belongs in the crate that owns them, where
 //! every consumer gets it. Re-exporting items of other crates is fine;
-//! `cargo xtask check-umbrella` holds that no crate is re-exported whole and
-//! no item sits at two paths.
+//! No crate is re-exported whole and no item sits at two paths.
 //!
 //! So the failure mode is specific and it is one `fn build()` away: someone
 //! adds a small convenience constructor here because it is the crate that can
