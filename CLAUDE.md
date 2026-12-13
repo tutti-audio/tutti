@@ -12,6 +12,23 @@ it only when your public API exposes its types), a newtype where a value crosses
 configuration. A rule below exists because it
 protects an invariant the compiler and clippy cannot see.
 
+## Frozen
+
+tutti is frozen: its code takes no change until the owner reopens it for adoption of the
+split crates. New work on a split piece goes to its own repository under the `tutti-audio`
+GitHub organization:
+
+- `tutti-rt`: the `tutti-rt-*` crates (scope, seq, claim, gauge, parker, bells, panic,
+  atomic-cell, capped-vec, id, main-thread and the rest); there is no umbrella `tutti_rt`.
+- `tutti-units`: `tutti-units`, `tutti-units-derive`, `tutti-music`, `tutti-tempo`,
+  `tutti-curve`, `tutti-param` and `tutti-test-support`.
+- `tutti-buffers`.
+- `tutti-midi-spec` (the spec crates: `tutti-ump`, `tutti-midi1`, `tutti-midi-ci`, ...) and
+  `tutti-midi` (the policy and I/O crates).
+
+The rules below name the split crates' paths. tutti's code still has the shapes from before
+the split until it adopts them.
+
 ## Commands
 
 `cargo xtask <recipe>` wraps everything (`cargo xtask help`; `--dry-run` prints the
@@ -83,8 +100,8 @@ or clippy already enforces is not a gate. The gates are `check-guards`, `check-f
   nothing panicked, or compares a value with the function that computed it
   (`cargo xtask check-passive-tests`).
 - **A test never asserts wall-clock time.** A timing rule (deadline, stall, timeout,
-  debounce) is a type whose methods take the `now` (`tutti_platform::Deadline`), and its test
-  passes constructed instants. A real-time limit in a test only guards a hang: generous,
+  debounce) is a type whose methods take the `now`, and its test passes constructed
+  instants. A real-time limit in a test only guards a hang: generous,
   asserting completion, never speed. A sleep never stands in for waiting on the event. Speed
   is a bench (`cargo xtask check-test-time`).
 - **Never weaken a test to make it pass.** Fix the bug, or report the failure and its cause.
@@ -162,8 +179,8 @@ or clippy already enforces is not a gate. The gates are `check-guards`, `check-f
 
 - Never allocate, free, lock or wait on the audio thread. A full queue is counted, never
   waited on.
-- A collection the audio thread fills is a `tutti_rt::CappedVec`, its cap set on the control
-  side when it is built (or an inline `tutti_rt::RtVec<T, N>`); a push past it is refused and
+- A collection the audio thread fills is a `tutti_rt_capped_vec::CappedVec`, its cap set on
+  the control side when it is built (or an inline `arrayvec::ArrayVec<T, N>`); a push past it is refused and
   counted, and an owned item a full collection refuses comes back to the caller
   (`push_within_capacity`). Never a `Vec` or `VecDeque` whose room a `with_capacity` or
   `reserve` elsewhere promises.
@@ -173,7 +190,7 @@ or clippy already enforces is not a gate. The gates are `check-guards`, `check-f
   lock or write a file. What it reports is a count an app can act on; what it logs goes only
   through `Io::log`.
 - Non-scalar state reaches the audio thread through `tutti_rt::{Publisher, Reader, Loan}`;
-  scalars use `Param<U>`. Nothing the audio thread reads is an `ArcSwap`. Register a
+  scalars use `tutti_param::Param<U>`. Nothing the audio thread reads is an `ArcSwap`. Register a
   `Reader` on the control side where the reader is built and lend once per block; never keep
   a `Loan` across blocks.
 - The audio thread never holds an owning handle to published state and never frees it.
@@ -192,8 +209,7 @@ or clippy already enforces is not a gate. The gates are `check-guards`, `check-f
   streamer, a take's pump, OS edges, sensing, the bells' tick), on the session's own
   executor, which the app never sees. A blocking OS wait or a priority loop is
   `Executor::spawn_dedicated`; a future keeps a `Timer`, never an `Executor`.
-- Nothing else starts an OS thread: `clippy.toml` refuses `std::thread` starts and
-  `tutti_platform::spawn_named`. A start that stays carries an `#[expect]` with its reason;
+- Nothing else starts an OS thread: `clippy.toml` refuses `std::thread` starts. A start that stays carries an `#[expect]` with its reason;
   test code allows the lint at its root. An `Executor` is a required argument below the
   session, which creates the one executor.
 
@@ -206,10 +222,10 @@ stated where the value is declared:
 - **Wanted** is one record on the writer's side, read without asking the target. A read
   answers wanted, else applied.
 - **The carrier follows the value's kind.** A level goes in a latest-per-key carrier
-  (`tutti_rt::SeqSlotsWriter` and its reader, or a `DirtySet` over cells). A command or a
+  (`tutti_rt_seq::SeqSlotsWriter` and its reader, or a `DirtySet` over cells). A command or a
   timed stream goes in an ordered queue that refuses at the call by name or counts what it
   drops. A carrier never waits.
-- **Applied**, where something reads it, is a `tutti_rt::Generation` taken at the call and
+- **Applied**, where something reads it, is a `tutti_rt_seq::Generation` taken at the call and
   compared with `has_reached`. The holder of the reader publishes it after the target's own
   call returns; it is never read off the carrier. A reply that carries a value names the ask
   it answers.
@@ -227,16 +243,14 @@ stated where the value is declared:
   (`clippy::undocumented_unsafe_blocks`).
 - Plugin FFI `unsafe` lives only in `tutti-clap-ffi`, `tutti-vst3-ffi`, `tutti-au-ffi` and
   `tutti-vst2-ffi`; the process edge's in `tutti-plugin-ipc-ffi`; MIDI's OS calls in
-  `tutti-alsa-ffi`, `tutti-coremidi-ffi`, `tutti-winmm-ffi` and `tutti-winmidi2-ffi`; the OS
-  calls (clock, thread priority, main-thread detection, denormal control) in
-  `tutti-platform`. Everything above them forbids `unsafe`. Test-only `unsafe` is
-  `tutti-fixtures`'.
-- Time, threads, thread priority, the main thread and denormal control come from
-  `tutti-platform`, which names no tutti crate. `clippy.toml` refuses std's `Instant` and
-  `SystemTime::now`: `tutti_platform::Instant` reads the browser's clock on the web, where
-  std's panics.
-- New lock-free or `unsafe` runtime structure goes in `tutti-rt` with a loom model that runs
-  the shipped code. A third-party lock-free crate may be named directly by its user.
+  `tutti-alsa-ffi`, `tutti-coremidi-ffi`, `tutti-winmm-ffi` and `tutti-winmidi2-ffi`; the main
+  thread marker's in `tutti-rt-main-thread`. Everything above them forbids `unsafe`. Test-only
+  `unsafe` is `tutti-fixtures`'.
+- Time is `web_time::Instant`: `clippy.toml` refuses std's `Instant` and `SystemTime::now`,
+  and std's `Instant` panics on the web. Thread priority is the `thread-priority` crate and
+  denormal control is `flush_denormals::with_no_denormals`.
+- New lock-free or `unsafe` runtime structure goes in a `tutti-rt-*` crate of the tutti-rt
+  repository with a loom model that runs the shipped code. A third-party lock-free crate may be named directly by its user.
 - A C string or array read out of a foreign struct is bounded by the field's size. Store-load
   pairs use `SeqCst` fences, not `SeqCst` accesses. Memory another thread or process may
   write at the same time is read and written through atomics, never a plain copy.
@@ -246,22 +260,24 @@ stated where the value is declared:
 
 Use the type of the crate that owns the thing; review catches a hand-rolled copy.
 
-- A reading the audio thread writes and any thread reads is a `tutti_rt::Gauge<U>` (latest
-  value) or `Counter<U>` (a cumulative count that saturates); a count with many writers is a
-  `Tally<U>`. A count of lost events is a `Counter<Losses>` (`tutti_units::Losses`),
+- A reading the audio thread writes and any thread reads is a `tutti_rt_gauge::Gauge<U>`
+  (latest value) or `Counter<U>` (a cumulative count that saturates); a count with many
+  writers is a `Tally<U>`. A count of lost events is a `Counter<Losses>` (`tutti_units::Losses`),
   cumulative, never reset on read.
 - A refusable push returns `tutti_rt::PushError { Full, Disconnected }`.
-- A thread's wake-up is `tutti_rt::parker()`; a future's wake-up is a `tutti_rt::Bell` from
-  the session's `Bells`. An app names neither.
-- A value the audio thread must never drop holds a `tutti_rt::ControlDrop`.
+- A thread's wake-up is `tutti_rt_parker::parker()`; a future's wake-up is a
+  `tutti_rt_bells::Bell` from the session's `Bells`, awaited with `Listener::notified`. An app
+  names neither.
+- A value the audio thread must never drop holds a `tutti_rt_scope::ControlDrop`.
 - A lock is `tutti_rt::{Mutex, RwLock, Condvar}`: it recovers a poisoned lock and, in a debug
   build, panics on a wait inside an `RtScope`. `clippy.toml` refuses std's; a crate below
   `tutti-rt` or a test plugin allows the lint at its root with the reason.
-- A value the audio thread reads whole is a `tutti_rt::AtomicCell<T>` over an `AtomicWord`
-  (`#[derive(AtomicWord)]`); a node declares it in `declare_params!`'s `settings` block. An
+- A value the audio thread reads whole is a `tutti_rt_atomic_cell::AtomicCell<T>` over an
+  `AtomicWord` (`#[derive(AtomicWord)]`); a node declares it in `declare_params!`'s `settings` block. An
   atomic float is `atomic_float::AtomicF32`/`AtomicF64`.
-- A foreign callback runs in a `tutti_rt::PanicTally` (it may run again) or a `Fuse` (its
-  owner stops after one panic), never a bare `catch_unwind` (`cargo xtask check-guards`).
+- A foreign callback runs in a `tutti_rt_panic::PanicTally` (it may run again) or a `Fuse`
+  (its owner stops after one panic), never a bare `catch_unwind` (`cargo xtask check-guards`).
+  A panic's text is `tutti_rt_panic::panic_message`.
 - Beats become frames only through `tutti_units::FramesPerBeat`; nothing writes
   `beat * rate * 60 / bpm`. A span of frames is `Samples`; processing latency is
   `tutti_units::Latency` and a ring-out is `Tail`, never a `Samples` a node means as one.
@@ -279,10 +295,11 @@ Use the type of the crate that owns the thing; review catches a hand-rolled copy
   named converters.
 - Types stop at C ABI, IPC and wire boundaries; say why in a comment there. Add a unit only
   for a distinct range or a distinct algebra.
-- A range-checked type has the `MidiChannel` shape, written with `#[derive(Ranged)]`:
-  `new(raw) -> Option` (never clamps), `get`, `From<Self> for Raw`, `TryFrom<Raw>` agreeing
-  with `new`, serde through `try_from`; no public field, no infallible `From<Raw>`. Test it
-  with `tutti_fixtures::check_range_contract`. A value type that is not range-checked also
+- A range-checked type has the `tutti_midi1::MidiChannel` shape, written with `#[derive(Unit)]`
+  and `#[unit(range(..))]` (`tutti-units-derive`): `new(raw) -> Option` (a `const fn`, never
+  clamps; a literal is `new(x).unwrap()`, there is no `of`), `get`, `From<Self> for Raw`,
+  `TryFrom<Raw>` agreeing with `new`, serde through `try_from`; no public field, no
+  infallible `From<Raw>`. Test it with `tutti_test_support::check_range_contract`. A value type that is not range-checked also
   refuses NaN and infinity in `new`, with a test. `cargo xtask check-range-types` refuses a
   plain derived `Deserialize` on a private field.
 - Make a wrong value unwritable before adding a runtime check for it.
@@ -301,7 +318,7 @@ Use the type of the crate that owns the thing; review catches a hand-rolled copy
 
 ### Plugins
 
-- A main-thread entry takes a `tutti_platform::MainThreadMarker`; holding one is the proof.
+- A main-thread entry takes a `tutti_rt_main_thread::MainThreadMarker`; holding one is the proof.
 - A format host is a `Loaded` typestate whose `activate` splits a plugin into a realtime
   `Processor` and a main-thread `Controller`. The plugin-server is one
   `Server<L: OutOfProcess>`; VST2 is not hosted out of process.
