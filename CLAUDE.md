@@ -189,13 +189,13 @@ or clippy already enforces is not a gate. The gates are `check-guards`, `check-f
 - The audio thread never calls `tracing`, `log` or a print macro: a subscriber may allocate,
   lock or write a file. What it reports is a count an app can act on; what it logs goes only
   through `Io::log`.
-- Non-scalar state reaches the audio thread through `tutti_rt::{Publisher, Reader, Loan}`;
+- Non-scalar state reaches the audio thread through `arc_lend::{Publisher, Reader, Loan}`;
   scalars use `tutti_param::Param<U>`. Nothing the audio thread reads is an `ArcSwap`. Register a
   `Reader` on the control side where the reader is built and lend once per block; never keep
   a `Loan` across blocks.
 - The audio thread never holds an owning handle to published state and never frees it.
   `publish` and `Collector::tick` are control-thread only. A published cell has one adopter,
-  its owner's `tutti_rt::Collector`; a cell built for one node's reader alone has no owner
+  its owner's `arc_lend::Collector`; a cell built for one node's reader alone has no owner
   and is dropped on the control side (`ControlDrop`).
 
 ### Work off the audio thread
@@ -264,12 +264,12 @@ Use the type of the crate that owns the thing; review catches a hand-rolled copy
   (latest value) or `Counter<U>` (a cumulative count that saturates); a count with many
   writers is a `Tally<U>`. A count of lost events is a `Counter<Losses>` (`tutti_units::Losses`),
   cumulative, never reset on read.
-- A refusable push returns `tutti_rt::PushError { Full, Disconnected }`.
+- A refusable push returns `std::sync::mpsc::TrySendError<T>`: the refused item comes back.
 - A thread's wake-up is `tutti_rt_parker::parker()`; a future's wake-up is a
   `tutti_rt_bells::Bell` from the session's `Bells`, awaited with `Listener::notified`. An app
   names neither.
 - A value the audio thread must never drop holds a `tutti_rt_scope::ControlDrop`.
-- A lock is `tutti_rt::{Mutex, RwLock, Condvar}`: it recovers a poisoned lock and, in a debug
+- A lock is `tutti_rt_lock::{Mutex, RwLock, Condvar}`: it recovers a poisoned lock and, in a debug
   build, panics on a wait inside an `RtScope`. `clippy.toml` refuses std's; a crate below
   `tutti-rt` or a test plugin allows the lint at its root with the reason.
 - A value the audio thread reads whole is a `tutti_rt_atomic_cell::AtomicCell<T>` over an
