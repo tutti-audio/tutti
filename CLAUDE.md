@@ -209,9 +209,14 @@ or clippy already enforces is not a gate. The gates are `check-guards`, `check-f
   streamer, a take's pump, OS edges, sensing, the bells' tick), on the session's own
   executor, which the app never sees. A blocking OS wait or a priority loop is
   `Executor::spawn_dedicated`; a future keeps a `Timer`, never an `Executor`.
-- Nothing else starts an OS thread: `clippy.toml` refuses `std::thread` starts. A start that stays carries an `#[expect]` with its reason;
-  test code allows the lint at its root. An `Executor` is a required argument below the
-  session, which creates the one executor.
+- Who starts a thread depends on the crate. A pure (sans-IO) crate starts none. An I/O crate
+  (`tutti-midi-os`, `tutti-network-midi-udp`) starts one only where the OS or the protocol
+  needs something waiting (a descriptor to poll, a run loop, a socket with timers): it owns
+  that thread, names it and joins it on `Drop`, and its API has no thread, loop or spawn
+  hook. Inside tutti, work runs on the session's executor: `clippy.toml` refuses other
+  `std::thread` starts (a start that stays carries an `#[expect]` with its reason; test code
+  allows the lint at its root), and an `Executor` is a required argument below the session,
+  which creates the one executor.
 
 ### Wanted and applied
 
