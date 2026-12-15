@@ -200,23 +200,43 @@ or clippy already enforces is not a gate. The gates are `check-guards`, `check-f
 
 ### Work off the audio thread
 
+How a crate waits and who starts its threads depends on its layer.
+
+**A pure (sans-IO) crate** (the spec crates, `tutti-network-midi`'s machines):
+
+- It never waits and starts no thread. A machine takes the time it is given and reports its
+  next `deadline()`; the caller decides when to call again.
+
+**An I/O crate** (the OS bindings in `tutti-midi-platform`, `tutti-midi-os`,
+`tutti-network-midi-udp`) is a synchronous library in std's shape:
+
+- A read never waits (`next_event`, as `try_recv`); `Builder::notify` wakes the caller.
+- A call may block only where the OS makes the wait part of the operation (a close that
+  waits for the OS's reply, a step the OS refuses until another process finishes), and then
+  only up to a bound the caller can set, as `TcpStream::connect_timeout` does. The doc says
+  what it waits for, the bound, and the error at the bound. A caller that must not block
+  runs the call on a thread of its own, unless the OS ties the call to one thread (the main
+  thread), which the doc then says.
+- It starts a thread only where the OS or the protocol needs something waiting (a
+  descriptor to poll, a run loop, a socket with timers): it owns that thread, names it and
+  joins it on `Drop`, and its API has no thread, loop or spawn hook.
+
+**tutti itself** (the session and everything below it in this repository):
+
 - The app runs the work it asks for. A load, an analysis, a scan or a bounce is an inert
   value the app runs (`run(self)`, or `run(self, main)` where the OS needs the main thread).
   A wait for a device's or the plugin server's answer is a std `Future` that tutti's input or
   IPC path fills; a wait that ends only on a time is a value with `poll(.., now)` and
-  `deadline()`. tutti offers no blocking call beside these.
+  `deadline()`. tutti offers no blocking call beside these; a blocking call of an I/O crate
+  is wrapped in one of them.
 - tutti runs only the work that keeps pace with the audio thread or the hardware (the
   streamer, a take's pump, OS edges, sensing, the bells' tick), on the session's own
   executor, which the app never sees. A blocking OS wait or a priority loop is
   `Executor::spawn_dedicated`; a future keeps a `Timer`, never an `Executor`.
-- Who starts a thread depends on the crate. A pure (sans-IO) crate starts none. An I/O crate
-  (`tutti-midi-os`, `tutti-network-midi-udp`) starts one only where the OS or the protocol
-  needs something waiting (a descriptor to poll, a run loop, a socket with timers): it owns
-  that thread, names it and joins it on `Drop`, and its API has no thread, loop or spawn
-  hook. Inside tutti, work runs on the session's executor: `clippy.toml` refuses other
-  `std::thread` starts (a start that stays carries an `#[expect]` with its reason; test code
-  allows the lint at its root), and an `Executor` is a required argument below the session,
-  which creates the one executor.
+- Work runs on the session's executor: `clippy.toml` refuses other `std::thread` starts (a
+  start that stays carries an `#[expect]` with its reason; test code allows the lint at its
+  root), and an `Executor` is a required argument below the session, which creates the one
+  executor.
 
 ### Wanted and applied
 
