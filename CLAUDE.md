@@ -372,6 +372,13 @@ Use the type of the crate that owns the thing; review catches a hand-rolled copy
 - `tutti` is a facade and holds no logic: a piece with one owner goes to that crate, a piece
   composing several goes to `tutti-session`. A pure algorithm over `tutti_buffers` views goes
   in `tutti-dsp`.
+- Crate boundaries: a crate is one concept or one coherent family, never a bag (no `core`,
+  `common` or `util` crate). A small crate exists for a concept two families share; a helper
+  with one family of users lives in that family. A figure lives with the algorithm that
+  designs it and a policy with the algorithm that chooses it (a one-pole coefficient is
+  `tutti-dsp-one-pole`'s; an oscillator clamps its own increment to `PhaseIncrement::NYQUIST`).
+  A lower crate gets only what is about its own types: `tutti-units` holds quantities, their
+  ranges and the conversions between them, `tutti-buffers` the views and a block's shape.
 - A refactor removes the shape it replaces: no alias, shim or `#[deprecated]` twin. A rename
   or removal whose callers are not updated in the same PR is recorded with its callers and
   applied later in one bulk update.
