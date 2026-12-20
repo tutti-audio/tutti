@@ -179,9 +179,12 @@ or clippy already enforces is not a gate. The gates are `check-guards`, `check-f
 
 - Never allocate, free, lock or wait on the audio thread. A full queue is counted, never
   waited on.
-- A collection the audio thread fills is an inline `arrayvec::ArrayVec<T, N>`; a push past
-  it is refused and counted, and an owned item a full collection refuses comes back to the
-  caller (`try_push`). Never a `Vec` or `VecDeque` whose room a `with_capacity` or
+- A collection the audio thread fills has its capacity fixed before the audio thread touches
+  it: an inline `arrayvec::ArrayVec<T, N>`, or, where the capacity is known only at run time,
+  a crate's private wrapper over a `Vec` allocated to its capacity on the control side and
+  pushed only while `len < capacity` (to be replaced by std's `Vec::push_within_capacity` once
+  stable). A push past it is refused and counted, and an owned item a full collection refuses
+  comes back to the caller. Never a bare `Vec` or `VecDeque` whose room a `with_capacity` or
   `reserve` elsewhere promises.
 - Every loop on the audio thread (a search, a peak scan, a drain) has a bound fixed when the
   node is built.
