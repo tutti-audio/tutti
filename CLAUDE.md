@@ -18,8 +18,8 @@ tutti is frozen: its code takes no change until the owner reopens it for adoptio
 split crates. New work on a split piece goes to its own repository under the `tutti-audio`
 GitHub organization:
 
-- `tutti-rt`: the `tutti-rt-*` crates (scope, seq, claim, gauge, parker, bells, panic,
-  atomic-cell, capped-vec, id, main-thread and the rest); there is no umbrella `tutti_rt`.
+- `tutti-rt`: the `tutti-rt-*` crates (scope, seqlock, slot, notify, metrics, log, panic,
+  request-flags, main-thread, lock); there is no umbrella `tutti_rt`.
 - `tutti-units`: `tutti-units`, `tutti-units-derive`, `tutti-music`, `tutti-tempo`,
   `tutti-curve`, `tutti-param` and `tutti-test-support`.
 - `tutti-buffers`.
@@ -112,7 +112,7 @@ or clippy already enforces is not a gate. The gates are `check-guards`, `check-f
   a fixed seed and an inline PRNG.
 - **Integration tests of an area share one binary** (`tests/<area>/main.rs`, one `mod` per
   file) that installs `tutti_fixtures::RtAllocCheck`: a render prepared `Realtime` (the
-  executor, `Direct`, `drive_input`) runs inside an `RtScope`, so an allocation or free
+  executor, `Direct`, `drive_input`) runs inside a `RealtimeScope`, so an allocation or free
   aborts the test. A render prepared `Offline` may block and allocate. A file is its own
   binary only for a different allocator, `harness = false`, or `cfg(loom)`.
 - **A guarantee a doc or comment states has a test that fails when the code stops giving
@@ -179,10 +179,9 @@ or clippy already enforces is not a gate. The gates are `check-guards`, `check-f
 
 - Never allocate, free, lock or wait on the audio thread. A full queue is counted, never
   waited on.
-- A collection the audio thread fills is a `tutti_rt_capped_vec::CappedVec`, its cap set on
-  the control side when it is built (or an inline `arrayvec::ArrayVec<T, N>`); a push past it is refused and
-  counted, and an owned item a full collection refuses comes back to the caller
-  (`push_within_capacity`). Never a `Vec` or `VecDeque` whose room a `with_capacity` or
+- A collection the audio thread fills is an inline `arrayvec::ArrayVec<T, N>`; a push past
+  it is refused and counted, and an owned item a full collection refuses comes back to the
+  caller (`try_push`). Never a `Vec` or `VecDeque` whose room a `with_capacity` or
   `reserve` elsewhere promises.
 - Every loop on the audio thread (a search, a peak scan, a drain) has a bound fixed when the
   node is built.
@@ -247,10 +246,10 @@ stated where the value is declared:
 - **Wanted** is one record on the writer's side, read without asking the target. A read
   answers wanted, else applied.
 - **The carrier follows the value's kind.** A level goes in a latest-per-key carrier
-  (`tutti_rt_seq::SeqSlotsWriter` and its reader, or a `DirtySet` over cells). A command or a
+  (`tutti_rt_seqlock::SeqSlotsWriter` and its reader, or a `DirtySet` over cells). A command or a
   timed stream goes in an ordered queue that refuses at the call by name or counts what it
   drops. A carrier never waits.
-- **Applied**, where something reads it, is a `tutti_rt_seq::Generation` taken at the call and
+- **Applied**, where something reads it, is a `tutti_rt_seqlock::Generation` taken at the call and
   compared with `has_reached`. The holder of the reader publishes it after the target's own
   call returns; it is never read off the carrier. A reply that carries a value names the ask
   it answers.
@@ -285,24 +284,24 @@ stated where the value is declared:
 
 Use the type of the crate that owns the thing; review catches a hand-rolled copy.
 
-- A reading the audio thread writes and any thread reads is a `tutti_rt_gauge::Gauge<U>`
+- A reading the audio thread writes and any thread reads is a `tutti_rt_metrics::Gauge<U>`
   (latest value) or `Counter<U>` (a cumulative count that saturates); a count with many
-  writers is a `Tally<U>`. A count of lost events is a `Counter<Losses>` (`tutti_units::Losses`),
+  writers is a `SharedCounter<U>`. A count of lost events is a `Counter<Losses>` (`tutti_units::Losses`),
   cumulative, never reset on read.
 - A refusable push returns `std::sync::mpsc::TrySendError<T>`: the refused item comes back.
-- A thread's wake-up is `tutti_rt_parker::parker()`; a future's wake-up is a
-  `tutti_rt_bells::Bell` from the session's `Bells`, awaited with `Listener::notified`. An app
+- A thread's wake-up is std's `thread::park` and `Thread::unpark`; a future's wake-up is a
+  `tutti_rt_notify::Notifier` from the session's `Notifiers`, awaited with `Listener::notified`. An app
   names neither.
 - A value the audio thread must never drop holds a `tutti_rt_scope::ControlDrop`.
 - A lock is `tutti_rt_lock::{Mutex, RwLock, Condvar}`: it recovers a poisoned lock and, in a debug
-  build, panics on a wait inside an `RtScope`. `clippy.toml` refuses std's; a crate below
+  build, panics on a wait inside a `RealtimeScope`. `clippy.toml` refuses std's; a crate below
   `tutti-rt` or a test plugin allows the lint at its root with the reason.
-- A value the audio thread reads whole is a `tutti_rt_atomic_cell::AtomicCell<T>` over an
-  `AtomicWord` (`#[derive(AtomicWord)]`); a node declares it in `declare_params!`'s `settings` block. An
+- A value the audio thread reads whole is an `atomic::Atomic<T>` over a `bytemuck::NoUninit`
+  (`#[derive(NoUninit)]`), checked lock-free by `const { assert!(Atomic::<T>::is_lock_free()) }`; a node declares it in `declare_params!`'s `settings` block. An
   atomic float is `atomic_float::AtomicF32`/`AtomicF64`.
-- A foreign callback runs in a `tutti_rt_panic::PanicTally` (it may run again) or a `Fuse`
+- A foreign callback runs in a `tutti_rt_panic::PanicCounter` (it may run again) or a `Fuse`
   (its owner stops after one panic), never a bare `catch_unwind` (`cargo xtask check-guards`).
-  A panic's text is `tutti_rt_panic::panic_message`.
+  A panic's text is `tutti_rt_panic::Payload::message`.
 - Beats become frames only through `tutti_units::FramesPerBeat`; nothing writes
   `beat * rate * 60 / bpm`. A span of frames is `Samples`; processing latency is
   `tutti_units::Latency` and a ring-out is `Tail`, never a `Samples` a node means as one.
