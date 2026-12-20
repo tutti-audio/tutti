@@ -326,9 +326,11 @@ Use the type of the crate that owns the thing; review catches a hand-rolled copy
   and `#[unit(range(..))]` (`tutti-units-derive`): `new(raw) -> Option` (a `const fn`, never
   clamps; a literal is `new(x).unwrap()`, there is no `of`), `get`, `From<Self> for Raw`,
   `TryFrom<Raw>` agreeing with `new`, serde through `try_from`; no public field, no
-  infallible `From<Raw>`. Test it with `tutti_test_support::check_range_contract`. A value type that is not range-checked also
-  refuses NaN and infinity in `new`, with a test. `cargo xtask check-range-types` refuses a
-  plain derived `Deserialize` on a private field.
+  infallible `From<Raw>`. Test it with `tutti_test_support::check_range_contract`. A plain quantity with arithmetic
+  (`Hz`, `Db`, `Gain`, `Seconds`, `Beat`) has a total `new`, since its arithmetic can make a
+  NaN anyway; NaN and infinity are refused where a value enters from outside (serde, parsing,
+  a foreign or app-supplied value) through its `finite` constructor, with a test.
+  `cargo xtask check-range-types` refuses a plain derived `Deserialize` on a private field.
 - Make a wrong value unwritable before adding a runtime check for it.
 
 ### Edges and buffers
