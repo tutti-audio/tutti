@@ -274,8 +274,8 @@ stated where the value is declared:
 - Time is `web_time::Instant`: `clippy.toml` refuses std's `Instant` and `SystemTime::now`,
   and std's `Instant` panics on the web. Thread priority is the `thread-priority` crate and
   denormal control is `flush_denormals::with_no_denormals`.
-- New lock-free or `unsafe` runtime structure goes in a `tutti-rt-*` crate of the tutti-rt
-  repository with a loom model that runs the shipped code. A third-party lock-free crate may be named directly by its user.
+- New lock-free or `unsafe` runtime structure has a loom model that runs the shipped code. A
+  third-party lock-free crate may be named directly by its user.
 - A C string or array read out of a foreign struct is bounded by the field's size. Store-load
   pairs use `SeqCst` fences, not `SeqCst` accesses. Memory another thread or process may
   write at the same time is read and written through atomics, never a plain copy.
