@@ -383,6 +383,11 @@ Use the type of the crate that owns the thing; review catches a hand-rolled copy
   `tutti-dsp-one-pole`'s; an oscillator clamps its own increment to `PhaseIncrement::NYQUIST`).
   A lower crate gets only what is about its own types: `tutti-units` holds quantities, their
   ranges and the conversions between them, `tutti-buffers` the views and a block's shape.
+- A crate never works around a lower one. What belongs below (a fact about the lower crate's
+  types, a table from a spec or SDK header, a conversion's inverse, a missing method, a call
+  sequence every caller repeats) is added there, in its own repository when it lives in one; the
+  upper crate takes the new revision and deletes its copy. A workaround above makes the upper
+  crate a second owner of the lower one's facts, and the crates go flat.
 - A refactor removes the shape it replaces: no alias, shim or `#[deprecated]` twin. A rename
   or removal whose callers are not updated in the same PR is recorded with its callers and
   applied later in one bulk update.
