@@ -240,14 +240,14 @@ How a crate waits and who starts its threads depends on its layer.
   root), and an `Executor` is a required argument below the session, which creates the one
   executor.
 
-### Wanted and applied
+### Set and applied
 
-A value one side wants and something else carries to where it takes effect (a plugin
+A value one side sets and something else carries to where it takes effect (a plugin
 parameter, a setting, a staged session value, a request to a device) follows one pattern,
 stated where the value is declared:
 
-- **Wanted** is one record on the writer's side, read without asking the target. A read
-  answers wanted, else applied.
+- **Set** is one record on the writer's side, read without asking the target. A value set and
+  not yet applied is **pending**. A read answers the pending value, else the applied one.
 - **The carrier follows the value's kind.** A level goes in a latest-per-key carrier
   (`tutti_rt_seqlock::SeqSlotsWriter` and its reader, or a `DirtySet` over cells). A command or a
   timed stream goes in an ordered queue that refuses at the call by name or counts what it
@@ -259,7 +259,7 @@ stated where the value is declared:
 - **A loss is counted where it happens, and named.** A level the carrier lost is owed and
   sent again; a level the target refused is given up with a named notice; a reset ends an
   epoch and nothing from an earlier one is sent again.
-- **A read or a save states what is not yet applied** beside its result, and a load replays
+- **A read or a save states what is pending** beside its result, and a load replays
   it. It never waits for a carrier: a synchronous entry, a fork or an undriven graph has
   none.
 
