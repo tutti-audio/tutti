@@ -405,8 +405,11 @@ Use the type of the crate that owns the thing; review catches a hand-rolled copy
   format of its own and no format crate (`serde_json`) as a normal dependency.
 - Errors implement `std::error::Error` (`thiserror` or by hand); `map_err(|_| ..)` keeps the
   cause.
-- Logging is `tracing`: a library never installs a subscriber, and nothing prints
-  (`println!`/`eprintln!`) outside a `main` (`cargo xtask check-logging`).
+- A library reports by value and never logs: what an app could act on is a `Result`, a field
+  beside the result, or a count, never a `tracing` or `log` event. A failure inside `Drop` is
+  returned by the explicit call (`close`, `teardown`) and the drop itself stays silent, as
+  std's `File` does. Nothing prints (`println!`/`eprintln!`) outside a `main`
+  (`cargo xtask check-logging`).
 - A frame is one value per channel, a sample is one value; an algorithm uses the theory name,
   a spec keeps its own.
 - A comment states what the code does and the invariant it holds, in the present tense. No
