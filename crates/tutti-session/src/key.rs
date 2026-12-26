@@ -117,6 +117,12 @@ impl<C: Any, Id: NodeId> Key<C, Id> {
     }
 }
 
+impl<C: Any, Id: NodeId> From<Key<C, Id>> for AnyKey<Id> {
+    fn from(key: Key<C, Id>) -> Self {
+        key.any()
+    }
+}
+
 impl<C, Id: Clone> Clone for Key<C, Id> {
     fn clone(&self) -> Self {
         Self::new(self.id.clone())

@@ -55,7 +55,7 @@ fn a_wire_to_a_node_that_the_patch_leaves_out() {
     let error = refuse((level_node(1, 5.0), wire(level(1), add(1))));
     assert_eq!(
         error.to_string(),
-        "a wire names AddControls 1, which is not in the patch"
+        "the patch names AddControls 1, but has no such node"
     );
 }
 

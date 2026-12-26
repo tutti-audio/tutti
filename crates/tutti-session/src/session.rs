@@ -11,6 +11,7 @@ use crate::key::{AnyKey, Key, NodeId};
 use crate::nodes::{AnyControls, Nodes, PatchError};
 use crate::patch::IntoPatch;
 use crate::transport::{SharedTransport, TransportControls};
+use crate::values::SavedValues;
 
 /// A running graph that follows the descriptions an app gives it.
 ///
@@ -68,7 +69,7 @@ impl<Id: NodeId> Session<Id> {
         let mut controls = lock(&self.0.controls);
         // The app can have set a value since the new nodes were built. From here on it finds the new
         // controls, and the renderer gets no new node before the state is unlocked.
-        nodes.keep_latest_values(&changed);
+        nodes.set_values(&plan, &changed);
         for key in changed.removed.keys() {
             controls.remove(key);
         }
@@ -101,6 +102,20 @@ impl<Id: NodeId> Session<Id> {
             controls.downcast_ref::<C>().cloned()
         });
         controls.ok_or(UnknownNode(key))
+    }
+
+    /// Returns the values that the parameters of the node at `key` have now, to save them.
+    ///
+    /// [`values`](crate::values) sets them again.
+    ///
+    /// # Errors
+    ///
+    /// [`UnknownNode`], if the last patch has no node at `key`.
+    pub fn values(&self, key: impl Into<AnyKey<Id>>) -> Result<SavedValues, UnknownNode<Id>> {
+        let key = key.into();
+        let controls = lock(&self.0.controls).get(&key).cloned();
+        let values = controls.map(|controls| SavedValues::read(&controls.list()));
+        values.ok_or(UnknownNode(key))
     }
 }
 

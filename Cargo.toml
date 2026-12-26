@@ -39,5 +39,8 @@ tutti-timeline = { git = "https://github.com/tutti-audio/tutti-timeline", rev = 
 tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39", version = "0.1.0" }
 
 arc-lend = "0.2.4"
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 thiserror = "2"
 

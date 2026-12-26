@@ -175,6 +175,7 @@ fn what_a_patch_calls_may_read_the_session() {
     let patch = || {
         let build = |reads: &Reads| {
             let _ = reads.0.controls(level(1));
+            let _ = reads.0.values(level(1));
             Level::new(2.0)
         };
         (

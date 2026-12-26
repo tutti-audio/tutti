@@ -13,6 +13,7 @@ use tutti_param::{Controls, NamedParam, ParamCell};
 
 use crate::key::{AnyKey, NodeId};
 use crate::patch::{AddNode, NodePart, Patch, Settings, Source, TargetKind};
+use crate::values::SavedValues;
 
 /// Why a patch was refused. What sounded before goes on unchanged.
 #[derive(Debug, thiserror::Error)]
@@ -21,8 +22,8 @@ pub enum PatchError<Id: fmt::Debug> {
     /// Two nodes have the same key.
     #[error("the patch has two nodes {0:?}")]
     DuplicateKey(AnyKey<Id>),
-    /// A wire names a node that is not in the patch.
-    #[error("a wire names {0:?}, which is not in the patch")]
+    /// A wire or saved values name a node that is not in the patch.
+    #[error("the patch names {0:?}, but has no such node")]
     MissingNode(AnyKey<Id>),
     /// A node could not be prepared.
     #[error("{key:?} could not be prepared")]
@@ -96,6 +97,7 @@ pub(crate) struct Plan<Id> {
     new: Vec<(AnyKey<Id>, AddNode)>,
     placed: BTreeMap<AnyKey<Id>, Placed>,
     wires: Vec<PlannedWire<Id>>,
+    values: Vec<(AnyKey<Id>, SavedValues)>,
 }
 
 struct PlannedWire<Id> {
@@ -107,6 +109,18 @@ enum PlannedTarget<Id> {
     Speakers,
     Input(AnyKey<Id>, usize),
     Param(AnyKey<Id>, ParamCell),
+}
+
+impl<Id: NodeId> Plan<Id> {
+    /// Sets the saved values of the patch on those of its nodes that are in `placed`.
+    fn set_values(&self, placed: &BTreeMap<AnyKey<Id>, Placed>) {
+        for (key, values) in &self.values {
+            let params = placed.get(key).into_iter().flat_map(|node| &node.params);
+            for (param, _) in params {
+                values.set(param);
+            }
+        }
+    }
 }
 
 /// The nodes that a patch took out of the graph, and the controls of those it put in.
@@ -153,11 +167,15 @@ impl<Id: NodeId> Nodes<Id> {
                 return Err(PatchError::MissingNode(missing.clone()));
             }
         }
+        if let Some((missing, _)) = patch.values.iter().find(|(key, _)| !keys.contains(key)) {
+            return Err(PatchError::MissingNode(missing.clone()));
+        }
         let mut plan = Plan {
             keys,
             new: Vec::new(),
             placed: BTreeMap::new(),
             wires: Vec::new(),
+            values: patch.values,
         };
         for NodePart {
             key,
@@ -185,6 +203,8 @@ impl<Id: NodeId> Nodes<Id> {
             plan.placed.insert(key.clone(), placed);
             plan.new.push((key, built.add));
         }
+        // A new node is prepared with its values. A running one gets them with the patch.
+        plan.set_values(&plan.placed);
         for part in patch.wires {
             let to = match part.to.0 {
                 TargetKind::Speakers => PlannedTarget::Speakers,
@@ -238,13 +258,15 @@ impl<Id: NodeId> Nodes<Id> {
         Ok(Changed { removed, added })
     }
 
-    /// Copies the values of the nodes that were built again once more.
-    pub(crate) fn keep_latest_values(&self, changed: &Changed<Id>) {
+    /// Sets the values that `plan` has, and copies the others of the nodes that were built again
+    /// once more.
+    pub(crate) fn set_values(&self, plan: &Plan<Id>, changed: &Changed<Id>) {
         for (key, old) in &changed.removed {
             if let Some(new) = self.placed.get(key) {
                 keep_values(&old.params, &new.params);
             }
         }
+        plan.set_values(&self.placed);
     }
 
     /// Returns the node that `key` names once `plan` is applied. The plan has every key of its wires.

@@ -15,6 +15,10 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# Saving and loading values with serde.
+serde = ["tutti-session/serde"]
+
 [dependencies]
 tutti-buffers = { workspace = true }
 tutti-graph = { workspace = true }

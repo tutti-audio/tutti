@@ -7,16 +7,19 @@ use tutti_param::{Controls, Param, ParamCell, ParamValue};
 
 use crate::key::{AnyKey, Key, NodeId};
 use crate::nodes::AnyControls;
+use crate::values::SavedValues;
 
-/// A description of what should sound: nodes and the wires between them.
+/// A description of what should sound: nodes, the wires between them, and the values of their
+/// parameters.
 ///
-/// Make one with [`node`] and [`wire`], and join several in a tuple, a `Vec` or an `Option`
+/// Make one with [`node`], [`wire`] and [`values`], and join several in a tuple, a `Vec` or an `Option`
 /// ([`IntoPatch`]) or with `collect`. [`Session::patch`](crate::Session::patch) compares it with
 /// what sounds now, and changes only the difference.
 #[must_use = "a patch does nothing until a session gets it"]
 pub struct Patch<Id> {
     pub(crate) nodes: Vec<NodePart<Id>>,
     pub(crate) wires: Vec<WirePart<Id>>,
+    pub(crate) values: Vec<(AnyKey<Id>, SavedValues)>,
 }
 
 pub(crate) struct NodePart<Id> {
@@ -83,7 +86,7 @@ where
             settings: Box::new(settings),
             build,
         }],
-        wires: Vec::new(),
+        ..Patch::new()
     }
 }
 
@@ -93,11 +96,53 @@ where
 /// Wires into one input are summed. The same wire twice is one wire.
 pub fn wire<Id>(from: impl Into<Source<Id>>, to: impl Into<Target<Id>>) -> Patch<Id> {
     Patch {
-        nodes: Vec::new(),
         wires: vec![WirePart {
             from: from.into(),
             to: to.into(),
         }],
+        ..Patch::new()
+    }
+}
+
+/// Sets the parameters of the node at `key` to `values`, to open a project or to undo.
+///
+/// A new node has them from its first sound on, and a running one gets them when it is patched. So
+/// leave this out of a patch that should not move what the user has set in the meantime, or read
+/// the values first ([`Session::values`](crate::Session::values)).
+///
+/// A parameter without a saved value is not changed. A saved value that does not fit the node is
+/// skipped, and [`SavedValues::check`] tells which do not.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
+/// use tutti_session::{Key, Patch, SavedValues, Session, Speakers, node, values, wire};
+/// use tutti_units::{Amplitude, Hz};
+///
+/// const TONE: Key<OscillatorControls, u32> = Key::new(1);
+///
+/// fn song(saved: SavedValues) -> Patch<u32> {
+///     let tone = node(TONE, OscillatorWave::Sine, |wave| {
+///         Oscillator::new(*wave, Hz::new(440.0), Amplitude::new(0.5).unwrap())
+///     });
+///     Patch::from_iter([tone, values(TONE, saved)])
+/// }
+///
+/// let (session, _offline) = Session::builder().offline()?;
+/// session.patch(song(SavedValues::new()))?;
+/// session.controls(TONE)?.frequency.store(Hz::new(220.0));
+/// let saved = session.values(TONE)?;
+///
+/// let (opened, _offline) = Session::builder().offline()?;
+/// opened.patch(song(saved))?;
+/// assert_eq!(opened.controls(TONE)?.frequency.load(), Hz::new(220.0));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub fn values<Id>(key: impl Into<AnyKey<Id>>, values: SavedValues) -> Patch<Id> {
+    Patch {
+        values: vec![(key.into(), values)],
+        ..Patch::new()
     }
 }
 
@@ -201,6 +246,7 @@ impl<Id> Patch<Id> {
         Self {
             nodes: Vec::new(),
             wires: Vec::new(),
+            values: Vec::new(),
         }
     }
 }
@@ -218,6 +264,7 @@ impl<Id: fmt::Debug> fmt::Debug for Patch<Id> {
         f.debug_struct("Patch")
             .field("nodes", &nodes)
             .field("wires", &wires)
+            .field("values", &self.values)
             .finish()
     }
 }
@@ -267,6 +314,7 @@ impl<Id, P: IntoPatch<Id>> Extend<P> for Patch<Id> {
             let part = part.into_patch();
             self.nodes.extend(part.nodes);
             self.wires.extend(part.wires);
+            self.values.extend(part.values);
         }
     }
 }
