@@ -113,7 +113,8 @@ impl SessionBuilder {
     /// headphones. While it returns `None`, nothing is heard, and it is called again every second.
     ///
     /// It runs on the thread of the [`Driver`], and may take its time to look for a device. But it must
-    /// not wait for the session, such as for an [`Applied`](crate::Applied), which would never end.
+    /// not wait for the session, such as for an [`Applied`](crate::Applied) or its future: that panics, and the output
+    /// is lost with [`OutputError::FindPanicked`](crate::OutputError::FindPanicked).
     /// And it must not hold a [`Session`], which would then never be the last one.
     ///
     /// # Examples

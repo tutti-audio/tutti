@@ -5,6 +5,8 @@ use std::pin::Pin;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::task::{Context, Poll, Waker};
 
+use crate::answer::check_wait;
+
 /// What a session reports, oldest first, from [`Session::events`](crate::Session::events).
 ///
 /// Every call of `events` gives a list of its own, which starts empty. It keeps the last
@@ -66,9 +68,17 @@ impl<E> Events<E> {
 
     /// Blocks until there is an event and returns it, or `None` once the session is closed and all
     /// events are read.
+    ///
+    /// # Panics
+    ///
+    /// If there is no event, and it is called in the function that
+    /// [chooses the output](crate::SessionBuilder::output). The session waits for that one.
     pub fn wait(&mut self) -> Option<E> {
-        let state = self.0.lock();
+        let mut state = self.0.lock();
         let is_waiting = |state: &mut State<E>| state.events.is_empty() && !state.closed;
+        if is_waiting(&mut state) {
+            check_wait();
+        }
         let state = self.0.arrived.wait_while(state, is_waiting);
         let mut state = state.unwrap_or_else(PoisonError::into_inner);
         state.events.pop_front()
@@ -119,6 +129,7 @@ impl<E> Future for NextEvent<'_, E> {
         if state.closed {
             return Poll::Ready(None);
         }
+        check_wait();
         state.waker = Some(cx.waker().clone());
         Poll::Pending
     }

@@ -21,9 +21,11 @@ use crate::applied::{Applied, Change, ChangeResult};
 /// 120 beats per minute in 4/4.
 ///
 /// Each command takes effect on an exact frame, which [`At`] chooses. The [`Applied`] of a command is
-/// ready when that frame is reached, and can be ignored. If a stop takes effect before an earlier
+/// ready when that frame is heard, and can be ignored. If a stop takes effect before an earlier
 /// play that still waits, the play never happens, and ends as [`ChangeResult::Replaced`]. A command
-/// for a beat that is never reached waits for ever.
+/// for a beat that is never reached waits for ever. While no sound card plays, the song stands still:
+/// commands end as [`ChangeResult::NotHeard`], and take effect all the same. Until a card plays, those
+/// that wait for a frame still count as waiting.
 ///
 /// [`At::NextBlock`] is the first frame that no node has rendered. Behind a node with latency, nodes
 /// render ahead of what is heard, so it is heard that much later. Patch first, and play then: if a
@@ -159,6 +161,8 @@ struct State {
     /// How far a node may be ahead of what is heard.
     latency: Samples,
     changes: BTreeMap<CommandId, Change>,
+    /// The commands that took effect on a frame that may not be rendered yet.
+    reached: Vec<(Frame, Change)>,
     /// Reads what the sound card has rendered by now, while one plays. The driver knows it only from
     /// time to time.
     clock: Option<Clock>,
@@ -166,6 +170,28 @@ struct State {
 }
 
 impl State {
+    /// Sets how far the sound is, and returns the commands that ended by then.
+    fn advance(&mut self, rendered: Frame, rendered_soon: Frame) -> Vec<(Change, ChangeResult)> {
+        self.rendered = rendered;
+        self.rendered_soon = rendered_soon;
+        if let Some(transport) = self.machine.advance(rendered) {
+            self.published.publish(transport.clone());
+        }
+        let mut ended = Vec::new();
+        for command in self.machine.finished() {
+            let Some(change) = self.changes.remove(&command.id) else {
+                continue;
+            };
+            match command.result {
+                CommandResult::Applied { frame } => self.reached.push((frame, change)),
+                CommandResult::Cancelled => ended.push((change, ChangeResult::Replaced)),
+            }
+        }
+        let heard = self.reached.extract_if(.., |(frame, _)| *frame < rendered);
+        ended.extend(heard.map(|(_, change)| (change, ChangeResult::Applied)));
+        ended
+    }
+
     fn read_clock(&mut self) {
         if let Some(clock) = &self.clock {
             let Rendered { done, soon } = clock();
@@ -202,6 +228,7 @@ impl SharedTransport {
                 rendered_soon: Frame::ZERO,
                 latency: Samples::ZERO,
                 changes: BTreeMap::new(),
+                reached: Vec::new(),
                 clock: None,
                 closed: false,
             }),
@@ -271,41 +298,45 @@ impl SharedTransport {
     /// Says that the frames before `rendered` are heard, and those before `rendered_soon` are
     /// about to be. Ends the commands that took effect.
     pub(crate) fn advance(&self, rendered: Frame, rendered_soon: Frame) {
-        let mut state = self.lock();
-        let State {
-            machine,
-            published,
-            changes,
-            ..
-        } = &mut *state;
-        if let Some(transport) = machine.advance(rendered) {
-            published.publish(transport.clone());
-        }
-        let ended: Vec<_> = machine
-            .finished()
-            .iter()
-            .filter_map(|command| {
-                let result = match command.result {
-                    CommandResult::Applied { .. } => ChangeResult::Applied,
-                    CommandResult::Cancelled => ChangeResult::Replaced,
-                };
-                Some((changes.remove(&command.id)?, result))
-            })
-            .collect();
-        state.rendered = rendered;
-        state.rendered_soon = rendered_soon;
+        let ended = self.lock().advance(rendered, rendered_soon);
         // A change that ends can run code of the app, which may call the session.
+        for (change, result) in ended {
+            change.finish(Ok(result));
+        }
+    }
+
+    /// Says that no sound card plays, and that the frames before `rendered` were heard. Ends every
+    /// command. Those for later frames take effect all the same when a card plays.
+    #[cfg(feature = "cpal")]
+    pub(crate) fn end_unheard(&self, rendered: Frame) {
+        let mut state = self.lock();
+        let mut ended = state.advance(rendered, rendered);
+        let reached = std::mem::take(&mut state.reached).into_iter();
+        let waiting = std::mem::take(&mut state.changes).into_values();
+        let unheard = reached.map(|(_, change)| change).chain(waiting);
+        ended.extend(unheard.map(|change| (change, ChangeResult::NotHeard)));
         drop(state);
         for (change, result) in ended {
             change.finish(Ok(result));
         }
     }
 
+    /// Says that a device has rendered the frames before `rendered`, and stopped.
+    #[cfg(feature = "cpal")]
+    pub(crate) fn set_rendered(&self, rendered: Frame) {
+        let mut state = self.lock();
+        state.rendered = rendered;
+        state.rendered_soon = rendered;
+    }
+
     /// Ends every command: nothing is rendered any more.
     pub(crate) fn close(&self) {
         let mut state = self.lock();
         state.closed = true;
-        let changes = std::mem::take(&mut state.changes);
+        let changes = (
+            std::mem::take(&mut state.changes),
+            std::mem::take(&mut state.reached),
+        );
         drop(state);
         drop(changes);
     }

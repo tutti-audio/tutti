@@ -7,8 +7,22 @@ use std::task::{Context, Poll};
 use tutti_graph::CommitError;
 
 use crate::answer::Answer;
+use crate::values::SetValueError;
 
 type Ended = Result<ChangeResult, ApplyError>;
+
+/// What a patch did, from [`Session::patch`](crate::Session::patch).
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct Patched<Id: fmt::Debug> {
+    /// Tells when the change is heard.
+    pub applied: Applied,
+    /// The [`Values`](crate::Values) of the patch that could not be set, and why: for example because
+    /// a parameter has another name since the file was saved. All others are set.
+    ///
+    /// It is empty if the patch has no values. An app that opens a file can tell the user about them.
+    pub skipped: Vec<SetValueError<Id>>,
+}
 
 /// A change that is on its way to the audio thread, such as a patch.
 ///
@@ -30,7 +44,14 @@ impl Applied {
 
     /// Blocks until the change has ended.
     ///
+    /// Without a sound card it returns too, with [`ChangeResult::NotHeard`].
+    ///
     /// Do not call it on the thread that renders the session: nothing is heard while that waits.
+    ///
+    /// # Panics
+    ///
+    /// If the change has not ended, and this is called in the function that
+    /// [chooses the output](crate::SessionBuilder#method.output). The session waits for that one.
     ///
     /// # Errors
     ///
@@ -64,6 +85,9 @@ pub enum ChangeResult {
     /// A newer change took its place before it was heard. This is normal while a user drags
     /// something.
     Replaced,
+    /// No sound card plays, or it was lost before it played this. The change is made all the same, and is
+    /// heard when one plays, unless a newer one takes its place.
+    NotHeard,
 }
 
 /// Why a change is never heard.
@@ -84,6 +108,12 @@ pub enum ApplyError {
 pub(crate) struct Change(Arc<Answer<Ended>>);
 
 impl Change {
+    /// Returns another end of the same change. The first one that finishes counts.
+    #[cfg(feature = "cpal")]
+    pub(crate) fn share(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+
     pub(crate) fn finish(self, end: Ended) {
         self.0.set(end);
     }

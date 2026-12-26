@@ -1,7 +1,37 @@
 //! One value that arrives later.
 
+#[cfg(feature = "cpal")]
+use std::cell::Cell;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
+
+#[cfg(feature = "cpal")]
+thread_local! {
+    static CHOOSES_OUTPUT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `choose`, the function of the app that chooses the output. It must not wait for a session.
+#[cfg(feature = "cpal")]
+pub(crate) fn while_choosing_output<R>(choose: impl FnOnce() -> R) -> R {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            CHOOSES_OUTPUT.set(self.0);
+        }
+    }
+    let _reset = Reset(CHOOSES_OUTPUT.replace(true));
+    choose()
+}
+
+/// Panics if this thread chooses the output now. The session goes on only when that is done, so what
+/// this is about to wait for would never come.
+pub(crate) fn check_wait() {
+    #[cfg(feature = "cpal")]
+    assert!(
+        !CHOOSES_OUTPUT.get(),
+        "the function that chooses the output cannot wait for the session"
+    );
+}
 
 pub(crate) struct Answer<T> {
     state: Mutex<State<T>>,
@@ -52,6 +82,7 @@ impl<T> Answer<T> {
     pub(crate) fn poll(&self, cx: &Context<'_>) -> Poll<T> {
         let mut state = self.lock();
         if let State::Waiting(waker) = &mut *state {
+            check_wait();
             *waker = Some(cx.waker().clone());
             return Poll::Pending;
         }
@@ -62,9 +93,12 @@ impl<T> Answer<T> {
     ///
     /// # Panics
     ///
-    /// If the value has been taken.
+    /// If the value has been taken, or could never come.
     pub(crate) fn wait(&self) -> T {
         let state = self.lock();
+        if matches!(*state, State::Waiting(_)) {
+            check_wait();
+        }
         let mut state = self
             .arrived
             .wait_while(state, |state| matches!(state, State::Waiting(_)))

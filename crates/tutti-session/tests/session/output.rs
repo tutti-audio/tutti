@@ -1,16 +1,17 @@
 //! Playing on a sound card, with a [`Fake`] one and a clock that the test moves.
 
 use std::future::Future;
-use std::pin::pin;
+use std::pin::{Pin, pin};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 
 use cpal::{BufferSize, ErrorKind};
 use tutti_buffers::{ChannelCount, SoundSystem};
 use tutti_session::tutti_graph::{ChannelMap, Frame, SampleRate, Samples};
-use tutti_session::tutti_timeline::{At, tutti_units::Beat};
+use tutti_session::tutti_timeline::tutti_music::MeterMap;
+use tutti_session::tutti_timeline::{At, PlayState, StopMode, tutti_units::Beat};
 use tutti_session::web_time::Instant;
 use tutti_session::{
     Applied, ApplyError, ChangeResult, Driver, Event, Events, OutputConfig, OutputError,
@@ -88,7 +89,7 @@ impl Rig {
 
     fn play(&self, value: f64) -> Applied {
         let patch = (level_node(1, value), wire(level(1), Speakers));
-        self.session().patch(patch).unwrap()
+        self.session().patch(patch).unwrap().applied
     }
 }
 
@@ -205,7 +206,13 @@ fn a_lost_device_is_replaced_and_the_song_goes_on() {
 fn without_a_device_the_session_tries_again_every_second() {
     let mut rig = Rig::new(None);
     let applied = rig.play(2.0);
+    let transport = rig.session().transport();
+    let playing = transport.play(At::NextBlock).unwrap();
     let next = rig.poll().unwrap();
+    // Nobody waits for a device that may never come.
+    assert_eq!(end(applied).unwrap(), ChangeResult::NotHeard);
+    assert_eq!(end(playing).unwrap(), ChangeResult::NotHeard);
+    let meter = transport.set_meter(MeterMap::default(), At::Frame(Frame::new(9_999)));
     assert!(next <= SECOND && next > Duration::ZERO);
     let lost = "lost: there is no output device";
     assert_eq!(names(&rig.events()), [lost]);
@@ -222,9 +229,146 @@ fn without_a_device_the_session_tries_again_every_second() {
     assert_eq!(speakers.opens(), 0);
     rig.wait(SECOND / 2);
     assert_eq!(names(&rig.events()), ["opened speakers"]);
-    assert_eq!(speakers.ask(1), [2.0; 2]);
+    assert_eq!(speakers.ask(1), [2.0; 2], "the patch is made all the same");
+    rig.poll();
+    assert_eq!(end(meter.unwrap()).unwrap(), ChangeResult::NotHeard);
+    let state = transport.position().state;
+    assert_eq!(state, PlayState::Playing);
+}
+
+/// It opens, and then no frame is ever rendered.
+#[test]
+fn a_device_that_never_asks_for_sound_lets_nobody_wait() {
+    let speakers = Fake::new("speakers");
+    let mut rig = Rig::new(Some(&speakers));
+    let applied = rig.play(2.0);
+    let playing = rig.session().transport().play(At::NextBlock).unwrap();
+    rig.poll();
+    assert!(!applied.is_finished() && !playing.is_finished());
+    rig.wait(SECOND);
+    rig.wait(2 * SECOND);
+    assert_eq!(speakers.opens(), 2, "it is opened again at once");
+    assert_eq!(end(applied).unwrap(), ChangeResult::NotHeard);
+    assert_eq!(end(playing).unwrap(), ChangeResult::NotHeard);
+}
+
+/// The driver sees that they were heard only when the device is gone.
+#[test]
+fn changes_that_a_lost_device_played_were_heard() {
+    let speakers = Fake::new("speakers");
+    let mut rig = Rig::new(Some(&speakers));
+    let applied = rig.play(2.0);
+    let playing = rig.session().transport().play(At::NextBlock).unwrap();
+    rig.poll();
+    assert_eq!(speakers.ask(480), [2.0; 960]);
+    speakers.ask(4_800);
+    assert!(!applied.is_finished() && !playing.is_finished());
+    rig.plug(None);
+    speakers.report(ErrorKind::DeviceNotAvailable);
     rig.poll();
     assert_eq!(end(applied).unwrap(), ChangeResult::Applied);
+    assert_eq!(end(playing).unwrap(), ChangeResult::Applied);
+}
+
+/// What waits is heard on the next device, so it does not end in between.
+#[test]
+fn a_change_of_the_device_ends_no_change() {
+    let speakers = Fake::new("speakers");
+    let mut rig = Rig::new(Some(&speakers));
+    rig.poll();
+    speakers.ask(64);
+    rig.poll();
+    let applied = rig.play(2.0);
+    let stop = rig
+        .session()
+        .transport()
+        .stop(StopMode::Pause, At::NextBlock);
+    rig.session().reopen_output();
+    rig.poll();
+    let stop = stop.unwrap();
+    assert!(!applied.is_finished() && !stop.is_finished());
+    speakers.ask(64);
+    speakers.ask(64);
+    rig.poll();
+    assert_eq!(end(applied).unwrap(), ChangeResult::Applied);
+    assert_eq!(end(stop).unwrap(), ChangeResult::Applied);
+}
+
+/// The session waits for the function that chooses the output, so that one cannot wait for the
+/// session.
+#[test]
+fn a_function_that_waits_for_the_session_loses_the_output_instead() {
+    type Wait = Box<dyn FnOnce() + Send>;
+    fn poll(future: Pin<&mut dyn Future<Output = ()>>) {
+        let _ = future.poll(&mut Context::from_waker(Waker::noop()));
+    }
+    let waits: Arc<Mutex<Option<Wait>>> = Arc::default();
+    let speakers = Fake::new("speakers");
+    let (find, device) = (Arc::clone(&waits), speakers.clone());
+    let builder = Session::builder().output(move || {
+        let wait = find.lock().unwrap_or_else(PoisonError::into_inner).take();
+        wait.into_iter().for_each(|wait| wait());
+        Some(OutputConfig::new(device.device()))
+    });
+    let (session, mut driver) = builder.build::<Part>().unwrap();
+    let mut now = Instant::now();
+    let change = || {
+        let meter = MeterMap::default();
+        let later = At::Frame(Frame::new(9_999_999));
+        session.transport().set_meter(meter, later).unwrap()
+    };
+    let replaced = |session: &Session<Part>| {
+        let first = session.patch(level_node(1, 1.0)).unwrap().applied;
+        session.patch(level_node(1, 2.0)).unwrap();
+        first
+    };
+    let mut full = session.events();
+    let ended = [replaced(&session), replaced(&session)];
+    let waits_for_ever: [fn(Applied, Events<Event>); 4] = [
+        |applied, _| drop(applied.wait()),
+        |applied, _| poll(pin!(async { drop(applied.await) })),
+        |_, mut events| while events.wait().is_some() {},
+        |_, mut events| poll(pin!(async { while events.next().await.is_some() {} })),
+    ];
+    let [one, two] = ended;
+    let returns_at_once: [Wait; 1] = [Box::new(move || {
+        assert_eq!(one.wait().unwrap(), ChangeResult::Replaced);
+        poll(pin!(async { drop(two.await) }));
+        assert!(full.wait().is_some());
+    })];
+    let mut choose = |wait: Wait| {
+        *waits.lock().unwrap_or_else(PoisonError::into_inner) = Some(wait);
+        session.reopen_output();
+        driver.poll(now);
+        let state = session.output_state();
+        now += SECOND;
+        driver.poll(now);
+        assert!(matches!(
+            session.output_state(),
+            OutputState::Playing { .. }
+        ));
+        state
+    };
+    for wait in waits_for_ever {
+        let (applied, events) = (change(), session.events());
+        let state = choose(Box::new(move || wait(applied, events)));
+        let OutputState::Lost { error, .. } = state else {
+            panic!("{state:?}");
+        };
+        assert_eq!(error, OutputError::FindPanicked);
+    }
+    for wait in returns_at_once {
+        let state = choose(wait);
+        assert!(matches!(state, OutputState::Playing { .. }), "{state:?}");
+    }
+    // The thread itself may wait again, here for another one that goes on with the driver.
+    let applied = session.patch(level_node(1, 1.0)).unwrap().applied;
+    let other = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(20));
+        drop(driver);
+    });
+    assert!(matches!(applied.wait(), Err(ApplyError::Closed)));
+    other.join().unwrap();
 }
 
 #[test]
@@ -268,8 +412,8 @@ fn the_first_sound_of_a_new_device_is_the_last_patch() {
     rig.poll();
     let last = rig.play(3.0);
     rig.poll();
-    assert_eq!(end(first).unwrap(), ChangeResult::Replaced);
-    assert!(!last.is_finished());
+    assert_eq!(end(first).unwrap(), ChangeResult::NotHeard);
+    assert_eq!(end(last).unwrap(), ChangeResult::NotHeard);
     let speakers = Fake::new("speakers");
     rig.plug(Some(&speakers));
     rig.wait(SECOND);
@@ -482,7 +626,7 @@ fn a_session_whose_driver_is_dropped_is_closed() {
     assert!(matches!(end(applied), Err(ApplyError::Closed)));
     assert_eq!(session.output_state(), OutputState::Closed);
     assert!(session.events().is_closed());
-    let late = session.patch(level_node(1, 1.0)).unwrap();
+    let late = session.patch(level_node(1, 1.0)).unwrap().applied;
     assert!(matches!(end(late), Err(ApplyError::Closed)));
     assert_eq!(session.transport().position().beat, Beat::new(0.0));
 }
@@ -548,7 +692,7 @@ fn a_started_session_runs_by_itself() {
     }
     let build = |(): &()| Level::new(2.0);
     let patch = (node(level(1), (), build), wire(level(1), Speakers));
-    let applied = session.patch(patch).unwrap();
+    let applied = session.patch(patch).unwrap().applied;
     let start = std::time::Instant::now();
     while !applied.is_finished() && start.elapsed() < 20 * SECOND {
         speakers.ask(64);
@@ -694,8 +838,9 @@ fn a_device_that_does_not_play_is_tried_again() {
     let speakers = Fake::new("speakers");
     speakers.refuse_to_play(true);
     let mut rig = Rig::new(Some(&speakers));
-    rig.play(2.0);
+    let applied = rig.play(2.0);
     rig.poll();
+    assert_eq!(end(applied).unwrap(), ChangeResult::NotHeard);
     assert_eq!(names(&rig.events()), ["lost: the output device failed"]);
     assert_eq!(speakers.opened(), None);
     speakers.refuse_to_play(false);

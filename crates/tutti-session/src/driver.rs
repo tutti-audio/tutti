@@ -8,6 +8,7 @@ use tutti_cpal::{Output, StallTimer, cpal};
 use tutti_graph::{Frame, Renderer, Samples};
 use tutti_rt_panic::catch;
 
+use crate::answer::while_choosing_output;
 use crate::output::{Event, FindOutput, OutputError, OutputState};
 use crate::session::Shared;
 use crate::speakers::SpeakerOutput;
@@ -106,25 +107,29 @@ impl<Id> Driver<Id> {
                 _ => None,
             };
             self.close_device(retry);
+            // Another one may open now, and be lost again before it plays anything.
+            self.end_unheard();
         }
         self.open_device(now);
-        let rendered = match &self.device {
-            Device::Open { output, .. } => read(output),
-            Device::Closed { renderer, .. } => {
-                let frame = Frame::new(renderer.frames_rendered());
-                Rendered {
-                    done: frame,
-                    soon: frame,
-                }
+        match &self.device {
+            Device::Open { output, .. } => {
+                let rendered = read(output);
+                self.shared.end_changes(rendered.done, rendered.soon);
+                self.shared.send_change();
             }
+            Device::Closed { .. } => self.end_unheard(),
             Device::Ended => return None,
-        };
-        self.shared.end_changes(rendered.done, rendered.soon);
-        if matches!(self.device, Device::Open { .. }) {
-            self.shared.send_change();
         }
         self.shared.reclaim();
         Some(now + self.pause(now))
+    }
+
+    /// Ends all changes if no device is open.
+    fn end_unheard(&self) {
+        if let Device::Closed { renderer, .. } = &self.device {
+            let rendered = Frame::new(renderer.frames_rendered());
+            self.shared.end_unheard(rendered);
+        }
     }
 
     /// Returns how long there is nothing to do.
@@ -184,7 +189,7 @@ impl<Id> Driver<Id> {
                     Ok(renderer) => {
                         // It rendered until now. A command that comes next has to know how far.
                         let frame = Frame::new(renderer.frames_rendered());
-                        self.shared.end_changes(frame, frame);
+                        self.shared.transport().set_rendered(frame);
                         self.device = Device::Closed { renderer, retry };
                     }
                     Err(error) => self.end(error.into()),
@@ -230,7 +235,8 @@ impl<Id> Driver<Id> {
         &self,
         renderer: &mut Option<Renderer<f32>>,
     ) -> Result<(OutputState, Output<f32>), OutputError> {
-        let config = catch(|| (self.find)()).map_err(|_| OutputError::FindPanicked)?;
+        let config = catch(|| while_choosing_output(|| (self.find)()))
+            .map_err(|_| OutputError::FindPanicked)?;
         let config = config.ok_or(OutputError::NoDevice)?;
         let (output, supported) = config.open(renderer, &self.speakers)?;
         // The device counts the frames that it renders before the first change arrives, and the

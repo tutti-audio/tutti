@@ -17,7 +17,7 @@ fn plays(value: f64) -> (Patch<Part>, Patch<Part>) {
 #[test]
 fn a_patch_is_applied_once_it_is_rendered() {
     let (session, mut offline) = session();
-    let applied = session.patch(plays(1.0)).unwrap();
+    let applied = session.patch(plays(1.0)).unwrap().applied;
     assert!(!applied.is_finished());
     assert_eq!(heard(&mut offline), 1.0);
     assert!(applied.is_finished());
@@ -29,7 +29,7 @@ fn a_patch_that_changes_nothing_is_applied_too() {
     let (session, mut offline) = session();
     session.patch(plays(1.0)).unwrap();
     heard(&mut offline);
-    let applied = session.patch(plays(1.0)).unwrap();
+    let applied = session.patch(plays(1.0)).unwrap().applied;
     heard(&mut offline);
     assert_eq!(applied.wait().unwrap(), ChangeResult::Applied);
 }
@@ -37,8 +37,8 @@ fn a_patch_that_changes_nothing_is_applied_too() {
 #[test]
 fn a_newer_patch_replaces_one_that_was_not_heard() {
     let (session, mut offline) = session();
-    let first = session.patch(plays(1.0)).unwrap();
-    let second = session.patch(plays(2.0)).unwrap();
+    let first = session.patch(plays(1.0)).unwrap().applied;
+    let second = session.patch(plays(2.0)).unwrap().applied;
     assert_eq!(first.wait().unwrap(), ChangeResult::Replaced);
     assert_eq!(heard(&mut offline), 2.0, "the first is never heard");
     assert_eq!(second.wait().unwrap(), ChangeResult::Applied);
@@ -47,9 +47,9 @@ fn a_newer_patch_replaces_one_that_was_not_heard() {
 #[test]
 fn a_change_ends_when_the_session_is_closed() {
     let (session, offline) = session();
-    let before = session.patch(plays(1.0)).unwrap();
+    let before = session.patch(plays(1.0)).unwrap().applied;
     drop(offline);
-    let after = session.patch(plays(2.0)).unwrap();
+    let after = session.patch(plays(2.0)).unwrap().applied;
     assert!(matches!(before.wait(), Err(ApplyError::Closed)));
     assert!(matches!(after.wait(), Err(ApplyError::Closed)));
 }
@@ -57,7 +57,7 @@ fn a_change_ends_when_the_session_is_closed() {
 #[test]
 fn another_thread_can_wait() {
     let (session, mut offline) = session();
-    let applied = session.patch(plays(1.0)).unwrap();
+    let applied = session.patch(plays(1.0)).unwrap().applied;
     let waiting = thread::spawn(move || applied.wait());
     heard(&mut offline);
     assert_eq!(waiting.join().unwrap().unwrap(), ChangeResult::Applied);
@@ -77,7 +77,7 @@ impl Wake for UseSession {
 #[test]
 fn a_waker_may_call_the_session() {
     let (session, mut offline) = session();
-    let mut applied = session.patch(plays(1.0)).unwrap();
+    let mut applied = session.patch(plays(1.0)).unwrap().applied;
     let mut play = session.transport().play(At::NextBlock).unwrap();
     let task = Arc::new(UseSession(session, AtomicBool::new(false)));
     let waker = Waker::from(Arc::clone(&task));

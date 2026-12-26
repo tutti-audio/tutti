@@ -15,7 +15,7 @@ use crate::controls::AnyControls;
 use crate::key::NodeId;
 use crate::patch::{AddNode, NodePart, Patch, Settings, Source, TargetKind};
 use crate::speakers::{FIRST_FREE, SpeakerInputs};
-use crate::values::Values;
+use crate::values::{SetValueError, Values};
 
 /// Why a patch was refused. What sounded before goes on unchanged.
 #[derive(Debug, thiserror::Error)]
@@ -336,6 +336,18 @@ impl<Id: NodeId> Nodes<Id> {
             }
         }
         plan.set_values(&self.placed, |_| true);
+    }
+
+    /// Returns why values of the applied `plan` could not be set.
+    pub(crate) fn skipped_values(&self, plan: &Plan<Id>) -> Vec<SetValueError<Id>> {
+        let mut skipped = Vec::new();
+        for (id, values) in plan.values.iter().flat_map(Values::iter) {
+            match self.placed.get(id) {
+                Some(node) => values.check(id, &node.params, &mut skipped),
+                None => skipped.push(SetValueError::UnknownNode(id.clone())),
+            }
+        }
+        skipped
     }
 
     /// Returns what tells the parameters of the nodes apart.

@@ -17,7 +17,7 @@ mod serde_impls;
 ///
 /// Leave them out of a patch that should not move what the user has set in the meantime. A parameter
 /// without a saved value is not changed, and a value without a node or parameter that it fits is
-/// skipped. [`Session::check_values`](crate::Session::check_values) tells which do not fit. If a patch
+/// skipped and [reported](crate::Patched::skipped). If a patch
 /// has several values for a parameter, the last one counts.
 ///
 /// It holds parameters and nothing else. The settings of a node, and data such as a clip or a
@@ -57,7 +57,10 @@ mod serde_impls;
 /// // Save, and open again.
 /// song.values = session.values();
 /// let (opened, _offline) = Session::builder().offline()?;
-/// opened.patch(sound(&song))?;
+/// let patched = opened.patch(sound(&song))?;
+/// for error in patched.skipped {
+///     eprintln!("not opened: {error}");
+/// }
 /// assert_eq!(opened.controls(TONE)?.now().frequency.load(), Hz::new(220.0));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -221,19 +224,22 @@ impl NodeValues {
     pub(crate) fn check<Id: Clone + fmt::Debug>(
         &self,
         id: &Id,
-        params: &[NamedParam],
+        params: &[(NamedParam, f64)],
         errors: &mut Vec<SetValueError<Id>>,
     ) {
         for (name, value) in self.iter() {
-            let node = id.clone();
-            let name = name.to_owned();
-            match params.iter().find(|param| param.name() == name) {
-                None => errors.push(SetValueError::UnknownParameter { node, name }),
-                Some(param) if number(param, value).is_none() => {
-                    let value = value.clone();
-                    errors.push(SetValueError::InvalidValue { node, name, value });
-                }
-                Some(_) => {}
+            let names = |(param, _): &&(NamedParam, f64)| param.name() == name;
+            match params.iter().find(names) {
+                Some((param, _)) if number(param, value).is_some() => {}
+                Some(_) => errors.push(SetValueError::InvalidValue {
+                    node: id.clone(),
+                    name: name.to_owned(),
+                    value: value.clone(),
+                }),
+                None => errors.push(SetValueError::UnknownParameter {
+                    node: id.clone(),
+                    name: name.to_owned(),
+                }),
             }
         }
     }
@@ -259,13 +265,12 @@ impl FromIterator<(String, SavedValue)> for NodeValues {
     }
 }
 
-/// Why a saved value cannot be set, from
-/// [`Session::check_values`](crate::Session::check_values).
+/// Why a saved value cannot be set, from [`Patched::skipped`](crate::Patched::skipped).
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum SetValueError<Id: fmt::Debug> {
-    /// The last patch has no such node.
-    #[error("the session has no node {0:?}")]
+    /// The patch has no such node.
+    #[error("the patch has no node {0:?}")]
     UnknownNode(Id),
     /// The node has no parameter with this name.
     #[error("{node:?} has no parameter called `{name}`")]

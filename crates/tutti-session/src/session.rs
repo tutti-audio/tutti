@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use tutti_graph::{CommitError, Frame, Generation, Graph};
 
-use crate::applied::{Applied, ApplyError, Change, ChangeResult};
+use crate::applied::{Applied, ApplyError, Change, ChangeResult, Patched};
 use crate::builder::SessionBuilder;
 #[cfg(feature = "cpal")]
 use crate::builder::StartError;
@@ -17,7 +17,7 @@ use crate::nodes::{Nodes, PatchError, Plan};
 use crate::output::{Event, OutputState, SharedOutput};
 use crate::patch::IntoPatch;
 use crate::transport::{SharedTransport, TransportControls};
-use crate::values::{NodeValues, SetValueError, Values};
+use crate::values::{NodeValues, Values};
 
 /// A running graph that follows the descriptions an app gives it.
 ///
@@ -52,16 +52,17 @@ impl<Id: NodeId> Session<Id> {
     ///
     /// [`Values`] in the patch set the parameters when this returns, as
     /// [`controls`](Self::controls) would. So a node that is kept can be heard with them a moment
-    /// before the rest of the change, and a new node is never heard without them.
+    /// before the rest of the change, and a new node is never heard without them. Those that do not fit
+    /// are in [`Patched::skipped`].
     ///
-    /// The call does not wait for the audio thread. The returned [`Applied`] tells when the change is
-    /// heard, and can be ignored. A patch waits for one that another thread is making.
+    /// The call does not wait for the audio thread. [`Patched::applied`] tells when the change is heard,
+    /// and can be ignored. A patch waits for one that another thread is making.
     ///
     /// # Errors
     ///
     /// [`PatchError`], if the patch does not fit together or a node cannot be prepared. Nothing
     /// changes then.
-    pub fn patch(&self, patch: impl IntoPatch<Id>) -> Result<Applied, PatchError<Id>> {
+    pub fn patch(&self, patch: impl IntoPatch<Id>) -> Result<Patched<Id>, PatchError<Id>> {
         let mut patch = patch.into_patch();
         let (change, applied) = Applied::new();
         // Before the lock, so that what a refused patch leaves is dropped after it: a drop of what the
@@ -87,6 +88,7 @@ impl<Id: NodeId> Session<Id> {
         nodes.set_values(&plan, &changed.removed);
         drop(controls);
         drop(state);
+        let skipped = nodes.skipped_values(&plan);
         drop(nodes);
         // The end of a change, and a drop of what the app gave, can run code that calls the session.
         if let Some((change, end)) = replaced {
@@ -96,7 +98,7 @@ impl<Id: NodeId> Session<Id> {
         drop(old);
         #[cfg(feature = "cpal")]
         self.0.output.wake();
-        Ok(applied)
+        Ok(Patched { applied, skipped })
     }
 
     /// Returns a handle to the controls of the node at `key`: its parameters, to read and to set, and what it
@@ -126,22 +128,6 @@ impl<Id: NodeId> Session<Id> {
             .map(|(id, controls)| (id, NodeValues::read(&controls.list())))
             .filter(|(_, values)| !values.is_empty())
             .collect()
-    }
-
-    /// Returns why each value that does not fit the nodes cannot be set, for example because a
-    /// parameter has another name since the file was saved.
-    ///
-    /// A patch skips these and sets the others.
-    pub fn check_values(&self, values: &Values<Id>) -> Vec<SetValueError<Id>> {
-        let controls = lock(&self.0.controls).current().clone();
-        let mut errors = Vec::new();
-        for (id, values) in values.iter() {
-            match controls.get(id) {
-                Some(controls) => values.check(id, &controls.list(), &mut errors),
-                None => errors.push(SetValueError::UnknownNode(id.clone())),
-            }
-        }
-        errors
     }
 }
 
@@ -300,6 +286,16 @@ impl<Id> Shared<Id> {
     /// Ends the changes that are heard. The frames before `rendered` are rendered, and those before
     /// `rendered_soon` are about to be.
     pub(crate) fn end_changes(&self, rendered: Frame, rendered_soon: Frame) {
+        let running = self.take_running();
+        self.transport.advance(rendered, rendered_soon);
+        // A change that ends can run code of the app, which may call the session.
+        if let Some(change) = running {
+            change.finish(Ok(ChangeResult::Applied));
+        }
+    }
+
+    /// Returns the change that the renderer has taken since the last call.
+    fn take_running(&self) -> Option<Change> {
         let mut state = lock(&self.state);
         let running = state.take_running();
         if running.is_some() {
@@ -308,12 +304,7 @@ impl<Id> Shared<Id> {
             let latency = next.max(state.graph.output_latency());
             self.transport.set_latency(latency.get());
         }
-        drop(state);
-        self.transport.advance(rendered, rendered_soon);
-        // A change that ends can run code of the app, which may call the session.
-        if let Some(change) = running {
-            change.finish(Ok(ChangeResult::Applied));
-        }
+        running
     }
 
     /// Sends the latest change to the renderer. Call it only when a block is rendered next: a later
@@ -323,6 +314,24 @@ impl<Id> Shared<Id> {
         if let Some((change, error)) = failed {
             change.finish(Err(error));
         }
+    }
+
+    /// Ends all changes, because no sound card plays. They are made all the same, and heard when one
+    /// does. Those before `rendered` were heard.
+    #[cfg(feature = "cpal")]
+    pub(crate) fn end_unheard(&self, rendered: Frame) {
+        let running = self.take_running();
+        let state = lock(&self.state);
+        let sent = state.sent.iter().map(|(_, change)| change);
+        let changes: Vec<_> = sent.chain(&state.waiting).map(Change::share).collect();
+        drop(state);
+        if let Some(change) = running {
+            change.finish(Ok(ChangeResult::Applied));
+        }
+        for change in changes {
+            change.finish(Ok(ChangeResult::NotHeard));
+        }
+        self.transport.end_unheard(rendered);
     }
 
     /// Frees what the renderer no longer uses.

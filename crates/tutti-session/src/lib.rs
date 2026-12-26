@@ -20,7 +20,7 @@ mod speakers;
 mod transport;
 mod values;
 
-pub use applied::{Applied, ApplyError, ChangeResult};
+pub use applied::{Applied, ApplyError, ChangeResult, Patched};
 pub use builder::SessionBuilder;
 #[cfg(feature = "cpal")]
 pub use builder::StartError;
