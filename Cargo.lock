@@ -1227,10 +1227,11 @@ dependencies = [
 [[package]]
 name = "tutti-cpal"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-cpal?rev=f0f178c23a0ccb0a86930e66faac5514136c7189#f0f178c23a0ccb0a86930e66faac5514136c7189"
+source = "git+https://github.com/tutti-audio/tutti-cpal?rev=23dbbc41d7b1550f15545641539053af8474e954#23dbbc41d7b1550f15545641539053af8474e954"
 dependencies = [
  "bytemuck",
  "cpal",
+ "rubato",
  "thiserror 2.0.24",
  "tutti-buffers",
  "tutti-graph",

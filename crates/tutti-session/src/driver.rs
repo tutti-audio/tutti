@@ -209,9 +209,8 @@ impl<Id> Driver<Id> {
         };
         let opened = self.open(&mut renderer);
         match (opened, renderer) {
-            (Ok((device, output)), _) => {
+            (Ok((playing, output)), _) => {
                 self.play(output, now);
-                let playing = OutputState::Playing { device };
                 self.shared.output.set_state(playing);
             }
             (Err(error), Some(renderer)) => {
@@ -229,10 +228,10 @@ impl<Id> Driver<Id> {
     fn open(
         &self,
         renderer: &mut Option<Renderer<f32>>,
-    ) -> Result<(String, Output<f32>), OutputError> {
+    ) -> Result<(OutputState, Output<f32>), OutputError> {
         let config = catch(|| (self.find)()).map_err(|_| OutputError::FindPanicked)?;
         let config = config.ok_or(OutputError::NoDevice)?;
-        let output = config.open(renderer, &self.speakers)?;
+        let (output, sample_rate) = config.open(renderer, &self.speakers)?;
         // The device counts the frames that it renders before the first change arrives, and the
         // renderer does not. So the change goes first.
         self.shared.send_change();
@@ -240,7 +239,11 @@ impl<Id> Driver<Id> {
             *renderer = Some(output.stop()?);
             return Err(error.into());
         }
-        Ok((config.device_name(), output))
+        let playing = OutputState::Playing {
+            device: config.device_name(),
+            sample_rate,
+        };
+        Ok((playing, output))
     }
 
     fn play(&mut self, output: Output<f32>, now: Instant) {

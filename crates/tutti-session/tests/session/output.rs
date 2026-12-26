@@ -324,6 +324,15 @@ fn the_app_can_choose_another_device() {
     assert_eq!(headphones.opened(), None);
 }
 
+/// The rate of the device that `session` plays on.
+#[track_caller]
+fn sample_rate(session: &Session<Part>) -> f64 {
+    match session.output_state() {
+        OutputState::Playing { sample_rate, .. } => sample_rate.get(),
+        state => panic!("{state:?}"),
+    }
+}
+
 #[test]
 fn the_device_plays_at_the_rate_of_the_session() {
     let both = Fake::with("both", vec![44_100, 48_000], 2);
@@ -332,17 +341,84 @@ fn the_device_plays_at_the_rate_of_the_session() {
     let config = both.opened().unwrap();
     assert_eq!((config.sample_rate, config.channels), (48_000, 2));
 
+    let opened = both.opened().unwrap();
+    assert_eq!(opened.buffer_size, BufferSize::Fixed(512));
+    assert_eq!(sample_rate(rig.session()), 48_000.0);
+}
+
+#[test]
+fn a_device_without_the_rate_of_the_session_plays_the_same() {
     let other = Fake::with("other", vec![44_100], 2);
     let mut rig = Rig::new(Some(&other));
+    rig.play(2.0);
     rig.poll();
-    let refused = "lost: the device plays at 44100 Hz, and the session at 48000 Hz";
-    assert_eq!(names(&rig.events()), [refused]);
+    assert_eq!(sample_rate(rig.session()), 44_100.0);
+    let events = rig.events();
+    let [Event::OutputOpened { sample_rate, .. }] = events[..] else {
+        panic!("{events:?}")
+    };
+    assert_eq!(sample_rate.get(), 44_100.0);
+    let opened = other.opened().unwrap();
+    // As long as 512 frames of the session.
+    assert_eq!(opened.buffer_size, BufferSize::Fixed(470));
 
+    let transport = rig.session().transport();
+    transport.play(At::NextBlock).unwrap();
+    other.ask(4_410);
+    let start = transport.position().beat;
+    assert!(start > Beat::new(0.0));
+    let heard = other.ask(22_050);
+    assert!(
+        heard[2_000..]
+            .iter()
+            .all(|value| (value - 2.0).abs() < 1e-3)
+    );
+    // Half a second is a beat, at whichever rate.
+    let beats = transport.position().beat.get() - start.get();
+    assert!((beats - 1.0).abs() < 1e-9, "{beats}");
+
+    // The device's own rate comes before its highest one.
+    let slow = Fake::with("slow", vec![32_000, 96_000], 2);
+    let mut rig = Rig::new(Some(&slow));
+    rig.poll();
+    assert_eq!(slow.opened().unwrap().sample_rate, 32_000);
+
+    // A session with the rate of the device needs no conversion.
     let rate = SampleRate::new(44_100.0).unwrap();
     let builder = Session::builder().sample_rate(rate);
-    let mut rig = Rig::with(Some(&other), builder, |config| config);
+    let mut rig = Rig::with(Some(&other), builder, OutputConfig::exact_sample_rate);
     rig.poll();
     assert_eq!(names(&rig.events()), ["opened other"]);
+}
+
+#[test]
+fn a_device_that_cannot_play_at_the_exact_rate_is_refused() {
+    use cpal::SampleFormat::{DsdU8, F32};
+    let refused = |rate, formats: &[_], config| {
+        let other = Fake::with_formats("other", formats.to_vec(), 2);
+        let builder = Session::builder().sample_rate(SampleRate::new(rate).unwrap());
+        let mut rig = Rig::with(Some(&other), builder, config);
+        rig.poll();
+        assert_eq!(other.opened(), None);
+        names(&rig.events()).join(", ")
+    };
+    let exact = OutputConfig::exact_sample_rate;
+    let lost = "lost: the device plays at 44100 Hz, and the session at 48000 Hz";
+    assert_eq!(refused(48_000.0, &[(44_100, F32)], exact), lost);
+    assert_eq!(
+        refused(48_000.0, &[(44_100, DsdU8), (96_000, F32)], exact),
+        lost
+    );
+    // Here the rate is right.
+    let format = refused(48_000.0, &[(48_000, DsdU8), (44_100, F32)], exact);
+    assert_eq!(
+        format,
+        "lost: the sample format dsdu8 of the device is not supported"
+    );
+    // There is no conversion from this rate. The error has the default rate of the device.
+    let half = refused(44_100.5, &[(48_000, F32), (44_100, F32)], |config| config);
+    let lost = "lost: the device plays at 48000 Hz, and the session at 44100.5 Hz";
+    assert_eq!(half, lost);
 }
 
 #[test]
@@ -358,6 +434,9 @@ fn the_buffer_is_as_close_as_the_device_allows() {
     assert_eq!(small, BufferSize::Fixed(64));
     let large = open(&speakers, |config| config.buffer(Samples::new(9_999)));
     assert_eq!(large, BufferSize::Fixed(1024));
+    // 940.8 frames are 512 of the session. One of 941 could take 513.
+    let fast = Fake::with("fast", vec![88_200], 2);
+    assert_eq!(open(&fast, |config| config), BufferSize::Fixed(940));
     speakers.refuse_fixed_buffer();
     assert_eq!(open(&speakers, |config| config), BufferSize::Default);
 }
@@ -667,6 +746,29 @@ fn the_best_format_at_the_rate_is_opened() {
     );
     let (format, _) = open(&[(rate, DsdU8), (rate, I16)]);
     assert_eq!(format, Some(I16));
+    // The rate matters more than the format of the default, and one that plays more than both.
+    let (format, _) = open(&[(other, F32), (rate, U8)]);
+    assert_eq!(format, Some(U8));
+    let (format, _) = open(&[(other, DsdU8), (other, U8), (other, I16)]);
+    assert_eq!(format, Some(I16));
+    let device = Fake::with_formats(
+        "device",
+        vec![(192_000, DsdU8), (96_000, I16), (32_000, F32)],
+        2,
+    );
+    let mut rig = Rig::new(Some(&device));
+    rig.poll();
+    assert_eq!(
+        sample_rate(rig.session()),
+        32_000.0,
+        "the best format, at its rate"
+    );
+    let device = Fake::with_formats("device", vec![(192_000, DsdU8), (192_000, F32)], 2);
+    device.play_from(8_000);
+    let builder = Session::builder().sample_rate(SampleRate::new(4_000.0).unwrap());
+    let mut rig = Rig::with(Some(&device), builder, |config| config);
+    rig.poll();
+    assert_eq!(sample_rate(rig.session()), 48_000.0, "a usual rate");
     let (format, events) = open(&[(rate, DsdU8)]);
     assert_eq!(format, None);
     assert_eq!(events.len(), 1);
