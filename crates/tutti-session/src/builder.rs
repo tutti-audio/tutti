@@ -85,7 +85,8 @@ impl SessionBuilder {
     /// of a stereo device, and is clipped there above full scale.
     ///
     /// Numbered and ambisonic channels, and unknown speakers, cannot be mixed down. A device with
-    /// fewer is refused with [`ConnectionError::Channels`](crate::ConnectionError::Channels).
+    /// fewer is refused with
+    /// [`ConnectionError::ChannelMismatch`](crate::ConnectionError::ChannelMismatch).
     ///
     /// # Examples
     ///
