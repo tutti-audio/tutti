@@ -26,7 +26,8 @@ pub struct Patch<Id = u32> {
 pub(crate) struct NodePart<Id> {
     pub(crate) id: Id,
     pub(crate) settings: Box<dyn Settings>,
-    pub(crate) build: Box<dyn FnOnce() -> Built + Send>,
+    /// Takes the settings above.
+    pub(crate) build: Box<dyn FnOnce(&dyn Settings) -> Built + Send>,
 }
 
 pub(crate) struct WirePart<Id> {
@@ -86,16 +87,21 @@ pub(crate) type AddNode =
 /// What cannot be compared goes into [`Uncompared`]. A change to a `static` that `build` reads, or behind
 /// an `Arc` in the settings, is not noticed either.
 ///
+/// Write `build` as a plain function if it is in a generic function, or in one with an `impl Trait`
+/// argument. There a closure is another one for each type that the function is called with, so the node
+/// can be built again although nothing changed.
+///
 /// Settings with a NaN in them equal nothing, so the node is built again by every patch.
 ///
 /// The session calls `build`, and compares the settings, while it makes the patch. They may read the
 /// session, but must not call [`patch`](crate::Session::patch), which would wait for itself. The same
-/// is true of the node's `prepare`, and of what runs when it is dropped.
+/// is true of the node's `prepare`, and of what runs when the node is dropped. What runs when its controls
+/// or its settings are dropped may do both.
 pub fn node<C, Id, S, N, F>(key: Key<C, Id>, settings: S, build: F) -> Patch<Id>
 where
     C: Controls + Any + Send + Sync,
     Id: NodeId,
-    S: PartialEq + Clone + Send + 'static,
+    S: PartialEq + Send + 'static,
     N: Node<f32> + 'static,
     F: Fn(&S) -> (N, C) + Send + 'static,
 {
@@ -105,9 +111,14 @@ where
             "`build` uses a variable from around it: put it into the settings, which are compared"
         );
     }
-    let of = settings.clone();
-    let build = Box::new(move || {
-        let (node, controls) = build(&of);
+    // With the types of the controls and of `build`, so that another node with equal settings is not
+    // taken for this one.
+    let settings = (settings, PhantomData::<fn() -> (C, F)>);
+    let build = Box::new(move |settings: &dyn Settings| {
+        let settings: &dyn Any = settings;
+        let settings = settings.downcast_ref::<(S, PhantomData<fn() -> (C, F)>)>();
+        let (settings, _) = settings.expect("the settings of this node");
+        let (node, controls) = build(settings);
         Built {
             controls: Arc::new(controls),
             add: Box::new(move |graph, key| {
@@ -121,9 +132,7 @@ where
     Patch {
         nodes: vec![NodePart {
             id: key.id().clone(),
-            // With the types of the controls and of `build`, so that another node with equal settings is
-            // not taken for this one.
-            settings: Box::new((settings, PhantomData::<fn() -> (C, F)>)),
+            settings: Box::new(settings),
             build,
         }],
         ..Patch::new()

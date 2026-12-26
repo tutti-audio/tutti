@@ -110,6 +110,49 @@ fn old_controls_are_dropped() {
     assert_eq!(Arc::strong_count(&count), 1);
 }
 
+/// Sends when it is dropped, after it made a patch.
+#[derive(Clone)]
+struct PatchesOnDrop(Session<Part>, std::sync::mpsc::Sender<()>);
+
+impl Drop for PatchesOnDrop {
+    fn drop(&mut self) {
+        self.0.patch(Patch::new()).unwrap();
+        let _ = self.1.send(());
+    }
+}
+
+impl Controls for PatchesOnDrop {
+    fn list(&self, _: &mut ParamList) {}
+}
+
+/// The settings and the new controls of a patch are dropped with nothing locked, when it is refused
+/// and when the node stays.
+#[test]
+fn what_a_patch_leaves_may_use_the_session_when_it_is_dropped() {
+    const KEY: Key<PatchesOnDrop, Part> = Key::new(Part::Other(1));
+    let (session, _offline) = session();
+    let (sent, done) = std::sync::mpsc::channel();
+    let uses = |session: &Session<Part>, sent: &std::sync::mpsc::Sender<()>| {
+        let settings = Uncompared(PatchesOnDrop(session.clone(), sent.clone()));
+        node(KEY, settings, |uses| (Level::new(1.0).0, uses.0.clone()))
+    };
+    let (all_sent, all_done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let twice = (uses(&session, &sent), uses(&session, &sent));
+        assert!(session.patch(twice).is_err());
+        let missing = (uses(&session, &sent), wire(KEY, level(9)));
+        assert!(session.patch(missing).is_err());
+        let no_output = (uses(&session, &sent), wire(KEY.output(5), Speakers));
+        assert!(session.patch(no_output).is_err());
+        session.patch(uses(&session, &sent)).unwrap();
+        session.patch(uses(&session, &sent)).unwrap();
+        drop(session);
+        all_sent.send(done.try_iter().count()).unwrap();
+    });
+    let dropped = all_done.recv_timeout(std::time::Duration::from_secs(20));
+    assert!(dropped.expect("a deadlock") > 0);
+}
+
 /// Dropped inside a patch, it must find nothing locked.
 #[test]
 fn old_controls_may_use_the_session_when_they_are_dropped() {

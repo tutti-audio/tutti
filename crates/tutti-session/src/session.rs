@@ -12,7 +12,7 @@ use crate::controls::{ControlsMap, NodeControls};
 #[cfg(feature = "cpal")]
 use crate::events::Events;
 use crate::key::{Key, NodeId};
-use crate::nodes::{Nodes, PatchError};
+use crate::nodes::{Nodes, PatchError, Plan};
 #[cfg(feature = "cpal")]
 use crate::output::{Event, OutputState, SharedOutput};
 use crate::patch::IntoPatch;
@@ -62,11 +62,14 @@ impl<Id: NodeId> Session<Id> {
     /// [`PatchError`], if the patch does not fit together or a node cannot be prepared. Nothing
     /// changes then.
     pub fn patch(&self, patch: impl IntoPatch<Id>) -> Result<Applied, PatchError<Id>> {
-        let patch = patch.into_patch();
+        let mut patch = patch.into_patch();
         let (change, applied) = Applied::new();
+        // Before the lock, so that what a refused patch leaves is dropped after it: a drop of what the
+        // app gave can run code that calls the session.
+        let mut plan = Plan::new();
         let mut nodes = lock(&self.0.nodes);
         // Everything that runs code of the app comes before the first change.
-        let mut plan = nodes.plan(patch)?;
+        nodes.plan(&mut patch, &mut plan)?;
         let mut state = lock(&self.0.state);
         let changed = nodes.apply(&mut state.graph, &mut plan)?;
         let latency = state.graph.topology().timing().alignment();
