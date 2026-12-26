@@ -45,7 +45,7 @@ changed and, for a breaking change, how to migrate.
 
 ### Review
 
-A pull request is reviewed by someone other than its author before it is queued.
+A pull request is reviewed by someone other than its author before it is merged.
 The reviewer reads the diff, this checklist and the plan it builds, not the author's
 summary of it. How much review a change gets follows its risk:
 
@@ -64,7 +64,7 @@ follow-up. Keep a pull request under about 1,500 changed lines where you can.
 The review is written in the description's "Review" section: the tier, who reviewed,
 the commit they read, each finding marked blocking, follow-up or nit, and how it was
 resolved. Once the review is recorded, CI is green and no blocking finding is open,
-the author may queue the pull request; the maintainer can still stop or revert it.
+the author may merge the pull request; the maintainer can still stop or revert it.
 The reviewer checks:
 
 1. **Correctness.** The change does what it says; each new behaviour has a test that
@@ -114,12 +114,11 @@ The reviewer checks:
 
 ### Landing
 
-Pull requests land through a merge queue: once the review is recorded, CI is green and
-no blocking finding is open, its author (or a maintainer) queues it with
-`gh pr merge <number> --squash --auto`.
-CI runs once more on the pull request merged with the latest `main`, and if that
-passes it lands as one commit whose message is the title. There is no need to merge
-`main` into a branch just to rerun CI.
+Once the review is recorded, CI is green and no blocking finding is open, the author (or
+a maintainer) merges the pull request with `gh pr merge <number> --squash`. It lands as
+one commit whose message is the title, and CI runs once more on `main`. Merge `main` into
+the branch first only if the two conflict, or if `main` changed something the pull request
+uses.
 
 ## License
 
