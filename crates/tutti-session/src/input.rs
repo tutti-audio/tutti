@@ -185,8 +185,8 @@ impl Default for InputConfig {
 /// a loudspeaker into the microphone it can feed back, so that is for headphones.
 /// [`Session::record`](crate::Session::record) records it without a wire.
 ///
-/// The session opens the device while the node is in the patch, and closes it when the node is taken
-/// out. If the device is unplugged, the node is silent until there is another one.
+/// The session opens the device while the node is in the patch, and closes it when the node is
+/// taken out. If the device is unplugged, the node is silent until there is another one.
 /// [`InputControls::state`] says which one records. Another `config` closes the device and opens it
 /// again.
 ///

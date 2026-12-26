@@ -443,7 +443,11 @@ impl SessionTransport {
         let waiting = std::mem::take(&mut state.waiting_commands).into_values();
         let unheard = reached.map(|(_, change)| change).chain(waiting);
         finished.extend(unheard.map(|change| (change, ChangeResult::NotHeard)));
+        let recordings = state.recordings.clone();
         drop(state);
+        for recording in recordings {
+            recording.wake_if_ready();
+        }
         for (change, result) in finished {
             change.finish(Ok(result));
         }
@@ -474,8 +478,10 @@ impl SessionTransport {
             drop(state);
             recording.close();
         } else {
-            // The change that adds its tap takes effect later than this.
-            recording.follow_from(state.followed);
+            // It must not start on a beat that was played before.
+            state.update_from_clock();
+            let rendered = state.rendered;
+            state.follow_recordings(rendered);
             state.recordings.push(recording);
         }
     }

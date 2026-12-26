@@ -56,7 +56,7 @@ pub use tutti_buffers as buffers;
 pub use tutti_graph as graph;
 /// The nodes that make and change sound, for [`node`].
 ///
-/// Not here yet: notes, clips, meters, plugins, feedback loops, sound from a microphone, and
+/// Not here yet: notes, clips, meters, plugins, feedback loops, and
 /// reading the signal back.
 ///
 /// Some names are used twice. [`dynamics::Key`](crate::nodes::dynamics::Key) is the signal that a

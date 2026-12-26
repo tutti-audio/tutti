@@ -24,7 +24,7 @@ that chaos with Rust's expressive type system.
 * Turn a knob from any thread, and hear it at once.
 * Play, stop, seek and loop a song's beat.
 
-**It is not finished.** Clips, notes, microphones and plugins cannot be played with it yet. Most of
+**It is not finished.** Clips, notes and plugins cannot be played with it yet. Most of
 their parts are written, in repositories of their own ([below](#the-parts)).
 
 ## Example

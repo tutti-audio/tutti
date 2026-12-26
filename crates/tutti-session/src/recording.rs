@@ -38,25 +38,39 @@ const DELAY_TIMEOUT_SECONDS: usize = 1;
 /// * [`wait`](Self::wait) blocks a thread until there is a block.
 /// * In async code, this is a [`Stream`]. The crate `futures-lite`, `futures-util` or
 ///   `tokio-stream` has the methods for it, in a trait `StreamExt`. No block is lost when the
-///   future of its `next` is dropped.
+///   future of its `next` is dropped. Like `wait`, it panics if it has to wait inside the function
+///   that finds the devices.
+///
+/// # Lost sound
 ///
 /// The recording keeps 4 seconds of sound for the app. What it reads later than that is lost: there
 /// is silence instead, so that the rest stays in its place, and [`losses`](Self::losses) counts it.
 ///
+/// The same goes for sound that no node has rendered for it:
+///
+/// * The start, if the song reaches it before the session has connected the recording. That takes
+///   until the next poll of the [`Driver`](crate::Driver), and as long as the latency of the graph.
+///   With `..` the recording starts that much later instead.
+/// * As many frames as a patch adds to the latency of the graph while the song plays.
+///
 /// # Recording an input
 ///
 /// A recording of an [`input`](crate::input) has what was played into the microphone while the
-/// start beat was heard. The devices say how much later it comes, and the recording is moved back by
-/// that [delay](Self::input_delay). A node behind the input, such as an effect, is recorded when it
-/// reaches the speakers, and stays late. So record the input itself, and put the effect behind the
-/// recording.
+/// start beat was heard. The devices say how much later it comes, and the recording is moved back
+/// by that [delay](Self::input_delay). A node behind the input, such as an effect, is recorded when
+/// it reaches the speakers, and stays late. So record the input itself, and put the effect behind
+/// the recording.
 ///
-/// The frames that the device did not bring are silence, and count as lost.
+/// The frames that the device did not bring are silence, and count as lost. What comes after them
+/// can be a few milliseconds out of its place.
 ///
 /// # When it ends
 ///
 /// It ends at the end beat, or earlier when the song stops there or goes on somewhere else: at a
 /// seek or at the end of a loop. It also ends with the session. Dropping it stops the recording.
+///
+/// Read it until there is no more block, or drop it. Until then the session goes on to copy the
+/// sound of the node.
 ///
 /// # Examples
 ///
@@ -156,7 +170,12 @@ impl Stream for Recording {
 
 impl Drop for Recording {
     fn drop(&mut self) {
-        lock(&self.active.state).finish();
+        let mut state = lock(&self.active.state);
+        state.is_finished = true;
+        let waker = state.waker.take();
+        // Its drop can run code of the app, which may call the session.
+        drop(state);
+        drop(waker);
     }
 }
 
@@ -188,13 +207,13 @@ pub enum RecordError<Id: fmt::Debug> {
         /// The output.
         index: usize,
     },
-    /// The end beat is not after the start beat, or one of them is not a number.
-    #[error("the recording does not end after it starts")]
+    /// The end beat is not after the start beat, or one of them is infinite or not a number.
+    #[error("the end beat is not after the start beat, or one of them is not finite")]
     EmptyRange,
 }
 
-/// The beats to record. Without a start it starts as soon as the song plays, and without an end it
-/// ends when the song does.
+/// The beats to record. Without a start it starts as soon as the song plays before the end, and
+/// without an end it ends when the song does.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct BeatRange {
     start: Option<Beat>,
@@ -239,6 +258,7 @@ impl ActiveRecording {
         let state = RecordingState {
             beats,
             start: None,
+            start_after_span: None,
             end: None,
             followed: Frame::ZERO,
             moved_by: input.is_none().then_some(Samples::ZERO),
@@ -265,11 +285,6 @@ impl ActiveRecording {
     /// Returns whether nobody reads it any more.
     pub(crate) fn is_finished(&self) -> bool {
         lock(&self.state).is_finished
-    }
-
-    /// Says that it can start at `frame`, and not before.
-    pub(crate) fn follow_from(&self, frame: Frame) {
-        lock(&self.state).followed = frame;
     }
 
     /// Looks for the start and the end in `frames`, which `transport` played.
@@ -325,6 +340,8 @@ struct RecordingState {
     beats: BeatRange,
     /// The frame where the start beat was played.
     start: Option<Frame>,
+    /// The first frame after what was followed, if the start beat comes there.
+    start_after_span: Option<Frame>,
     /// The frame after the last one to record.
     end: Option<Frame>,
     /// What was played before this frame is known.
@@ -416,22 +433,36 @@ impl RecordingState {
         if self.end.is_some() {
             return;
         }
+        let start_after_span = self.start_after_span.take();
         let Playback::Playing { since, .. } = transport.playback() else {
             if self.start.is_some() {
                 self.end = Some(frames.start);
             }
             return;
         };
+        // A change on the frame of a beat ends the span there. The next one can begin a little
+        // after the beat, so only this one finds it.
         let find_beat = |beat, from| {
             let frame = transport.next_frame_at(beat, from);
-            frame.filter(|frame| *frame < frames.end)
+            frame.filter(|frame| *frame <= frames.end)
         };
         let was_started = self.start.is_some();
         if !was_started {
-            self.start = match self.beats.start {
-                Some(beat) => find_beat(beat, frames.start),
-                None => self.find_first_sound(since.max(frames.start), frames.end),
+            let has_jumped = !transport
+                .jumps_between(frames.start, frames.start + Samples::new(1))
+                .frames()
+                .is_empty();
+            let found = match self.beats.start {
+                Some(beat) => start_after_span
+                    .filter(|frame| *frame == frames.start && !has_jumped)
+                    .or_else(|| find_beat(beat, frames.start)),
+                None => self.find_first_sound(transport, since.max(frames.start), frames.end),
             };
+            if found == Some(frames.end) {
+                self.start_after_span = found;
+            } else {
+                self.start = found;
+            }
         }
         let Some(start) = self.start else {
             return;
@@ -457,14 +488,26 @@ impl RecordingState {
         };
     }
 
-    /// Returns the first of `from..end` that the tap has. If the song plays already, the tap comes
-    /// a little later than the recording.
-    fn find_first_sound(&mut self, from: Frame, end: Frame) -> Option<Frame> {
+    /// Returns the first of `from..end` that the tap has and that is before the end beat. If the
+    /// song plays already, the tap comes a little later than the recording.
+    fn find_first_sound(
+        &mut self,
+        transport: &Transport,
+        from: Frame,
+        end: Frame,
+    ) -> Option<Frame> {
         self.skip_to(from);
-        let has_sound = !self.pulled.unread.is_empty();
-        has_sound
-            .then(|| self.pulled.start())
-            .filter(|frame| *frame < end)
+        if self.pulled.unread.is_empty() {
+            return None;
+        }
+        let first = self.pulled.start();
+        // Past the end beat, only a jump leads to a place before it.
+        let jumped = transport.jumps_between(first + Samples::new(1), end);
+        let mut candidates = std::iter::once(first).chain(jumped.frames().iter().copied());
+        candidates.find(|frame| {
+            let beat = transport.position_at(*frame).beat;
+            *frame < end && self.beats.end.is_none_or(|end| beat < end)
+        })
     }
 
     fn find_input_delay(&mut self, output_clock: Option<&OutputClock>) {
@@ -519,16 +562,22 @@ impl RecordingState {
         if end.is_some_and(|end| end <= next) {
             return NextSound::Ended;
         }
-        if self.pulled.unread.is_empty() {
-            return nothing;
-        }
         // The song may have stopped at the first frame that is not known yet.
         let readable = end
             .unwrap_or(self.followed + moved_by)
             .get()
             .saturating_sub(next.get());
         let readable = usize::try_from(readable).unwrap_or(usize::MAX);
-        let missing = self.pulled.start().get().saturating_sub(next.get());
+        let missing = if self.pulled.unread.is_empty() {
+            // All that was played is in the tap by now, so it does not come any more. The later
+            // frames of an input still can.
+            match self.followed.get().saturating_sub(next.get()) {
+                0 => return nothing,
+                missing => missing,
+            }
+        } else {
+            self.pulled.start().get().saturating_sub(next.get())
+        };
         let missing = usize::try_from(missing).unwrap_or(usize::MAX);
         match (readable, missing) {
             (0, _) => nothing,
@@ -562,7 +611,7 @@ impl RecordingState {
             }
             NextSound::Nothing => return ReadResult::Waiting,
             NextSound::Ended => {
-                self.finish();
+                self.is_finished = true;
                 return ReadResult::Ended;
             }
         };
@@ -571,10 +620,5 @@ impl RecordingState {
         self.input_lost += input_losses.saturating_sub(self.input_lost_before);
         self.input_lost_before = input_losses;
         ReadResult::Block(block)
-    }
-
-    fn finish(&mut self) {
-        self.is_finished = true;
-        self.waker = None;
     }
 }

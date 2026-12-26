@@ -15,12 +15,15 @@ use tutti_session::tutti_timeline::tutti_music::MeterMap;
 use tutti_session::tutti_timeline::{At, PlayState, StopMode, tutti_units::Beat};
 use tutti_session::web_time::Instant;
 use tutti_session::{
-    Applied, ApplyError, ChangeResult, ConnectionError, DeviceId, Driver, Event, Events,
-    OutputConfig, OutputState, Session, SessionBuilder, Speakers, TransportControls, node, wire,
+    Applied, ApplyError, ChangeResult, ConnectionError, DeviceId, Driver, Events, OutputConfig,
+    OutputState, Session, SessionBuilder, Speakers, TransportControls, node, wire,
 };
 use tutti_units::Gain;
 
 use crate::support::{Level, TestId, level, level_node, numbers, numbers_node};
+
+/// An event of these sessions.
+type Event = tutti_session::Event<TestId>;
 
 const SECOND: Duration = Duration::from_secs(1);
 /// Long enough to fade out or in.

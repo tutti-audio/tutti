@@ -209,14 +209,20 @@ impl<Id: NodeId> Session<Id> {
     ///
     /// `beats` can be open: `beat..` ends when the song stops, and `..` also starts as soon as the
     /// song plays. The song has to reach the start beat after this call. Until it does, the
-    /// recording waits.
+    /// recording waits. `..beat` waits, too, while the song is past that beat.
     ///
-    /// A patch does not disturb it. It goes on with a node that is built again, and is silent while
-    /// the node is not there or has other channels.
+    /// Record first, and play then. If the song reaches the start sooner than the session can
+    /// connect the recording, [the start is lost](Recording#lost-sound).
+    ///
+    /// The recording goes on across a patch, also with a node that is built again. It is silent
+    /// while the node is not there or has other channels.
     ///
     /// The sound is what the node puts out, at the moment when it reaches the speakers. An
     /// [`input`](crate::input) comes later than what is heard, and its
     /// [recording](Recording#recording-an-input) is moved back for that.
+    ///
+    /// It must not be called from the function that builds a [`node`](crate::node): it would wait
+    /// for the patch for ever.
     ///
     /// # Errors
     ///
