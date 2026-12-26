@@ -174,7 +174,11 @@ mod session;
 mod speakers;
 mod transport;
 mod values;
-#[cfg(all(target_arch = "wasm32", feature = "wasm-bindgen"))]
+#[cfg(all(
+    target_arch = "wasm32",
+    target_os = "unknown",
+    feature = "wasm-bindgen"
+))]
 mod web;
 
 /// Runs the example of the README as a documentation test.

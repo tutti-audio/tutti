@@ -270,7 +270,8 @@ impl<Id: NodeId> Driver<Id> {
 
     /// Returns how long the changes and the transport have nothing to do.
     fn poll_delay(&self) -> Duration {
-        if self.connection.device().is_none() {
+        // Nothing changes before the user has clicked on the page.
+        if self.connection.device().is_none() || self.connection.is_waiting_for_user() {
             return IDLE_INTERVAL;
         }
         if self.session_state.is_changing() {

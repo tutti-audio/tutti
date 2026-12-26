@@ -258,9 +258,17 @@ impl SessionBuilder {
     /// [`StartError`], if a thread cannot be started.
     pub fn start<Id: NodeId>(self) -> Result<Session<Id>, StartError> {
         let (session, driver) = self.build()?;
-        #[cfg(all(target_arch = "wasm32", feature = "wasm-bindgen"))]
+        #[cfg(all(
+            target_arch = "wasm32",
+            target_os = "unknown",
+            feature = "wasm-bindgen"
+        ))]
         crate::web::run_in_page(driver);
-        #[cfg(not(all(target_arch = "wasm32", feature = "wasm-bindgen")))]
+        #[cfg(not(all(
+            target_arch = "wasm32",
+            target_os = "unknown",
+            feature = "wasm-bindgen"
+        )))]
         std::thread::Builder::new()
             .name("tutti-session".to_owned())
             .spawn(|| driver.run())
@@ -314,7 +322,7 @@ pub enum StartError {
     /// It is always so in a web page without the feature `wasm-bindgen`.
     #[error(
         "the thread of the session could not be started{}",
-        if cfg!(all(target_arch = "wasm32", not(feature = "wasm-bindgen"))) {
+        if cfg!(all(target_arch = "wasm32", target_os = "unknown", not(feature = "wasm-bindgen"))) {
             " (a web page needs the feature `wasm-bindgen`)"
         } else {
             ""
