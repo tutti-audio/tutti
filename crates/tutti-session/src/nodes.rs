@@ -9,8 +9,9 @@ use std::sync::atomic::Ordering;
 use tutti_graph::port::{AudioSink, AudioSource, PortLabel};
 use tutti_graph::{ChannelMap, Declaration, EditError, Graph, NodeKey, Port, PrepareError, Wire};
 use tutti_nodes_control::control_label;
-use tutti_param::{Controls, NamedParam, ParamCell};
+use tutti_param::{NamedParam, ParamCell};
 
+use crate::controls::AnyControls;
 use crate::key::NodeId;
 use crate::patch::{AddNode, NodePart, Patch, Settings, Source, TargetKind};
 use crate::speakers::{FIRST_FREE, SpeakerInputs};
@@ -114,17 +115,6 @@ fn kind(channels: &ChannelMap) -> String {
     }
 }
 
-/// Controls of any type.
-pub(crate) trait AnyControls: Any + Send + Sync {
-    fn list(&self) -> Vec<NamedParam>;
-}
-
-impl<C: Controls + Any + Send + Sync> AnyControls for C {
-    fn list(&self) -> Vec<NamedParam> {
-        self.params()
-    }
-}
-
 /// A node with its settings, in the graph or about to be.
 pub(crate) struct Placed {
     node: NodeKey,
@@ -169,6 +159,17 @@ enum PlannedTarget<Id> {
 }
 
 impl<Id: NodeId> Plan<Id> {
+    pub(crate) const fn new() -> Self {
+        Self {
+            ids: BTreeSet::new(),
+            new: Vec::new(),
+            placed: BTreeMap::new(),
+            wires: Vec::new(),
+            values: Vec::new(),
+            running: BTreeSet::new(),
+        }
+    }
+
     /// Sets the saved values of the patch on those of its nodes that are in `placed`.
     /// Leaves out the parameters that `allowed` refuses.
     fn set_values(&self, placed: &BTreeMap<Id, Placed>, allowed: impl Fn(&NamedParam) -> bool) {
@@ -210,11 +211,18 @@ impl<Id> Nodes<Id> {
 }
 
 impl<Id: NodeId> Nodes<Id> {
-    /// Checks `patch`, and builds each node that is new or has other settings.
-    pub(crate) fn plan(&mut self, patch: Patch<Id>) -> Result<Plan<Id>, PatchError<Id>> {
-        let mut ids = BTreeSet::new();
+    /// Checks `patch`, and builds each node that is new or has other settings. The result goes into
+    /// the empty `plan`.
+    ///
+    /// What the app gave stays in the two, whether the patch is accepted, refused, or code of the app
+    /// panics here. The nodes are locked, and a drop can run code that calls the session.
+    pub(crate) fn plan(
+        &mut self,
+        patch: &mut Patch<Id>,
+        plan: &mut Plan<Id>,
+    ) -> Result<(), PatchError<Id>> {
         for part in &patch.nodes {
-            if !ids.insert(part.id.clone()) {
+            if !plan.ids.insert(part.id.clone()) {
                 return Err(PatchError::DuplicateId(part.id.clone()));
             }
         }
@@ -224,67 +232,63 @@ impl<Id: NodeId> Nodes<Id> {
                 TargetKind::Input(id, ..) | TargetKind::Param(id, _) => Some(id),
             };
             let ends = [Some(&part.from.id), to];
-            if let Some(missing) = ends.into_iter().flatten().find(|id| !ids.contains(id)) {
+            if let Some(missing) = ends.into_iter().flatten().find(|id| !plan.ids.contains(id)) {
                 return Err(PatchError::MissingNode(missing.clone()));
             }
         }
-        let mut plan = Plan {
-            ids,
-            new: Vec::new(),
-            placed: BTreeMap::new(),
-            wires: Vec::new(),
-            values: patch.values,
-            running: self.labels().collect(),
-        };
+        plan.values = std::mem::take(&mut patch.values);
+        plan.running = self.labels().collect();
         for NodePart {
             id,
             settings,
             build,
-        } in patch.nodes
+        } in &mut patch.nodes
         {
-            let old = self.placed.get(&id);
-            if old.is_some_and(|old| old.settings.is_equal(&*settings)) {
+            let new = settings.as_deref().expect("a patch is planned once");
+            let old = self.placed.get(id);
+            if old.is_some_and(|old| old.settings.is_equal(new)) {
                 continue;
             }
-            let built = build();
+            let built = build(new);
             let placed = Placed {
                 node: NodeKey::new(self.next),
-                settings,
-                params: built.controls.list().into_iter().map(first).collect(),
+                settings: settings.take().expect("they are there"),
                 controls: built.controls,
+                params: Vec::new(),
                 declaration: Declaration::new(),
             };
-            if let Some(old) = old {
-                keep_values(old, &placed, &plan.running);
-            }
             self.next += 1;
-            plan.placed.insert(id.clone(), placed);
-            plan.new.push((id, built.add));
+            let placed = plan.placed.entry(id.clone()).or_insert(placed);
+            placed.params = placed.controls.list().into_iter().map(first).collect();
+            if let Some(old) = old {
+                keep_values(old, placed, &plan.running);
+            }
+            plan.new.push((id.clone(), built.add));
         }
         // A new node is prepared with its values. A running one, and a parameter shared with it, gets
         // them with the patch.
         plan.set_values(&plan.placed, |param| !is_in(&plan.running, param));
-        for part in patch.wires {
-            self.check_controls(&plan, &part.from.id, part.from.controls)?;
-            let to = match part.to.0 {
+        for part in &patch.wires {
+            self.check_controls(plan, &part.from.id, part.from.controls)?;
+            let to = match &part.to.0 {
                 TargetKind::Speakers => PlannedTarget::Speakers,
                 TargetKind::Input(id, index, controls) => {
-                    self.check_controls(&plan, &id, controls)?;
-                    PlannedTarget::Input(id, index)
+                    self.check_controls(plan, id, *controls)?;
+                    PlannedTarget::Input(id.clone(), *index)
                 }
                 TargetKind::Param(id, param) => {
-                    let Some(cell) = param.cell(&*self.find(&plan, &id).controls) else {
-                        return Err(PatchError::WrongControls(id));
+                    let Some(cell) = param.cell(&*self.find(plan, id).controls) else {
+                        return Err(PatchError::WrongControls(id.clone()));
                     };
-                    PlannedTarget::Param(id, cell)
+                    PlannedTarget::Param(id.clone(), cell)
                 }
             };
             plan.wires.push(PlannedWire {
-                from: part.from,
+                from: part.from.clone(),
                 to,
             });
         }
-        Ok(plan)
+        Ok(())
     }
 
     /// Changes `graph` as `plan` says, or leaves it as it is.

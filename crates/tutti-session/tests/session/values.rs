@@ -1,10 +1,14 @@
 //! Saving the values of a node, and setting them with a patch.
 
-use crate::support::{Level, NoControls, Part, add, add_node, heard, level, level_node, session};
+use crate::support::{
+    Level, LevelControls, Part, add, add_node, heard, level, level_node, session,
+};
 use tutti_param::{Controls, Param, Stepped};
+use tutti_session::NoControls;
 use tutti_session::tutti_graph::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_session::{
-    Key, NodeValues, PatchError, SavedValue, Session, SetValueError, Speakers, Values, node, wire,
+    Key, NodeValues, PatchError, SavedValue, Session, SetValueError, Speakers, Uncompared, Values,
+    node, wire,
 };
 use tutti_units::{Db, Gain, Hz, Pan};
 
@@ -38,9 +42,9 @@ fn values_move_to_another_session() {
     let (first, _offline) = session();
     first.patch(patch()).unwrap();
     let controls = first.controls(level(1)).unwrap();
-    controls.level.store(Gain::new(7.0));
+    controls.now().level.store(Gain::new(7.0));
     let controls = first.controls(add(1)).unwrap();
-    controls.amount.store(Gain::new(20.0));
+    controls.now().amount.store(Gain::new(20.0));
     let all = first.values();
     let ids: Vec<_> = all.iter().map(|(id, _)| *id).collect();
     assert_eq!(ids, [Part::Level(1), Part::Add(1)]);
@@ -59,17 +63,17 @@ fn a_running_node_gets_the_values_and_keeps_the_others() {
     let patch = || (level_node(1, 2.0), wire(level(1), Speakers));
     session.patch(patch()).unwrap();
     let controls = session.controls(level(1)).unwrap();
-    controls.trim.store(Gain::new(0.5));
+    controls.now().trim.store(Gain::new(0.5));
     let undo = only(level(1), saved([("level", number(3.0))]));
     session.patch((undo, patch())).unwrap();
     assert_eq!(
-        controls.level.load().get(),
+        controls.now().level.load().get(),
         3.0,
         "the node was not built again"
     );
     assert_eq!(heard(&mut offline), 3.5);
 
-    controls.level.store(Gain::new(4.0));
+    controls.now().level.store(Gain::new(4.0));
     session.patch(patch()).unwrap();
     assert_eq!(
         heard(&mut offline),
@@ -92,6 +96,7 @@ fn a_saved_value_wins_over_the_one_a_new_node_keeps() {
     session
         .controls(level(1))
         .unwrap()
+        .now()
         .level
         .store(Gain::new(7.0));
     let old = only(level(1), saved([("level", number(3.0))]));
@@ -107,7 +112,10 @@ fn a_saved_value_is_not_taken_for_the_one_a_node_starts_with() {
     let nine = only(level(1), saved([("level", number(9.0))]));
     session.patch((patch('a'), nine)).unwrap();
     session.patch(patch('b')).unwrap();
-    assert_eq!(session.controls(level(1)).unwrap().level.load().get(), 9.0);
+    assert_eq!(
+        session.controls(level(1)).unwrap().now().level.load().get(),
+        9.0
+    );
 }
 
 /// Two nodes can share a parameter, so a new node must not move it before the patch is accepted.
@@ -117,16 +125,16 @@ fn a_refused_patch_moves_no_shared_parameter() {
     session.patch(level_node(1, 2.0)).unwrap();
     let running = session.controls(level(1)).unwrap();
     let patch = |output| {
-        let shared = running.clone();
-        let build = move |(): &()| (Level::new(2.0).0, shared);
+        let shared = Uncompared((*running.now()).clone());
+        let build = |shared: &Uncompared<LevelControls>| (Level::new(2.0).0, shared.0.clone());
         let nine = only(level(2), saved([("level", number(9.0))]));
-        let nodes = (level_node(1, 2.0), node(level(2), (), build));
+        let nodes = (level_node(1, 2.0), node(level(2), shared, build));
         (nodes, nine, wire(level(1).output(output), Speakers))
     };
     assert!(session.patch(patch(5)).is_err());
-    assert_eq!(running.level.load().get(), 2.0);
+    assert_eq!(running.now().level.load().get(), 2.0);
     session.patch(patch(0)).unwrap();
-    assert_eq!(running.level.load().get(), 9.0);
+    assert_eq!(running.now().level.load().get(), 9.0);
 }
 
 /// The same for a node that is built again and would keep its value.
@@ -138,12 +146,14 @@ fn a_refused_patch_keeps_no_value_in_a_shared_parameter() {
         .unwrap();
     let first = session.controls(level(1)).unwrap();
     let second = session.controls(level(2)).unwrap();
-    second.level.store(Gain::new(7.0));
-    let shared = first.clone();
-    let again = node(level(2), 'b', move |_| (Level::new(2.0).0, shared));
+    second.now().level.store(Gain::new(7.0));
+    let shared = Uncompared((*first.now()).clone());
+    let again = node(level(2), ('b', shared), |(_, shared)| {
+        (Level::new(2.0).0, shared.0.clone())
+    });
     let bad = wire(level(1).output(5), Speakers);
     assert!(session.patch((level_node(1, 2.0), again, bad)).is_err());
-    assert_eq!(first.level.load().get(), 2.0);
+    assert_eq!(first.now().level.load().get(), 2.0);
 }
 
 /// A node that says the value it was prepared with.
@@ -179,7 +189,10 @@ fn a_refused_patch_sets_no_value() {
     let nine = only(level(1), saved([("level", number(9.0))]));
     let error = session.patch((level_node(1, 2.0), nine, wire(level(1).output(5), Speakers)));
     assert!(matches!(error, Err(PatchError::MissingOutput { .. })));
-    assert_eq!(session.controls(level(1)).unwrap().level.load().get(), 2.0);
+    assert_eq!(
+        session.controls(level(1)).unwrap().now().level.load().get(),
+        2.0
+    );
 }
 
 /// An app can undo with all values it has, also those of nodes it no longer has.
@@ -285,10 +298,13 @@ fn every_kind_of_value_is_set_and_saved_again() {
     assert_eq!(again, all);
     assert_eq!(session.check_values(&only(STRIP, all)), []);
     let controls = session.controls(STRIP).unwrap();
-    assert_eq!(controls.shape.load(), Shape::HighPass);
-    assert_eq!(controls.bands[0].level.load().get(), f64::NEG_INFINITY);
-    assert!(controls.bands[0].solo.load());
-    assert_eq!(controls.r#type.load(), 200);
+    assert_eq!(controls.now().shape.load(), Shape::HighPass);
+    assert_eq!(
+        controls.now().bands[0].level.load().get(),
+        f64::NEG_INFINITY
+    );
+    assert!(controls.now().bands[0].solo.load());
+    assert_eq!(controls.now().r#type.load(), 200);
 }
 
 #[test]
@@ -327,8 +343,8 @@ fn a_parameter_without_a_valid_value_is_not_saved() {
     let node = node(STRIP, (), |()| (Strip, strip()));
     session.patch(node).unwrap();
     let controls = session.controls(STRIP).unwrap();
-    controls.cutoff.store(Hz::new(f64::NAN));
-    controls.bands[0].level.store(Db::new(f64::INFINITY));
+    controls.now().cutoff.store(Hz::new(f64::NAN));
+    controls.now().bands[0].level.store(Db::new(f64::INFINITY));
     let all = session.values();
     let values = all.get(STRIP.id()).unwrap();
     assert_eq!(values.get("cutoff"), None);

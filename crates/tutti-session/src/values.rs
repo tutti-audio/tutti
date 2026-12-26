@@ -52,13 +52,13 @@ mod serde_impls;
 /// let mut song = Song { wave: OscillatorWave::Sine, values: Values::new() };
 /// let (session, _offline) = Session::builder().offline()?;
 /// session.patch(sound(&song))?;
-/// session.controls(TONE)?.frequency.store(Hz::new(220.0));
+/// session.controls(TONE)?.now().frequency.store(Hz::new(220.0));
 ///
 /// // Save, and open again.
 /// song.values = session.values();
 /// let (opened, _offline) = Session::builder().offline()?;
 /// opened.patch(sound(&song))?;
-/// assert_eq!(opened.controls(TONE)?.frequency.load(), Hz::new(220.0));
+/// assert_eq!(opened.controls(TONE)?.now().frequency.load(), Hz::new(220.0));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Clone, Debug, PartialEq)]

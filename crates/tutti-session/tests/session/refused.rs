@@ -5,12 +5,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::support::{
-    AddControls, Count, Level, LevelControls, NoControls, Part, add, add_node, heard, level,
-    level_node, session,
+    AddControls, Count, Level, LevelControls, Part, add, add_node, heard, level, level_node,
+    session,
 };
 use tutti_param::Param;
+use tutti_session::NoControls;
 use tutti_session::tutti_graph::{Declaration, Node, PrepareContext, PrepareError, Processor};
-use tutti_session::{IntoPatch, Key, PatchError, Speakers, node, wire};
+use tutti_session::{IntoPatch, Key, PatchError, Speakers, Uncompared, node, wire};
 use tutti_units::Gain;
 
 const COUNT: Key<NoControls, Part> = Key::new(Part::Other(99));
@@ -31,14 +32,19 @@ fn refuse(patch: impl IntoPatch<Part>) -> PatchError<Part> {
     assert_eq!(heard(&mut offline), 12.0);
     let runs = Arc::new(AtomicU32::new(0));
     let counted = Arc::clone(&runs);
-    let count = node(COUNT, (), move |()| (Count(counted), NoControls));
+    let count = node(COUNT, Uncompared(counted), |runs| {
+        (Count(Arc::clone(&runs.0)), NoControls)
+    });
     let error = session.patch((count, patch.into_patch())).unwrap_err();
     assert_eq!(heard(&mut offline), 12.0);
     // The same patch again sends the graph as the refused one left it.
     session.patch(good(2.0)).unwrap();
     assert_eq!(heard(&mut offline), 12.0);
     assert_eq!(runs.load(Ordering::Relaxed), 0);
-    assert_eq!(session.controls(level(1)).unwrap().level.load().get(), 2.0);
+    assert_eq!(
+        session.controls(level(1)).unwrap().now().level.load().get(),
+        2.0
+    );
     session.patch(good(3.0)).unwrap();
     assert_eq!(heard(&mut offline), 13.0);
     error
@@ -145,8 +151,9 @@ fn a_node_that_cannot_be_prepared() {
 fn a_panic_changes_nothing() {
     let runs = Arc::new(AtomicU32::new(0));
     let counted = || {
-        let runs = Arc::clone(&runs);
-        node(COUNT, (), move |()| (Count(runs), NoControls))
+        node(COUNT, Uncompared(Arc::clone(&runs)), |runs| {
+            (Count(Arc::clone(&runs.0)), NoControls)
+        })
     };
     let in_build = node(level(7), (), |()| -> (Level, _) { panic!("in a build") });
     let no_param = level(1).param(|_| -> &Param<Gain> { panic!("in the choice of a parameter") });

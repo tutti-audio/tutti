@@ -6,12 +6,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use tutti_dsp_interpolation::Offset;
 use tutti_nodes_control::{Control, Ports};
-use tutti_param::{Controls, Param, ParamList};
+use tutti_param::{Controls, Param};
 use tutti_session::tutti_graph::{
     AudioInPlace, AudioInput, AudioOutput, ChannelMap, Declaration, Io, Latency, Node,
     PrepareContext, PrepareError, Processor, Samples,
 };
-use tutti_session::{Key, Offline, Patch, Session, node};
+use tutti_session::{Key, NoControls, Offline, Patch, Session, node};
 use tutti_units::Gain;
 
 pub(crate) const SPEAKERS: ChannelMap = ChannelMap::MONO;
@@ -105,13 +105,6 @@ impl Processor<f32> for AddProcessor {
             *sample += amount;
         }
     }
-}
-
-#[derive(Clone)]
-pub(crate) struct NoControls;
-
-impl Controls for NoControls {
-    fn list(&self, _: &mut ParamList) {}
 }
 
 /// Delays the signal, and says so.

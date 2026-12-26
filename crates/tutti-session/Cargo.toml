@@ -60,6 +60,8 @@ serde_json = { workspace = true }
 # Real nodes for the tests: the source and the filter of the README.
 tutti-nodes-filter = { workspace = true }
 tutti-nodes-oscillator = { workspace = true }
+# A node that follows the transport.
+tutti-nodes-metronome = { workspace = true }
 # `Offset`, which a control input of a test node needs.
 tutti-dsp-interpolation = { workspace = true }
 tutti-units = { workspace = true }

@@ -2,6 +2,7 @@
 
 mod applied;
 #[cfg(feature = "cpal")]
+mod controls;
 mod fake;
 #[cfg(feature = "cpal")]
 mod output;
