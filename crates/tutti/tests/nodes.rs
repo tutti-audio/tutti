@@ -16,7 +16,7 @@ use tutti::timeline::At;
 use tutti::units::{
     Amplitude, Bipolar, Db, Feedback, Hz, Mix, Pan, SampleRate, Seconds, Semitones,
 };
-use tutti::{Key, NoControls, Patch, Session, Speakers, Uncompared, node, wire};
+use tutti::{Key, Patch, Session, Speakers, Uncompared, node, wire};
 
 const MONO: ChannelMap = ChannelMap::MONO;
 
@@ -84,7 +84,7 @@ fn an_app_builds_the_effects() {
 
 #[test]
 fn an_app_builds_the_effects_that_can_fail() {
-    const ROOM: Key<NoControls> = Key::new(3);
+    const ROOM: Key<convolution::ConvolverControls> = Key::new(3);
     const SHIFT: Key<spectral::PitchShifterControls> = Key::new(4);
 
     let (session, mut offline) = Session::builder().offline().unwrap();
@@ -95,8 +95,7 @@ fn an_app_builds_the_effects_that_can_fail() {
             convolution::Partitioning::default(),
         );
         let swap = convolution::Swap::default();
-        let (convolver, _) = convolution::Convolver::new(MONO, response.unwrap(), swap).unwrap();
-        (convolver, NoControls)
+        convolution::Convolver::new(MONO, response.unwrap(), swap).unwrap()
     });
     let shift = node(SHIFT, (), |()| {
         let window = spectral::WindowLength::new(Samples::new(2_048)).unwrap();
