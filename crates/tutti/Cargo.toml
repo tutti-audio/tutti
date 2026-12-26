@@ -4,11 +4,11 @@ name = "tutti"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "A real-time audio engine for building DAWs in Rust"
+description = "An audio engine for apps that play and mix sound, such as a digital audio workstation"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-keywords = ["audio", "dsp", "real-time", "daw", "midi"]
+keywords = ["audio", "dsp", "real-time", "daw", "synthesizer"]
 categories = ["multimedia::audio"]
 publish = false
 
@@ -16,12 +16,45 @@ publish = false
 workspace = true
 
 [features]
-default = ["cpal"]
+default = ["cpal", "nodes"]
 # Playing on a sound card. On Linux it needs the ALSA headers (`libasound2-dev`).
 cpal = ["tutti-session/cpal"]
+# The nodes that make and change sound: oscillators, filters, effects.
+nodes = [
+    "dep:tutti-nodes-convolution",
+    "dep:tutti-nodes-delay",
+    "dep:tutti-nodes-distortion",
+    "dep:tutti-nodes-dynamics",
+    "dep:tutti-nodes-filter",
+    "dep:tutti-nodes-gain",
+    "dep:tutti-nodes-metronome",
+    "dep:tutti-nodes-modulation",
+    "dep:tutti-nodes-modulator",
+    "dep:tutti-nodes-oscillator",
+    "dep:tutti-nodes-resonator",
+    "dep:tutti-nodes-reverb",
+    "dep:tutti-nodes-spatial",
+    "dep:tutti-nodes-spectral",
+    "dep:tutti-nodes-synthesis",
+]
 # Saving and loading with serde, for the types of all crates here.
 serde = [
     "tutti-buffers/serde",
+    "tutti-nodes-convolution?/serde",
+    "tutti-nodes-delay?/serde",
+    "tutti-nodes-distortion?/serde",
+    "tutti-nodes-dynamics?/serde",
+    "tutti-nodes-filter?/serde",
+    "tutti-nodes-gain?/serde",
+    "tutti-nodes-metronome?/serde",
+    "tutti-nodes-modulation?/serde",
+    "tutti-nodes-modulator?/serde",
+    "tutti-nodes-oscillator?/serde",
+    "tutti-nodes-resonator?/serde",
+    "tutti-nodes-reverb?/serde",
+    "tutti-nodes-spatial?/serde",
+    "tutti-nodes-spectral?/serde",
+    "tutti-nodes-synthesis?/serde",
     "tutti-session/serde",
     "tutti-timeline/serde",
     "tutti-units/serde",
@@ -30,6 +63,24 @@ serde = [
 [dependencies]
 tutti-buffers = { workspace = true }
 tutti-graph = { workspace = true }
+tutti-nodes-convolution = { workspace = true, optional = true }
+tutti-nodes-delay = { workspace = true, optional = true }
+tutti-nodes-distortion = { workspace = true, optional = true }
+tutti-nodes-dynamics = { workspace = true, optional = true }
+tutti-nodes-filter = { workspace = true, optional = true }
+tutti-nodes-gain = { workspace = true, optional = true }
+tutti-nodes-metronome = { workspace = true, optional = true }
+tutti-nodes-modulation = { workspace = true, optional = true }
+tutti-nodes-modulator = { workspace = true, optional = true }
+# With the function that designs a table for its oscillators without aliasing.
+tutti-nodes-oscillator = { workspace = true, optional = true, features = ["min-blep-design"] }
+tutti-nodes-resonator = { workspace = true, optional = true }
+# With `fft`: without it, some of their nodes would be missing.
+tutti-nodes-reverb = { workspace = true, optional = true, features = ["fft"] }
+tutti-nodes-spatial = { workspace = true, optional = true, features = ["fft"] }
+tutti-nodes-spectral = { workspace = true, optional = true, features = ["fft"] }
+tutti-nodes-synthesis = { workspace = true, optional = true }
+tutti-param = { workspace = true }
 tutti-session = { workspace = true }
 tutti-timeline = { workspace = true }
 tutti-units = { workspace = true }

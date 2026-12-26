@@ -1206,6 +1206,22 @@ version = "0.0.1"
 dependencies = [
  "tutti-buffers",
  "tutti-graph",
+ "tutti-nodes-convolution",
+ "tutti-nodes-delay",
+ "tutti-nodes-distortion",
+ "tutti-nodes-dynamics",
+ "tutti-nodes-filter",
+ "tutti-nodes-gain",
+ "tutti-nodes-metronome",
+ "tutti-nodes-modulation",
+ "tutti-nodes-modulator",
+ "tutti-nodes-oscillator",
+ "tutti-nodes-resonator",
+ "tutti-nodes-reverb",
+ "tutti-nodes-spatial",
+ "tutti-nodes-spectral",
+ "tutti-nodes-synthesis",
+ "tutti-param",
  "tutti-session",
  "tutti-timeline",
  "tutti-units",
@@ -1261,6 +1277,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
 dependencies = [
  "num-complex",
+ "serde",
  "tutti-buffers",
  "tutti-dsp-interpolation",
  "tutti-dsp-nonlinear",
@@ -1269,10 +1286,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-dsp-analysis"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
+dependencies = [
+ "realfft",
+ "thiserror 2.0.24",
+ "tutti-dsp-window",
+ "tutti-spectrum",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-dsp-chaos"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
 dependencies = [
+ "serde",
  "tutti-param",
  "tutti-units",
 ]
@@ -1282,6 +1312,7 @@ name = "tutti-dsp-delay-line"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
 dependencies = [
+ "serde",
  "thiserror 2.0.24",
  "tutti-buffers",
  "tutti-dsp-interpolation",
@@ -1296,6 +1327,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
 dependencies = [
  "num-complex",
+ "serde",
  "thiserror 2.0.24",
  "tutti-buffers",
  "tutti-dsp-delay-line",
@@ -1313,10 +1345,14 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
 dependencies = [
  "num-complex",
+ "realfft",
+ "serde",
  "thiserror 2.0.24",
  "tutti-buffers",
+ "tutti-dsp-analysis",
  "tutti-dsp-lti",
  "tutti-dsp-window",
+ "tutti-spectrum",
  "tutti-units",
 ]
 
@@ -1325,6 +1361,7 @@ name = "tutti-dsp-interpolation"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
 dependencies = [
+ "serde",
  "thiserror 2.0.24",
  "tutti-buffers",
  "tutti-dsp-window",
@@ -1343,12 +1380,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-dsp-modulator"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
+dependencies = [
+ "tutti-buffers",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-lti",
+ "tutti-dsp-oscillator",
+ "tutti-dsp-recursive-design",
+ "tutti-dsp-section",
+ "tutti-dsp-spatial",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-dsp-noise"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
 dependencies = [
  "rand_core",
  "rand_xoshiro",
+ "serde",
  "tutti-units",
 ]
 
@@ -1358,11 +1411,13 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
 dependencies = [
  "libm",
+ "serde",
  "tutti-buffers",
  "tutti-dsp-fir",
  "tutti-dsp-interpolation",
  "tutti-dsp-lti",
  "tutti-dsp-section",
+ "tutti-param",
  "tutti-units",
 ]
 
@@ -1371,6 +1426,19 @@ name = "tutti-dsp-oscillator"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
 dependencies = [
+ "serde",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-dsp-quantization"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
+dependencies = [
+ "serde",
+ "thiserror 2.0.24",
+ "tutti-buffers",
+ "tutti-dsp-noise",
  "tutti-units",
 ]
 
@@ -1381,6 +1449,7 @@ source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a
 dependencies = [
  "libm",
  "num-complex",
+ "serde",
  "thiserror 2.0.24",
  "tutti-buffers",
  "tutti-dsp-interpolation",
@@ -1390,11 +1459,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-dsp-reverb"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
+dependencies = [
+ "rand_core",
+ "rand_xoshiro",
+ "serde",
+ "thiserror 2.0.24",
+ "tutti-buffers",
+ "tutti-dsp-delay-line",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-lti",
+ "tutti-dsp-section",
+ "tutti-dsp-stft",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-dsp-section"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
 dependencies = [
  "num-complex",
+ "serde",
  "thiserror 2.0.24",
  "tutti-buffers",
  "tutti-dsp-interpolation",
@@ -1407,9 +1495,12 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
 dependencies = [
  "num-complex",
+ "realfft",
+ "serde",
  "thiserror 2.0.24",
  "tutti-buffers",
  "tutti-dsp-delay-line",
+ "tutti-dsp-fir",
  "tutti-dsp-interpolation",
  "tutti-dsp-lti",
  "tutti-dsp-recursive-design",
@@ -1420,12 +1511,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-dsp-spectral-mask"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
+dependencies = [
+ "realfft",
+ "serde",
+ "thiserror 2.0.24",
+ "tutti-buffers",
+ "tutti-dsp-analysis",
+ "tutti-dsp-stft",
+ "tutti-param",
+ "tutti-spectrum",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-dsp-stft"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
+dependencies = [
+ "libm",
+ "realfft",
+ "serde",
+ "thiserror 2.0.24",
+ "tutti-buffers",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-window",
+ "tutti-spectrum",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-dsp-synthesis"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
 dependencies = [
  "num-complex",
  "realfft",
+ "serde",
  "thiserror 2.0.24",
  "tutti-buffers",
  "tutti-dsp-fir",
@@ -1438,10 +1562,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-dsp-time-varying-delay"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
+dependencies = [
+ "serde",
+ "thiserror 2.0.24",
+ "tutti-buffers",
+ "tutti-dsp-delay-line",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-oscillator",
+ "tutti-dsp-section",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-dsp-window"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
 dependencies = [
+ "serde",
  "tutti-units",
 ]
 
@@ -1684,10 +1824,85 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-nodes-convolution"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=972661a41e416aac82aee52d8ff4089dd99637d8#972661a41e416aac82aee52d8ff4089dd99637d8"
+dependencies = [
+ "arc-lend",
+ "loom",
+ "serde",
+ "thiserror 2.0.24",
+ "tutti-buffers",
+ "tutti-dsp-fir",
+ "tutti-graph-node",
+ "tutti-nodes-control",
+ "tutti-nodes-idle",
+ "tutti-rt-metrics",
+ "tutti-rt-seqlock",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-delay"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=972661a41e416aac82aee52d8ff4089dd99637d8#972661a41e416aac82aee52d8ff4089dd99637d8"
+dependencies = [
+ "serde",
+ "tutti-buffers",
+ "tutti-dsp-delay-line",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-time-varying-delay",
+ "tutti-graph-node",
+ "tutti-nodes-control",
+ "tutti-nodes-idle",
+ "tutti-param",
+ "tutti-rt-metrics",
+ "tutti-timeline",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-distortion"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=972661a41e416aac82aee52d8ff4089dd99637d8#972661a41e416aac82aee52d8ff4089dd99637d8"
+dependencies = [
+ "tutti-buffers",
+ "tutti-dsp-fir",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-nonlinear",
+ "tutti-dsp-quantization",
+ "tutti-graph-node",
+ "tutti-nodes-control",
+ "tutti-nodes-idle",
+ "tutti-param",
+ "tutti-rt-metrics",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-dynamics"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=972661a41e416aac82aee52d8ff4089dd99637d8#972661a41e416aac82aee52d8ff4089dd99637d8"
+dependencies = [
+ "serde",
+ "tutti-buffers",
+ "tutti-dsp-dynamics",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-recursive-design",
+ "tutti-dsp-section",
+ "tutti-graph-node",
+ "tutti-nodes-control",
+ "tutti-nodes-idle",
+ "tutti-param",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-nodes-filter"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-nodes?rev=972661a41e416aac82aee52d8ff4089dd99637d8#972661a41e416aac82aee52d8ff4089dd99637d8"
 dependencies = [
+ "serde",
  "tutti-buffers",
  "tutti-dsp-analog-filter",
  "tutti-dsp-delay-line",
@@ -1695,6 +1910,20 @@ dependencies = [
  "tutti-dsp-interpolation",
  "tutti-dsp-recursive-design",
  "tutti-dsp-section",
+ "tutti-graph-node",
+ "tutti-nodes-control",
+ "tutti-nodes-idle",
+ "tutti-param",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-gain"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=972661a41e416aac82aee52d8ff4089dd99637d8#972661a41e416aac82aee52d8ff4089dd99637d8"
+dependencies = [
+ "tutti-buffers",
+ "tutti-dsp-interpolation",
  "tutti-graph-node",
  "tutti-nodes-control",
  "tutti-nodes-idle",
@@ -1747,12 +1976,53 @@ dependencies = [
 ]
 
 [[package]]
-name = "tutti-nodes-oscillator"
+name = "tutti-nodes-modulation"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-nodes?rev=972661a41e416aac82aee52d8ff4089dd99637d8#972661a41e416aac82aee52d8ff4089dd99637d8"
 dependencies = [
  "tutti-buffers",
+ "tutti-dsp-dynamics",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-oscillator",
+ "tutti-dsp-synthesis",
+ "tutti-graph-node",
+ "tutti-nodes-control",
+ "tutti-nodes-idle",
+ "tutti-nodes-tap",
+ "tutti-param",
+ "tutti-rt-metrics",
+ "tutti-rt-seqlock",
+ "tutti-timeline",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-modulator"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=972661a41e416aac82aee52d8ff4089dd99637d8#972661a41e416aac82aee52d8ff4089dd99637d8"
+dependencies = [
+ "tutti-buffers",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-modulator",
+ "tutti-dsp-oscillator",
+ "tutti-graph-node",
+ "tutti-nodes-control",
+ "tutti-nodes-idle",
+ "tutti-param",
+ "tutti-timeline",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-oscillator"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=972661a41e416aac82aee52d8ff4089dd99637d8#972661a41e416aac82aee52d8ff4089dd99637d8"
+dependencies = [
+ "serde",
+ "thiserror 2.0.24",
+ "tutti-buffers",
  "tutti-dsp-chaos",
+ "tutti-dsp-fir",
  "tutti-dsp-interpolation",
  "tutti-dsp-noise",
  "tutti-dsp-oscillator",
@@ -1765,17 +2035,107 @@ dependencies = [
 ]
 
 [[package]]
-name = "tutti-nodes-spatial"
+name = "tutti-nodes-resonator"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=972661a41e416aac82aee52d8ff4089dd99637d8#972661a41e416aac82aee52d8ff4089dd99637d8"
+dependencies = [
+ "serde",
+ "tutti-buffers",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-synthesis",
+ "tutti-graph-node",
+ "tutti-nodes-control",
+ "tutti-nodes-idle",
+ "tutti-param",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-reverb"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-nodes?rev=972661a41e416aac82aee52d8ff4089dd99637d8#972661a41e416aac82aee52d8ff4089dd99637d8"
 dependencies = [
  "tutti-buffers",
+ "tutti-dsp-delay-line",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-reverb",
+ "tutti-dsp-spatial",
+ "tutti-dsp-stft",
+ "tutti-graph-node",
+ "tutti-nodes-control",
+ "tutti-nodes-convolution",
+ "tutti-nodes-idle",
+ "tutti-param",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-spatial"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=972661a41e416aac82aee52d8ff4089dd99637d8#972661a41e416aac82aee52d8ff4089dd99637d8"
+dependencies = [
+ "serde",
+ "tutti-buffers",
+ "tutti-dsp-fir",
  "tutti-dsp-interpolation",
  "tutti-dsp-spatial",
  "tutti-graph-node",
  "tutti-nodes-control",
  "tutti-nodes-idle",
  "tutti-param",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-spectral"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=972661a41e416aac82aee52d8ff4089dd99637d8#972661a41e416aac82aee52d8ff4089dd99637d8"
+dependencies = [
+ "arc-lend",
+ "thiserror 2.0.24",
+ "tutti-buffers",
+ "tutti-dsp-delay-line",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-spectral-mask",
+ "tutti-dsp-stft",
+ "tutti-graph-node",
+ "tutti-nodes-control",
+ "tutti-param",
+ "tutti-rt-metrics",
+ "tutti-spectrum",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-synthesis"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=972661a41e416aac82aee52d8ff4089dd99637d8#972661a41e416aac82aee52d8ff4089dd99637d8"
+dependencies = [
+ "thiserror 2.0.24",
+ "tutti-buffers",
+ "tutti-dsp-fir",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-synthesis",
+ "tutti-graph-node",
+ "tutti-nodes-control",
+ "tutti-param",
+ "tutti-rt-metrics",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-tap"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=972661a41e416aac82aee52d8ff4089dd99637d8#972661a41e416aac82aee52d8ff4089dd99637d8"
+dependencies = [
+ "rtrb",
+ "tutti-buffers",
+ "tutti-graph-node",
+ "tutti-nodes-control",
+ "tutti-rt-metrics",
+ "tutti-rt-notify",
+ "tutti-rt-slot",
+ "tutti-ump",
  "tutti-units",
 ]
 
@@ -1890,6 +2250,19 @@ dependencies = [
  "tutti-param",
  "tutti-rt-panic",
  "tutti-timeline",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-spectrum"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-buffers?rev=a2f1975955dc308825c7a4c0921b17328e0f5970#a2f1975955dc308825c7a4c0921b17328e0f5970"
+dependencies = [
+ "libm",
+ "num-complex",
+ "rustfft",
+ "serde",
+ "thiserror 2.0.24",
  "tutti-units",
 ]
 
