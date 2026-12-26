@@ -60,8 +60,8 @@ impl<E> Events<E> {
     /// The most events that wait to be read.
     pub const CAPACITY: usize = 64;
 
-    /// Returns a future of the next event, or of `None` once the session is closed and all events are
-    /// read.
+    /// Returns a future of the next event, or of `None` once the session is closed and all events
+    /// are read.
     pub const fn next(&mut self) -> NextEvent<'_, E> {
         NextEvent(self)
     }
@@ -72,7 +72,7 @@ impl<E> Events<E> {
     /// # Panics
     ///
     /// If there is no event, and it is called in the function that
-    /// [chooses the output](crate::SessionBuilder::output). The session waits for that one.
+    /// [finds the devices](crate::SessionBuilder::output_devices). The session waits for that one.
     pub fn wait(&mut self) -> Option<E> {
         let mut state = self.0.lock();
         let is_waiting = |state: &mut State<E>| state.events.is_empty() && !state.closed;

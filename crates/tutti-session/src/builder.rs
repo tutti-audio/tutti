@@ -1,15 +1,16 @@
 use std::fmt;
 use std::sync::Arc;
 
+use tutti_audio_device::{GraphOutput, OutputDevice};
 use tutti_graph::{ChannelMap, Graph, GraphBuildError, MaxBlock, RenderMode, Renderer, SampleRate};
 
 use crate::driver::Driver;
 use crate::key::NodeId;
 use crate::nodes::Nodes;
 use crate::offline::Offline;
-use crate::output::{FindOutput, OutputConfig, OutputState};
+use crate::output::{OutputConfig, OutputDevices, OutputState, SharedOutput};
 use crate::session::{Session, Shared};
-use crate::speakers::{SpeakerOutput, add_speakers};
+use crate::speakers::add_speakers;
 
 /// The settings of a [`Session`], from [`Session::builder`].
 #[derive(Clone)]
@@ -18,14 +19,15 @@ pub struct SessionBuilder {
     sample_rate: SampleRate,
     max_block: MaxBlock,
     speakers: ChannelMap,
-    output: FindOutput,
+    output: OutputConfig,
+    devices: OutputDevices,
 }
 
 /// What a session is made of.
 struct Parts<Id> {
     shared: Arc<Shared<Id>>,
     renderer: Renderer<f32>,
-    outputs: Vec<SpeakerOutput>,
+    outputs: Vec<GraphOutput>,
 }
 
 impl SessionBuilder {
@@ -35,10 +37,8 @@ impl SessionBuilder {
             sample_rate: default.sample_rate(),
             max_block: default.max_block(),
             speakers: ChannelMap::STEREO,
-            #[cfg(feature = "cpal")]
-            output: Arc::new(OutputConfig::default_device),
-            #[cfg(not(feature = "cpal"))]
-            output: Arc::new(|| None),
+            output: OutputConfig::default(),
+            devices: OutputDevices::system(),
         }
     }
 
@@ -56,8 +56,8 @@ impl SessionBuilder {
 
     /// Sets the channels of the [`Speakers`](crate::Speakers). The default is stereo.
     ///
-    /// They need not be those of the device. Each channel plays on the speaker of the same name. If the
-    /// channels of the device are numbered, as on an audio interface, they play in order.
+    /// They need not be those of the device. Each channel plays on the speaker of the same name. If
+    /// the channels of the device are numbered, as on an audio interface, they play in order.
     ///
     /// On a device without one of the speakers, the sound is mixed to the widest layout that the
     /// device has, from 7.1.4 to mono. Stereo is mixed by ITU-R BS.775, and the others in the same
@@ -67,7 +67,7 @@ impl SessionBuilder {
     /// of a stereo device, and is clipped there above full scale.
     ///
     /// Numbered and ambisonic channels, and unknown speakers, cannot be mixed down. A device with
-    /// fewer is refused with [`OutputError::Channels`](crate::OutputError::Channels).
+    /// fewer is refused with [`ConnectionError::Channels`](crate::ConnectionError::Channels).
     pub fn speakers(mut self, channels: ChannelMap) -> Self {
         self.speakers = channels;
         self
@@ -97,7 +97,13 @@ impl SessionBuilder {
         let mut graph = parts.graph;
         let for_device = mode == RenderMode::Realtime;
         let (inputs, outputs) = add_speakers(&mut graph, self.speakers, for_device);
-        let shared = Shared::new(graph, Nodes::new(inputs));
+        let state = if for_device {
+            OutputState::Opening
+        } else {
+            OutputState::Offline
+        };
+        let output = SharedOutput::new(state, self.output.clone());
+        let shared = Shared::new(graph, Nodes::new(inputs), output);
         Ok(Parts {
             shared: Arc::new(shared),
             renderer: parts.renderer,
@@ -107,61 +113,69 @@ impl SessionBuilder {
 }
 
 impl SessionBuilder {
-    /// Sets where the session plays. The default is the default output of the system, with the
-    /// feature `cpal`. Without it there is none, and the session plays on no device until this is set.
+    /// Sets which device the session plays on, and how. The default is the default output of the
+    /// system.
     ///
-    /// The session calls `find` whenever it needs an output: at the start, when the device is lost, and
-    /// after [`Session::reopen_output`]. So it decides, too, what happens when the user unplugs the
-    /// headphones. While it returns `None`, nothing is heard, and it is called again every second.
-    ///
-    /// It runs on the thread of the [`Driver`], and may take its time to look for a device. But it must
-    /// not wait for the session, such as for an [`Applied`](crate::Applied) or its future: that panics, and the output
-    /// is lost with [`OutputError::FindPanicked`](crate::OutputError::FindPanicked).
-    /// And it must not hold a [`Session`], which would then never be the last one.
+    /// [`Session::set_output`] changes it later.
     ///
     /// # Examples
     ///
-    #[cfg_attr(feature = "cpal", doc = "```no_run")]
-    #[cfg_attr(not(feature = "cpal"), doc = "```ignore")]
-    /// use std::sync::{Arc, Mutex};
-    /// use tutti_session::tutti_cpal::cpal::{self, traits::HostTrait};
-    /// use tutti_session::tutti_cpal::Device;
-    /// use tutti_session::tutti_graph::Samples;
+    /// The device from the settings of the app:
+    ///
+    /// ```no_run
     /// use tutti_session::{OutputConfig, Session};
     ///
-    /// // What the user chose in the settings of the app.
-    /// let chosen: Arc<Mutex<Option<cpal::DeviceId>>> = Arc::default();
-    ///
-    /// let find = Arc::clone(&chosen);
-    /// let session = Session::builder()
-    ///     .output(move || {
-    ///         let device = match &*find.lock().unwrap() {
-    ///             Some(id) => cpal::default_host().device_by_id(id)?,
-    ///             None => cpal::default_host().default_output_device()?,
-    ///         };
-    ///         Some(OutputConfig::new(Device::new(device)).buffer_size(Samples::new(256)))
-    ///     })
-    ///     .start()?;
+    /// # let saved = OutputConfig::default();
+    /// let session = Session::builder().output(saved).start()?;
     /// # session.patch(tutti_session::Patch::<u32>::new())?;
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn output(
-        mut self,
-        find: impl Fn() -> Option<OutputConfig> + Send + Sync + 'static,
-    ) -> Self {
-        self.output = Arc::new(find);
+    pub fn output(mut self, config: OutputConfig) -> Self {
+        self.output = config;
         self
     }
 
-    /// Creates a session that plays on a sound card, and a thread that keeps it running until the last
-    /// [`Session`] is dropped.
+    /// Plays on the devices that `find_devices` returns, instead of the sound cards of the system.
     ///
-    /// Without the feature `cpal`, it plays only on what [`output`](Self::output) gives, and otherwise on
-    /// nothing.
+    /// It is for devices of the app's own, such as one that sends the sound over a network, and for
+    /// tests. The function returns the devices there are now, the default one first. The
+    /// [`OutputConfig`] chooses among them by their [`output_id`](OutputDevice::output_id).
     ///
-    /// It does not wait for the sound card. If there is none, or it cannot play at the session's sample
-    /// rate, the session tries again every second: see [`Session::output_state`] and
-    /// [`Session::events`].
+    /// The session calls it every two seconds, and when a device is lost. It runs on the thread of
+    /// the [`Driver`], and may take its time. A panic in it counts as no device. It must not wait
+    /// for the session, such as for an [`Applied`](crate::Applied) or its future: that panics. And
+    /// it must not hold a [`Session`], which would then never be the last one.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_session::Session;
+    /// use tutti_session::tutti_audio_device::SilentDevice;
+    ///
+    /// let session = Session::builder().output_devices(|| [SilentDevice]).start()?;
+    /// # session.patch(tutti_session::Patch::<u32>::new())?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn output_devices<D, I>(
+        mut self,
+        find_devices: impl Fn() -> I + Send + Sync + 'static,
+    ) -> Self
+    where
+        D: OutputDevice + 'static,
+        I: IntoIterator<Item = D>,
+    {
+        self.devices = OutputDevices::new(move |_| find_devices().into_iter().collect());
+        self
+    }
+
+    /// Creates a session that plays on a sound card, and a thread that keeps it running until the
+    /// last [`Session`] is dropped.
+    ///
+    /// Without the feature `cpal`, it plays only on what [`output_devices`](Self::output_devices)
+    /// gives, and otherwise on nothing.
+    ///
+    /// It does not wait for the sound card. If there is none, the session goes on looking for one:
+    /// see [`Session::output_state`] and [`Session::events`].
     ///
     /// # Errors
     ///
@@ -175,8 +189,8 @@ impl SessionBuilder {
         Ok(session)
     }
 
-    /// Creates a session that plays on a sound card, and the [`Driver`] that keeps it running, for an
-    /// app that has a thread or a loop of its own for it.
+    /// Creates a session that plays on a sound card, and the [`Driver`] that keeps it running, for
+    /// an app that has a thread or a loop of its own for it.
     ///
     /// # Errors
     ///
@@ -187,8 +201,7 @@ impl SessionBuilder {
             renderer,
             outputs,
         } = self.shared(RenderMode::Realtime)?;
-        shared.output.set_state(OutputState::Opening);
-        let driver = Driver::new(renderer, outputs, self.output, Arc::clone(&shared));
+        let driver = Driver::new(renderer, outputs, &self.devices, Arc::clone(&shared));
         Ok((Session::new(shared), driver))
     }
 }
@@ -199,6 +212,7 @@ impl fmt::Debug for SessionBuilder {
             .field("sample_rate", &self.sample_rate)
             .field("max_block", &self.max_block)
             .field("speakers", &self.speakers)
+            .field("output", &self.output)
             .finish_non_exhaustive()
     }
 }

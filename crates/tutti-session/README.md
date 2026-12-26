@@ -53,9 +53,12 @@ offline.render(Samples::new(48_000), |block| {
 - **`transport`** plays, stops and seeks on exact frames. Nodes that follow the song take its
   `source()`.
 - **`Session::start()`** plays on the default sound card (feature `cpal`), as in
-  `examples/play.rs`. When the device is lost, the session goes on with the next one. The app can say
-  which one with `SessionBuilder::output`, and `events()` tells what happens. Any type that implements
-  `OutputDevice` can take the place of a sound card, without that feature.
+  `examples/play.rs`. When the device is lost, the session goes on with the next one, and `events()`
+  tells what happens.
+- **An `OutputConfig`** says which device to play on. It is plain data for the settings of the app:
+  `OutputConfig::device(id)` is the one that the user chose, `SessionBuilder::output` starts with it, and
+  `session.set_output` changes it. Any type that implements `OutputDevice` can take the place of the
+  sound cards, with `SessionBuilder::output_devices` and without the feature `cpal`.
 - **Nothing waits for the audio thread.** `patch` returns at once. Its `applied` is a future that needs
   no runtime and tells when the change is heard, and its `skipped` has the saved values that did not
   fit.

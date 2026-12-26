@@ -5,27 +5,27 @@ use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 
 thread_local! {
-    static CHOOSES_OUTPUT: Cell<bool> = const { Cell::new(false) };
+    static IS_FINDING_DEVICES: Cell<bool> = const { Cell::new(false) };
 }
 
-/// Runs `choose`, the function of the app that chooses the output. It must not wait for a session.
-pub(crate) fn while_choosing_output<R>(choose: impl FnOnce() -> R) -> R {
+/// Runs `find`, the function of the app that finds the devices. It must not wait for a session.
+pub(crate) fn while_finding_devices<R>(find: impl FnOnce() -> R) -> R {
     struct Reset(bool);
     impl Drop for Reset {
         fn drop(&mut self) {
-            CHOOSES_OUTPUT.set(self.0);
+            IS_FINDING_DEVICES.set(self.0);
         }
     }
-    let _reset = Reset(CHOOSES_OUTPUT.replace(true));
-    choose()
+    let _reset = Reset(IS_FINDING_DEVICES.replace(true));
+    find()
 }
 
-/// Panics if this thread chooses the output now. The session goes on only when that is done, so what
+/// Panics if this thread looks for devices now. The session goes on only when that is done, so what
 /// this is about to wait for would never come.
 pub(crate) fn check_wait() {
     assert!(
-        !CHOOSES_OUTPUT.get(),
-        "the function that chooses the output cannot wait for the session"
+        !IS_FINDING_DEVICES.get(),
+        "the function that finds the devices cannot wait for the session"
     );
 }
 

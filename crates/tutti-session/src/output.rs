@@ -1,4 +1,4 @@
-//! Which sound card a session plays on, and how that goes.
+//! Which device a session plays on, and how that goes.
 
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -6,261 +6,266 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::Thread;
 
 use tutti_audio_device::{
-    DeviceError, DeviceErrorKind, OpenError, OpenErrorKind, Output, OutputDevice, Routing,
-    StopError, StreamConfig,
+    ConnectionConfig, ConnectionError, DeviceError, DeviceId, GraphOutput, OpenDevice,
+    OutputConnection, OutputDevice,
 };
-use tutti_buffers::ChannelCount;
-use tutti_graph::{Renderer, SampleRate, Samples};
+use tutti_graph::{Renderer, Samples, Seconds};
+use tutti_rt_panic::catch;
 
+use crate::answer::while_finding_devices;
 use crate::events::Listeners;
-use crate::speakers::SpeakerOutput;
 
-/// The sound card that a session plays on, and how, for [`SessionBuilder::output`](crate::SessionBuilder::output).
+/// Which device a session plays on, and how, for
+/// [`SessionBuilder::output`](crate::SessionBuilder::output) and
+/// [`Session::set_output`](crate::Session::set_output).
 ///
-/// The device plays at the session's sample rate if it can with all its channels. If not, it plays at its own rate and
-/// the sound is converted. That takes a little work, delays it by about 130 frames of the lower rate
-/// (3 ms at 44.1 kHz, 16 ms at 8 kHz), and removes what is above half of that rate or close to it.
+/// It is plain data that an app can keep in its settings. With the `serde` feature it can be saved.
+/// A field that is missing in a format with names, such as JSON, gets its default.
 ///
-/// [`OutputState::Playing`] and [`Event::OutputOpened`] say which rate it is, and
-/// [`exact_sample_rate`](Self::exact_sample_rate) refuses such a device instead.
-#[derive(Clone)]
+/// The default is the default output of the system. If another one becomes the default while the
+/// session plays, the sound moves there.
+///
+/// # Examples
+///
+/// The device that the user chose, on its outputs 3 and 4:
+///
+/// ```
+/// use tutti_session::OutputConfig;
+/// use tutti_session::tutti_audio_device::DeviceId;
+/// use tutti_session::tutti_graph::Samples;
+///
+/// # let id = DeviceId::new("alsa:hw:CARD=Audio,DEV=0");
+/// let config = OutputConfig::device(id)
+///     .channels([2, 3])
+///     .buffer_size(Samples::new(256));
+/// ```
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(default))]
+#[non_exhaustive]
 pub struct OutputConfig {
-    device: Arc<dyn AnyDevice>,
-    buffer_size: Option<Samples>,
-    /// Whether the device has to play at the session's sample rate.
-    is_exact: bool,
+    /// The device to play on, or `None` for the default one.
+    pub device: Option<DeviceId>,
+    /// Whether another device plays while the chosen one is missing or does not open.
+    pub has_fallback: bool,
+    /// How many frames the device asks for at once, at the sample rate of the session, or `None`
+    /// for the session's largest block.
+    pub buffer_size: Option<Samples>,
+    /// The channels of the device that play, counted from 0, or `None` to find each speaker by its
+    /// name.
+    pub channels: Option<Vec<u16>>,
+    /// What to add to the delay that the device states.
+    pub latency_offset: Seconds,
+    /// Whether a device is refused that does not have the sample rate of the session.
+    pub is_sample_rate_exact: bool,
 }
 
 impl OutputConfig {
-    /// Creates the configuration for `device`, with a buffer of the session's largest block.
+    /// Creates the configuration for the device with this id.
     ///
-    /// The devices of the system are a `tutti_cpal::Device`. Any other kind can implement
-    /// [`OutputDevice`]. It must not panic: that ends the thread of the session.
+    /// While it is missing or does not open, the default one plays, or else any other. The sound
+    /// moves to the chosen one when it is plugged in.
+    ///
+    /// The ids of the sound cards are those of `tutti_cpal::Device::outputs`.
     #[must_use]
-    pub fn new(device: impl OutputDevice + Send + Sync + 'static) -> Self {
+    pub fn device(id: DeviceId) -> Self {
         Self {
-            device: Arc::new(device),
-            buffer_size: None,
-            is_exact: false,
+            device: Some(id),
+            ..Self::default()
         }
     }
 
-    /// Returns the configuration for the default output of the system, or `None` if there is none.
+    /// Plays on no other device while the chosen one is missing or does not open.
     ///
-    /// Some systems move the sound along when the user chooses another default. On the others it stays
-    /// on this device until the device is lost or the app calls
-    /// [`Session::reopen_output`](crate::Session::reopen_output).
-    #[cfg(feature = "cpal")]
+    /// Without a chosen device this changes nothing.
     #[must_use]
-    pub fn default_device() -> Option<Self> {
-        tutti_cpal::Device::default_output().map(Self::new)
+    pub const fn without_fallback(mut self) -> Self {
+        self.has_fallback = false;
+        self
     }
 
-    /// Sets how many frames the device asks for at once. Fewer mean less delay, and more risk of
-    /// dropouts.
+    /// Sets how many frames the device asks for at once, at the sample rate of the session. Fewer
+    /// mean less delay, and more risk of dropouts.
     ///
-    /// The device gets the closest size it says it supports, and its own if it refuses that.
+    /// A device that refuses the size is opened with its own.
     #[must_use]
     pub const fn buffer_size(mut self, frames: Samples) -> Self {
         self.buffer_size = Some(frames);
         self
     }
 
-    /// Refuses a device that cannot play at the session's sample rate with all its channels, with
-    /// [`OutputError::SampleRate`], instead of converting the sound.
+    /// Sets which channels of the device play, counted from 0.
     ///
-    /// Use it to choose the rate of the session by the device, for example.
+    /// There have to be as many as the [`Speakers`](crate::Speakers) have, or as a layout has that
+    /// they can be mixed to. The first plays the first speaker, and so on.
     #[must_use]
-    pub const fn exact_sample_rate(mut self) -> Self {
-        self.is_exact = true;
+    pub fn channels(mut self, channels: impl IntoIterator<Item = u16>) -> Self {
+        self.channels = Some(channels.into_iter().collect());
         self
     }
 
-    /// Opens the device for `renderer`, without playing yet, and returns how it plays too. An error
-    /// leaves the renderer there.
-    pub(crate) fn open(
-        &self,
-        renderer: &mut Option<Renderer<f32>>,
-        speakers: &[SpeakerOutput],
-    ) -> Result<(Output<f32>, StreamConfig), OutputError> {
-        let graph = renderer.as_ref().expect("a renderer to play").config();
-        let session = graph.sample_rate();
-        let frames = self.buffer_size.unwrap_or(graph.max_block().samples());
-        let mut config = self.device.config(session)?;
-        let device = config.sample_rate;
-        if self.is_exact && device != session {
-            return Err(OutputError::SampleRate { device, session });
+    /// Corrects the delay that the device states, by adding `offset` to it.
+    #[must_use]
+    pub const fn latency_offset(mut self, offset: Seconds) -> Self {
+        self.latency_offset = offset;
+        self
+    }
+
+    /// Refuses a device that does not have the sample rate of the session, instead of converting
+    /// the sound.
+    #[must_use]
+    pub const fn exact_sample_rate(mut self) -> Self {
+        self.is_sample_rate_exact = true;
+        self
+    }
+
+    /// Removes an offset that is infinite or not a number. NaN differs from itself, and so would be
+    /// a new configuration each time.
+    const fn without_invalid_offset(mut self) -> Self {
+        if !self.latency_offset.get().is_finite() {
+            self.latency_offset = Seconds::new(0.0);
         }
-        // At most as long as those of the session.
-        let frames = (frames.get() as f64 * device.get() / session.get()) as usize;
-        config.buffer_size = Some(Samples::new(frames.max(1)));
-        // The session's own speakers come first, and then the best ones to mix them to.
-        let mut routings = speakers
-            .iter()
-            .filter_map(|output| Routing::by_speaker(output.key, output.channels, config.channels));
-        let Some(routing) = routings.next() else {
-            return Err(OutputError::Channels {
-                device: config.channels.channels(),
-                speakers: speakers[0].channels.channels(),
-            });
+        self
+    }
+
+    /// Returns how to open whichever device plays, in a session with this largest block.
+    pub(crate) fn to_connection_config(&self, max_block: Samples) -> ConnectionConfig {
+        let mut config = ConnectionConfig::new()
+            .buffer_size(self.buffer_size.unwrap_or(max_block))
+            .latency_offset(self.latency_offset);
+        if let Some(channels) = &self.channels {
+            config = config.channels(channels.iter().copied());
+        }
+        if self.is_sample_rate_exact {
+            config = config.exact_sample_rate();
+        }
+        config
+    }
+
+    /// Returns whether `device` plays in place of the chosen one.
+    pub(crate) fn is_fallback(&self, device: &OpenDevice) -> bool {
+        self.device.is_some() && self.device != device.id
+    }
+
+    /// Puts the chosen device before the others, or leaves only that one.
+    fn sort_devices<D: OutputDevice>(&self, devices: Vec<D>) -> Vec<D> {
+        let Some(chosen) = &self.device else {
+            return devices;
         };
-        let taken = renderer.take().expect("a renderer to play");
-        match self.device.open(config, routing, taken) {
-            Ok(output) => Ok((output, config)),
-            Err(refused) => {
-                let error = OutputError::from_open(refused.kind());
-                *renderer = Some(refused.into_inner());
-                Err(error)
-            }
+        let is_chosen = |device: &D| device.output_id().as_ref() == Some(chosen);
+        let (mut sorted, others): (Vec<_>, Vec<_>) = devices.into_iter().partition(is_chosen);
+        if self.has_fallback {
+            sorted.extend(others);
         }
+        sorted
     }
+}
 
-    /// Returns the state of a session that plays on this device as `config` says.
-    pub(crate) fn playing(&self, config: &StreamConfig) -> OutputState {
-        OutputState::Playing {
-            device: self.device.to_string(),
-            sample_rate: config.sample_rate,
-            channels: config.channels.channels(),
+impl Default for OutputConfig {
+    fn default() -> Self {
+        Self {
+            device: None,
+            has_fallback: true,
+            buffer_size: None,
+            channels: None,
+            latency_offset: Seconds::new(0.0),
+            is_sample_rate_exact: false,
         }
     }
 }
 
-impl fmt::Debug for OutputConfig {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("OutputConfig")
-            .field("device", &self.device.to_string())
-            .field("buffer_size", &self.buffer_size)
-            .field("exact_sample_rate", &self.is_exact)
-            .finish()
+/// Connects a graph to the devices there are.
+type ConnectFn = dyn Fn(Renderer<f32>, Vec<GraphOutput>, &Arc<Mutex<OutputConfig>>) -> OutputConnection<f32>
+    + Send
+    + Sync;
+
+/// The devices that a session can play on.
+#[derive(Clone)]
+pub(crate) struct OutputDevices(Arc<ConnectFn>);
+
+impl OutputDevices {
+    /// `find` returns the devices there are now, the default one first. It gets the id of the
+    /// chosen one, which it may know without listing it.
+    pub(crate) fn new<D: OutputDevice + 'static>(
+        find: impl Fn(Option<&DeviceId>) -> Vec<D> + Send + Sync + 'static,
+    ) -> Self {
+        let find = Arc::new(find);
+        Self(Arc::new(move |renderer, graph_outputs, config| {
+            let max_block = renderer.config().max_block().samples();
+            let connection_config = lock(config).to_connection_config(max_block);
+            let (find, config) = (Arc::clone(&find), Arc::clone(config));
+            let find_devices = move || {
+                let config = lock(&config).clone();
+                // A panic is reported by its message, and the search goes on.
+                let found = catch(|| while_finding_devices(|| find(config.device.as_ref())));
+                config.sort_devices(found.unwrap_or_default())
+            };
+            OutputConnection::new(renderer, graph_outputs, connection_config, find_devices)
+        }))
     }
-}
 
-/// An [`OutputDevice`] of any type, which plays what a session renders.
-trait AnyDevice: fmt::Display + Send + Sync {
-    fn config(&self, sample_rate: SampleRate) -> Result<StreamConfig, DeviceError>;
+    /// Returns the devices of the system, which are none without the `cpal` feature.
+    pub(crate) fn system() -> Self {
+        #[cfg(feature = "cpal")]
+        return Self::new(|chosen| {
+            // The chosen one comes from the list if it is there, and not from the default one: on some
+            // systems that moves the sound along when the default changes.
+            let chosen = chosen.and_then(tutti_cpal::Device::output);
+            let default = tutti_cpal::Device::default_output();
+            let all = tutti_cpal::Device::outputs().unwrap_or_default();
+            chosen.into_iter().chain(default).chain(all).collect()
+        });
+        #[cfg(not(feature = "cpal"))]
+        Self::new(|_| Vec::<tutti_audio_device::SilentDevice>::new())
+    }
 
-    fn open(
+    /// Creates the connection of a graph with these outputs to the devices. Each search for one
+    /// reads `config` again.
+    pub(crate) fn connect(
         &self,
-        config: StreamConfig,
-        routing: Routing,
         renderer: Renderer<f32>,
-    ) -> Result<Output<f32>, OpenError<Renderer<f32>>>;
-}
-
-impl<D: OutputDevice + Send + Sync> AnyDevice for D {
-    fn config(&self, sample_rate: SampleRate) -> Result<StreamConfig, DeviceError> {
-        self.output_config(Some(sample_rate))
-    }
-
-    fn open(
-        &self,
-        config: StreamConfig,
-        routing: Routing,
-        renderer: Renderer<f32>,
-    ) -> Result<Output<f32>, OpenError<Renderer<f32>>> {
-        Output::open_resampled(self, config, routing, renderer)
-    }
-}
-
-/// Why a session does not play on a sound card.
-#[derive(Clone, Debug, PartialEq, thiserror::Error)]
-#[non_exhaustive]
-pub enum OutputError {
-    /// There is no output device, or the app gave none.
-    #[error("there is no output device, or the app gave none")]
-    NoDevice,
-    /// The function given to [`SessionBuilder::output`](crate::SessionBuilder::output) panicked.
-    #[error("the function that chooses the output device panicked")]
-    FindPanicked,
-    /// The device cannot play at the sample rate of the session with all its channels, and
-    /// [`OutputConfig::exact_sample_rate`] asks for it or the two cannot be converted: the session's
-    /// rate is not a whole number of hertz, or more than 64 times the device's.
-    #[error("the device plays at {} Hz, and the session at {} Hz", .device.get(), .session.get())]
-    SampleRate {
-        /// The rate that the device would play at.
-        device: SampleRate,
-        /// The rate of the session.
-        session: SampleRate,
-    },
-    /// The device has fewer channels than the speakers, and theirs are numbered or ambisonic, or of an
-    /// unknown speaker: nothing says how to mix them down. A node can, before the [`Speakers`](crate::Speakers).
-    #[error("the device has {} channels, and the speakers {}, which cannot be mixed down", .device.count(), .speakers.count())]
-    Channels {
-        /// The channels of the device.
-        device: ChannelCount,
-        /// The channels of the speakers.
-        speakers: ChannelCount,
-    },
-    /// The device could not be opened, or is gone.
-    #[error("the output device failed")]
-    Device(#[from] DeviceError),
-    /// The device has not asked for sound for two seconds.
-    #[error("the output device has stopped")]
-    Stalled,
-    /// The code that renders panicked.
-    #[error("the code that renders the sound panicked")]
-    Panicked,
-    /// The system did not let go of a device that was to be closed.
-    #[error("the system did not close the output device")]
-    NotClosed,
-}
-
-impl OutputError {
-    fn from_open(kind: &OpenErrorKind) -> Self {
-        match kind {
-            OpenErrorKind::Device(error) => Self::Device(error.clone()),
-            OpenErrorKind::Rate { device, graph } => Self::SampleRate {
-                device: *device,
-                session: *graph,
-            },
-            other => {
-                let error = DeviceError::new(DeviceErrorKind::UnsupportedConfig);
-                Self::Device(error.with_message(other.to_string()))
-            }
-        }
-    }
-}
-
-impl From<StopError> for OutputError {
-    fn from(error: StopError) -> Self {
-        match error {
-            StopError::Panicked => Self::Panicked,
-            _ => Self::NotClosed,
-        }
+        graph_outputs: Vec<GraphOutput>,
+        config: &Arc<Mutex<OutputConfig>>,
+    ) -> OutputConnection<f32> {
+        (self.0)(renderer, graph_outputs, config)
     }
 }
 
 /// What a session plays on now, from [`Session::output_state`](crate::Session::output_state).
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "there is one for each session, and a box would be in the way of matching"
+)]
 pub enum OutputState {
     /// The session renders [offline](crate::SessionBuilder::offline), and plays on no device.
     Offline,
-    /// A device is being opened: the first one, or another one that the app asked for.
+    /// The first device is being opened, or another one after the last was closed for it.
+    ///
+    /// The next device can begin with an older patch for one block, before the last one. That
+    /// happens if the older one was on its way to the audio thread when the last one was made.
     Opening,
     /// The session plays.
     #[non_exhaustive]
-    Playing {
-        /// The name of the device.
-        device: String,
-        /// The sample rate of the device. If it is not the session's, the sound is converted.
-        sample_rate: SampleRate,
-        /// The channels of the device. If they are fewer than those of the speakers, the sound is mixed
-        /// down.
-        channels: ChannelCount,
+    Running {
+        /// The device that plays. If its sample rate is not the session's, the sound is converted.
+        device: OpenDevice,
+        /// Whether it plays in place of the one that [`OutputConfig::device`] chose.
+        is_fallback: bool,
     },
-    /// Nothing is heard. The session tries again every second, and goes on from where it was.
-    /// A patch that was on its way to the lost device is heard first, for one block.
+    /// Nothing is heard. The session goes on looking for a device, and then goes on from where it
+    /// was.
     #[non_exhaustive]
     Lost {
         /// Why.
-        error: OutputError,
+        error: ConnectionError,
     },
     /// Nothing is heard any more: the session is closed. Start another one.
     #[non_exhaustive]
     Ended {
         /// Why.
-        error: OutputError,
+        error: ConnectionError,
     },
     /// Nothing is heard any more: the [`Driver`](crate::Driver) of the session was dropped.
     Closed,
@@ -269,97 +274,100 @@ pub enum OutputState {
 /// Something that happened to a session, from [`Session::events`](crate::Session::events).
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "there are a few in an hour, and a box would be in the way of matching"
+)]
 pub enum Event {
-    /// The session plays on a device from now on: the first one, or the next after a loss.
+    /// The session plays on a device from now on: the first one, the next after a loss, or a better
+    /// one.
     #[non_exhaustive]
-    OutputOpened {
-        /// The name of the device.
-        device: String,
-        /// The sample rate of the device. If it is not the session's, the sound is converted.
-        sample_rate: SampleRate,
-        /// The channels of the device. If they are fewer than those of the speakers, the sound is mixed
-        /// down.
-        channels: ChannelCount,
+    OutputRunning {
+        /// The device that plays. If its sample rate is not the session's, the sound is converted.
+        device: OpenDevice,
+        /// Whether it plays in place of the one that [`OutputConfig::device`] chose.
+        is_fallback: bool,
     },
-    /// Nothing is heard. The session tries again every second, and goes on from where it was. This is
-    /// reported again when the reason changes.
+    /// A better device did not open, such as the chosen one, so another one plays.
+    #[non_exhaustive]
+    OutputNotOpened {
+        /// Its name, to show to a user.
+        name: String,
+        /// Its id, if it has one.
+        id: Option<DeviceId>,
+        /// Why it did not open.
+        error: ConnectionError,
+    },
+    /// Nothing is heard. The session goes on looking for a device, and then goes on from where it
+    /// was. This is reported again when the reason changes.
     #[non_exhaustive]
     OutputLost {
         /// Why.
-        error: OutputError,
+        error: ConnectionError,
     },
     /// Nothing is heard any more: the session is closed. Start another one.
     #[non_exhaustive]
     OutputEnded {
         /// Why.
-        error: OutputError,
+        error: ConnectionError,
     },
-    /// The system reported something about the device, which plays on. For example, the sound moved to
-    /// another device, or the audio thread got no priority.
+    /// The system reported something about the device, which plays on. For example, the sound moved
+    /// to another device, or the audio thread got no priority.
     OutputNotice(DeviceError),
 }
-
-/// Gives the configuration to open an output with.
-pub(crate) type FindOutput = Arc<dyn Fn() -> Option<OutputConfig> + Send + Sync>;
 
 /// What a session and its driver share about the output.
 pub(crate) struct SharedOutput {
     pub(crate) events: Listeners<Event>,
     state: Mutex<OutputState>,
-    reopen: AtomicBool,
+    /// What the app wants. The driver takes it over at its next poll.
+    config: Mutex<OutputConfig>,
+    /// Whether the app asked to open the device again.
+    must_reopen: AtomicBool,
     /// The thread that runs the driver, if one does.
     driver: OnceLock<Thread>,
 }
 
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl SharedOutput {
-    pub(crate) const fn new(state: OutputState) -> Self {
+    pub(crate) fn new(state: OutputState, config: OutputConfig) -> Self {
         Self {
             events: Listeners::new(),
             state: Mutex::new(state),
-            reopen: AtomicBool::new(false),
+            config: Mutex::new(config.without_invalid_offset()),
+            must_reopen: AtomicBool::new(false),
             driver: OnceLock::new(),
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, OutputState> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
     pub(crate) fn state(&self) -> OutputState {
-        self.lock().clone()
+        lock(&self.state).clone()
     }
 
-    /// Changes the state, and reports it if it is another one.
     pub(crate) fn set_state(&self, state: OutputState) {
-        let event = match state.clone() {
-            OutputState::Offline | OutputState::Opening | OutputState::Closed => None,
-            OutputState::Playing {
-                device,
-                sample_rate,
-                channels,
-            } => Some(Event::OutputOpened {
-                device,
-                sample_rate,
-                channels,
-            }),
-            OutputState::Lost { error } => Some(Event::OutputLost { error }),
-            OutputState::Ended { error } => Some(Event::OutputEnded { error }),
-        };
-        let old = std::mem::replace(&mut *self.lock(), state.clone());
-        // A device that is opened again is news, even if it is the same one.
-        let is_news = old != state || matches!(state, OutputState::Playing { .. });
-        if let Some(event) = event.filter(|_| is_news) {
-            self.events.send(&event);
-        }
+        *lock(&self.state) = state;
     }
 
-    pub(crate) fn reopen(&self) {
-        self.reopen.store(true, Ordering::Release);
+    pub(crate) fn config(&self) -> OutputConfig {
+        lock(&self.config).clone()
+    }
+
+    pub(crate) fn set_config(&self, config: OutputConfig) {
+        *lock(&self.config) = config.without_invalid_offset();
         self.wake();
     }
 
+    pub(crate) fn reopen(&self) {
+        self.must_reopen.store(true, Ordering::Release);
+        self.wake();
+    }
+
+    /// Returns whether the app asked to open the device again since the last call.
     pub(crate) fn take_reopen(&self) -> bool {
-        self.reopen.swap(false, Ordering::AcqRel)
+        self.must_reopen.swap(false, Ordering::AcqRel)
     }
 
     /// Makes the thread that runs the driver look at the session now.
@@ -378,5 +386,29 @@ impl SharedOutput {
 impl fmt::Debug for SharedOutput {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.state().fmt(f)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The session cannot show all of them, such as the corrected delay.
+    #[test]
+    fn a_connection_gets_every_setting() {
+        let config = OutputConfig::default()
+            .buffer_size(Samples::new(64))
+            .channels([2, 3])
+            .latency_offset(Seconds::new(0.01))
+            .exact_sample_rate();
+        let expected = ConnectionConfig::new()
+            .buffer_size(Samples::new(64))
+            .channels([2, 3])
+            .latency_offset(Seconds::new(0.01))
+            .exact_sample_rate();
+        assert_eq!(config.to_connection_config(Samples::new(512)), expected);
+        let expected = ConnectionConfig::new().buffer_size(Samples::new(512));
+        let config = OutputConfig::default();
+        assert_eq!(config.to_connection_config(Samples::new(512)), expected);
     }
 }

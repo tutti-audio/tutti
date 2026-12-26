@@ -2,7 +2,6 @@
 
 mod applied;
 mod controls;
-mod fake;
 mod output;
 mod patch;
 mod refused;

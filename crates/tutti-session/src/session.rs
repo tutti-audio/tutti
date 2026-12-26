@@ -12,16 +12,16 @@ use crate::controls::{ControlsMap, NodeControls};
 use crate::events::Events;
 use crate::key::{Key, NodeId};
 use crate::nodes::{Nodes, PatchError, Plan};
-use crate::output::{Event, OutputState, SharedOutput};
+use crate::output::{Event, OutputConfig, OutputState, SharedOutput};
 use crate::patch::IntoPatch;
 use crate::transport::{SharedTransport, TransportControls};
 use crate::values::{NodeValues, Values};
 
 /// A running graph that follows the descriptions an app gives it.
 ///
-/// It is a handle: a clone is the same session, and it can be used on any thread. Do not call it in a
-/// node while it processes: the methods allocate, and wait for locks. `Id` is the app's own type of
-/// id.
+/// It is a handle: a clone is the same session, and it can be used on any thread. Do not call it in
+/// a node while it processes: the methods allocate, and wait for locks. `Id` is the app's own type
+/// of id.
 #[must_use = "the sound stops when the last handle of a session is dropped"]
 pub struct Session<Id = u32>(Arc<Shared<Id>>);
 
@@ -50,11 +50,11 @@ impl<Id: NodeId> Session<Id> {
     ///
     /// [`Values`] in the patch set the parameters when this returns, as
     /// [`controls`](Self::controls) would. So a node that is kept can be heard with them a moment
-    /// before the rest of the change, and a new node is never heard without them. Those that do not fit
-    /// are in [`Patched::skipped`].
+    /// before the rest of the change, and a new node is never heard without them. Those that do not
+    /// fit are in [`Patched::skipped`].
     ///
-    /// The call does not wait for the audio thread. [`Patched::applied`] tells when the change is heard,
-    /// and can be ignored. A patch waits for one that another thread is making.
+    /// The call does not wait for the audio thread. [`Patched::applied`] tells when the change is
+    /// heard, and can be ignored. A patch waits for one that another thread is making.
     ///
     /// # Errors
     ///
@@ -98,8 +98,8 @@ impl<Id: NodeId> Session<Id> {
         Ok(Patched { applied, skipped })
     }
 
-    /// Returns a handle to the controls of the node at `key`: its parameters, to read and to set, and what it
-    /// reports.
+    /// Returns a handle to the controls of the node at `key`: its parameters, to read and to set,
+    /// and what it reports.
     ///
     /// The app can keep the handle: it follows the key when a patch builds the node again.
     ///
@@ -116,8 +116,8 @@ impl<Id: NodeId> Session<Id> {
 
     /// Returns the values that the parameters of all nodes have now, to save them.
     ///
-    /// They are a part of a patch, which sets them again: see [`Values`]. A parameter without a valid
-    /// value, such as NaN, is left out.
+    /// They are a part of a patch, which sets them again: see [`Values`]. A parameter without a
+    /// valid value, such as NaN, is left out.
     pub fn values(&self) -> Values<Id> {
         let controls = lock(&self.0.controls).current().clone();
         let values = controls.into_iter();
@@ -130,12 +130,13 @@ impl<Id: NodeId> Session<Id> {
 
 #[cfg(feature = "cpal")]
 impl<Id: NodeId> Session<Id> {
-    /// Creates a session that plays on the default sound card, until the last handle is dropped. So keep
-    /// it in a variable: after `Session::start()?.patch(song)?;` nothing is heard.
+    /// Creates a session that plays on the default sound card, until the last handle is dropped. So
+    /// keep it in a variable: after `Session::start()?.patch(song)?;` nothing is heard.
     ///
-    /// It is [`Session::builder`] with nothing changed, and [`start`](crate::SessionBuilder::start).
-    /// Having no sound card is not an error, because the user can plug one in later:
-    /// [`output_state`](Self::output_state) and [`events`](Self::events) tell.
+    /// It is [`Session::builder`] with nothing changed, and
+    /// [`start`](crate::SessionBuilder::start). Having no sound card is not an error, because the
+    /// user can plug one in later: [`output_state`](Self::output_state) and
+    /// [`events`](Self::events) tell.
     ///
     /// # Errors
     ///
@@ -179,23 +180,64 @@ impl<Id> Session<Id> {
         self.0.output.events.listen()
     }
 
-    /// Returns whether the session plays on a sound card now, and why not.
+    /// Returns which device the session plays on now, or why it plays on none.
     #[must_use]
     pub fn output_state(&self) -> OutputState {
         self.0.output.state()
     }
 
-    /// Closes the sound card, and asks the function of [`SessionBuilder::output`](crate::SessionBuilder::output)
-    /// for the next one. Call it when the user has chosen another device.
+    /// Returns which device the session is to play on, and how, as it was last set.
     ///
-    /// The sound stops for a moment and goes on from where it was. [`Event::OutputOpened`] tells when.
+    /// Another one can play now, if that one is missing: see [`output_state`](Self::output_state).
+    #[must_use]
+    pub fn output_config(&self) -> OutputConfig {
+        self.0.output.config()
+    }
+
+    /// Changes which device the session plays on, and how. Call it when the user has chosen another
+    /// one.
+    ///
+    /// The call does not wait for the device. The sound fades out and goes on from where it was, on
+    /// the new device or on one that takes its place. [`Event::OutputRunning`] tells when it does,
+    /// and [`Event::OutputLost`] if no device opens.
+    ///
+    /// There is no event if nothing changes for the listener:
+    ///
+    /// - The device that plays goes on, for example because only the
+    ///   [`latency_offset`](OutputConfig::latency_offset) is another one, or only what may play
+    ///   instead of a chosen device that is there.
+    /// - No device played before, and none opens now for the same reason.
+    ///
+    /// So show the user the [`output_state`](Self::output_state), and do not wait for an event.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_session::tutti_audio_device::DeviceId;
+    /// use tutti_session::{OutputConfig, Session};
+    ///
+    /// fn choose_device(session: &Session, id: Option<DeviceId>) {
+    ///     let mut config = session.output_config();
+    ///     config.device = id;
+    ///     session.set_output(config);
+    /// }
+    /// ```
+    pub fn set_output(&self, config: OutputConfig) {
+        self.0.output.set_config(config);
+    }
+
+    /// Closes the device and opens the best one again, also one that did not open before. Call it
+    /// when the user asks to try again.
+    ///
+    /// The sound fades out, and goes on from where it was. [`Event::OutputRunning`] tells when.
     pub fn reopen_output(&self) {
         self.0.output.reopen();
     }
 }
 
 impl<Id> Session<Id> {
-    /// Returns the controls of the transport: play, stop, seek, the loop, the tempo and the position.
+    /// Returns the controls of the transport: play, stop, seek, the loop, the tempo and the
+    /// position.
     #[must_use]
     pub fn transport(&self) -> TransportControls {
         TransportControls::new(Arc::clone(&self.0.transport))
@@ -248,7 +290,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl<Id> Shared<Id> {
-    pub(crate) fn new(graph: Graph<f32>, nodes: Nodes<Id>) -> Self {
+    pub(crate) fn new(graph: Graph<f32>, nodes: Nodes<Id>, output: SharedOutput) -> Self {
         // The empty graph is the first change: the renderer renders nothing before it has one.
         let (empty, _) = Applied::new();
         Self {
@@ -261,7 +303,7 @@ impl<Id> Shared<Id> {
                 closed: false,
             }),
             controls: Mutex::new(ControlsMap::new()),
-            output: SharedOutput::new(OutputState::Offline),
+            output,
         }
     }
 
@@ -275,11 +317,21 @@ impl<Id> Shared<Id> {
         state.waiting.is_some() || state.sent.is_some()
     }
 
-    /// Ends the changes that are heard. The frames before `rendered` are rendered, and those before
-    /// `rendered_soon` are about to be.
-    pub(crate) fn end_changes(&self, rendered: Frame, rendered_soon: Frame) {
+    /// Completes the changes that the device plays by now.
+    pub(crate) fn complete_applied(&self) {
         let running = self.take_running();
-        self.transport.advance(rendered, rendered_soon);
+        self.transport.complete_applied();
+        // A change that ends can run code of the app, which may call the session.
+        if let Some(change) = running {
+            change.finish(Ok(ChangeResult::Applied));
+        }
+    }
+
+    /// Completes the changes that are heard in the frames before `rendered`. A command that is
+    /// given now can take effect from `earliest_frame` on.
+    pub(crate) fn complete_rendered(&self, rendered: Frame, earliest_frame: Frame) {
+        let running = self.take_running();
+        self.transport.advance(rendered, earliest_frame);
         // A change that ends can run code of the app, which may call the session.
         if let Some(change) = running {
             change.finish(Ok(ChangeResult::Applied));
@@ -308,9 +360,9 @@ impl<Id> Shared<Id> {
         }
     }
 
-    /// Ends all changes, because no sound card plays. They are made all the same, and heard when one
-    /// does. Those before `rendered` were heard.
-    pub(crate) fn end_unheard(&self, rendered: Frame) {
+    /// Completes all changes, because no device plays. They are made all the same, and heard when
+    /// one does.
+    pub(crate) fn complete_all_applied(&self) {
         let running = self.take_running();
         let state = lock(&self.state);
         let sent = state.sent.iter().map(|(_, change)| change);
@@ -322,11 +374,11 @@ impl<Id> Shared<Id> {
         for change in changes {
             change.finish(Ok(ChangeResult::NotHeard));
         }
-        self.transport.end_unheard(rendered);
+        self.transport.complete_all_applied();
     }
 
     /// Frees what the renderer no longer uses.
-    pub(crate) fn reclaim(&self) {
+    pub(crate) fn free_unused(&self) {
         lock(&self.state).graph.reclaim();
     }
 

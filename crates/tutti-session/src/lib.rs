@@ -26,11 +26,11 @@ pub use events::{Events, NextEvent};
 pub use key::{Key, NodeId};
 pub use nodes::PatchError;
 pub use offline::Offline;
-pub use output::{Event, OutputConfig, OutputError, OutputState};
+pub use output::{Event, OutputConfig, OutputState};
 pub use patch::{IntoPatch, NoControls, Patch, Source, Speakers, Target, Uncompared, node, wire};
 pub use session::{Session, UnknownNode};
 pub use transport::TransportControls;
-pub use tutti_audio_device::{self, web_time};
+pub use tutti_audio_device::{self, ConnectionError, DeviceId, OpenDevice, web_time};
 pub use tutti_buffers;
 #[cfg(feature = "cpal")]
 pub use tutti_cpal;
