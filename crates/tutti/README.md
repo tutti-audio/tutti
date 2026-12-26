@@ -67,6 +67,8 @@ tutti = { git = "https://github.com/tutti-audio/tutti" }
 
 * `cargo doc --open -p tutti` shows the documentation. `tutti::session` has a tour of what an app can
   do.
+* [`examples/egui`](https://github.com/tutti-audio/tutti/tree/main/examples/egui) is a metronome with
+  a window, made with [egui](https://github.com/emilk/egui). `cargo run` in that folder starts it.
 * Needs Rust 1.100 or newer.
 
 ## License
