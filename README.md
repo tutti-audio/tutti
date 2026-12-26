@@ -88,6 +88,7 @@ Most apps need only the first of these. The others can each be used without the 
 | The same algorithms without the graph, and audio analysis | [tutti-dsp](https://github.com/tutti-audio/tutti-dsp) |
 | Playing SFZ instruments | [tutti-sfz](https://github.com/tutti-audio/tutti-sfz) |
 | Playing SoundFonts | [tutti-soundfont](https://github.com/tutti-audio/tutti-soundfont) |
+| Reading tuning files (`.scl` and `.kbm`), to play in another scale | [tutti-scala](https://github.com/tutti-audio/tutti-scala) |
 
 ### Audio files
 
