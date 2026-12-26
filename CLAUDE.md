@@ -81,8 +81,7 @@ A tutti-audio revision is bumped together with what depends on it, or the types 
 - Every loop on the audio thread (a search, a peak scan, a drain) has a bound fixed when the
   node is built.
 - The audio thread never calls `tracing`, `log` or a print macro: a subscriber may allocate,
-  lock or write a file. What it reports is a count an app can act on; what it logs goes only
-  through `Io::log`.
+  lock or write a file. What it reports is a count an app can act on.
 - Non-scalar state reaches the audio thread through `arc_lend::{Publisher, Reader, Loan}`;
   scalars use `tutti_param::Param<U>`. Nothing the audio thread reads is an `ArcSwap`. Register a
   `Reader` on the control side where the reader is built and lend once per block; never keep
@@ -101,7 +100,7 @@ stated where the value is declared:
 - **Set** is one record on the writer's side, read without asking the target. A value set and
   not yet applied is **pending**. A read answers the pending value, else the applied one.
 - **The carrier follows the value's kind.** A level goes in a latest-per-key carrier
-  (`tutti_rt_seqlock::SeqSlotsWriter` and its reader, or a `DirtySet` over cells). A command or a
+  (`tutti_rt_seqlock::SeqSlotsWriter` and its reader). A command or a
   timed stream goes in an ordered queue that refuses at the call by name or counts what it
   drops. A carrier never waits.
 - **Applied**, where something reads it, is a `tutti_rt_seqlock::Generation` taken at the call and
@@ -161,7 +160,7 @@ Use the type of the crate that owns the thing; review catches a hand-rolled copy
   `common` or `util` crate). A small crate exists for a concept two families share; a helper
   with one family of users lives in that family. A figure lives with the algorithm that
   designs it and a policy with the algorithm that chooses it (a one-pole coefficient is
-  `tutti-dsp-one-pole`'s; an oscillator clamps its own increment to `PhaseIncrement::NYQUIST`).
+  `tutti-dsp-section`'s; an oscillator clamps its own increment to `PhaseIncrement::NYQUIST`).
   A lower crate gets only what is about its own types: `tutti-units` holds quantities, their
   ranges and the conversions between them, `tutti-buffers` the views and a block's shape.
 - A crate never works around a lower one. What belongs below (a fact about the lower crate's

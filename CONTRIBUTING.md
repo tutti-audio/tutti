@@ -18,6 +18,8 @@ engine goes to that part's repository; the [README](README.md) lists them.
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --all-features --locked
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked
+cargo check --workspace --target wasm32-unknown-unknown --locked
 cargo deny check
 ci/check-revisions.sh Cargo.lock
 ```
@@ -47,8 +49,8 @@ A pull request is reviewed by someone other than its author before it is queued.
 The reviewer reads the diff, this checklist and the plan it builds, not the author's
 summary of it. How much review a change gets follows its risk:
 
-- **No review:** a docs-only change, a rename or move the compiler checks, a gate
-  baseline or allow-list edit, or a dependency bump with no code change. CI covers
+- **No review:** a docs-only change, a rename or move the compiler checks,
+  or a dependency bump with no code change. CI covers
   it.
 - **One review:** every other pull request.
 - **A second review** that reads only real-time safety: a change to what runs on the audio

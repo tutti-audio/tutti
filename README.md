@@ -35,7 +35,7 @@ engine yet**. Each part has a repository of its own:
 | Audio files, export | [tutti-audio-formats](https://github.com/tutti-audio/tutti-audio-formats), [tutti-export](https://github.com/tutti-audio/tutti-export) |
 | SFZ and SoundFont | [tutti-sfz](https://github.com/tutti-audio/tutti-sfz), [tutti-soundfont](https://github.com/tutti-audio/tutti-soundfont) |
 | MIDI | [tutti-midi-spec](https://github.com/tutti-audio/tutti-midi-spec), [tutti-midi](https://github.com/tutti-audio/tutti-midi), [tutti-midi-platform](https://github.com/tutti-audio/tutti-midi-platform) |
-| Plugins: CLAP, VST 3, Audio Units, ARA | [tutti-plugin](https://github.com/tutti-audio/tutti-plugin), [tutti-plugin-formats](https://github.com/tutti-audio/tutti-plugin-formats) |
+| Plugins: CLAP, VST 3, Audio Units, ARA | [tutti-plugin](https://github.com/tutti-audio/tutti-plugin), [tutti-plugin-formats](https://github.com/tutti-audio/tutti-plugin-formats), [tutti-ipc](https://github.com/tutti-audio/tutti-ipc), [tutti-vst3-sys](https://github.com/tutti-audio/tutti-vst3-sys), [tutti-ara-sys](https://github.com/tutti-audio/tutti-ara-sys) |
 
 What belongs here is `tutti-session`, which will wire them together and keep them running, and
 [`tutti`](crates/tutti), the one crate an app depends on. The session is not written yet.

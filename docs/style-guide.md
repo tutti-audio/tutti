@@ -7,7 +7,7 @@ finding until it is added. Ids of removed rules are not reused.
 
 **Sources, in order of precedence.**
 1. [`CLAUDE.md`](../CLAUDE.md): tutti's own rules (units, range-checked values,
-   publishing to the audio thread, layering, the testing policy). This guide does
+   publishing to the audio thread, crate boundaries, the testing policy). This guide does
    not restate them; where the two disagree `CLAUDE.md` wins and this guide is the
    bug.
 2. This guide: what a tutti crate adds to normal Rust.
@@ -64,8 +64,7 @@ finding until it is added. Ids of removed rules are not reused.
   unless it is a plain record with no invariant.
 - **T5. Construction.** A configured thing is a struct literal with `Default`,
   `Type::new(required..)` plus options that take `self` and return `Self`, or a
-  separate builder with a terminal `build()` where finishing does work or can fail
-  (`SessionBuilder` makes the engine and opens the device). Where width is a choice it
+  separate builder with a terminal `build()` where finishing does work or can fail. Where width is a choice it
   is the first argument of `new`, a `ChannelLayout` or `ChannelTopology`, never a
   default. A sample rate or a transport is bound where the description is inserted. A
   `*Node` has no public constructor: the app builds its `*Config` and the node is made
@@ -87,8 +86,7 @@ finding until it is added. Ids of removed rules are not reused.
   (`DecodeError` over symphonia) unless the crate re-exports that dependency from its
   root and means it.
 - **T18. No global state** (`M-AVOID-STATICS`): a `static` holding mutable state is a
-  finding unless it is a process-wide fact (the play clock's epoch counter, the
-  stranded-work count `MainWork::stranded`).
+  finding unless it is a process-wide fact.
 - **T19. A kind is a type; a setting is a value.** Two things that differ in what
   they own, in what they need to be built, or in what they can do are two types
   sharing their common part, never one type with a tag and fields beside it that must
@@ -97,7 +95,7 @@ finding until it is added. Ids of removed rules are not reused.
   behaviour across methods. The shape follows who holds them: two structs or one
   constructor per kind where the caller knows the kind; an enum whose variants hold
   each kind's own fields where one holder stores either; a generic over a sealed trait
-  where the kinds share code (`ControlLaneNode` over a `LaneKind`). Advice, with these
+  where the kinds share code. Advice, with these
   tells: a method documented as answering `None`, `false` or "ignored" for one kind;
   an `unreachable!` whose message says two tags agree; a field that is `Some` exactly
   when a flag is set; a `bool` or `Option` that joins two causes (refused and lost),
@@ -159,7 +157,7 @@ finding until it is added. Ids of removed rules are not reused.
   file's tests live in a sibling `tests.rs`.
 - **C2. Duplicated logic**: one copy of each algorithm, walk, parser or table. A
   second copy is a review finding even if both are tested.
-- **C3. `unsafe` only where `CLAUDE.md` puts it** (`M-UNSAFE`,
+- **C3. `unsafe` only at a foreign interface or in `tutti-rt`** (`M-UNSAFE`,
   `M-UNSOUND`, `M-FFI-TRANSLATES`), every block with a `// SAFETY:` comment that states
   why the precondition holds here, not what the code does
   (`clippy::undocumented_unsafe_blocks`, denied by the workspace). It is concentrated:
@@ -210,8 +208,7 @@ migration test, no recorded digest of tutti's own output.
   `cargo deny check` clean.
 - **P4. Docs.rs**: a published crate has `[package.metadata.docs.rs]` with its features
   and `--cfg docsrs`, and gated items show their feature (`doc_cfg`).
-- **P5. SemVer**: a breaking change is marked `!` in the PR title; `CHANGELOG.md`
-  records user-visible changes per release.
+- **P5. SemVer**: a breaking change is marked `!` in the PR title.
 - **P6. Licences** (`C-PERMISSIVE`): `MIT OR Apache-2.0`, both licence files at the
   root; code derived from elsewhere carries its notice and licence file.
 
