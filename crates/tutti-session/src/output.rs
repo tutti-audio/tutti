@@ -242,6 +242,9 @@ pub enum OutputState {
     /// The session renders [offline](crate::SessionBuilder::offline), and plays on no device.
     Offline,
     /// The first device is being opened, or another one after the last was closed for it.
+    ///
+    /// The next device can begin with an older patch for one block, before the last one. That
+    /// happens if the older one was on its way to the audio thread when the last one was made.
     Opening,
     /// The session plays.
     #[non_exhaustive]
@@ -252,8 +255,7 @@ pub enum OutputState {
         is_fallback: bool,
     },
     /// Nothing is heard. The session goes on looking for a device, and then goes on from where it
-    /// was. If a patch was still on its way to the lost device, the next one can begin with it for
-    /// one block, before the last patch.
+    /// was.
     #[non_exhaustive]
     Lost {
         /// Why.

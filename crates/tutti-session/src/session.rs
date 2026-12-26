@@ -201,9 +201,14 @@ impl<Id> Session<Id> {
     /// the new device or on one that takes its place. [`Event::OutputRunning`] tells when it does,
     /// and [`Event::OutputLost`] if no device opens.
     ///
-    /// If nothing has to be opened again, the sound goes on without a break, and there is no event.
-    /// That is so for the configuration that is set already, and for another
-    /// [`latency_offset`](OutputConfig::latency_offset).
+    /// There is no event if nothing changes for the listener:
+    ///
+    /// - The device that plays goes on, for example because only the
+    ///   [`latency_offset`](OutputConfig::latency_offset) is another one, or only what may play
+    ///   instead of a chosen device that is there.
+    /// - No device played before, and none opens now for the same reason.
+    ///
+    /// So show the user the [`output_state`](Self::output_state), and do not wait for an event.
     ///
     /// # Examples
     ///
