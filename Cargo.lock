@@ -1212,6 +1212,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-audio-device"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-audio-device?rev=e02ad384a0488e6221280692ebd31653bc9eb9b6#e02ad384a0488e6221280692ebd31653bc9eb9b6"
+dependencies = [
+ "bytemuck",
+ "rubato",
+ "thiserror 2.0.24",
+ "tutti-buffers",
+ "tutti-graph",
+ "tutti-nodes-inlet",
+ "tutti-rt-metrics",
+ "tutti-rt-notify",
+ "tutti-rt-panic",
+ "tutti-rt-scope",
+ "tutti-rt-seqlock",
+ "web-time",
+]
+
+[[package]]
 name = "tutti-buffers"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-buffers?rev=c7a169b9d93cc75959d4bd389025eefb3ce7f18a#c7a169b9d93cc75959d4bd389025eefb3ce7f18a"
@@ -1227,21 +1246,12 @@ dependencies = [
 [[package]]
 name = "tutti-cpal"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-cpal?rev=23dbbc41d7b1550f15545641539053af8474e954#23dbbc41d7b1550f15545641539053af8474e954"
+source = "git+https://github.com/tutti-audio/tutti-audio-device?rev=e02ad384a0488e6221280692ebd31653bc9eb9b6#e02ad384a0488e6221280692ebd31653bc9eb9b6"
 dependencies = [
- "bytemuck",
  "cpal",
- "rubato",
- "thiserror 2.0.24",
+ "tutti-audio-device",
  "tutti-buffers",
  "tutti-graph",
- "tutti-nodes-inlet",
- "tutti-rt-metrics",
- "tutti-rt-notify",
- "tutti-rt-panic",
- "tutti-rt-scope",
- "tutti-rt-seqlock",
- "web-time",
 ]
 
 [[package]]
@@ -1863,11 +1873,11 @@ version = "0.0.1"
 dependencies = [
  "arc-lend",
  "ciborium",
- "cpal",
  "postcard",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
+ "tutti-audio-device",
  "tutti-buffers",
  "tutti-cpal",
  "tutti-dsp-interpolation",

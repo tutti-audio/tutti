@@ -29,6 +29,7 @@ jobs:
       - run: ci/check-revisions.sh Cargo.lock
       - run: ci/check-revisions-test.sh
       - run: cargo clippy --workspace --all-targets --all-features --locked
+      - run: cargo clippy --workspace --all-targets --no-default-features --locked
       - run: cargo test --workspace --all-features --locked
       - run: cargo doc --workspace --no-deps --all-features --locked
         env:

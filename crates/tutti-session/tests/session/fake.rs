@@ -1,19 +1,18 @@
-//! A sound card for the tests: a [`cpal::Device`] that asks for sound when the test says so.
+//! A sound card for the tests: an [`OutputDevice`] that asks for sound when the test says so.
 
-#![allow(unsafe_code, reason = "a test calls the audio callback itself")]
-
+use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use cpal::traits::{DeviceTrait, StreamTrait};
-use cpal::{
-    BufferSize, Data, DeviceDescription, DeviceDescriptionBuilder, DeviceId, Error, ErrorKind,
-    InputCallbackInfo, OutputCallbackInfo, OutputStreamTimestamp, SampleFormat, StreamConfig,
-    StreamInstant, SupportedBufferSize, SupportedStreamConfig, SupportedStreamConfigRange,
+use tutti_buffers::{ChannelMap, SampleFormat};
+use tutti_session::tutti_audio_device::{
+    DeviceError, DeviceErrorKind, OutputCallback, OutputDevice, OutputTime, Reporter, Stream,
+    StreamConfig,
 };
+use tutti_session::tutti_graph::{Float, SampleRate, Samples};
 
-type DataCallback = Box<dyn FnMut(&mut Data, &OutputCallbackInfo) + Send>;
-type ErrorCallback = Box<dyn FnMut(Error) + Send>;
+/// Fills a buffer with one value for each channel, frame after frame.
+type Render = Box<dyn FnMut(&mut [f32]) + Send>;
 
 #[derive(Clone)]
 pub(crate) struct Fake(Arc<Shared>);
@@ -21,23 +20,21 @@ pub(crate) struct Fake(Arc<Shared>);
 struct Shared {
     name: &'static str,
     /// The first is the default.
-    formats: Vec<(u32, SampleFormat)>,
-    channels: u16,
+    rates: Vec<SampleRate>,
+    channels: ChannelMap,
     state: Mutex<State>,
-    data: Mutex<Option<DataCallback>>,
-    error: Mutex<Option<ErrorCallback>>,
+    render: Mutex<Option<Render>>,
+    reporter: Mutex<Option<Reporter>>,
     /// Runs while the stream is being closed.
     on_close: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 #[derive(Default)]
 struct State {
-    opened: Option<(StreamConfig, SampleFormat)>,
+    opened: Option<StreamConfig>,
     opens: usize,
-    refuses_fixed: bool,
+    refuses_to_open: bool,
     refuses_to_play: bool,
-    /// It has all rates from this one up to those of its formats.
-    lowest_rate: Option<u32>,
     /// The frames it asks for while it starts to play.
     asks_early: usize,
     keeps_callbacks: bool,
@@ -50,41 +47,25 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Fake {
     /// A stereo device at 48 kHz.
     pub(crate) fn new(name: &'static str) -> Self {
-        Self::with(name, vec![48_000], 2)
+        Self::with(name, &[48_000.0], ChannelMap::STEREO)
     }
 
-    pub(crate) fn with(name: &'static str, rates: Vec<u32>, channels: u16) -> Self {
-        let formats = rates.into_iter().map(|rate| (rate, SampleFormat::F32));
-        Self::with_formats(name, formats.collect(), channels)
-    }
-
-    pub(crate) fn with_formats(
-        name: &'static str,
-        formats: Vec<(u32, SampleFormat)>,
-        channels: u16,
-    ) -> Self {
+    pub(crate) fn with(name: &'static str, rates: &[f64], channels: ChannelMap) -> Self {
+        let rates = rates.iter().map(|&rate| SampleRate::new(rate).unwrap());
         Self(Arc::new(Shared {
             name,
-            formats,
+            rates: rates.collect(),
             channels,
             state: Mutex::default(),
-            data: Mutex::default(),
-            error: Mutex::default(),
+            render: Mutex::default(),
+            reporter: Mutex::default(),
             on_close: Mutex::default(),
         }))
     }
 
-    pub(crate) fn device(&self) -> cpal::Device {
-        cpal::platform::CustomDevice::from_device(self.clone()).into()
-    }
-
     /// The configuration of the stream that is open.
     pub(crate) fn opened(&self) -> Option<StreamConfig> {
-        lock(&self.0.state).opened.map(|(config, _)| config)
-    }
-
-    pub(crate) fn opened_format(&self) -> Option<SampleFormat> {
-        lock(&self.0.state).opened.map(|(_, format)| format)
+        lock(&self.0.state).opened
     }
 
     /// How many streams were opened.
@@ -92,14 +73,9 @@ impl Fake {
         lock(&self.0.state).opens
     }
 
-    /// Refuses every buffer size but its own.
-    pub(crate) fn refuse_fixed_buffer(&self) {
-        lock(&self.0.state).refuses_fixed = true;
-    }
-
-    /// Has all rates from `rate` up to those of its formats.
-    pub(crate) fn play_from(&self, rate: u32) {
-        lock(&self.0.state).lowest_rate = Some(rate);
+    /// Refuses to be opened from now on, or no longer.
+    pub(crate) fn refuse_to_open(&self, refuses: bool) {
+        lock(&self.0.state).refuses_to_open = refuses;
     }
 
     /// Refuses to play from now on, or no longer.
@@ -117,7 +93,7 @@ impl Fake {
         *lock(&self.0.on_close) = Some(Box::new(code));
     }
 
-    /// Does not let go of the callbacks when the stream is closed.
+    /// Does not let go of the callback when the stream is closed.
     pub(crate) fn keep_callbacks(&self) {
         lock(&self.0.state).keeps_callbacks = true;
     }
@@ -125,128 +101,75 @@ impl Fake {
     /// Asks for `frames` frames and returns them, one channel after the other in each frame. They are
     /// 9 if no stream is open.
     pub(crate) fn ask(&self, frames: usize) -> Vec<f32> {
-        let mut buffer = vec![9.0_f32; frames * usize::from(self.0.channels)];
-        let at = StreamInstant::new(1, 0);
-        let info = OutputCallbackInfo::new(OutputStreamTimestamp {
-            callback: at,
-            playback: at,
-        });
-        // SAFETY: the pointer and the length are those of `buffer`, its values have the format, and
-        // `data` is gone before `buffer` is used again.
-        let mut data = unsafe {
-            Data::from_parts(buffer.as_mut_ptr().cast(), buffer.len(), SampleFormat::F32)
-        };
-        if let Some(call) = &mut *lock(&self.0.data) {
-            call(&mut data, &info);
+        let mut buffer = vec![9.0; frames * self.0.channels.channels().count()];
+        if let Some(render) = &mut *lock(&self.0.render) {
+            render(&mut buffer);
         }
         buffer
     }
 
-    /// Reports `kind`, as the system does.
-    pub(crate) fn report(&self, kind: ErrorKind) {
-        if let Some(call) = &mut *lock(&self.0.error) {
-            call(Error::new(kind));
+    /// Reports an error of `kind`, as the system does.
+    pub(crate) fn report(&self, kind: DeviceErrorKind) {
+        if let Some(reporter) = &*lock(&self.0.reporter) {
+            reporter.error(DeviceError::new(kind));
         }
     }
-}
 
-impl Fake {
-    /// Lets go of the callbacks without a word.
+    /// Lets go of the callback without a word.
     pub(crate) fn close(&self) {
-        let data = lock(&self.0.data).take();
-        let error = lock(&self.0.error).take();
-        drop((data, error));
+        let render = lock(&self.0.render).take();
+        let reporter = lock(&self.0.reporter).take();
+        drop((render, reporter));
     }
 }
 
-impl DeviceTrait for Fake {
-    type SupportedInputConfigs = std::iter::Empty<SupportedStreamConfigRange>;
-    type SupportedOutputConfigs = std::vec::IntoIter<SupportedStreamConfigRange>;
-    type Stream = Stream;
+impl fmt::Display for Fake {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0.name)
+    }
+}
 
-    fn description(&self) -> Result<DeviceDescription, Error> {
-        Ok(DeviceDescriptionBuilder::new(self.0.name).build())
+impl OutputDevice for Fake {
+    fn output_config(&self, wanted: Option<SampleRate>) -> Result<StreamConfig, DeviceError> {
+        let mut rates = self.0.rates.iter().copied();
+        let sample_rate = rates.find(|rate| Some(*rate) == wanted);
+        Ok(StreamConfig {
+            channels: self.0.channels,
+            sample_rate: sample_rate.unwrap_or(self.0.rates[0]),
+            format: SampleFormat::F32,
+            buffer_size: None,
+        })
     }
 
-    fn id(&self) -> Result<DeviceId, Error> {
-        Err(Error::new(ErrorKind::UnsupportedOperation))
-    }
-
-    fn supported_input_configs(&self) -> Result<Self::SupportedInputConfigs, Error> {
-        Ok(std::iter::empty())
-    }
-
-    fn supported_output_configs(&self) -> Result<Self::SupportedOutputConfigs, Error> {
-        let lowest = lock(&self.0.state).lowest_rate;
-        let range = |channels, (rate, format): &(u32, SampleFormat)| {
-            let min = lowest.unwrap_or(*rate);
-            let buffer = SupportedBufferSize::Range { min: 64, max: 1024 };
-            SupportedStreamConfigRange::new(channels, min, *rate, buffer, *format)
-        };
-        // Also with more channels than it has by default.
-        let formats = self.0.formats.iter();
-        let all = formats.flat_map(|one| [self.0.channels, 8].map(|channels| range(channels, one)));
-        Ok(all.collect::<Vec<_>>().into_iter())
-    }
-
-    fn default_input_config(&self) -> Result<SupportedStreamConfig, Error> {
-        Err(Error::new(ErrorKind::UnsupportedOperation))
-    }
-
-    fn default_output_config(&self) -> Result<SupportedStreamConfig, Error> {
-        let mut all = self.supported_output_configs()?;
-        let first = all.next().expect("a device has a rate");
-        Ok(first.with_max_sample_rate())
-    }
-
-    fn build_input_stream_raw<D, E>(
-        &self,
-        _: StreamConfig,
-        _: SampleFormat,
-        _: D,
-        _: E,
-        _: Option<Duration>,
-    ) -> Result<Stream, Error>
-    where
-        D: FnMut(&Data, &InputCallbackInfo) + Send + 'static,
-        E: FnMut(Error) + Send + 'static,
-    {
-        Err(Error::new(ErrorKind::UnsupportedOperation))
-    }
-
-    fn build_output_stream_raw<D, E>(
+    fn open_output<F: Float>(
         &self,
         config: StreamConfig,
-        format: SampleFormat,
-        data: D,
-        error: E,
-        _: Option<Duration>,
-    ) -> Result<Stream, Error>
-    where
-        D: FnMut(&mut Data, &OutputCallbackInfo) + Send + 'static,
-        E: FnMut(Error) + Send + 'static,
-    {
+        mut callback: OutputCallback<F>,
+        reporter: Reporter,
+    ) -> Result<Box<dyn Stream>, DeviceError> {
         let mut state = lock(&self.0.state);
-        if state.refuses_fixed && config.buffer_size != BufferSize::Default {
-            return Err(Error::new(ErrorKind::UnsupportedConfig));
+        if state.refuses_to_open {
+            return Err(DeviceError::new(DeviceErrorKind::Busy));
         }
-        state.opened = Some((config, format));
+        state.opened = Some(config);
         state.opens += 1;
-        *lock(&self.0.data) = Some(Box::new(data));
-        *lock(&self.0.error) = Some(Box::new(error));
-        Ok(Stream(self.clone()))
+        *lock(&self.0.render) = Some(Box::new(move |buffer| {
+            callback.render(buffer, OutputTime::default(), |value: f32| value);
+        }));
+        *lock(&self.0.reporter) = Some(reporter);
+        Ok(Box::new(FakeStream(self.clone())))
     }
 }
 
-pub(crate) struct Stream(Fake);
+struct FakeStream(Fake);
 
-impl StreamTrait for Stream {
-    fn play(&self) -> Result<(), Error> {
+impl Stream for FakeStream {
+    fn play(&self) -> Result<(), DeviceError> {
         let state = lock(&self.0.0.state);
         let (refuses, early) = (state.refuses_to_play, state.asks_early);
         drop(state);
         if refuses {
-            return Err(Error::new(ErrorKind::DeviceBusy));
+            return Err(DeviceError::new(DeviceErrorKind::Busy));
         }
         if early > 0 {
             self.0.ask(early);
@@ -254,23 +177,20 @@ impl StreamTrait for Stream {
         Ok(())
     }
 
-    fn pause(&self) -> Result<(), Error> {
+    fn pause(&self) -> Result<(), DeviceError> {
         Ok(())
     }
 
-    fn now(&self) -> StreamInstant {
-        StreamInstant::new(1, 0)
+    fn now(&self) -> Duration {
+        Duration::ZERO
     }
 
-    fn buffer_size(&self) -> Result<u32, Error> {
-        match self.0.opened().map(|config| config.buffer_size) {
-            Some(BufferSize::Fixed(frames)) => Ok(frames),
-            _ => Err(Error::new(ErrorKind::UnsupportedOperation)),
-        }
+    fn buffer_size(&self) -> Option<Samples> {
+        self.0.opened()?.buffer_size
     }
 }
 
-impl Drop for Stream {
+impl Drop for FakeStream {
     fn drop(&mut self) {
         let on_close = lock(&self.0.0.on_close).take();
         if let Some(code) = on_close {
@@ -283,32 +203,5 @@ impl Drop for Stream {
         if !keeps {
             self.0.close();
         }
-    }
-}
-
-impl std::fmt::Debug for Fake {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.0.name)
-    }
-}
-
-// A `DeviceTrait` asks for these.
-impl std::fmt::Display for Fake {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.0.name)
-    }
-}
-
-impl PartialEq for Fake {
-    fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl Eq for Fake {}
-
-impl std::hash::Hash for Fake {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        Arc::as_ptr(&self.0).hash(state);
     }
 }

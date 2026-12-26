@@ -1,17 +1,14 @@
 //! One value that arrives later.
 
-#[cfg(feature = "cpal")]
 use std::cell::Cell;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 
-#[cfg(feature = "cpal")]
 thread_local! {
     static CHOOSES_OUTPUT: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Runs `choose`, the function of the app that chooses the output. It must not wait for a session.
-#[cfg(feature = "cpal")]
 pub(crate) fn while_choosing_output<R>(choose: impl FnOnce() -> R) -> R {
     struct Reset(bool);
     impl Drop for Reset {
@@ -26,7 +23,6 @@ pub(crate) fn while_choosing_output<R>(choose: impl FnOnce() -> R) -> R {
 /// Panics if this thread chooses the output now. The session goes on only when that is done, so what
 /// this is about to wait for would never come.
 pub(crate) fn check_wait() {
-    #[cfg(feature = "cpal")]
     assert!(
         !CHOOSES_OUTPUT.get(),
         "the function that chooses the output cannot wait for the session"

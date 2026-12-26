@@ -15,8 +15,8 @@ publish = false
 workspace = true
 
 [features]
-# Playing on a sound card. On Linux it needs the ALSA headers (`libasound2-dev`).
-cpal = ["dep:tutti-cpal", "dep:tutti-rt-panic"]
+# The sound cards of the system: `Session::start`. On Linux it needs the ALSA headers (`libasound2-dev`).
+cpal = ["dep:tutti-cpal"]
 # `Serialize` and `Deserialize` for the saved values, and for the types of the crates that this one
 # re-exports.
 serde = ["dep:serde", "tutti-param/serde", "tutti-timeline/serde"]
@@ -24,9 +24,11 @@ serde = ["dep:serde", "tutti-param/serde", "tutti-timeline/serde"]
 [dependencies]
 # `Publisher`, which the nodes read the transport from.
 arc-lend = { workspace = true }
+# `Output`, which plays the graph, and `OutputDevice`, what it plays on.
+tutti-audio-device = { workspace = true }
 # The channels of speakers and devices.
 tutti-buffers = { workspace = true }
-# The sound card.
+# The sound cards of the system.
 tutti-cpal = { workspace = true, optional = true }
 # The running graph: `Graph`, `Renderer`, and the nodes and wires a patch is made of.
 tutti-graph = { workspace = true }
@@ -35,7 +37,7 @@ tutti-nodes-control = { workspace = true }
 # `Fold`, which converts between the channels of the speakers, of mono and of a device.
 tutti-nodes-spatial = { workspace = true }
 # Contains a panic of the app's function that chooses the output.
-tutti-rt-panic = { workspace = true, optional = true }
+tutti-rt-panic = { workspace = true }
 # `Controls`, the list of a node's parameters, and `Param`.
 tutti-param = { workspace = true }
 # Saving, with the `serde` feature.
@@ -52,8 +54,6 @@ required-features = ["cpal"]
 [dev-dependencies]
 # A binary format that names what it holds.
 ciborium = { workspace = true }
-# The sound card of the tests is a `cpal::Device` over cpal's `custom` host.
-cpal = { version = "0.18.2", default-features = false, features = ["custom"] }
 # A binary and a text format, to save the values in.
 postcard = { workspace = true }
 serde_json = { workspace = true }

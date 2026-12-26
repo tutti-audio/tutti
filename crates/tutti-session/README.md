@@ -54,7 +54,8 @@ offline.render(Samples::new(48_000), |block| {
   `source()`.
 - **`Session::start()`** plays on the default sound card (feature `cpal`), as in
   `examples/play.rs`. When the device is lost, the session goes on with the next one. The app can say
-  which one with `SessionBuilder::output`, and `events()` tells what happens.
+  which one with `SessionBuilder::output`, and `events()` tells what happens. Any type that implements
+  `OutputDevice` can take the place of a sound card, without that feature.
 - **Nothing waits for the audio thread.** `patch` returns at once. Its `applied` is a future that needs
   no runtime and tells when the change is heard, and its `skipped` has the saved values that did not
   fit.
