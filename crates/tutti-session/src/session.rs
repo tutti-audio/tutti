@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -7,14 +8,15 @@ use tutti_graph::{CommitError, Frame, Generation, Graph};
 use crate::applied::{Applied, ApplyError, Change, ChangeResult};
 use crate::builder::Builder;
 use crate::key::{AnyKey, Key, NodeId};
-use crate::nodes::{Nodes, PatchError};
+use crate::nodes::{AnyControls, Nodes, PatchError};
 use crate::patch::IntoPatch;
 use crate::transport::{SharedTransport, TransportControls};
 
 /// A running graph that follows the descriptions an app gives it.
 ///
-/// It is a handle: a clone is the same session, and every method can be called on any thread but
-/// the one that renders. `Id` is the app's own type of id.
+/// It is a handle: a clone is the same session, and it can be used on any thread. Do not call it in a
+/// node while it processes: the methods allocate, and wait for locks. `Id` is the app's own type of
+/// id.
 pub struct Session<Id>(Arc<Shared<Id>>);
 
 impl Session<()> {
@@ -41,7 +43,7 @@ impl<Id: NodeId> Session<Id> {
     /// - One that is not in the patch any more: the node is removed.
     ///
     /// The call does not wait for the audio thread. The returned [`Applied`] tells when the change is
-    /// heard, and can be ignored.
+    /// heard, and can be ignored. A patch waits for one that another thread is making.
     ///
     /// # Errors
     ///
@@ -50,14 +52,13 @@ impl<Id: NodeId> Session<Id> {
     pub fn patch(&self, patch: impl IntoPatch<Id>) -> Result<Applied, PatchError<Id>> {
         let patch = patch.into_patch();
         let (change, applied) = Applied::new();
-        let mut state = self.0.lock();
-        let State { graph, nodes, .. } = &mut *state;
-        nodes.patch(graph, patch)?;
-        let latency = graph.topology().timing().alignment();
-        // The old graph still runs, and may be the later one.
-        let latency = latency.max(graph.output_latency()).get();
-        self.0.transport.set_latency(latency);
-        // A closed session drops the change, which says so.
+        let mut nodes = lock(&self.0.nodes);
+        // Everything that runs code of the app comes before the first change.
+        let mut plan = nodes.plan(patch)?;
+        let mut state = lock(&self.0.state);
+        let changed = nodes.apply(&mut state.graph, &mut plan)?;
+        let latency = state.graph.topology().timing().alignment();
+        self.0.transport.raise_latency(latency.get());
         let replaced = if state.closed {
             Some((change, Err(ApplyError::Closed)))
         } else {
@@ -65,9 +66,18 @@ impl<Id: NodeId> Session<Id> {
             older.map(|older| (older, Ok(ChangeResult::Replaced)))
         };
         drop(state);
+        let mut controls = lock(&self.0.controls);
+        for key in changed.removed.keys() {
+            controls.remove(key);
+        }
+        controls.extend(changed.added);
+        drop(controls);
+        drop(nodes);
+        // The end of a change, and a drop of what the app gave, can run code that calls the session.
         if let Some((change, end)) = replaced {
             change.finish(end);
         }
+        drop(changed.removed);
         Ok(applied)
     }
 
@@ -82,9 +92,11 @@ impl<Id: NodeId> Session<Id> {
     /// [`UnknownNode`], if the last patch has no node at `key`.
     pub fn controls<C: Any + Clone>(&self, key: Key<C, Id>) -> Result<C, UnknownNode<Id>> {
         let key = key.any();
-        let state = self.0.lock();
-        let controls = state.nodes.controls(&key).cloned();
-        drop(state);
+        let found = lock(&self.0.controls).get(&key).cloned();
+        let controls = found.and_then(|controls| {
+            let controls: &dyn Any = &*controls;
+            controls.downcast_ref::<C>().cloned()
+        });
         controls.ok_or(UnknownNode(key))
     }
 }
@@ -115,14 +127,20 @@ impl<Id> fmt::Debug for Session<Id> {
 pub struct UnknownNode<Id: fmt::Debug>(pub AnyKey<Id>);
 
 /// What the handles of a session and the thread that drives it share.
+///
+/// Where several locks are held, they are taken in the order of the fields.
 pub(crate) struct Shared<Id> {
-    state: Mutex<State<Id>>,
+    /// Held while a patch is made, with code of the app in it.
+    nodes: Mutex<Nodes<Id>>,
+    state: Mutex<State>,
     transport: Arc<SharedTransport>,
+    /// The controls of the nodes in the last patch. The lock is held only for moments, so reading
+    /// them waits for no patch.
+    controls: Mutex<BTreeMap<AnyKey<Id>, Arc<dyn AnyControls>>>,
 }
 
-struct State<Id> {
+struct State {
     graph: Graph<f32>,
-    nodes: Nodes<Id>,
     /// The latest change, not sent to the renderer yet.
     waiting: Option<Change>,
     /// The change the renderer was sent, until it runs.
@@ -130,39 +148,51 @@ struct State<Id> {
     closed: bool,
 }
 
+/// Nothing is half changed when a panic of the app unwinds, so a poisoned lock is fine.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl<Id> Shared<Id> {
     pub(crate) fn new(graph: Graph<f32>, nodes: Nodes<Id>) -> Self {
         // The empty graph is the first change: the renderer renders nothing before it has one.
         let (empty, _) = Applied::new();
-        let transport = Arc::new(SharedTransport::new(graph.config()));
-        let state = Mutex::new(State {
-            graph,
-            nodes,
-            waiting: Some(empty),
-            sent: None,
-            closed: false,
-        });
-        Self { state, transport }
+        Self {
+            nodes: Mutex::new(nodes),
+            transport: Arc::new(SharedTransport::new(graph.config())),
+            state: Mutex::new(State {
+                graph,
+                waiting: Some(empty),
+                sent: None,
+                closed: false,
+            }),
+            controls: Mutex::new(BTreeMap::new()),
+        }
     }
 
-    /// Nothing leaves the state half changed when it panics, so a poisoned lock is fine.
-    fn lock(&self) -> MutexGuard<'_, State<Id>> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Takes the changes one step further: ends the ones that are heard, and sends the next.
-    ///
-    /// The frames before `rendered` are rendered, and those before `rendered_soon` are about to be.
-    pub(crate) fn advance(&self, rendered: Frame, rendered_soon: Frame) {
-        self.transport.advance(rendered, rendered_soon);
-        let mut state = self.lock();
+    /// Ends the changes that are heard. The frames before `rendered` are rendered, and those before
+    /// `rendered_soon` are about to be.
+    pub(crate) fn end_changes(&self, rendered: Frame, rendered_soon: Frame) {
+        let mut state = lock(&self.state);
         let running = state.take_running();
-        let failed = state.send_waiting();
-        // A change that ends can run code of the app, which may call the session.
+        if running.is_some() {
+            // What ran before is gone, and with it its latency.
+            let next = state.graph.topology().timing().alignment();
+            let latency = next.max(state.graph.output_latency());
+            self.transport.set_latency(latency.get());
+        }
         drop(state);
+        self.transport.advance(rendered, rendered_soon);
+        // A change that ends can run code of the app, which may call the session.
         if let Some(change) = running {
             change.finish(Ok(ChangeResult::Applied));
         }
+    }
+
+    /// Sends the latest change to the renderer. Call it only when a block is rendered next: a later
+    /// change has to wait until that block has taken this one.
+    pub(crate) fn send_change(&self) {
+        let failed = lock(&self.state).send_waiting();
         if let Some((change, error)) = failed {
             change.finish(Err(error));
         }
@@ -170,12 +200,12 @@ impl<Id> Shared<Id> {
 
     /// Frees what the renderer no longer uses.
     pub(crate) fn reclaim(&self) {
-        self.lock().graph.reclaim();
+        lock(&self.state).graph.reclaim();
     }
 
     /// Ends every change: the renderer is about to go.
     pub(crate) fn close(&self) {
-        let mut state = self.lock();
+        let mut state = lock(&self.state);
         state.closed = true;
         let changes = (state.waiting.take(), state.sent.take());
         drop(state);
@@ -184,7 +214,7 @@ impl<Id> Shared<Id> {
     }
 }
 
-impl<Id> State<Id> {
+impl State {
     fn take_running(&mut self) -> Option<Change> {
         let graph = &self.graph;
         let sent = self.sent.take_if(|(sent, _)| graph.is_running(*sent));
@@ -211,3 +241,8 @@ impl<Id> State<Id> {
         }
     }
 }
+
+const _: () = {
+    const fn send_sync<T: Send + Sync>() {}
+    send_sync::<Session<u32>>();
+};

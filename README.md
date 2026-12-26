@@ -37,8 +37,9 @@ engine yet**. Each part has a repository of its own:
 | MIDI | [tutti-midi-spec](https://github.com/tutti-audio/tutti-midi-spec), [tutti-midi](https://github.com/tutti-audio/tutti-midi), [tutti-midi-platform](https://github.com/tutti-audio/tutti-midi-platform) |
 | Plugins: CLAP, VST 3, Audio Units, ARA | [tutti-plugin](https://github.com/tutti-audio/tutti-plugin), [tutti-plugin-formats](https://github.com/tutti-audio/tutti-plugin-formats), [tutti-ipc](https://github.com/tutti-audio/tutti-ipc), [tutti-vst3-sys](https://github.com/tutti-audio/tutti-vst3-sys), [tutti-ara-sys](https://github.com/tutti-audio/tutti-ara-sys) |
 
-What belongs here is `tutti-session`, which will wire them together and keep them running, and
-[`tutti`](crates/tutti), the one crate an app depends on. The session is not written yet.
+What belongs here is [`tutti-session`](crates/tutti-session), which wires them together and keeps
+them running, and [`tutti`](crates/tutti), the one crate an app depends on. The session renders
+offline so far; playing on a sound card comes next.
 
 The engine as it was before the split is under the tag
 [`before-split-cleanup`](https://github.com/tutti-audio/tutti/tree/before-split-cleanup).

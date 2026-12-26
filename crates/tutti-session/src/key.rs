@@ -44,6 +44,18 @@ impl<Id: Clone + Ord + fmt::Debug + Send + Sync + 'static> NodeId for Id {}
 /// const TONE: Key<OscillatorControls, u32> = Key::new(1);
 /// let cutoff = TONE.param(|tone| &tone.cutoff);
 /// ```
+///
+/// A cutoff is not in decibels:
+///
+/// ```compile_fail,E0308
+/// # let (session, _offline) = tutti_session::Session::builder().offline::<u32>().unwrap();
+/// use tutti_nodes_filter::SvfControls;
+/// use tutti_session::Key;
+/// use tutti_units::Db;
+///
+/// const FILTER: Key<SvfControls, u32> = Key::new(1);
+/// session.controls(FILTER).unwrap().cutoff.store(Db::new(3.0));
+/// ```
 pub struct Key<C, Id> {
     id: Id,
     controls: PhantomData<fn() -> C>,
@@ -76,13 +88,17 @@ impl<C: Any, Id: NodeId> Key<C, Id> {
 
     /// Returns the audio input at `index`, to wire something to it.
     ///
-    /// The inputs that move a parameter are not counted. The key itself stands for input 0.
+    /// The key itself stands for input 0. Ports that change the sound in place, and so are an input
+    /// and an output, come first, then the other inputs in the order that the node documents. The
+    /// inputs that move a parameter are not counted: see [`param`](Self::param).
     pub fn input(&self, index: usize) -> Target<Id> {
         Target::input(self.any(), index)
     }
 
-    /// Returns the audio output at `index`, to wire it to something. The key itself stands for
-    /// output 0.
+    /// Returns the audio output at `index`, to wire it to something.
+    ///
+    /// The key itself stands for output 0. Ports that change the sound in place come first, as for
+    /// [`input`](Self::input).
     pub fn output(&self, index: usize) -> Source<Id> {
         Source::new(self.any(), index)
     }

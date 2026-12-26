@@ -20,5 +20,6 @@ pub use patch::{IntoPatch, Patch, Source, Speakers, Target, node, wire};
 pub use session::{Session, UnknownNode};
 pub use transport::TransportControls;
 pub use tutti_graph;
+pub use tutti_nodes_control::TransportSource;
 pub use tutti_param;
 pub use tutti_timeline;

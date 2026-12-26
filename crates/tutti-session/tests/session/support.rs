@@ -1,11 +1,15 @@
 //! A node that puts out a number, one that adds a number, and a session to render them.
 
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use tutti_dsp_interpolation::Offset;
 use tutti_nodes_control::{Control, Ports};
-use tutti_param::{Controls, Param};
+use tutti_param::{Controls, Param, ParamList};
 use tutti_session::tutti_graph::{
-    AudioInPlace, AudioOutput, ChannelMap, Declaration, Io, Node, PrepareContext, PrepareError,
-    Processor, Samples,
+    AudioInPlace, AudioInput, AudioOutput, ChannelMap, Declaration, Io, Latency, Node,
+    PrepareContext, PrepareError, Processor, Samples,
 };
 use tutti_session::{Key, Offline, Patch, Session, node};
 use tutti_units::Gain;
@@ -100,6 +104,107 @@ impl Processor<f32> for AddProcessor {
         for sample in io.audio_in_place(self.0).plane_mut(0) {
             *sample += amount;
         }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct NoControls;
+
+impl Controls for NoControls {
+    fn list(&self, _: &mut ParamList) {}
+}
+
+/// Delays the signal, and says so.
+pub(crate) struct Late(usize);
+
+struct LateProcessor {
+    port: (AudioInput, AudioOutput),
+    line: VecDeque<f32>,
+}
+
+impl Node<f32> for Late {
+    fn prepare(
+        &mut self,
+        _: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+        let mut declaration = Declaration::new();
+        let input = declaration.audio_input(SPEAKERS);
+        let output = declaration.audio_output(SPEAKERS);
+        declaration.set_latency(Latency::new(Samples::new(self.0)).unwrap());
+        let mut line = VecDeque::with_capacity(self.0 + 1);
+        line.extend(std::iter::repeat_n(0.0, self.0));
+        let port = (input, output);
+        Ok((declaration, Box::new(LateProcessor { port, line })))
+    }
+}
+
+impl Processor<f32> for LateProcessor {
+    fn process(&mut self, io: &mut Io<'_, '_, f32>) {
+        let (inputs, mut outputs) = io.audio();
+        let input = inputs.get(self.port.0);
+        let mut output = outputs.get_mut(self.port.1);
+        for (from, to) in input.plane(0).iter().zip(output.plane_mut(0)) {
+            self.line.push_back(*from);
+            *to = self.line.pop_front().expect("one was put in");
+        }
+    }
+}
+
+pub(crate) const LATE: Key<NoControls, u32> = Key::new(2);
+
+pub(crate) fn late(latency: usize) -> Patch<u32> {
+    node(LATE, latency, |latency| (Late(*latency), NoControls))
+}
+
+/// Puts out silence, and counts the blocks it runs in.
+pub(crate) struct Count(pub(crate) Arc<AtomicU32>);
+
+struct CountProcessor(Arc<AtomicU32>, AudioOutput);
+
+impl Node<f32> for Count {
+    fn prepare(
+        &mut self,
+        _: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+        let mut declaration = Declaration::new();
+        let out = declaration.audio_output(SPEAKERS);
+        Ok((declaration, Box::new(CountProcessor(self.0.clone(), out))))
+    }
+}
+
+impl Processor<f32> for CountProcessor {
+    fn process(&mut self, io: &mut Io<'_, '_, f32>) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        io.audio_output(self.1).plane_mut(0).fill(0.0);
+    }
+}
+
+/// Adds its second input to its port in place, and puts ten times the second input out.
+pub(crate) struct Mixed;
+
+struct MixedProcessor(AudioInput, AudioInPlace, AudioOutput);
+
+impl Node<f32> for Mixed {
+    fn prepare(
+        &mut self,
+        _: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+        let mut declaration = Declaration::new();
+        let input = declaration.audio_input(SPEAKERS);
+        let output = declaration.audio_output(SPEAKERS);
+        let both = declaration.audio_in_place(SPEAKERS);
+        let processor = MixedProcessor(input, both, output);
+        Ok((declaration, Box::new(processor)))
+    }
+}
+
+impl Processor<f32> for MixedProcessor {
+    fn process(&mut self, io: &mut Io<'_, '_, f32>) {
+        let input = io.audio_input(self.0).plane(0)[0];
+        for sample in io.audio_in_place(self.1).plane_mut(0) {
+            *sample += input;
+        }
+        io.audio_output(self.2).plane_mut(0).fill(10.0 * input);
     }
 }
 

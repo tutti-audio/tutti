@@ -25,14 +25,15 @@ missing_errors_doc = "warn"
 missing_panics_doc = "warn"
 
 [workspace.dependencies]
+tutti-session = { path = "crates/tutti-session", version = "0.0.1" }
 # Pinned by full revision until they are on crates.io. Every tutti-audio repository is taken at one
 # revision, the one its other users here take, or the types do not unify (`ci/check-revisions.sh`).
 tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "c7a169b9d93cc75959d4bd389025eefb3ce7f18a", version = "0.1.0" }
 tutti-dsp-interpolation = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "673c139b126698375227fd033d207f1cf37760c2", version = "0.1.0" }
 tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "b5feee0967f840597a62ef34b561d3a23527499f", version = "0.1.0" }
-tutti-nodes-control = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "d5c4ca493a2fcb2b773750c918886fdf6443babc", version = "0.1.0" }
-tutti-nodes-filter = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "d5c4ca493a2fcb2b773750c918886fdf6443babc", version = "0.1.0" }
-tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "d5c4ca493a2fcb2b773750c918886fdf6443babc", version = "0.1.0" }
+tutti-nodes-control = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "e5878ac21023e393d3c7e8d6a09531b5825ab805", version = "0.1.0" }
+tutti-nodes-filter = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "e5878ac21023e393d3c7e8d6a09531b5825ab805", version = "0.1.0" }
+tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "e5878ac21023e393d3c7e8d6a09531b5825ab805", version = "0.1.0" }
 tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39", version = "0.1.0" }
 tutti-timeline = { git = "https://github.com/tutti-audio/tutti-timeline", rev = "9027dad5e31b24e0115b7cdd856f9aad2238b9a4", version = "0.1.0" }
 tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39", version = "0.1.0" }

@@ -1,28 +1,19 @@
 //! The transport: commands on exact frames, the position, and nodes that follow it.
 
-use std::collections::VecDeque;
-
-use crate::support::{SPEAKERS, session};
-use tutti_nodes_control::{SyncedTransport, TransportSource};
-use tutti_param::{Controls, ParamList};
+use crate::support::{LATE, NoControls, SPEAKERS, late, session};
+use tutti_nodes_control::SyncedTransport;
 use tutti_session::tutti_graph::{
-    AudioInput, AudioOutput, Declaration, Io, Latency, Node, PrepareContext, PrepareError,
-    Processor, Samples,
+    AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor, Samples,
 };
 use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
-use tutti_session::tutti_timeline::{At, CommandError, LoopRegion, PlayState, StopMode};
-use tutti_session::{ApplyError, ChangeResult, Key, Offline, Patch, Speakers, node, wire};
+use tutti_session::tutti_timeline::{At, CommandError, LoopRegion, Machine, PlayState, StopMode};
+use tutti_session::{
+    ApplyError, ChangeResult, Key, Offline, Patch, Speakers, TransportSource, node, wire,
+};
 use tutti_units::{Beat, Bpm, Frame};
 
 /// One beat at 120 beats per minute and 48 kHz.
 const BEAT: u64 = 24_000;
-
-#[derive(Clone)]
-struct NoControls;
-
-impl Controls for NoControls {
-    fn list(&self, _: &mut ParamList) {}
-}
 
 /// Puts out the beat it is at, and 0 while the transport is stopped.
 struct BeatNumber(TransportSource);
@@ -69,7 +60,6 @@ impl Processor<f32> for BeatNumberProcessor {
 }
 
 const BEATS: Key<NoControls, u32> = Key::new(1);
-const LATE: Key<NoControls, u32> = Key::new(2);
 
 fn beats(source: TransportSource) -> Patch<u32> {
     node(BEATS, (), move |()| (BeatNumber(source), NoControls))
@@ -116,53 +106,15 @@ fn a_command_takes_effect_on_its_frame() {
     }
 }
 
-/// Delays the signal, and says so.
-struct Late(usize);
-
-struct LateProcessor {
-    port: (AudioInput, AudioOutput),
-    line: VecDeque<f32>,
-}
-
-impl Node<f32> for Late {
-    fn prepare(
-        &mut self,
-        _: &mut PrepareContext<'_>,
-    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
-        let mut declaration = Declaration::new();
-        let input = declaration.audio_input(SPEAKERS);
-        let output = declaration.audio_output(SPEAKERS);
-        declaration.set_latency(Latency::new(Samples::new(self.0)).unwrap());
-        let mut line = VecDeque::with_capacity(self.0 + 1);
-        line.extend(std::iter::repeat_n(0.0, self.0));
-        let port = (input, output);
-        Ok((declaration, Box::new(LateProcessor { port, line })))
-    }
-}
-
-impl Processor<f32> for LateProcessor {
-    fn process(&mut self, io: &mut Io<'_, '_, f32>) {
-        let (inputs, mut outputs) = io.audio();
-        let input = inputs.get(self.port.0);
-        let mut output = outputs.get_mut(self.port.1);
-        for (from, to) in input.plane(0).iter().zip(output.plane_mut(0)) {
-            self.line.push_back(*from);
-            *to = self.line.pop_front().expect("one was put in");
-        }
-    }
-}
-
 #[test]
 fn a_song_starts_at_its_first_beat_behind_a_node_with_latency() {
     const LATENCY: usize = 600;
     let (session, mut offline) = session();
     let transport = session.transport();
-    let late = node(LATE, (), |()| (Late(LATENCY), NoControls));
     session
         .patch((
-            (beats(transport.source()), late),
-            wire(BEATS, LATE),
-            wire(LATE, Speakers),
+            (beats(transport.source()), late(LATENCY)),
+            (wire(BEATS, LATE), wire(LATE, Speakers)),
         ))
         .unwrap();
     transport.play(At::NextBlock).unwrap();
@@ -253,4 +205,78 @@ fn a_command_ends_when_the_session_is_closed() {
     let after = transport.play(At::NextBar).unwrap();
     assert!(matches!(before.wait(), Err(ApplyError::Closed)));
     assert!(matches!(after.wait(), Err(ApplyError::Closed)));
+}
+
+#[test]
+fn latency_that_is_gone_delays_nothing() {
+    let (session, mut offline) = session();
+    let transport = session.transport();
+    let song = |last: Option<Patch<u32>>| {
+        let end = if last.is_some() {
+            wire(LATE, Speakers)
+        } else {
+            wire(BEATS, Speakers)
+        };
+        let through = last.is_some().then(|| wire(BEATS, LATE));
+        session
+            .patch((beats(transport.source()), last, through, end))
+            .unwrap();
+    };
+    song(Some(late(600)));
+    render(&mut offline, 1_024);
+    song(None);
+    render(&mut offline, 1_024);
+    transport.play(At::NextBlock).unwrap();
+    assert_eq!(render(&mut offline, 2), [0.0, beat_after(1)]);
+}
+
+/// Until the new graph runs, the nodes of the old one are ahead by the old latency.
+#[test]
+fn a_command_counts_the_latency_of_the_graph_that_still_runs() {
+    let (session, mut offline) = session();
+    let transport = session.transport();
+    session.patch((late(600), wire(LATE, Speakers))).unwrap();
+    render(&mut offline, 64);
+    session.patch(Patch::new()).unwrap();
+    let play = transport.play(At::NextBlock).unwrap();
+    render(&mut offline, 599);
+    assert!(!play.is_finished());
+    render(&mut offline, 1);
+    assert!(play.is_finished());
+}
+
+#[test]
+fn the_position_counts_the_commands_for_the_next_frame() {
+    let (session, _offline) = session();
+    let transport = session.transport();
+    transport.play(At::NextBlock).unwrap();
+    transport.seek(Beat::new(8.0), At::NextBlock).unwrap();
+    let position = transport.position();
+    assert_eq!(position.state, PlayState::Playing);
+    assert_eq!(position.beat, Beat::new(8.0));
+}
+
+#[test]
+fn a_closed_session_never_has_too_many_commands() {
+    let (session, offline) = session();
+    let transport = session.transport();
+    drop(offline);
+    for _ in 0..=Machine::CAPACITY {
+        let play = transport.play(At::NextBlock).unwrap();
+        assert!(matches!(play.wait(), Err(ApplyError::Closed)));
+    }
+}
+
+/// The patch without latency waits, while the one with latency has just begun to run.
+#[test]
+fn a_waiting_patch_does_not_hide_the_latency_that_runs() {
+    let (session, mut offline) = session();
+    let transport = session.transport();
+    session.patch((late(600), wire(LATE, Speakers))).unwrap();
+    offline.render(Samples::new(64), |_| {
+        session.patch(Patch::new()).unwrap();
+    });
+    let play = transport.play(At::NextBlock).unwrap();
+    render(&mut offline, 599);
+    assert!(!play.is_finished());
 }

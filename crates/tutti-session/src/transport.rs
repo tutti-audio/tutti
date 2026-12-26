@@ -13,7 +13,7 @@ use tutti_timeline::{
     Transport,
 };
 
-use crate::applied::{Applied, ApplyError, Change, ChangeResult};
+use crate::applied::{Applied, Change, ChangeResult};
 
 /// Plays, stops and moves through the song, from [`Session::transport`](crate::Session::transport).
 ///
@@ -22,13 +22,18 @@ use crate::applied::{Applied, ApplyError, Change, ChangeResult};
 ///
 /// Each command takes effect on an exact frame, which [`At`] chooses. The [`Applied`] of a command is
 /// ready when that frame is reached, and can be ignored. If a stop takes effect before an earlier
-/// play that still waits, the play never happens, and ends as [`ChangeResult::Replaced`].
+/// play that still waits, the play never happens, and ends as [`ChangeResult::Replaced`]. A command
+/// for a beat that is never reached waits for ever.
+///
+/// [`At::NextBlock`] is the first frame that no node has rendered. Behind a node with latency, nodes
+/// render ahead of what is heard, so it is heard that much later. Patch first, and play then: if a
+/// later patch adds latency, the frames in between are never rendered, and the start is lost.
 ///
 /// # Errors
 ///
 /// A command gives [`CommandError`] if it can never take effect: a play at a beat, which a stopped
 /// transport does not reach, a beat that is not a number, or a loop shorter than a block. It gives
-/// it, too, when too many commands wait.
+/// it, too, when [`Machine::CAPACITY`] commands wait.
 ///
 /// # Examples
 ///
@@ -117,7 +122,8 @@ impl TransportControls {
     #[must_use]
     pub fn position(&self) -> Position {
         let state = self.0.lock();
-        state.machine.transport().position_at(state.rendered)
+        let transport = state.machine.transport().at(state.rendered);
+        transport.position_at(state.rendered)
     }
 
     /// Returns what a node takes that follows the transport, such as a metronome or a clip.
@@ -186,6 +192,10 @@ impl SharedTransport {
     fn command(&self, command: Command) -> Result<Applied, CommandError> {
         let (change, applied) = Applied::new();
         let mut state = self.lock();
+        if state.closed {
+            // The change is dropped, which ends it as closed.
+            return Ok(applied);
+        }
         // The first frame that no node has rendered or is rendering.
         let from = state.rendered_soon + state.latency;
         let State {
@@ -196,18 +206,19 @@ impl SharedTransport {
             published.publish(transport.clone());
         }
         let id = queued.id;
-        if state.closed {
-            drop(state);
-            change.finish(Err(ApplyError::Closed));
-        } else {
-            state.changes.insert(id, change);
-        }
+        state.changes.insert(id, change);
         Ok(applied)
     }
 
     /// Sets how far a node may be ahead of what is heard.
     pub(crate) fn set_latency(&self, latency: Samples) {
         self.lock().latency = latency;
+    }
+
+    /// Says that a graph with `latency` may run soon, beside the one that runs now.
+    pub(crate) fn raise_latency(&self, latency: Samples) {
+        let mut state = self.lock();
+        state.latency = state.latency.max(latency);
     }
 
     /// Says that the frames before `rendered` are heard, and those before `rendered_soon` are

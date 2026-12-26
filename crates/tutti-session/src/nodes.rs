@@ -3,15 +3,16 @@
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use tutti_graph::port::{AudioSink, AudioSource};
 use tutti_graph::{AudioInput, Declaration, EditError, Graph, NodeKey, Port, PrepareError, Wire};
 use tutti_nodes_control::control_label;
-use tutti_param::{Controls, NamedParam};
+use tutti_param::{Controls, NamedParam, ParamCell};
 
 use crate::key::{AnyKey, NodeId};
-use crate::patch::{NodePart, ParamOf, Patch, Settings, Source, TargetKind};
+use crate::patch::{AddNode, NodePart, Patch, Settings, Source, TargetKind};
 
 /// Why a patch was refused. What sounded before goes on unchanged.
 #[derive(Debug, thiserror::Error)]
@@ -76,16 +77,45 @@ impl<C: Controls + Any + Send + Sync> AnyControls for C {
     }
 }
 
-/// A node in the graph.
-struct Placed {
+/// A node with its settings, in the graph or about to be.
+pub(crate) struct Placed {
     node: NodeKey,
-    declaration: Declaration,
     settings: Box<dyn Settings>,
-    controls: Box<dyn AnyControls>,
-    /// The value each parameter was built with, in the order of the list.
-    first_values: Vec<f64>,
+    controls: Arc<dyn AnyControls>,
+    /// The parameters, each with the value it was built with.
+    params: Vec<(NamedParam, f64)>,
+    /// Empty until the node is in the graph.
+    declaration: Declaration,
 }
 
+/// What a patch changes. All code of the app has run by the time it exists, except
+/// `Node::prepare`, whose panics the graph catches.
+pub(crate) struct Plan<Id> {
+    keys: BTreeSet<AnyKey<Id>>,
+    /// In the order of the patch, which is the order of their sums in the graph.
+    new: Vec<(AnyKey<Id>, AddNode)>,
+    placed: BTreeMap<AnyKey<Id>, Placed>,
+    wires: Vec<PlannedWire<Id>>,
+}
+
+struct PlannedWire<Id> {
+    from: Source<Id>,
+    to: PlannedTarget<Id>,
+}
+
+enum PlannedTarget<Id> {
+    Speakers,
+    Input(AnyKey<Id>, usize),
+    Param(AnyKey<Id>, ParamCell),
+}
+
+/// The nodes that a patch took out of the graph, and the controls of those it put in.
+pub(crate) struct Changed<Id> {
+    pub(crate) removed: BTreeMap<AnyKey<Id>, Placed>,
+    pub(crate) added: Vec<(AnyKey<Id>, Arc<dyn AnyControls>)>,
+}
+
+/// The nodes and wires of the last patch.
 pub(crate) struct Nodes<Id> {
     placed: BTreeMap<AnyKey<Id>, Placed>,
     wires: BTreeSet<Wire>,
@@ -105,135 +135,178 @@ impl<Id> Nodes<Id> {
 }
 
 impl<Id: NodeId> Nodes<Id> {
-    pub(crate) fn controls<C: Any>(&self, key: &AnyKey<Id>) -> Option<&C> {
-        let controls: &dyn Any = &*self.placed.get(key)?.controls;
-        controls.downcast_ref()
-    }
-
-    /// Changes `graph` into what `patch` describes, or leaves it as it is.
-    pub(crate) fn patch(
-        &mut self,
-        graph: &mut Graph<f32>,
-        patch: Patch<Id>,
-    ) -> Result<(), PatchError<Id>> {
+    /// Checks `patch`, and builds each node that is new or has other settings.
+    pub(crate) fn plan(&mut self, patch: Patch<Id>) -> Result<Plan<Id>, PatchError<Id>> {
         let mut keys = BTreeSet::new();
         for part in &patch.nodes {
             if !keys.insert(part.key.clone()) {
                 return Err(PatchError::DuplicateKey(part.key.clone()));
             }
         }
-        // New nodes are added beside the old ones, so that a refusal only has to take them away.
-        let mut new = BTreeMap::new();
-        let changed = self
-            .add_changed(graph, patch.nodes, &mut new)
-            .and_then(|()| {
-                let find = |key: &AnyKey<Id>| {
-                    let kept = || self.placed.get(key).filter(|_| keys.contains(key));
-                    let found = new.get(key).or_else(kept);
-                    found.ok_or_else(|| PatchError::MissingNode(key.clone()))
-                };
-                let mut wires = BTreeMap::new();
-                for part in patch.wires {
-                    let from = output(&part.from, find(&part.from.key)?)?;
-                    let to = match part.to.0 {
-                        TargetKind::Speakers => {
-                            Port::new(self.speakers.node, self.speakers.index.into())
-                        }
-                        TargetKind::Input(key, index) => input(&key, index, find(&key)?)?,
-                        TargetKind::Param(key, param) => param_input(&key, &param, find(&key)?)?,
-                    };
-                    wires.insert(Wire::audio(from, to), part.from.key);
-                }
-                rewire(graph, &self.wires, &wires)?;
-                Ok(wires.into_keys().collect())
-            });
-        match changed {
-            Ok(wires) => self.wires = wires,
-            Err(error) => {
-                remove(graph, new.into_values());
-                return Err(error);
+        for part in &patch.wires {
+            let to = match &part.to.0 {
+                TargetKind::Speakers => None,
+                TargetKind::Input(key, _) | TargetKind::Param(key, _) => Some(key),
+            };
+            let ends = [Some(&part.from.key), to];
+            if let Some(missing) = ends.into_iter().flatten().find(|key| !keys.contains(key)) {
+                return Err(PatchError::MissingNode(missing.clone()));
             }
         }
-        let gone = self
-            .placed
-            .extract_if(.., |key, _| new.contains_key(key) || !keys.contains(key));
-        remove(graph, gone.map(|(_, placed)| placed));
-        self.placed.append(&mut new);
-        Ok(())
-    }
-
-    /// Builds each node that is new or has other settings, and adds it to `graph` and to `new`.
-    fn add_changed(
-        &mut self,
-        graph: &mut Graph<f32>,
-        parts: Vec<NodePart<Id>>,
-        new: &mut BTreeMap<AnyKey<Id>, Placed>,
-    ) -> Result<(), PatchError<Id>> {
+        let mut plan = Plan {
+            keys,
+            new: Vec::new(),
+            placed: BTreeMap::new(),
+            wires: Vec::new(),
+        };
         for NodePart {
             key,
             settings,
             build,
-        } in parts
+        } in patch.nodes
         {
             let old = self.placed.get(&key);
             if old.is_some_and(|old| old.settings.is_equal(&*settings)) {
                 continue;
             }
             let built = build();
-            let params = built.controls.list();
-            let first_values = params.iter().map(value).collect();
+            let params: Vec<_> = built.controls.list().into_iter().map(first).collect();
             if let Some(old) = old {
-                keep_values(old, &params);
+                keep_values(&old.params, &params);
             }
-            let node = NodeKey::new(self.next);
-            self.next += 1;
-            let declaration = match (built.add)(graph, node) {
-                Ok(declaration) => declaration,
-                Err(source) => return Err(PatchError::Prepare { key, source }),
-            };
             let placed = Placed {
-                node,
-                declaration,
+                node: NodeKey::new(self.next),
                 settings,
                 controls: built.controls,
-                first_values,
+                params,
+                declaration: Declaration::new(),
             };
-            new.insert(key, placed);
+            self.next += 1;
+            plan.placed.insert(key.clone(), placed);
+            plan.new.push((key, built.add));
         }
-        Ok(())
+        for part in patch.wires {
+            let to = match part.to.0 {
+                TargetKind::Speakers => PlannedTarget::Speakers,
+                TargetKind::Input(key, index) => PlannedTarget::Input(key, index),
+                TargetKind::Param(key, param) => {
+                    let cell = param.cell(&*self.find(&plan, &key).controls);
+                    PlannedTarget::Param(key, cell)
+                }
+            };
+            plan.wires.push(PlannedWire {
+                from: part.from,
+                to,
+            });
+        }
+        Ok(plan)
     }
+
+    /// Changes `graph` as `plan` says, or leaves it as it is.
+    pub(crate) fn apply(
+        &mut self,
+        graph: &mut Graph<f32>,
+        plan: &mut Plan<Id>,
+    ) -> Result<Changed<Id>, PatchError<Id>> {
+        // New nodes are added beside the old ones, so that a refusal only has to take them away.
+        let mut added = Vec::new();
+        let result = add_nodes(graph, plan, &mut added).and_then(|()| {
+            let wires = self.find_ports(plan)?;
+            rewire(graph, &self.wires, &wires)?;
+            Ok(wires.into_keys().collect())
+        });
+        match result {
+            Ok(wires) => self.wires = wires,
+            Err(error) => {
+                for key in &added {
+                    remove(graph, &plan.placed[key]);
+                }
+                return Err(error);
+            }
+        }
+        let gone = |key: &AnyKey<Id>| plan.placed.contains_key(key) || !plan.keys.contains(key);
+        let removed: BTreeMap<_, _> = self.placed.extract_if(.., |key, _| gone(key)).collect();
+        for placed in removed.values() {
+            remove(graph, placed);
+        }
+        let controls = |placed: &Placed| Arc::clone(&placed.controls);
+        let new = plan.placed.iter();
+        let added = new
+            .map(|(key, placed)| (key.clone(), controls(placed)))
+            .collect();
+        self.placed.append(&mut plan.placed);
+        Ok(Changed { removed, added })
+    }
+
+    /// Returns the node that `key` names once `plan` is applied. The plan has every key of its wires.
+    fn find<'a>(&'a self, plan: &'a Plan<Id>, key: &AnyKey<Id>) -> &'a Placed {
+        plan.placed.get(key).unwrap_or_else(|| &self.placed[key])
+    }
+
+    /// Returns each wire between the ports of the graph, with the node it starts at.
+    fn find_ports(&self, plan: &Plan<Id>) -> Result<BTreeMap<Wire, AnyKey<Id>>, PatchError<Id>> {
+        let mut wires = BTreeMap::new();
+        for PlannedWire { from, to } in &plan.wires {
+            let to = match to {
+                PlannedTarget::Speakers => self.speakers.to_end(),
+                PlannedTarget::Input(key, index) => input(key, *index, self.find(plan, key))?,
+                PlannedTarget::Param(key, cell) => param_input(key, cell, self.find(plan, key))?,
+            };
+            let port = output(from, self.find(plan, &from.key))?;
+            wires.insert(Wire::audio(port, to), from.key.clone());
+        }
+        Ok(wires)
+    }
+}
+
+/// Adds the new nodes of `plan` to `graph`, and the key of each that is in it to `added`.
+fn add_nodes<Id: NodeId>(
+    graph: &mut Graph<f32>,
+    plan: &mut Plan<Id>,
+    added: &mut Vec<AnyKey<Id>>,
+) -> Result<(), PatchError<Id>> {
+    for (key, add) in plan.new.drain(..) {
+        let placed = plan.placed.get_mut(&key).expect("a new node is planned");
+        match add(graph, placed.node) {
+            Ok(declaration) => placed.declaration = declaration,
+            Err(source) => return Err(PatchError::Prepare { key, source }),
+        }
+        added.push(key);
+    }
+    Ok(())
 }
 
 fn value(param: &NamedParam) -> f64 {
     param.cell().load(Ordering::Relaxed)
 }
 
+fn first(param: NamedParam) -> (NamedParam, f64) {
+    let first = value(&param);
+    (param, first)
+}
+
 /// Gives each parameter in `new` the value it has in `old`, unless the settings changed the value it
 /// is built with.
-fn keep_values(old: &Placed, new: &[NamedParam]) {
-    let list = old.controls.list();
-    for param in new {
-        let same = |(old, first): &(&NamedParam, &f64)| {
+fn keep_values(old: &[(NamedParam, f64)], new: &[(NamedParam, f64)]) {
+    for (param, first) in new {
+        let same = |(old, old_first): &&(NamedParam, f64)| {
             old.name() == param.name()
                 && old.unit() == param.unit()
-                && first.to_bits() == value(param).to_bits()
+                && old_first.to_bits() == first.to_bits()
         };
-        if let Some((old, _)) = list.iter().zip(&old.first_values).find(same) {
+        if let Some((old, _)) = old.iter().find(same) {
             param.cell().store(value(old), Ordering::Relaxed);
         }
     }
 }
 
-fn remove(graph: &mut Graph<f32>, nodes: impl Iterator<Item = Placed>) {
-    for placed in nodes {
-        graph
-            .remove(placed.node)
-            .expect("a placed node is in the graph");
-    }
+fn remove(graph: &mut Graph<f32>, placed: &Placed) {
+    let removed = graph.remove(placed.node);
+    removed.expect("a placed node is in the graph");
 }
 
 /// Returns the audio output that a wire starts at. Ports that are both an input and an output count
-/// first.
+/// first, as `Key::output` documents.
 fn output<Id: NodeId>(
     from: &Source<Id>,
     placed: &Placed,
@@ -276,21 +349,20 @@ fn input<Id: NodeId>(
     Ok(Port::new(placed.node, port))
 }
 
-/// Returns the input that moves `param`.
+/// Returns the input that moves the parameter in `cell`.
 fn param_input<Id: NodeId>(
     key: &AnyKey<Id>,
-    param: &ParamOf,
+    cell: &ParamCell,
     placed: &Placed,
 ) -> Result<Port<AudioSink>, PatchError<Id>> {
-    let cell = param.cell(&*placed.controls);
-    if let Some(port) = placed.declaration.find_audio_input(control_label(&cell)) {
+    if let Some(port) = placed.declaration.find_audio_input(control_label(cell)) {
         return Ok(Port::new(placed.node, port.into()));
     }
-    let list = placed.controls.list();
-    let named = list.iter().find(|param| param.cell().ptr_eq(&cell));
+    let named = |(param, _): &&(NamedParam, f64)| param.cell().ptr_eq(cell);
+    let param = placed.params.iter().find(named);
     Err(PatchError::NotModulated {
         key: key.clone(),
-        param: named.map_or_else(String::new, |param| param.name().to_owned()),
+        param: param.map_or_else(String::new, |(param, _)| param.name().to_owned()),
     })
 }
 

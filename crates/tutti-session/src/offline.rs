@@ -31,13 +31,14 @@ impl<Id> Offline<Id> {
         while left > 0 {
             let block = left.min(largest);
             let frame = Frame::new(self.renderer.frames_rendered());
-            self.shared.advance(frame, frame + Samples::new(block));
+            self.shared.end_changes(frame, frame + Samples::new(block));
+            self.shared.send_change();
             self.renderer
                 .render(Samples::new(block), |_, _, planes| output(planes));
             left -= block;
         }
         let frame = Frame::new(self.renderer.frames_rendered());
-        self.shared.advance(frame, frame);
+        self.shared.end_changes(frame, frame);
         self.shared.reclaim();
     }
 }

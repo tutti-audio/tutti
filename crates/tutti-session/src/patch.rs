@@ -1,5 +1,6 @@
 use std::any::Any;
 use std::fmt;
+use std::sync::Arc;
 
 use tutti_graph::{AddError, Declaration, Graph, Node, NodeKey, PrepareError};
 use tutti_param::{Controls, Param, ParamCell, ParamValue};
@@ -31,7 +32,7 @@ pub(crate) struct WirePart<Id> {
 
 /// A node that is built and not yet in the graph.
 pub(crate) struct Built {
-    pub(crate) controls: Box<dyn AnyControls>,
+    pub(crate) controls: Arc<dyn AnyControls>,
     pub(crate) add: AddNode,
 }
 
@@ -46,6 +47,11 @@ pub(crate) type AddNode =
 ///
 /// So put into the settings what a node has to be built again for. Change everything else through
 /// its [controls](crate::Session::controls).
+///
+/// Settings with a NaN in them equal nothing, so the node is built again by every patch.
+///
+/// The session calls `build`, and compares the settings, while it makes the patch. They may read the
+/// session, but must not call [`patch`](crate::Session::patch), which would wait for itself.
 pub fn node<C, Id, S, N>(
     key: Key<C, Id>,
     settings: S,
@@ -61,7 +67,7 @@ where
     let build = Box::new(move || {
         let (node, controls) = build(&of);
         Built {
-            controls: Box::new(controls),
+            controls: Arc::new(controls),
             add: Box::new(move |graph, key| {
                 graph.add(key, node).map_err(|error| match error {
                     AddError::Prepare(error, _) => error,

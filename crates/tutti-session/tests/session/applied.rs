@@ -6,6 +6,8 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::thread;
 
 use crate::support::{heard, level, level_node, session};
+use tutti_session::tutti_graph::Samples;
+use tutti_session::tutti_timeline::At;
 use tutti_session::{ApplyError, ChangeResult, Patch, Session, Speakers, wire};
 
 fn plays(value: f64) -> (Patch<u32>, Patch<u32>) {
@@ -67,6 +69,7 @@ struct UseSession(Session<u32>, AtomicBool);
 impl Wake for UseSession {
     fn wake(self: Arc<Self>) {
         let found = self.0.controls(level(1)).is_ok();
+        let _ = self.0.transport().position();
         self.1.store(found, Ordering::Relaxed);
     }
 }
@@ -75,12 +78,28 @@ impl Wake for UseSession {
 fn a_waker_may_call_the_session() {
     let (session, mut offline) = session();
     let mut applied = session.patch(plays(1.0)).unwrap();
+    let mut play = session.transport().play(At::NextBlock).unwrap();
     let task = Arc::new(UseSession(session, AtomicBool::new(false)));
     let waker = Waker::from(Arc::clone(&task));
     let mut cx = Context::from_waker(&waker);
     assert!(Future::poll(std::pin::Pin::new(&mut applied), &mut cx).is_pending());
+    assert!(Future::poll(std::pin::Pin::new(&mut play), &mut cx).is_pending());
     heard(&mut offline);
     assert!(task.1.load(Ordering::Relaxed));
     let end = Future::poll(std::pin::Pin::new(&mut applied), &mut cx);
     assert!(matches!(end, Poll::Ready(Ok(ChangeResult::Applied))));
+}
+
+#[test]
+fn a_render_starts_with_the_last_patch() {
+    let (session, mut offline) = session();
+    session.patch(plays(1.0)).unwrap();
+    // One is made while the last block is rendered, and one is there for an empty render.
+    offline.render(Samples::new(64), |_| {
+        session.patch(plays(2.0)).unwrap();
+    });
+    session.patch(plays(3.0)).unwrap();
+    offline.render(Samples::ZERO, |_| panic!("there is no block"));
+    session.patch(plays(4.0)).unwrap();
+    assert_eq!(heard(&mut offline), 4.0);
 }

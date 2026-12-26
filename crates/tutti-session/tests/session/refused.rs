@@ -1,13 +1,21 @@
 //! A patch that does not fit together is refused, and what sounded before goes on.
 
-use crate::support::{Level, add, add_node, heard, level, level_node, session};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use crate::support::{Count, Level, NoControls, add, add_node, heard, level, level_node, session};
+use tutti_param::Param;
 use tutti_session::tutti_graph::{
     ChannelMap, Declaration, EditError, Node, PrepareContext, PrepareError, Processor,
 };
 use tutti_session::{IntoPatch, Key, PatchError, Session, Speakers, node, wire};
+use tutti_units::Gain;
 
-/// Plays a 2 through an adder of 10, tries `patch`, and checks that the 12 goes on and that the
-/// next patch works.
+const COUNT: Key<NoControls, u32> = Key::new(99);
+
+/// Plays a 2 through an adder of 10, tries `patch`, and checks that the 12 goes on, that the graph
+/// is as it was and that the next patch works. `patch` gets a node that must never run.
 #[track_caller]
 fn refuse(patch: impl IntoPatch<u32>) -> PatchError<u32> {
     let good = |value| {
@@ -20,8 +28,15 @@ fn refuse(patch: impl IntoPatch<u32>) -> PatchError<u32> {
     let (session, mut offline) = session();
     session.patch(good(2.0)).unwrap();
     assert_eq!(heard(&mut offline), 12.0);
-    let error = session.patch(patch).unwrap_err();
+    let runs = Arc::new(AtomicU32::new(0));
+    let counted = Arc::clone(&runs);
+    let count = node(COUNT, (), move |()| (Count(counted), NoControls));
+    let error = session.patch((count, patch.into_patch())).unwrap_err();
     assert_eq!(heard(&mut offline), 12.0);
+    // The same patch again sends the graph as the refused one left it.
+    session.patch(good(2.0)).unwrap();
+    assert_eq!(heard(&mut offline), 12.0);
+    assert_eq!(runs.load(Ordering::Relaxed), 0);
     assert_eq!(session.controls(level(1)).unwrap().level.load().get(), 2.0);
     session.patch(good(3.0)).unwrap();
     assert_eq!(heard(&mut offline), 13.0);
@@ -119,4 +134,42 @@ fn a_node_that_cannot_be_prepared() {
     };
     assert_eq!(key, broken.any());
     assert!(matches!(source, PrepareError::Failed(_)));
+}
+
+/// A panic of the app in the middle of a patch leaves no node behind.
+#[test]
+fn a_panic_changes_nothing() {
+    let runs = Arc::new(AtomicU32::new(0));
+    let counted = || {
+        let runs = Arc::clone(&runs);
+        node(COUNT, (), move |()| (Count(runs), NoControls))
+    };
+    let in_build = node(level(7), (), |()| -> (Level, _) { panic!("in a build") });
+    let no_param = level(1).param(|_| -> &Param<Gain> { panic!("in the choice of a parameter") });
+    let in_param = (
+        level_node(1, 1.0),
+        level_node(2, 1.0),
+        wire(level(2), no_param),
+    );
+
+    let (session, mut offline) = session();
+    for patch in [in_build, in_param.into_patch()] {
+        let patch = AssertUnwindSafe(|| session.patch((counted(), patch)));
+        assert!(catch_unwind(patch).is_err());
+        let next = (level_node(1, 1.0), wire(level(1), Speakers));
+        session.patch(next).unwrap();
+        assert_eq!(heard(&mut offline), 1.0);
+        assert_eq!(runs.load(Ordering::Relaxed), 0);
+    }
+}
+
+/// All nodes are kept here, so only the wires can go wrong.
+#[test]
+fn new_wires_beside_a_circle() {
+    let error = refuse((
+        (level_node(1, 2.0), add_node(1, 10.0)),
+        (wire(level(1), Speakers), wire(level(1), add(1))),
+        (wire(add(1), Speakers), wire(add(1), add(1))),
+    ));
+    assert!(matches!(error, PatchError::Connect { .. }));
 }

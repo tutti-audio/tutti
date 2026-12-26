@@ -3,8 +3,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use crate::support::{Level, add, add_node, heard, level, level_node, session};
-use tutti_session::{IntoPatch, Patch, Speakers, UnknownNode, node, wire};
+use crate::support::{Level, Mixed, NoControls, add, add_node, heard, level, level_node, session};
+use tutti_session::{IntoPatch, Key, Patch, Session, Speakers, UnknownNode, node, wire};
 use tutti_units::Gain;
 
 #[test]
@@ -140,4 +140,49 @@ fn parts_can_be_collected_and_left_out() {
         .patch((tracks.collect::<Patch<_>>(), metronome.into_patch()))
         .unwrap();
     assert_eq!(heard(&mut offline), 3.0);
+}
+
+#[test]
+fn ports_in_place_are_counted_first() {
+    const MIXED: Key<NoControls, u32> = Key::new(9);
+    let listen = |output: usize| {
+        let (session, mut offline) = session();
+        let patch = (
+            (level_node(1, 2.0), level_node(2, 3.0)),
+            node(MIXED, (), |()| (Mixed, NoControls)),
+            [wire(level(1), MIXED), wire(level(2), MIXED.input(1))],
+            wire(MIXED.output(output), Speakers),
+        );
+        session.patch(patch).unwrap();
+        heard(&mut offline)
+    };
+    assert_eq!(listen(0), 5.0);
+    assert_eq!(listen(1), 30.0);
+}
+
+#[test]
+fn what_a_patch_calls_may_read_the_session() {
+    #[derive(Clone)]
+    struct Reads(Session<u32>);
+
+    impl PartialEq for Reads {
+        fn eq(&self, _: &Self) -> bool {
+            self.0.controls(level(1)).is_ok()
+        }
+    }
+
+    let (session, mut offline) = session();
+    let patch = || {
+        let build = |reads: &Reads| {
+            let _ = reads.0.controls(level(1));
+            Level::new(2.0)
+        };
+        (
+            node(level(1), Reads(session.clone()), build),
+            wire(level(1), Speakers),
+        )
+    };
+    session.patch(patch()).unwrap();
+    session.patch(patch()).unwrap();
+    assert_eq!(heard(&mut offline), 2.0);
 }
