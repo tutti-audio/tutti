@@ -2,6 +2,7 @@
 
 mod applied;
 mod controls;
+mod input;
 mod output;
 mod patch;
 mod recording;

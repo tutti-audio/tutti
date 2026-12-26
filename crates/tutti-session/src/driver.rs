@@ -7,6 +7,8 @@ use tutti_audio_device::web_time::Instant;
 use tutti_audio_device::{ConnectionEvent, GraphOutput, OutputConnection};
 use tutti_graph::{Renderer, Samples};
 
+use crate::input::{InputConnections, InputDevices};
+use crate::key::NodeId;
 use crate::output::{Event, OutputConfig, OutputDevices, OutputState, lock};
 use crate::session::SessionState;
 
@@ -53,25 +55,28 @@ pub struct Driver<Id> {
     /// What the connection was last told. The function that finds the devices reads it too, and
     /// must not see a newer one before that.
     config: Arc<Mutex<OutputConfig>>,
+    inputs: InputConnections<Id>,
     max_block: Samples,
     session_state: Arc<SessionState<Id>>,
 }
 
-impl<Id> Driver<Id> {
+impl<Id: NodeId> Driver<Id> {
     pub(crate) fn new(
         renderer: Renderer<f32>,
         graph_outputs: Vec<GraphOutput>,
-        devices: &OutputDevices,
+        output_devices: &OutputDevices,
+        input_devices: InputDevices,
         session_state: Arc<SessionState<Id>>,
     ) -> Self {
         let max_block = renderer.config().max_block().samples();
         let config = Arc::new(Mutex::new(session_state.output.config()));
-        let connection = devices.connect(renderer, graph_outputs, &config);
+        let connection = output_devices.connect(renderer, graph_outputs, &config);
         session_state
             .transport()
             .set_output_clock(connection.clock());
         Self {
             connection,
+            inputs: InputConnections::new(input_devices, max_block),
             config,
             max_block,
             session_state,
@@ -144,6 +149,11 @@ impl<Id> Driver<Id> {
             self.session_state.output.set_state(OutputState::Opening);
         }
         self.session_state.free_unused();
+        let event_sender = &self.session_state.output.event_sender;
+        let next_input_poll = self
+            .inputs
+            .poll(self.session_state.inputs(), now, event_sender);
+        let next_poll = next_input_poll.map_or(next_poll, |next| next.min(next_poll));
         Some(next_poll.min(now + self.poll_delay()))
     }
 
@@ -202,7 +212,7 @@ impl<Id> Driver<Id> {
     }
 
     /// Tells the app what happened, and changes the state with it.
-    fn send_event(&self, event: Event) {
+    fn send_event(&self, event: Event<Id>) {
         let state = match event.clone() {
             Event::OutputRunning {
                 device,
@@ -213,7 +223,7 @@ impl<Id> Driver<Id> {
             }),
             Event::OutputLost { error } => Some(OutputState::Lost { error }),
             Event::OutputEnded { error } => Some(OutputState::Ended { error }),
-            Event::OutputNotOpened { .. } | Event::OutputNotice(_) => None,
+            _ => None,
         };
         if let Some(state) = state {
             self.session_state.output.set_state(state);

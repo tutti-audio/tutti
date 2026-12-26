@@ -65,6 +65,7 @@ fn an_app_builds_the_effects() {
     check_effect(|()| {
         let longest = delay::DelayTime::new(Seconds::new(1.0)).unwrap();
         delay::FeedbackDelay::new(MONO, longest, Seconds::new(0.01), Feedback::clamped(0.5))
+            .unwrap()
     });
     check_effect(|()| distortion::TubeStage::new(MONO, None));
     check_effect(|()| dynamics::Compressor::new(MONO, dynamics::Key::Own));

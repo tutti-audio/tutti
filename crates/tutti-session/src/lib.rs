@@ -107,6 +107,7 @@
 //! * [`Session::values`] reads all of them, to save them. As a part of a patch, [`Values`] sets
 //!   them again.
 //! * [`Session::transport`] plays, stops, loops and seeks.
+//! * [`input`] is a node that plays what a microphone records.
 //! * [`Session::record`] gives the sound of a node between two beats, for a file.
 //!
 //! To know what happens:
@@ -134,8 +135,8 @@
 //! * `cpal`: the sound cards of the system, for `Session::start`. On Linux it needs the ALSA
 //!   headers. Without it, a session plays only on the devices that
 //!   [`SessionBuilder::output_devices`] gives.
-//! * `serde`: saving and loading of [`Values`] and [`OutputConfig`], and of the types of
-//!   `tutti-audio-device`, `tutti-param` and `tutti-timeline`.
+//! * `serde`: saving and loading of [`Values`], [`OutputConfig`] and [`InputConfig`], and of the
+//!   types of `tutti-audio-device`, `tutti-param` and `tutti-timeline`.
 //!
 //! It needs `std`.
 #![forbid(unsafe_code)]
@@ -146,6 +147,7 @@ mod completion;
 mod controls;
 mod driver;
 mod events;
+mod input;
 mod key;
 mod nodes;
 mod offline;
@@ -168,6 +170,7 @@ pub use builder::StartError;
 pub use controls::{CurrentControls, NodeControls};
 pub use driver::Driver;
 pub use events::Events;
+pub use input::{InputConfig, InputControls, InputState, input};
 pub use key::{Key, NodeId};
 pub use nodes::PatchError;
 pub use offline::Offline;

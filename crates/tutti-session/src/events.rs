@@ -166,7 +166,7 @@ impl<E> Stream for Events<E> {
 /// The session's end: one queue for each [`Events`]. `None` once it is closed.
 pub(crate) struct EventSender<E>(Mutex<Option<Vec<Weak<EventQueue<E>>>>>);
 
-impl<E: Clone> EventSender<E> {
+impl<E> EventSender<E> {
     pub(crate) const fn new() -> Self {
         Self(Mutex::new(Some(Vec::new())))
     }
@@ -184,7 +184,10 @@ impl<E: Clone> EventSender<E> {
         Events(queue)
     }
 
-    pub(crate) fn send(&self, event: &E) {
+    pub(crate) fn send(&self, event: &E)
+    where
+        E: Clone,
+    {
         let mut queues = self.lock();
         let Some(open_queues) = &mut *queues else {
             return;
