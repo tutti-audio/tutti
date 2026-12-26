@@ -36,6 +36,8 @@ struct State {
     opens: usize,
     refuses_fixed: bool,
     refuses_to_play: bool,
+    /// It has all rates from this one up to those of its formats.
+    lowest_rate: Option<u32>,
     /// The frames it asks for while it starts to play.
     asks_early: usize,
     keeps_callbacks: bool,
@@ -93,6 +95,11 @@ impl Fake {
     /// Refuses every buffer size but its own.
     pub(crate) fn refuse_fixed_buffer(&self) {
         lock(&self.0.state).refuses_fixed = true;
+    }
+
+    /// Has all rates from `rate` up to those of its formats.
+    pub(crate) fn play_from(&self, rate: u32) {
+        lock(&self.0.state).lowest_rate = Some(rate);
     }
 
     /// Refuses to play from now on, or no longer.
@@ -170,9 +177,11 @@ impl DeviceTrait for Fake {
     }
 
     fn supported_output_configs(&self) -> Result<Self::SupportedOutputConfigs, Error> {
+        let lowest = lock(&self.0.state).lowest_rate;
         let range = |channels, (rate, format): &(u32, SampleFormat)| {
+            let min = lowest.unwrap_or(*rate);
             let buffer = SupportedBufferSize::Range { min: 64, max: 1024 };
-            SupportedStreamConfigRange::new(channels, *rate, *rate, buffer, *format)
+            SupportedStreamConfigRange::new(channels, min, *rate, buffer, *format)
         };
         // Also with more channels than it has by default.
         let formats = self.0.formats.iter();

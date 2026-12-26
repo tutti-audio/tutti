@@ -18,7 +18,9 @@ use crate::events::Listeners;
 /// The sound card that a session plays on, and how, for [`Builder::output`](crate::Builder::output).
 ///
 /// The device plays at the session's sample rate if it can. If it cannot, it plays at its own rate and
-/// the sound is converted, which takes a little work and delays it by about 3 ms.
+/// the sound is converted. That takes a little work, delays it by about 130 frames of the lower rate
+/// (3 ms at 44.1 kHz, 16 ms at 8 kHz), and removes what is above half of that rate or close to it.
+///
 /// [`OutputState::Playing`] and [`Event::OutputOpened`] say which rate it is, and
 /// [`exact_sample_rate`](Self::exact_sample_rate) refuses such a device instead.
 #[derive(Clone, Debug)]
@@ -76,14 +78,14 @@ impl OutputConfig {
         &self,
         renderer: &mut Option<Renderer<f32>>,
         speakers: &SpeakerChannels,
-    ) -> Result<(Output<f32>, u32), OutputError> {
+    ) -> Result<(Output<f32>, SampleRate), OutputError> {
         let graph = renderer.as_ref().expect("a renderer to play").config();
         let rate = graph.sample_rate();
         let frames = self.buffer.unwrap_or(graph.max_block().samples());
         let supported = self.stream_config(rate)?;
-        let sample_rate = supported.sample_rate();
-        // As long as those of the session. A float too large for `u32` becomes its maximum.
-        let frames = (frames.get() as f64 * f64::from(sample_rate) / rate.get()).round() as u32;
+        let sample_rate = sample_rate(supported.sample_rate());
+        // At most as long as those of the session. A float too large for `u32` becomes its maximum.
+        let frames = (frames.get() as f64 * sample_rate.get() / rate.get()) as u32;
         let frames = frames.max(1);
         let frames = match *supported.buffer_size() {
             SupportedBufferSize::Range { min, max } => frames.max(min).min(max),
@@ -139,32 +141,38 @@ impl OutputConfig {
             let order = is_default(a).cmp(&is_default(b));
             order.then_with(|| a.cmp_default_heuristics(b))
         });
-        // If the session's rate is not a whole number, opening refuses each configuration.
+        // Any other rate that is not a whole number is none of a device.
         let whole = session.get() as u32;
-        let mut best_first = configs.iter().rev();
+        let mut best_first = configs.iter().rev().filter(|_| is_session(whole));
         if let Some(config) = best_first.find_map(|range| range.try_with_sample_rate(whole)) {
             return Ok(config);
         }
-        if configs.is_empty() && !is_supported(default.sample_format()) {
-            return Err(OutputError::SampleFormat(default.sample_format()));
-        }
-        if self.is_exact {
+        if self.is_exact && !is_session(default.sample_rate()) {
             return Err(OutputError::SampleRate {
-                device: default.sample_rate(),
+                device: sample_rate(default.sample_rate()),
                 session,
             });
         }
         if is_supported(default.sample_format()) {
             return Ok(default);
         }
-        let best = configs.last().expect("there is a configuration");
-        let config = best.try_with_standard_sample_rate();
-        Ok(config.unwrap_or_else(|| best.with_max_sample_rate()))
+        match configs.last().filter(|_| !self.is_exact) {
+            Some(best) => {
+                let config = best.try_with_standard_sample_rate();
+                Ok(config.unwrap_or_else(|| best.with_max_sample_rate()))
+            }
+            None => Err(OutputError::SampleFormat(default.sample_format())),
+        }
     }
 
     pub(crate) fn device_name(&self) -> String {
         self.device.to_string()
     }
+}
+
+/// Returns the rate of a device, which is not zero.
+fn sample_rate(hertz: u32) -> SampleRate {
+    SampleRate::new(f64::from(hertz.max(1))).expect("a rate above zero")
 }
 
 /// The output of the graph that plays on the device.
@@ -201,10 +209,10 @@ pub enum OutputError {
     /// The device cannot play at the sample rate of the session, and
     /// [`OutputConfig::exact_sample_rate`] asks for it or the two cannot be converted: the session's
     /// rate is not a whole number of hertz, or more than 64 times the device's.
-    #[error("the device plays at {device} Hz, and the session at {} Hz", .session.get())]
+    #[error("the device plays at {} Hz, and the session at {} Hz", .device.get(), .session.get())]
     SampleRate {
-        /// The rate that the device has by default, in hertz.
-        device: u32,
+        /// The rate that the device has by default.
+        device: SampleRate,
         /// The rate of the session.
         session: SampleRate,
     },
@@ -231,7 +239,7 @@ impl OutputError {
             OpenErrorKind::Stream(error) => Self::Stream(error.clone()),
             OpenErrorKind::Format(format) => Self::SampleFormat(*format),
             OpenErrorKind::Rate { device, .. } => Self::SampleRate {
-                device: *device,
+                device: sample_rate(*device),
                 session,
             },
             other => Self::Stream(cpal::Error::with_message(
@@ -264,9 +272,8 @@ pub enum OutputState {
     Playing {
         /// The name of the device.
         device: String,
-        /// The sample rate of the device, in hertz. If it is not the session's, the sound is
-        /// converted.
-        sample_rate: u32,
+        /// The sample rate of the device. If it is not the session's, the sound is converted.
+        sample_rate: SampleRate,
     },
     /// Nothing is heard. The session tries again every second, and goes on from where it was.
     /// A patch that was on its way to the lost device is heard first, for one block.
@@ -294,9 +301,8 @@ pub enum Event {
     OutputOpened {
         /// The name of the device.
         device: String,
-        /// The sample rate of the device, in hertz. If it is not the session's, the sound is
-        /// converted.
-        sample_rate: u32,
+        /// The sample rate of the device. If it is not the session's, the sound is converted.
+        sample_rate: SampleRate,
     },
     /// Nothing is heard. The session tries again every second, and goes on from where it was. This is
     /// reported again when the reason changes.
