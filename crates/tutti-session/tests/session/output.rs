@@ -205,6 +205,9 @@ fn a_page_waits_for_a_click_and_then_plays_the_patch() {
     // Longer than a device may go without asking for sound.
     test.run(Duration::from_secs(5));
     assert_eq!(describe_events(&test.take_events()), ["waiting speakers"]);
+    // A patch and a command are pending, and still it is not polled all the time.
+    test.session().transport().play(At::NextBlock).unwrap();
+    assert_eq!(test.poll(), Some(Duration::from_millis(50)));
     assert!(matches!(
         test.session().output_state(),
         OutputState::WaitingForUser { device, .. } if device.name == "speakers"

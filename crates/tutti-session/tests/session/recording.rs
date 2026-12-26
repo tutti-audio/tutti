@@ -438,6 +438,28 @@ fn a_node_with_latency_that_is_not_heard_is_recorded() {
     }
 }
 
+/// The queue keeps eight beats, and the session ends before any of them is read.
+#[test]
+fn sound_that_is_lost_before_the_session_ends_is_silence_too() {
+    for end in [Some(beat(14.0)), None] {
+        let (session, mut offline) = beat_session();
+        let mut recording = match end {
+            Some(end) => session.record(BEATS, beat(1.0)..end).unwrap(),
+            None => session.record(BEATS, beat(1.0)..).unwrap(),
+        };
+        session.transport().play(At::NextBlock).unwrap();
+        render(&mut offline, 12 * BEAT_FRAMES);
+        drop(offline);
+        drop(session);
+        let samples = read_all(&mut recording);
+        assert_eq!(samples.len(), 11 * BEAT_FRAMES);
+        let silent = samples.iter().filter(|sample| **sample == 0.0).count();
+        assert!(silent > 2 * BEAT_FRAMES, "{silent}");
+        assert_eq!(recording.losses().lost, silent as u64);
+        assert!(recording.is_finished());
+    }
+}
+
 /// Five seconds, of which the queue keeps four. What comes later is read in time.
 #[test]
 fn a_node_that_is_not_heard_loses_sound_only_once() {
@@ -490,6 +512,48 @@ fn a_change_of_latency_after_a_loss_does_not_silence_the_rest() {
     assert_eq!(samples.len(), 100 * 512);
     assert_beats(&samples, f64::from(samples[0]));
     assert!(samples[0] > 11.0);
+}
+
+/// Sound is lost, a patch changes the latency, and more sound is lost, before any of it is read.
+#[test]
+fn a_loss_is_told_apart_from_a_change_of_latency() {
+    for (old_latency, new_latency) in [(1_000, 9_000), (9_000, 1_000), (1_000, 1_000)] {
+        for end in [beat(13.0), beat(20.0)] {
+            let name = format!("{old_latency} to {new_latency}, end {}", end.get());
+            let (session, mut offline) = session();
+            let source = session.transport().source();
+            let patch = |latency| {
+                let source = source.clone();
+                (beats(source), delay_node(latency), wire(BEATS, DELAY))
+            };
+            session.patch(patch(old_latency)).unwrap();
+            let mut recording = session.record(DELAY, beat(0.0)..end).unwrap();
+            session.transport().play(At::NextBlock).unwrap();
+            // The queue keeps eight beats, so the ninth is lost.
+            render(&mut offline, 9 * BEAT_FRAMES);
+            let mut samples = Vec::new();
+            while samples.len() < 4 * BEAT_FRAMES {
+                samples.append(&mut recording.try_next().unwrap().into_vec());
+            }
+            session.patch(patch(new_latency)).unwrap();
+            // Four beats have room now.
+            render(&mut offline, 4 * BEAT_FRAMES + new_latency + 2_000);
+            samples.append(&mut read_all(&mut recording));
+            if end == beat(13.0) {
+                assert!(recording.is_finished(), "{name}");
+                assert_eq!(samples.len(), 13 * BEAT_FRAMES, "{name}");
+                continue;
+            }
+            // From here on it is read in time, and nothing of it is taken for lost.
+            let mut heard = 0;
+            for _ in 0..100 {
+                render(&mut offline, 512);
+                let samples = read_all(&mut recording);
+                heard += samples.iter().filter(|sample| **sample != 0.0).count();
+            }
+            assert_eq!(heard, 100 * 512, "{name}");
+        }
+    }
 }
 
 /// The session connects the recording at the next poll, when the song has moved on already.

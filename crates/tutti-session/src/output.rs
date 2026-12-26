@@ -330,7 +330,7 @@ pub enum OutputState {
 pub enum Event<Id = u32> {
     /// The browser holds the sound back until the user clicks on the page or presses a key. Show
     /// something to click on. After the click comes [`OutputRunning`](Self::OutputRunning), unless
-    /// the device is lost before.
+    /// the device is lost or opened again before.
     ///
     /// It also comes for a moment whenever a page opens a device. The other systems never wait.
     #[non_exhaustive]

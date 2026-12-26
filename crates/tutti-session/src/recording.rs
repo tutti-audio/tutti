@@ -277,8 +277,8 @@ impl ActiveRecording {
             is_input: input.is_some(),
             input,
             tap: reader,
-            dropped_before: 0,
-            dropped_at_drain: None,
+            lost_before_pulled: 0,
+            lost_when_empty: 0,
             pulled: PulledSound::new(spec.channels.channels()),
             next: None,
             lost: 0,
@@ -374,10 +374,10 @@ struct RecordingState {
     losses_counted_to: Frame,
     input_lost: u64,
     tap: AudioTapReader<f32>,
-    /// How many of the frames that the tap has dropped are before the pulled sound.
-    dropped_before: u64,
-    /// How many it had dropped when it was empty, until it gives sound again.
-    dropped_at_drain: Option<u64>,
+    /// How many frames the tap has lost before the pulled sound.
+    lost_before_pulled: u64,
+    /// How many it had lost when it was found empty.
+    lost_when_empty: u64,
     pulled: PulledSound,
     /// The frame that the app gets next, once it is known where to start.
     next: Option<Frame>,
@@ -606,10 +606,10 @@ impl RecordingState {
             .saturating_sub(next.get());
         let readable = usize::try_from(readable).unwrap_or(usize::MAX);
         let next_sound = if self.pulled.unread.is_empty() {
-            // The tap has dropped so much since the last sound. If it has dropped nothing, the
-            // sound is still to come.
-            let dropped = self.tap.losses().lost.saturating_sub(self.dropped_before);
-            self.pulled.start() + Samples::new(usize::try_from(dropped).unwrap_or(usize::MAX))
+            // The tap has lost so much since the last sound. If it has lost nothing, the sound is
+            // still to come.
+            let lost = self.lost_when_empty.saturating_sub(self.lost_before_pulled);
+            self.pulled.start() + Samples::new(usize::try_from(lost).unwrap_or(usize::MAX))
         } else {
             self.pulled.start()
         };
@@ -648,18 +648,21 @@ impl RecordingState {
             if !self.pulled.unread.is_empty() {
                 return;
             }
-            let Pull::Ready(span) = self.tap.pull(self.pulled.buffer.as_planes_mut()) else {
-                self.dropped_at_drain = Some(self.tap.losses().lost);
-                return;
+            // Read first: what is lost from here on can come after new sound.
+            let lost = self.tap.losses().lost;
+            let span = match self.tap.pull(self.pulled.buffer.as_planes_mut()) {
+                Pull::Ready(span) => span,
+                Pull::Starved => {
+                    self.lost_when_empty = lost;
+                    return;
+                }
+                Pull::Ended => {
+                    // No sound comes any more, so all losses count.
+                    self.lost_when_empty = self.tap.losses().lost;
+                    return;
+                }
             };
-            let gap = span.gap.get() as u64;
-            let dropped = self.tap.losses().lost.saturating_sub(self.dropped_before);
-            // A patch that changes the latency changes the gap, so the count begins again whenever
-            // the tap was empty: all that it had dropped by then is before this sound.
-            self.dropped_before = match self.dropped_at_drain.take() {
-                Some(dropped) => dropped,
-                None => self.dropped_before + gap.min(dropped),
-            };
+            self.lost_before_pulled += span.lost.get() as u64;
             self.pulled.buffer_start = span.start;
             self.pulled.unread = 0..span.frames.get();
         }

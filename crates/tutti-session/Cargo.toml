@@ -53,7 +53,7 @@ tutti-timeline = { workspace = true }
 # The `Error` derive of the crate's errors.
 thiserror = { workspace = true }
 
-[target.'cfg(target_arch = "wasm32")'.dependencies]
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 # The timer of a web page.
 js-sys = { workspace = true, optional = true }
 # Runs a future in a web page.
@@ -63,7 +63,7 @@ wasm-bindgen-futures = { workspace = true, optional = true }
 name = "play"
 required-features = ["cpal"]
 
-[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
 # The tests in a browser.
 wasm-bindgen-test = { workspace = true }
 
