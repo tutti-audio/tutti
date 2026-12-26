@@ -11,7 +11,7 @@ what is playing to match, without a break in the sound.
 * Change the sound while it plays. What stays the same goes on undisturbed.
 * Turn a knob from any thread, and hear it at once.
 * Save the position of every knob, and set them all again.
-* Play, stop, loop and seek on an exact beat.
+* Play, stop, seek and loop a song's beat, for what follows it, such as a metronome.
 * Carry on by itself when the headphones are unplugged.
 * Play on the device that the user chose, and return to it when it is plugged in again.
 

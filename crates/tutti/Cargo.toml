@@ -4,11 +4,11 @@ name = "tutti"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "A real-time audio engine for building DAWs in Rust"
+description = "An audio engine for apps that play and mix sound, such as a digital audio workstation"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-keywords = ["audio", "dsp", "real-time", "daw", "midi"]
+keywords = ["audio", "dsp", "real-time", "daw", "synthesizer"]
 categories = ["multimedia::audio"]
 publish = false
 

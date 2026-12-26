@@ -1,19 +1,22 @@
 # tutti
 
+[![CI](https://github.com/tutti-audio/tutti/actions/workflows/ci.yml/badge.svg)](https://github.com/tutti-audio/tutti/actions/workflows/ci.yml)
+[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://github.com/tutti-audio/tutti/blob/main/Cargo.toml)
+
 tutti is an audio engine for apps that play and mix sound, such as a digital audio workstation (DAW).
 An app says what should be heard, and tutti plays it without a break in the sound.
 
 * Play oscillators, filters and effects on the speakers, or render them without a sound card.
-* Connect them as you like, and change that while they play.
+* Connect one to another, and change that while they play.
 * Set a parameter from any thread, as from a knob that the user turns.
-* Play, stop, loop and seek on an exact beat.
+* Play, stop, seek and loop a song's beat, for a metronome and for effects that follow its tempo.
 
-It is the one crate that an app depends on. It is not finished: clips, notes, recording and plugins
-come next.
+It is not finished: clips, notes, recording and plugins come next.
 
 ## Example
 
-This plays a quiet tone on the default sound card:
+This plays a tone for a second, and then the same tone an octave lower:
 
 ```rust,no_run
 use std::{thread, time::Duration};
@@ -21,33 +24,50 @@ use tutti::nodes::oscillator::{Oscillator, OscillatorControls, OscillatorWave};
 use tutti::units::{Amplitude, Hz};
 use tutti::{Key, Session, Speakers, node, wire};
 
+// The app's own number for the tone. The type says which parameters it has.
 const TONE: Key<OscillatorControls> = Key::new(1);
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Plays on the default sound card until `session` is dropped.
     let session = Session::start()?;
     session.patch((
+        // A 440 Hz sine wave at a tenth of full volume.
         node(TONE, OscillatorWave::Sine, |wave| {
             Oscillator::new(*wave, Hz::new(440.0), Amplitude::new(0.1).unwrap())
         }),
         wire(TONE, Speakers),
     ))?;
     thread::sleep(Duration::from_secs(1));
+    // Without a sound card this is not an error, because the user can plug one in.
+    println!("{:?}", session.output_state());
 
-    // An octave lower. A parameter is set at once, without another patch.
     session.controls(TONE)?.now().frequency.store(Hz::new(220.0));
     thread::sleep(Duration::from_secs(1));
     Ok(())
 }
 ```
 
-The sound stops when `session` is dropped. Without a sound card, `Session::start` is not an error:
-the sound begins when the user plugs one in, and `session.output_state()` says whether it plays. The
-[`session`] module explains how a patch works, and how to render without a sound card.
+It needs this in `Cargo.toml`, and on Linux the ALSA headers (`libasound2-dev` on Debian and
+Ubuntu):
+
+```toml
+[dependencies]
+tutti = { git = "https://github.com/tutti-audio/tutti" }
+```
 
 ## Features
 
-- `cpal` (default): playing on a sound card. On Linux it needs the ALSA headers (`libasound2-dev`).
-- `nodes` (default): the oscillators, filters and effects in `tutti::nodes`.
-- `serde`: saving and loading.
+* `cpal`, on by default: playing on a sound card.
+* `nodes`, on by default: the oscillators, filters and effects in `tutti::nodes`.
+* `serde`: saving and loading with [serde](https://serde.rs).
 
-[`session`]: https://github.com/tutti-audio/tutti/tree/main/crates/tutti-session
+## More
+
+* `cargo doc --open -p tutti` shows the documentation. `tutti::session` has a tour of what an app can
+  do.
+* Needs Rust 1.100 or newer.
+
+## License
+
+Licensed under either of the [Apache License, Version 2.0](LICENSE-APACHE) or the
+[MIT license](LICENSE-MIT), at your option.

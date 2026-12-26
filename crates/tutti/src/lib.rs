@@ -1,9 +1,51 @@
-// The example of the README needs both features, and is a test.
-#![cfg_attr(all(feature = "cpal", feature = "nodes"), doc = include_str!("../README.md"))]
-#![cfg_attr(
-    not(all(feature = "cpal", feature = "nodes")),
-    doc = "An audio engine for apps that play and mix sound, here without some of its default features."
-)]
+//! An audio engine for apps that play and mix sound, such as a digital audio workstation (DAW).
+//!
+//! An app says what should be heard: the nodes that make or change sound, and the wires between
+//! them. A [`Session`] plays that, and changes the running sound when the app says something else.
+//!
+//! This crate has no code of its own. It gathers the crates that an app needs, at versions that
+//! fit:
+//!
+//! * [`session`] plays. Begin there: it has a tour of what an app can do.
+//! * `nodes` has the oscillators, filters and effects to play.
+//! * [`units`] has the types of their values, such as hertz and decibels.
+//! * [`timeline`], [`graph`], [`buffers`] and [`param`] have the types that these three use.
+//!
+//! # Examples
+//!
+//! A tone at half of full volume, rendered without a sound card. `Session::start` plays on one:
+//!
+//! ```
+//! # #[cfg(feature = "nodes")] {
+//! use tutti::graph::Samples;
+//! use tutti::nodes::oscillator::{Oscillator, OscillatorControls, OscillatorWave};
+//! use tutti::units::{Amplitude, Hz};
+//! use tutti::{Key, Session, Speakers, node, wire};
+//!
+//! const TONE: Key<OscillatorControls> = Key::new(1);
+//!
+//! let (session, mut offline) = Session::builder().offline()?;
+//! session.patch((
+//!     node(TONE, OscillatorWave::Sine, |wave| {
+//!         Oscillator::new(*wave, Hz::new(440.0), Amplitude::new(0.5).unwrap())
+//!     }),
+//!     wire(TONE, Speakers),
+//! ))?;
+//! let mut peak = 0.0_f32;
+//! offline.render(Samples::new(4_800), |block| {
+//!     peak = block.plane(0).iter().fold(peak, |peak, value| peak.max(value.abs()));
+//! });
+//! assert!((peak - 0.5).abs() < 0.01);
+//! # }
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! # Features
+//!
+//! * `cpal`, on by default: playing on a sound card. On Linux it needs the ALSA headers
+//!   (`libasound2-dev` on Debian and Ubuntu).
+//! * `nodes`, on by default: the module `nodes`.
+//! * `serde`: saving and loading with serde, for the types of all these crates.
 #![forbid(unsafe_code)]
 
 /// Views of audio in memory: samples, channels and blocks.
@@ -14,39 +56,14 @@ pub use tutti_buffers as buffers;
 pub use tutti_graph as graph;
 /// The nodes that make and change sound, for [`node`].
 ///
-/// They are connected by wires that carry sound. Nodes for notes, clips, meters and plugins are not
-/// here yet.
+/// Not here yet: notes, clips, meters, plugins, feedback loops, sound from a microphone, and
+/// reading the signal back.
 ///
-/// # Examples
-///
-/// A tone at half of full volume, rendered without a sound card:
-///
-/// ```
-/// use tutti::graph::Samples;
-/// use tutti::nodes::gain::{Gain, GainControls};
-/// use tutti::nodes::oscillator::{Oscillator, OscillatorControls, OscillatorWave};
-/// use tutti::units::{Amplitude, Db, Hz};
-/// use tutti::{Key, Session, Speakers, buffers::ChannelMap, node, wire};
-///
-/// const TONE: Key<OscillatorControls> = Key::new(1);
-/// const VOLUME: Key<GainControls> = Key::new(2);
-///
-/// let (session, mut offline) = Session::builder().offline()?;
-/// session.patch((
-///     node(TONE, OscillatorWave::Sine, |wave| {
-///         Oscillator::new(*wave, Hz::new(440.0), Amplitude::UNITY)
-///     }),
-///     node(VOLUME, ChannelMap::MONO, |channels| Gain::new(*channels, Db::new(-6.0))),
-///     wire(TONE, VOLUME),
-///     wire(VOLUME, Speakers),
-/// ))?;
-/// let mut peak = 0.0_f32;
-/// offline.render(Samples::new(4_800), |block| {
-///     peak = block.plane(0).iter().fold(peak, |peak, value| peak.max(value.abs()));
-/// });
-/// assert!((peak - 0.5).abs() < 0.01);
-/// # Ok::<(), Box<dyn std::error::Error>>(())
-/// ```
+/// Some names are used twice. [`dynamics::Key`](crate::nodes::dynamics::Key) is the signal that a
+/// compressor listens to, and [`Key`] is the app's name for a node.
+/// [`gain::Gain`](crate::nodes::gain::Gain) and [`gain::Mix`](crate::nodes::gain::Mix) are nodes,
+/// and [`units`] has quantities with these names. Write the module in front of them, as in
+/// `dynamics::Key::Own`.
 #[cfg(feature = "nodes")]
 pub mod nodes {
     /// Playing a sound through a recorded room, cabinet or filter.
@@ -55,10 +72,11 @@ pub mod nodes {
     /// Delays, chorus, flanger, vibrato and phaser.
     #[doc(inline)]
     pub use tutti_nodes_delay as delay;
-    /// Waveshapers, tubes and bit crushers.
+    /// Waveshaper, tube, diode clipper, tape-like distortion, bit crusher and quantizer.
     #[doc(inline)]
     pub use tutti_nodes_distortion as distortion;
-    /// Compressors, limiters and gates.
+    /// Compressors, limiters, gates and expanders, a leveller, a transient shaper, and equalizers
+    /// and filters that follow the level.
     #[doc(inline)]
     pub use tutti_nodes_dynamics as dynamics;
     /// Filters and equalizers.
@@ -70,25 +88,29 @@ pub mod nodes {
     /// A click on each beat.
     #[doc(inline)]
     pub use tutti_nodes_metronome as metronome;
-    /// What moves the parameters of other nodes: slow waves, envelopes and automation.
+    /// What moves the parameters of other nodes: slow waves (LFOs), envelopes, a follower of the
+    /// level, and automation. For tremolo and auto-pan see [`modulator`].
     #[doc(inline)]
     pub use tutti_nodes_modulation as modulation;
-    /// Effects with a moving wave in them: tremolo, auto-pan, ring modulator and frequency shifter.
+    /// Effects that change a sound with a wave: tremolo, auto-pan, ring modulator and frequency
+    /// shifter. For what moves a parameter see [`modulation`].
     #[doc(inline)]
     pub use tutti_nodes_modulator as modulator;
     /// Oscillators, noise and wavetables.
     #[doc(inline)]
     pub use tutti_nodes_oscillator as oscillator;
-    /// Modal and formant resonators.
+    /// Struck objects and sung vowels.
     #[doc(inline)]
     pub use tutti_nodes_resonator as resonator;
     /// Reverbs.
     #[doc(inline)]
     pub use tutti_nodes_reverb as reverb;
-    /// Pan, width, surround, and the conversion between channels.
+    /// Pan, width, distance, surround, headphones (HRTF), ambisonics, and the conversion between
+    /// channel layouts.
     #[doc(inline)]
     pub use tutti_nodes_spatial as spatial;
-    /// Denoiser, and effects on the spectrum.
+    /// Changes to a sound frequency by frequency: pitch shift, noise removal, separating drums from
+    /// tones, and giving one sound the spectrum of another.
     #[doc(inline)]
     pub use tutti_nodes_spectral as spectral;
     /// Sources that build a sound from parts: FM, additive, formants and grains.
@@ -97,8 +119,8 @@ pub mod nodes {
 }
 /// The parameters of a node, and the list of them that a session saves.
 ///
-/// `#[derive(Controls)]`, for the parameters of a node of your own, writes the name `tutti_param`.
-/// It needs that crate in your `Cargo.toml`.
+/// `#[derive(Controls)]`, for the parameters of a node of your own, needs `tutti-param` in your
+/// `Cargo.toml`, at the revision that `tutti` has. A hand-written `impl` needs only this module.
 #[doc(inline)]
 pub use tutti_param as param;
 /// The session: an app says what should be heard, and the running graph follows.
@@ -116,3 +138,7 @@ pub use tutti_session::{
     Applied, IntoPatch, Key, NoControls, NodeControls, Patch, Session, SessionBuilder, Speakers,
     Uncompared, Values, node, wire,
 };
+
+#[cfg(all(doctest, feature = "cpal", feature = "nodes"))]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

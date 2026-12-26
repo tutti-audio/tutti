@@ -12,6 +12,7 @@ use tutti::nodes::{
 };
 use tutti::param::Controls;
 use tutti::session::Offline;
+use tutti::timeline::At;
 use tutti::units::{
     Amplitude, Bipolar, Db, Feedback, Hz, Mix, Pan, SampleRate, Seconds, Semitones,
 };
@@ -108,38 +109,45 @@ fn an_app_builds_the_effects_that_can_fail() {
 }
 
 #[test]
-fn an_app_builds_sources_and_what_moves_a_parameter() {
-    const VOWEL: Key<synthesis::FofControls> = Key::new(1);
+fn a_slow_wave_moves_the_volume_of_a_voice() {
+    const VOICE: Key<synthesis::FofControls> = Key::new(1);
     const LFO: Key<modulation::LfoControls> = Key::new(2);
     const VOLUME: Key<gain::GainControls> = Key::new(3);
-    const CLICK: Key<metronome::MetronomeControls> = Key::new(4);
+
+    let voice = node(VOICE, (), |()| {
+        let grains = synthesis::MaxGrains::new(32).unwrap();
+        synthesis::Fof::new(grains, Hz::new(110.0), Hz::new(600.0))
+    });
+    let lfo = node(LFO, (), |()| {
+        modulation::Lfo::new(modulation::LfoWave::Sine, Hz::new(1.0))
+    });
+    let volume = node(VOLUME, (), |()| gain::Gain::new(MONO, Db::UNITY));
+    let wires = [
+        wire(VOICE, VOLUME),
+        wire(LFO, VOLUME.param(|volume| &volume.gain)),
+        wire(VOLUME, Speakers),
+    ];
+    let (session, mut offline) = Session::builder().offline().unwrap();
+    session.patch((voice, lfo, volume, wires)).unwrap();
+
+    // The wave takes a second. It adds a decibel and then takes one away.
+    let peaks: Vec<f32> = (0..10).map(|_| peak(&mut offline)).collect();
+    let loudest = peaks.iter().copied().fold(0.0, f32::max);
+    let quietest = peaks.iter().copied().fold(f32::INFINITY, f32::min);
+    assert!(quietest > 0.001 && loudest > 1.15 * quietest, "{peaks:?}");
+}
+
+#[test]
+fn a_metronome_follows_the_transport() {
+    const CLICK: Key<metronome::MetronomeControls> = Key::new(1);
 
     let (session, mut offline) = Session::builder().offline().unwrap();
     let transport = Uncompared(session.transport().source());
-    session
-        .patch((
-            node(VOWEL, (), |()| {
-                let grains = synthesis::MaxGrains::new(32).unwrap();
-                synthesis::Fof::new(grains, Hz::new(110.0), Hz::new(600.0))
-            }),
-            node(LFO, (), |()| {
-                modulation::Lfo::new(modulation::LfoWave::Sine, Hz::new(2.0))
-            }),
-            node(VOLUME, (), |()| gain::Gain::new(MONO, Db::UNITY)),
-            node(CLICK, transport, |transport| {
-                metronome::Metronome::new(transport.0.clone())
-            }),
-            [
-                wire(VOWEL, VOLUME),
-                wire(VOLUME, Speakers),
-                wire(CLICK, Speakers),
-            ],
-        ))
-        .unwrap();
-    assert!(peak(&mut offline) > 0.001);
-
-    let volume = session.controls(VOLUME).unwrap();
-    volume.now().gain.store(Db::FLOOR);
-    peak(&mut offline);
+    let click = node(CLICK, transport, |transport| {
+        metronome::Metronome::new(transport.0.clone())
+    });
+    session.patch((click, wire(CLICK, Speakers))).unwrap();
     assert!(peak(&mut offline) < 0.001);
+    let _ = session.transport().play(At::NextBlock);
+    assert!(peak(&mut offline) > 0.001);
 }
