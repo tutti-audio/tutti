@@ -52,9 +52,9 @@ fn values_move_to_another_session() {
     assert_eq!(all.get(&Part::Level(1)), Some(&one));
 
     let (second, mut offline) = session();
-    second.patch((patch(), all.clone())).unwrap();
+    let patched = second.patch((patch(), all)).unwrap();
+    assert_eq!(patched.skipped, []);
     assert_eq!(heard(&mut offline), 27.0);
-    assert_eq!(second.check_values(&all), []);
 }
 
 #[test]
@@ -202,10 +202,9 @@ fn values_of_a_node_that_is_not_there_are_skipped() {
     let mut values = only(level(1), saved([("level", number(5.0))]));
     values.insert(Part::Add(9), saved([("amount", number(1.0))]));
     let patch = (level_node(1, 2.0), wire(level(1), Speakers));
-    session.patch((patch, values.clone())).unwrap();
+    let patched = session.patch((patch, values)).unwrap();
     assert_eq!(heard(&mut offline), 5.0);
-    let errors = session.check_values(&values);
-    assert_eq!(errors, [SetValueError::UnknownNode(Part::Add(9))]);
+    assert_eq!(patched.skipped, [SetValueError::UnknownNode(Part::Add(9))]);
 }
 
 #[test]
@@ -276,12 +275,12 @@ fn strip() -> StripControls {
 }
 
 /// Patches a strip with `saved`. Returns the session, and what it saves of the strip.
-fn with(saved: NodeValues) -> (Session<Part>, NodeValues) {
+fn with(saved: NodeValues) -> (Session<Part>, NodeValues, Vec<SetValueError<Part>>) {
     let (session, _offline) = session();
     let node = node(STRIP, (), |()| (Strip, strip()));
-    session.patch((node, only(STRIP, saved))).unwrap();
+    let skipped = session.patch((node, only(STRIP, saved))).unwrap().skipped;
     let now = session.values().remove(STRIP.id()).unwrap();
-    (session, now)
+    (session, now, skipped)
 }
 
 #[test]
@@ -294,9 +293,9 @@ fn every_kind_of_value_is_set_and_saved_again() {
         ("shape", step("HighPass")),
         ("type", number(200.0)),
     ]);
-    let (session, again) = with(all.clone());
+    let (session, again, skipped) = with(all.clone());
     assert_eq!(again, all);
-    assert_eq!(session.check_values(&only(STRIP, all)), []);
+    assert_eq!(skipped, []);
     let controls = session.controls(STRIP).unwrap();
     assert_eq!(controls.now().shape.load(), Shape::HighPass);
     assert_eq!(
@@ -320,7 +319,7 @@ fn a_value_that_does_not_fit_is_skipped_and_reported() {
     ];
     let mut old = saved(invalid.clone());
     old.insert("bands.1.level".to_owned(), number(-3.0));
-    let (session, now) = with(old.clone());
+    let (_, now, skipped) = with(old);
     assert_eq!(now, with(NodeValues::new()).1, "nothing is set");
 
     let mut errors: Vec<_> = invalid
@@ -334,7 +333,7 @@ fn a_value_that_does_not_fit_is_skipped_and_reported() {
     let node = *STRIP.id();
     let name = "bands.1.level".to_owned();
     errors.insert(2, SetValueError::UnknownParameter { node, name });
-    assert_eq!(session.check_values(&only(STRIP, old)), errors);
+    assert_eq!(skipped, errors);
 }
 
 #[test]

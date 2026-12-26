@@ -166,11 +166,11 @@ fn a_tempo_applies_to_what_follows() {
 }
 
 #[test]
-fn a_command_ends_when_its_frame_is_reached() {
+fn a_command_ends_when_its_frame_is_heard() {
     let (session, mut offline) = session();
     let transport = session.transport();
     let applied = transport.play(At::Frame(Frame::new(1_000))).unwrap();
-    render(&mut offline, 999);
+    render(&mut offline, 1_000);
     assert!(!applied.is_finished());
     render(&mut offline, 1);
     assert!(applied.is_finished());
@@ -243,7 +243,7 @@ fn a_command_counts_the_latency_of_the_graph_that_still_runs() {
     render(&mut offline, 64);
     session.patch(Patch::new()).unwrap();
     let play = transport.play(At::NextBlock).unwrap();
-    render(&mut offline, 599);
+    render(&mut offline, 600);
     assert!(!play.is_finished());
     render(&mut offline, 1);
     assert!(play.is_finished());
