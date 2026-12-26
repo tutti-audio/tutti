@@ -14,7 +14,7 @@ use tutti_nodes_tap::{AudioTap, AudioTapReader, Pull};
 use tutti_timeline::tutti_units::{Beat, Losses};
 use tutti_timeline::{Playback, Transport};
 
-use crate::completion::assert_can_wait;
+use crate::completion::{assert_can_block, assert_can_wait};
 use crate::input::InputControls;
 use crate::output::lock;
 
@@ -112,7 +112,8 @@ impl Recording {
     ///
     /// # Panics
     ///
-    /// Panics if it has to wait inside the function that finds the devices.
+    /// Panics if it has to wait inside the function that finds the devices, or in a web page, which
+    /// cannot wait. Read it as a stream there.
     #[must_use]
     pub fn wait(&mut self) -> Option<InterleavedBuf> {
         let mut state = lock(&self.active.state);
@@ -120,7 +121,7 @@ impl Recording {
             match state.read() {
                 ReadResult::Block(block) => return Some(block),
                 ReadResult::Ended => return None,
-                ReadResult::Waiting => assert_can_wait(),
+                ReadResult::Waiting => assert_can_block(),
             }
             let woken = self.active.changed.wait(state);
             state = woken.unwrap_or_else(PoisonError::into_inner);

@@ -336,9 +336,11 @@ impl<Id: NodeId> Session<Id> {
 }
 
 impl<Id> Session<Id> {
-    /// Returns what happens to the session from now on, such as the loss of the sound card.
+    /// Returns what happens to the session, such as the loss of the sound card.
     ///
-    /// Each call gives a list of its own.
+    /// Each call gives a list of its own. The first one also has what happened since the session
+    /// was started, and the others what happens from now on. So call it right after the start:
+    /// later, the first events can be old ones.
     ///
     /// # Examples
     ///

@@ -155,6 +155,7 @@ fn describe_events(events: &[Event]) -> Vec<String> {
             let instead = if *is_fallback { " instead" } else { "" };
             format!("running {}{instead}", device.name)
         }
+        Event::OutputWaitingForUser { device, .. } => format!("waiting {}", device.name),
         Event::OutputNotOpened { name, .. } => format!("not opened {name}"),
         Event::OutputLost { error, .. } => format!("lost: {error}"),
         Event::OutputEnded { error, .. } => format!("ended: {error}"),
@@ -192,6 +193,34 @@ fn a_patch_is_heard_on_the_device() {
     let controls = test.session().controls(level(1)).unwrap();
     controls.now().level.store(Gain::new(3.0));
     assert_eq!(speakers.render(10).unwrap(), [3.0; 20]);
+}
+
+#[test]
+fn a_page_waits_for_a_click_and_then_plays_the_patch() {
+    let speakers = device("speakers");
+    speakers.wait_for_user(true);
+    let mut test = TestSession::new(&[&speakers]);
+    let applied = test.play(2.0);
+    test.start();
+    // Longer than a device may go without asking for sound.
+    test.run(Duration::from_secs(5));
+    assert_eq!(describe_events(&test.take_events()), ["waiting speakers"]);
+    assert!(matches!(
+        test.session().output_state(),
+        OutputState::WaitingForUser { device, .. } if device.name == "speakers"
+    ));
+    assert!(!applied.is_finished());
+
+    speakers.wait_for_user(false);
+    test.poll();
+    assert_eq!(describe_events(&test.take_events()), ["running speakers"]);
+    assert!(matches!(
+        test.session().output_state(),
+        OutputState::Running { .. }
+    ));
+    assert_eq!(last_frame(&speakers), [2.0; 2]);
+    test.poll();
+    assert_eq!(finished_result(applied).unwrap(), ChangeResult::Applied);
 }
 
 /// The driver polls only now and then, so a command and the position look at the device themselves.
@@ -878,6 +907,26 @@ fn a_device_that_is_never_closed_ends_the_session() {
     assert!(matches!(state, OutputState::Ended { .. }));
     let late = test.play(2.0);
     assert!(matches!(finished_result(late), Err(ApplyError::Closed)));
+}
+
+#[test]
+fn the_first_listener_hears_what_happened_since_the_start() {
+    let speakers = device("speakers");
+    let builder = Session::builder().output_devices({
+        let speakers = speakers.clone();
+        move || [speakers.clone()]
+    });
+    let (session, mut driver) = builder.build::<TestId>().unwrap();
+    // The device opens, and starts with the next poll.
+    driver.poll(Instant::now());
+    driver.poll(Instant::now());
+    let mut events = session.events();
+    let mut later_events = session.events();
+    let first = events.try_next().unwrap();
+    assert_eq!(describe_events(&[first]), ["running speakers"]);
+    assert_eq!(later_events.try_next(), None);
+    drop(driver);
+    assert!(events.is_closed() && later_events.is_closed());
 }
 
 #[test]

@@ -79,6 +79,7 @@ impl Applied {
     ///
     /// If the change has not ended, and this is called in the function that
     /// [finds the devices](crate::SessionBuilder::output_devices). The session waits for that one.
+    /// Or if this is called in a web page, which cannot wait. Use the future there.
     pub fn wait(self) -> Result<ChangeResult, ApplyError> {
         self.0.wait()
     }

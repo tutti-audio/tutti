@@ -46,6 +46,7 @@
 //!   (`libasound2-dev` on Debian and Ubuntu).
 //! * `nodes`, on by default: the module `nodes`.
 //! * `serde`: saving and loading with serde, for the types of all these crates.
+//! * `wasm-bindgen`: playing in a web page, together with `cpal`. See [`session`].
 #![forbid(unsafe_code)]
 
 /// Views of audio in memory: samples, channels and blocks.

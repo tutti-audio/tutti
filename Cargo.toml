@@ -29,9 +29,9 @@ missing_panics_doc = "warn"
 tutti-session = { path = "crates/tutti-session", version = "0.0.1" }
 # Pinned by full revision until they are on crates.io. Every tutti-audio repository is taken at one
 # revision, the one its other users here take, or the types do not unify (`ci/check-revisions.sh`).
-tutti-audio-device = { git = "https://github.com/tutti-audio/tutti-audio-device", rev = "063ec7d9ddee27a72b4ee02fd58d46c723813da3", version = "0.1.0" }
+tutti-audio-device = { git = "https://github.com/tutti-audio/tutti-audio-device", rev = "765f7f7548767bf39c46b5c11b39acdd08e2cc18", version = "0.1.0" }
 tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "a2f1975955dc308825c7a4c0921b17328e0f5970", version = "0.1.0" }
-tutti-cpal = { git = "https://github.com/tutti-audio/tutti-audio-device", rev = "063ec7d9ddee27a72b4ee02fd58d46c723813da3", version = "0.1.0" }
+tutti-cpal = { git = "https://github.com/tutti-audio/tutti-audio-device", rev = "765f7f7548767bf39c46b5c11b39acdd08e2cc18", version = "0.1.0" }
 tutti-dsp-interpolation = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "484f221aa5d0c4d33af2a37b8ecb395efabda43c", version = "0.1.0" }
 tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "a26d89c72783d0e88dcbfab5800a4da6ff8abe1a", version = "0.1.0" }
 tutti-nodes-control = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ef944200f9470463df3ff7d07995cdc7cc2d9fe5", version = "0.1.0" }
@@ -60,6 +60,9 @@ tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "c0a95
 ciborium = "0.2"
 futures-core = { version = "0.3", default-features = false }
 futures-lite = "2"
+js-sys = "0.3.108"
+wasm-bindgen-futures = "0.4.81"
+wasm-bindgen-test = "0.3.81"
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

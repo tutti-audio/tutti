@@ -6,11 +6,12 @@ use std::task::{Context, Poll, Waker};
 
 use futures_core::Stream;
 
-use crate::completion::assert_can_wait;
+use crate::completion::{assert_can_block, assert_can_wait};
 
 /// What a session reports, oldest first, from [`Session::events`](crate::Session::events).
 ///
-/// Every call of `events` gives a list of its own, which starts empty. It keeps the last
+/// Every call of `events` gives a list of its own. The first one begins with what happened since
+/// the session was started, and the others start empty. A list keeps the last
 /// [`CAPACITY`](Self::CAPACITY) events: if the app reads too slowly, the oldest are
 /// [lost](Self::lost).
 ///
@@ -93,12 +94,13 @@ impl<E> Events<E> {
     ///
     /// If there is no event, and it is called in the function that
     /// [finds the devices](crate::SessionBuilder::output_devices). The session waits for that one.
+    /// Or if there is no event in a web page, which cannot wait. Read them as a stream there.
     pub fn wait(&mut self) -> Option<E> {
         let mut state = self.0.lock();
         let is_waiting =
             |state: &mut EventQueueState<E>| state.events.is_empty() && !state.is_closed;
         if is_waiting(&mut state) {
-            assert_can_wait();
+            assert_can_block();
         }
         let state = self.0.changed.wait_while(state, is_waiting);
         let mut state = state.unwrap_or_else(PoisonError::into_inner);
@@ -139,7 +141,8 @@ impl<E> fmt::Debug for Events<E> {
 ///
 /// # Panics
 ///
-/// As [`Events::wait`] does.
+/// If there is no event, and it is polled in the function that
+/// [finds the devices](crate::SessionBuilder::output_devices).
 impl<E> Stream for Events<E> {
     type Item = E;
 
@@ -163,23 +166,37 @@ impl<E> Stream for Events<E> {
     }
 }
 
-/// The session's end: one queue for each [`Events`]. `None` once it is closed.
-pub(crate) struct EventSender<E>(Mutex<Option<Vec<Weak<EventQueue<E>>>>>);
+/// The session's end.
+pub(crate) struct EventSender<E>(Mutex<EventQueues<E>>);
+
+struct EventQueues<E> {
+    /// One for each [`Events`]. `None` once the session is closed.
+    open: Option<Vec<Weak<EventQueue<E>>>>,
+    /// The first one, until the app asks for it: a device can open before that.
+    first: Option<Arc<EventQueue<E>>>,
+}
 
 impl<E> EventSender<E> {
-    pub(crate) const fn new() -> Self {
-        Self(Mutex::new(Some(Vec::new())))
+    pub(crate) fn new() -> Self {
+        let first = Arc::new(EventQueue::new(false));
+        Self(Mutex::new(EventQueues {
+            open: Some(vec![Arc::downgrade(&first)]),
+            first: Some(first),
+        }))
     }
 
-    fn lock(&self) -> MutexGuard<'_, Option<Vec<Weak<EventQueue<E>>>>> {
+    fn lock(&self) -> MutexGuard<'_, EventQueues<E>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn subscribe(&self) -> Events<E> {
         let mut queues = self.lock();
-        let queue = Arc::new(EventQueue::new(queues.is_none()));
-        if let Some(queues) = &mut *queues {
-            queues.push(Arc::downgrade(&queue));
+        if let Some(first) = queues.first.take() {
+            return Events(first);
+        }
+        let queue = Arc::new(EventQueue::new(queues.open.is_none()));
+        if let Some(open_queues) = &mut queues.open {
+            open_queues.push(Arc::downgrade(&queue));
         }
         Events(queue)
     }
@@ -189,7 +206,7 @@ impl<E> EventSender<E> {
         E: Clone,
     {
         let mut queues = self.lock();
-        let Some(open_queues) = &mut *queues else {
+        let Some(open_queues) = &mut queues.open else {
             return;
         };
         open_queues.retain(|queue| queue.strong_count() > 0);
@@ -207,7 +224,7 @@ impl<E> EventSender<E> {
     }
 
     pub(crate) fn close(&self) {
-        let queues = self.lock().take();
+        let queues = self.lock().open.take();
         for queue in queues.iter().flatten().filter_map(Weak::upgrade) {
             queue.update(|state| state.is_closed = true);
         }

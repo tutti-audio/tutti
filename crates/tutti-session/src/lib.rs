@@ -124,6 +124,20 @@
 //! * [`SessionBuilder::output_devices`] is for devices of the app's own.
 //! * [`Driver`] is for an app that runs the session on a thread of its own.
 //!
+//! # In a web page
+//!
+//! With the features `cpal` and `wasm-bindgen`, a session plays in a browser:
+//!
+//! * Browsers let a page play only after the user has clicked on it or pressed a key. It is best to
+//!   call [`start`](SessionBuilder::start) in the function that handles the click. A session that
+//!   was started before waits for one, and [`OutputState::WaitingForUser`] says so. Then it starts
+//!   by itself in Chrome. Other browsers may want a session that is started in the click.
+//! * A page cannot block, so [`Applied::wait`], [`Events::wait`] and [`Recording::wait`]
+//!   panic there. Use the futures and streams.
+//! * Browsers slow the timers of a page that is not seen, so a patch can take a second or more to
+//!   be heard then. What plays goes on.
+//! * An [`input`] finds no device.
+//!
 //! # What belongs to the app
 //!
 //! Undo, project files, tracks and paths. Because a patch is the whole description, undo is the
@@ -137,6 +151,8 @@
 //!   [`SessionBuilder::output_devices`] gives.
 //! * `serde`: saving and loading of [`Values`], [`OutputConfig`] and [`InputConfig`], and of the
 //!   types of `tutti-audio-device`, `tutti-param` and `tutti-timeline`.
+//!
+//! * `wasm-bindgen`: playing in a web page, together with `cpal`.
 //!
 //! It needs `std`.
 #![forbid(unsafe_code)]
@@ -158,6 +174,8 @@ mod session;
 mod speakers;
 mod transport;
 mod values;
+#[cfg(all(target_arch = "wasm32", feature = "wasm-bindgen"))]
+mod web;
 
 /// Runs the example of the README as a documentation test.
 #[cfg(all(doctest, feature = "cpal"))]

@@ -29,6 +29,23 @@ pub(crate) fn assert_can_wait() {
     );
 }
 
+/// Panics where a thread cannot be blocked until the session has done something.
+pub(crate) fn assert_can_block() {
+    assert_can_wait();
+    assert_not_in_page("use the future or the stream");
+}
+
+/// Panics in a web page, which has one thread, and says what to do `instead`.
+pub(crate) fn assert_not_in_page(instead: &str) {
+    if cfg!(all(
+        target_arch = "wasm32",
+        target_os = "unknown",
+        not(target_feature = "atomics")
+    )) {
+        panic!("a web page cannot wait: {instead} instead");
+    }
+}
+
 pub(crate) struct Completion<T> {
     state: Mutex<CompletionState<T>>,
     completed: Condvar,
@@ -93,7 +110,7 @@ impl<T> Completion<T> {
     pub(crate) fn wait(&self) -> T {
         let state = self.lock();
         if matches!(*state, CompletionState::Waiting(_)) {
-            assert_can_wait();
+            assert_can_block();
         }
         let mut state = self
             .completed
