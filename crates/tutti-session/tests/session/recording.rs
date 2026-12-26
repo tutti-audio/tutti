@@ -10,6 +10,7 @@ use std::time::Duration;
 use futures_lite::Stream;
 use tutti_session::tutti_audio_device::{SilentDevice, TestDevice};
 use tutti_session::tutti_graph::{ChannelMap, Samples};
+use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_session::tutti_timeline::{At, LoopRegion, StopMode};
 use tutti_session::web_time::Instant;
 use tutti_session::{Key, Offline, RecordError, Recording, Session, Speakers, wire};
@@ -56,6 +57,10 @@ fn beat(beat: f64) -> Beat {
     Beat::new(beat)
 }
 
+fn tempo(bpm: f64) -> TempoMap {
+    TempoMap::constant(Bpm::new(bpm).unwrap())
+}
+
 #[test]
 fn it_has_the_frames_from_the_start_beat_to_the_end_beat() {
     let (session, mut offline) = beat_session();
@@ -94,15 +99,86 @@ fn it_is_right_across_a_change_of_tempo() {
     let mut recording = session.record(BEATS, beat(1.0)..beat(3.0)).unwrap();
     transport.play(At::NextBlock).unwrap();
     render(&mut offline, 2 * BEAT_FRAMES);
-    let double =
-        tutti_session::tutti_timeline::tutti_tempo::TempoMap::constant(Bpm::new(240.0).unwrap());
-    transport.set_tempo(double, At::NextBlock).unwrap();
+    transport.set_tempo(tempo(240.0), At::NextBlock).unwrap();
     render(&mut offline, BEAT_FRAMES);
     let samples = read_all(&mut recording);
     assert_eq!(samples.len(), BEAT_FRAMES + BEAT_FRAMES / 2);
     assert_beats(&samples[..BEAT_FRAMES], 1.0);
     assert!((samples[samples.len() - 1] - 3.0).abs() < 2e-4);
     assert!(recording.is_finished());
+}
+
+/// These tempos put the beat between two frames, so the change comes a little after the beat.
+#[test]
+fn a_change_of_tempo_on_the_first_or_last_beat_does_not_hide_it() {
+    let lengths = [4.0, 8.0].map(|changed_beat| {
+        let (session, mut offline) = beat_session();
+        let transport = session.transport();
+        transport.set_tempo(tempo(137.0), At::NextBlock).unwrap();
+        let mut recording = session.record(BEATS, beat(4.0)..beat(8.0)).unwrap();
+        transport.play(At::NextBlock).unwrap();
+        let at = At::Beat(beat(changed_beat));
+        transport.set_tempo(tempo(60.0), at).unwrap();
+        let mut samples = Vec::new();
+        for _ in 0..80 {
+            render(&mut offline, 5_003);
+            samples.append(&mut read_all(&mut recording));
+        }
+        assert!(recording.is_finished());
+        assert_eq!(recording.losses().lost, 0);
+        assert!((samples[0] - 4.0).abs() < 1e-4, "{}", samples[0]);
+        let last = samples[samples.len() - 1];
+        assert!((last - 8.0).abs() < 2e-4, "{last}");
+        samples.len() as f64
+    });
+    let expected = [60.0, 137.0].map(|bpm| 4.0 * 60.0 / bpm * 48_000.0);
+    for (length, expected) in lengths.into_iter().zip(expected) {
+        assert!((length - expected).abs() <= 1.0, "{length} for {expected}");
+    }
+}
+
+/// The song reaches the frame of beat 1, but plays beat 6 there.
+#[test]
+fn a_seek_on_the_first_beat_leads_past_it() {
+    let (session, mut offline) = beat_session();
+    let transport = session.transport();
+    let mut recording = session.record(BEATS, beat(1.0)..beat(2.0)).unwrap();
+    transport.play(At::NextBlock).unwrap();
+    transport.seek(beat(6.0), At::Beat(beat(1.0))).unwrap();
+    render(&mut offline, 2 * BEAT_FRAMES);
+    assert!(recording.try_next().is_none());
+    assert!(!recording.is_finished());
+}
+
+#[test]
+fn without_a_start_it_waits_until_the_song_is_before_the_end() {
+    let (session, mut offline) = beat_session();
+    let transport = session.transport();
+    let region = LoopRegion::new(beat(1.0), beat(4.0));
+    transport.set_loop(region, At::NextBlock).unwrap();
+    transport.play(At::NextBlock).unwrap();
+    render(&mut offline, 3 * BEAT_FRAMES);
+    let mut recording = session.record(BEATS, ..beat(2.0)).unwrap();
+    render(&mut offline, 100);
+    assert!(recording.try_next().is_none(), "beat 2 is over");
+    render(&mut offline, 3 * BEAT_FRAMES);
+    let samples = read_all(&mut recording);
+    assert_eq!(samples.len(), BEAT_FRAMES);
+    assert_beats(&samples, 1.0);
+    assert!(recording.is_finished());
+}
+
+/// It waits for longer than the queue lasts.
+#[test]
+fn what_is_played_before_the_start_does_not_fill_the_queue() {
+    let (session, mut offline) = beat_session();
+    let mut recording = session.record(BEATS, beat(20.0)..beat(21.0)).unwrap();
+    session.transport().play(At::NextBlock).unwrap();
+    render(&mut offline, 22 * BEAT_FRAMES);
+    let samples = read_all(&mut recording);
+    assert_eq!(samples.len(), BEAT_FRAMES);
+    assert_beats(&samples, 20.0);
+    assert_eq!(recording.losses().lost, 0);
 }
 
 /// The delay of a node beside it moves what the recorded node puts out, and the beats with it.
@@ -314,6 +390,48 @@ fn what_is_read_too_late_is_silence() {
     assert_beats(&samples[12 * BEAT_FRAMES..], 12.0);
 }
 
+/// The last sound is lost, and nothing comes after it that would show the gap.
+#[test]
+fn sound_that_is_lost_at_the_end_is_silence_too() {
+    for is_dropped in [false, true] {
+        let (session, mut offline) = beat_session();
+        let mut recording = session.record(BEATS, beat(0.0)..beat(13.0)).unwrap();
+        session.transport().play(At::NextBlock).unwrap();
+        render(&mut offline, 14 * BEAT_FRAMES);
+        if is_dropped {
+            drop(offline);
+        }
+        let samples = read_all(&mut recording);
+        assert_eq!(samples.len(), 13 * BEAT_FRAMES);
+        assert!(recording.is_finished());
+        let silent = samples[1..].iter().filter(|sample| **sample == 0.0).count();
+        assert!(silent > 4 * BEAT_FRAMES);
+        assert_eq!(recording.losses().lost, silent as u64);
+    }
+}
+
+/// The nodes go on 1,000 frames ahead of what they had rendered.
+#[test]
+fn what_a_patch_adds_to_the_latency_is_silence() {
+    let (session, mut offline) = beat_session();
+    let source = session.transport().source();
+    let mut recording = session.record(BEATS, beat(0.0)..beat(1.0)).unwrap();
+    session.transport().play(At::NextBlock).unwrap();
+    render(&mut offline, 5_000);
+    let patch = (
+        (beats(source), wire(BEATS, Speakers)),
+        (level_node(1, 0.0), delay_node(1_000)),
+        (wire(level(1), DELAY), wire(DELAY, Speakers)),
+    );
+    session.patch(patch).unwrap();
+    render(&mut offline, BEAT_FRAMES);
+    let samples = read_all(&mut recording);
+    assert_eq!(samples.len(), BEAT_FRAMES);
+    assert_eq!(recording.losses().lost, 1_000);
+    assert_beats(&samples[..5_000], 0.0);
+    assert_beats(&samples[7_000..], 7_000.0 / BEAT as f64);
+}
+
 #[test]
 fn it_ends_with_the_session() {
     let (session, mut offline) = beat_session();
@@ -426,7 +544,10 @@ fn it_records_while_a_device_plays() {
     // Ends the test if there would be no block for ever.
     loop {
         match blocks.recv_timeout(Duration::from_secs(20)) {
-            Ok(block) => samples.extend(block.into_vec()),
+            Ok(block) => {
+                samples.extend(block.into_vec());
+                assert!(samples.len() <= BEAT_FRAMES / 2, "it does not end");
+            }
             Err(error) => {
                 assert_eq!(error, RecvTimeoutError::Disconnected);
                 break;
@@ -435,13 +556,20 @@ fn it_records_while_a_device_plays() {
     }
     let losses = reader.join().unwrap();
     assert_eq!(samples.len(), BEAT_FRAMES / 2);
-    if losses.lost == 0 {
-        assert_beats(&samples, 0.5);
+    // On a busy machine some of it can be lost, and is silent.
+    let silent = samples.iter().filter(|sample| **sample == 0.0).count();
+    assert_eq!(silent as u64, losses.lost);
+    for (index, sample) in samples.iter().enumerate() {
+        let beat = 0.5 + index as f32 / BEAT as f32;
+        assert!(
+            *sample == 0.0 || (sample - beat).abs() < 1e-4,
+            "{sample} at {beat}"
+        );
     }
 }
 
-/// What the device has played when the driver goes away is there to the last frame, and the tap of
-/// a dropped recording is taken out while the session plays.
+/// What the device has played when the driver goes away is there to the last frame, also after
+/// another recording was dropped.
 #[test]
 fn it_has_everything_that_was_played_when_the_driver_ends() {
     let device = TestDevice::new("speakers");
@@ -478,4 +606,71 @@ fn it_has_everything_that_was_played_when_the_driver_ends() {
     assert!(samples.len() >= 7 * 512);
     assert_beats(&samples, 0.0);
     assert_eq!(recording.losses().lost, 0);
+}
+
+/// The driver does not know yet that the device has played the start beat.
+#[test]
+fn a_beat_that_was_just_played_does_not_start_it() {
+    let device = TestDevice::new("speakers");
+    let plugged_in = device.clone();
+    let builder = Session::builder().speakers(ChannelMap::MONO);
+    let builder = builder.output_devices(move || [plugged_in.clone()]);
+    let (session, mut driver) = builder.build::<TestId>().unwrap();
+    let source = session.transport().source();
+    session
+        .patch((beats(source), wire(BEATS, Speakers)))
+        .unwrap();
+    let mut now = Instant::now();
+    let mut poll = || {
+        for _ in 0..3 {
+            driver.poll(now).unwrap();
+            now += Duration::from_millis(1);
+        }
+    };
+    poll();
+    session.transport().play(At::NextBlock).unwrap();
+    device.render(2_048).unwrap();
+    assert!(session.transport().position().beat > beat(0.01));
+    let mut recording = session.record(BEATS, beat(0.01)..).unwrap();
+    for _ in 0..4 {
+        poll();
+        device.render(512).unwrap();
+    }
+    poll();
+    assert!(recording.try_next().is_none());
+    assert!(!recording.is_finished());
+}
+
+#[test]
+fn a_task_is_woken_when_the_device_is_lost() {
+    let device = TestDevice::new("speakers");
+    let plugged_in = device.clone();
+    let builder = Session::builder().speakers(ChannelMap::MONO);
+    let builder = builder.output_devices(move || [plugged_in.clone()]);
+    let (session, mut driver) = builder.build::<TestId>().unwrap();
+    let source = session.transport().source();
+    session
+        .patch((beats(source), wire(BEATS, Speakers)))
+        .unwrap();
+    let mut recording = session.record(BEATS, beat(0.0)..).unwrap();
+    let mut now = Instant::now();
+    let mut poll = || {
+        for _ in 0..3 {
+            driver.poll(now).unwrap();
+            now += Duration::from_millis(1);
+        }
+    };
+    poll();
+    device.render(512).unwrap();
+    poll();
+    session.transport().play(At::NextBlock).unwrap();
+    let flag = Arc::new(WakeFlag(AtomicBool::new(false)));
+    let waker = Waker::from(Arc::clone(&flag));
+    let mut cx = Context::from_waker(&waker);
+    assert!(pin!(&mut recording).poll_next(&mut cx).is_pending());
+    device.render(2_048).unwrap();
+    device.unplug();
+    poll();
+    assert!(flag.0.load(Ordering::Relaxed));
+    assert!(!read_all(&mut recording).is_empty());
 }
