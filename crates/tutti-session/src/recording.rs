@@ -270,7 +270,7 @@ impl ActiveRecording {
             followed: Frame::ZERO,
             moved_by: input.is_none().then_some(Samples::ZERO),
             input_delay: None,
-            input_lost_before: 0,
+            input_lost_before: input.as_ref().map_or(0, |input| input.losses().lost),
             losses_counted_to: Frame::ZERO,
             input_lost: 0,
             is_input: input.is_some(),

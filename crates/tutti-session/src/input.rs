@@ -120,7 +120,8 @@ impl InputConfig {
     /// [recording](crate::Session::record). Use it when recordings come out late by the same time
     /// again and again.
     ///
-    /// An offset that is not finite counts as none.
+    /// An offset that is not finite counts as none. If the delay is less than zero with it, or more
+    /// than a second, recordings are not moved at all.
     #[must_use]
     pub const fn latency_offset(mut self, offset: Seconds) -> Self {
         self.latency_offset = offset;

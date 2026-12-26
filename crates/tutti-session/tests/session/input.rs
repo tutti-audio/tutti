@@ -392,7 +392,9 @@ fn a_gap_at_the_start_does_not_hide_the_delay() {
     room.session.transport().play(At::NextBlock).unwrap();
     room.miss(8);
     room.run(50);
-    assert!(recording.input_delay().unwrap().get() > 1_000);
+    // The node starts again with as much in store as before the gap.
+    let delay = recording.input_delay().unwrap().get();
+    assert!((1_500..=2_600).contains(&delay), "{delay}");
     assert!(!read_all(&mut recording).is_empty());
 }
 
@@ -411,6 +413,24 @@ fn what_is_lost_after_the_end_does_not_count() {
     let samples = read_all(&mut recording);
     assert_eq!(samples.len(), BEAT as usize);
     assert!(samples.iter().all(|sample| *sample != 0.0));
+    assert_eq!(recording.losses().lost, 0);
+}
+
+/// The song plays on before the driver looks at the recording for the first time.
+#[test]
+fn what_was_lost_before_the_recording_does_not_count() {
+    let microphone = microphone("microphone");
+    let mut room = Room::new(&[&microphone]);
+    room.patch(InputConfig::default());
+    room.session.transport().play(At::NextBlock).unwrap();
+    room.run(50);
+    room.miss(20);
+    room.run(50);
+    let mut recording = room.session.record(MICROPHONE, ..).unwrap();
+    room.speakers.render(BUFFER).unwrap();
+    microphone.record(&[0.5; BUFFER]);
+    room.run(50);
+    assert!(!read_all(&mut recording).is_empty());
     assert_eq!(recording.losses().lost, 0);
 }
 
