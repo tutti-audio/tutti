@@ -14,6 +14,7 @@ use tutti_rt_panic::catch;
 
 use crate::completion::while_finding_devices;
 use crate::events::EventSender;
+use crate::input::InputState;
 
 /// Which device a session plays on, and how, for
 /// [`SessionBuilder::output`](crate::SessionBuilder::output) and
@@ -164,20 +165,6 @@ impl OutputConfig {
     pub(crate) fn is_fallback(&self, device: &OpenDevice) -> bool {
         self.device.is_some() && self.device != device.id
     }
-
-    /// Puts the chosen device before the others, or leaves only that one.
-    fn sort_devices<D: OutputDevice>(&self, devices: Vec<D>) -> Vec<D> {
-        let Some(chosen) = &self.device else {
-            return devices;
-        };
-        let is_chosen = |device: &D| device.output_id().as_ref() == Some(chosen);
-        let (mut sorted_devices, other_devices): (Vec<_>, Vec<_>) =
-            devices.into_iter().partition(is_chosen);
-        if self.has_fallback {
-            sorted_devices.extend(other_devices);
-        }
-        sorted_devices
-    }
 }
 
 impl Default for OutputConfig {
@@ -218,7 +205,12 @@ impl OutputDevices {
                 // A panic is reported by its message, and the search goes on.
                 let found =
                     catch(|| while_finding_devices(|| find_devices(config.device.as_ref())));
-                config.sort_devices(found.unwrap_or_default())
+                sort_devices(
+                    found.unwrap_or_default(),
+                    config.device.as_ref(),
+                    config.has_fallback,
+                    OutputDevice::output_id,
+                )
             };
             OutputConnection::new(
                 renderer,
@@ -258,6 +250,25 @@ impl OutputDevices {
     ) -> OutputConnection<f32> {
         (self.0)(renderer, graph_outputs, config)
     }
+}
+
+/// Puts the chosen device before the others, or leaves them out without a fallback.
+pub(crate) fn sort_devices<D>(
+    devices: Vec<D>,
+    chosen: Option<&DeviceId>,
+    has_fallback: bool,
+    find_id: impl Fn(&D) -> Option<DeviceId>,
+) -> Vec<D> {
+    let Some(chosen) = chosen else {
+        return devices;
+    };
+    let is_chosen = |device: &D| find_id(device).as_ref() == Some(chosen);
+    let (mut sorted_devices, other_devices): (Vec<_>, Vec<_>) =
+        devices.into_iter().partition(is_chosen);
+    if has_fallback {
+        sorted_devices.extend(other_devices);
+    }
+    sorted_devices
 }
 
 /// What a session plays on now, from [`Session::output_state`](crate::Session::output_state).
@@ -301,13 +312,11 @@ pub enum OutputState {
 }
 
 /// Something that happened to a session, from [`Session::events`](crate::Session::events).
+///
+/// `Id` is what the app names its nodes with.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "there are a few in an hour, and a box would be in the way of matching"
-)]
-pub enum Event {
+pub enum Event<Id = u32> {
     /// The session plays on a device from now on: the first one, the next after a loss, or a better
     /// one.
     #[non_exhaustive]
@@ -343,11 +352,40 @@ pub enum Event {
     /// The system reported something about the device, which plays on. For example, the sound moved
     /// to another device, or the audio thread got no priority.
     OutputNotice(DeviceError),
+    /// Another device records for an [`input`](crate::input) from now on, or none does.
+    #[non_exhaustive]
+    InputChanged {
+        /// The node.
+        input: Id,
+        /// What [`InputControls::state`](crate::InputControls::state) returns now.
+        state: InputState,
+    },
+    /// A better device for an [`input`](crate::input) did not open, so another one records.
+    #[non_exhaustive]
+    InputNotOpened {
+        /// The node.
+        input: Id,
+        /// The name of the device, to show to a user.
+        name: String,
+        /// Its id, if it has one.
+        id: Option<DeviceId>,
+        /// Why it did not open.
+        error: ConnectionError,
+    },
+    /// The system reported something about the device of an [`input`](crate::input), which records
+    /// on.
+    #[non_exhaustive]
+    InputNotice {
+        /// The node.
+        input: Id,
+        /// What it reported.
+        error: DeviceError,
+    },
 }
 
 /// What a session and its driver share about the output.
-pub(crate) struct SessionOutput {
-    pub(crate) event_sender: EventSender<Event>,
+pub(crate) struct SessionOutput<Id> {
+    pub(crate) event_sender: EventSender<Event<Id>>,
     state: Mutex<OutputState>,
     /// What the app wants. The driver takes it over at its next poll.
     config: Mutex<OutputConfig>,
@@ -363,7 +401,7 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-impl SessionOutput {
+impl<Id> SessionOutput<Id> {
     pub(crate) fn new(state: OutputState, config: OutputConfig) -> Self {
         Self {
             event_sender: EventSender::new(),
@@ -414,7 +452,7 @@ impl SessionOutput {
     }
 }
 
-impl fmt::Debug for SessionOutput {
+impl<Id> fmt::Debug for SessionOutput<Id> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.state().fmt(f)
     }

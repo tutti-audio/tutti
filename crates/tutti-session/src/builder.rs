@@ -1,10 +1,11 @@
 use std::fmt;
 use std::sync::Arc;
 
-use tutti_audio_device::{GraphOutput, OutputDevice};
+use tutti_audio_device::{GraphOutput, InputDevice, OutputDevice};
 use tutti_graph::{ChannelMap, Graph, GraphBuildError, MaxBlock, RenderMode, Renderer, SampleRate};
 
 use crate::driver::Driver;
+use crate::input::InputDevices;
 use crate::key::NodeId;
 use crate::nodes::Nodes;
 use crate::offline::Offline;
@@ -20,7 +21,8 @@ pub struct SessionBuilder {
     max_block: MaxBlock,
     speakers: ChannelMap,
     output: OutputConfig,
-    devices: OutputDevices,
+    output_devices: OutputDevices,
+    input_devices: InputDevices,
 }
 
 /// What a session is made of.
@@ -38,7 +40,8 @@ impl SessionBuilder {
             max_block: default.max_block(),
             speakers: ChannelMap::STEREO,
             output: OutputConfig::default(),
-            devices: OutputDevices::system(),
+            output_devices: OutputDevices::system(),
+            input_devices: InputDevices::system(),
         }
     }
 
@@ -213,7 +216,25 @@ impl SessionBuilder {
         D: OutputDevice + 'static,
         I: IntoIterator<Item = D>,
     {
-        self.devices = OutputDevices::new(move |_| find_devices().into_iter().collect());
+        self.output_devices = OutputDevices::new(move |_| find_devices().into_iter().collect());
+        self
+    }
+
+    /// Records from the devices that `find_devices` returns, instead of the sound cards of the
+    /// system.
+    ///
+    /// Each [`input`](crate::input) of a patch chooses among them with its
+    /// [`InputConfig`](crate::InputConfig), by their [`input_id`](InputDevice::input_id). The rest
+    /// is as for [`output_devices`](Self::output_devices).
+    pub fn input_devices<D, I>(
+        mut self,
+        find_devices: impl Fn() -> I + Send + Sync + 'static,
+    ) -> Self
+    where
+        D: InputDevice + 'static,
+        I: IntoIterator<Item = D>,
+    {
+        self.input_devices = InputDevices::new(move |_| find_devices().into_iter().collect());
         self
     }
 
@@ -255,7 +276,8 @@ impl SessionBuilder {
         let driver = Driver::new(
             renderer,
             graph_outputs,
-            &self.devices,
+            &self.output_devices,
+            self.input_devices.clone(),
             Arc::clone(&session_state),
         );
         Ok((Session::new(session_state), driver))

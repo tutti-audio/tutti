@@ -1261,7 +1261,7 @@ dependencies = [
 [[package]]
 name = "tutti-audio-device"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-audio-device?rev=a38028a8b9f8b92f97504ad5d965c8a1fec04d57#a38028a8b9f8b92f97504ad5d965c8a1fec04d57"
+source = "git+https://github.com/tutti-audio/tutti-audio-device?rev=1535c83e92a234758da8f4ba024e2245798f5114#1535c83e92a234758da8f4ba024e2245798f5114"
 dependencies = [
  "bytemuck",
  "rubato",
@@ -1294,7 +1294,7 @@ dependencies = [
 [[package]]
 name = "tutti-cpal"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-audio-device?rev=a38028a8b9f8b92f97504ad5d965c8a1fec04d57#a38028a8b9f8b92f97504ad5d965c8a1fec04d57"
+source = "git+https://github.com/tutti-audio/tutti-audio-device?rev=1535c83e92a234758da8f4ba024e2245798f5114#1535c83e92a234758da8f4ba024e2245798f5114"
 dependencies = [
  "cpal",
  "tutti-audio-device",
@@ -2278,6 +2278,7 @@ dependencies = [
  "tutti-graph",
  "tutti-nodes-control",
  "tutti-nodes-filter",
+ "tutti-nodes-inlet",
  "tutti-nodes-metronome",
  "tutti-nodes-oscillator",
  "tutti-nodes-spatial",

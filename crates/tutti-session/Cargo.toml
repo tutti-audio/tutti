@@ -34,6 +34,8 @@ tutti-cpal = { workspace = true, optional = true }
 tutti-graph = { workspace = true }
 # `control_label`, which finds the input that moves a parameter.
 tutti-nodes-control = { workspace = true }
+# The inlet that brings the sound of a microphone into the graph.
+tutti-nodes-inlet = { workspace = true }
 # `Fold`, which converts between the channels of the speakers, of mono and of a device.
 tutti-nodes-spatial = { workspace = true }
 # `AudioTap`, which copies the sound of a node for a recording.

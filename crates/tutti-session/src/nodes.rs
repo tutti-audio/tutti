@@ -13,6 +13,7 @@ use tutti_nodes_tap::AudioTap;
 use tutti_param::{NamedParam, ParamCell};
 
 use crate::controls::AnyControls;
+use crate::input::{InputControls, find_input_controls};
 use crate::key::NodeId;
 use crate::patch::{AddToGraph, AnySettings, Patch, PatchNode, Source, TargetKind};
 use crate::recording::{ActiveRecording, RecordError};
@@ -363,6 +364,9 @@ impl<Id: NodeId> Nodes<Id> {
             .map(|(id, node)| (id.clone(), Arc::clone(&node.controls)))
             .collect();
         self.nodes.append(&mut plan.new_nodes);
+        for output in &self.recorded_outputs {
+            output.recording.set_input(self.find_input(&output.source));
+        }
         Ok(NodeChanges { removed, added })
     }
 
@@ -370,6 +374,11 @@ impl<Id: NodeId> Nodes<Id> {
     pub(crate) fn find_channels(&self, source: &Source<Id>) -> Result<ChannelMap, RecordError<Id>> {
         self.find_recorded_port(source)
             .map(|(_, channels)| channels)
+    }
+
+    /// Returns the controls of the node at `source` if it is an input.
+    pub(crate) fn find_input(&self, source: &Source<Id>) -> Option<InputControls> {
+        find_input_controls(&*self.nodes.get(&source.id)?.controls)
     }
 
     fn find_recorded_port(

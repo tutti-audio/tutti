@@ -13,6 +13,7 @@ use crate::builder::SessionBuilder;
 use crate::builder::StartError;
 use crate::controls::{ControlsMap, NodeControls};
 use crate::events::Events;
+use crate::input::{InputControls, find_input_controls};
 use crate::key::{Key, NodeId};
 use crate::nodes::{Nodes, PatchError, PatchPlan};
 use crate::output::{Event, OutputConfig, OutputState, SessionOutput, lock};
@@ -213,8 +214,9 @@ impl<Id: NodeId> Session<Id> {
     /// A patch does not disturb it. It goes on with a node that is built again, and is silent while
     /// the node is not there or has other channels.
     ///
-    /// The sound is what the node puts out, at the moment when it reaches the speakers. A
-    /// microphone comes later than what is heard, and its recording is not moved back for that yet.
+    /// The sound is what the node puts out, at the moment when it reaches the speakers. An
+    /// [`input`](crate::input) comes later than what is heard, and its
+    /// [recording](Recording#recording-an-input) is moved back for that.
     ///
     /// # Errors
     ///
@@ -271,7 +273,7 @@ impl<Id: NodeId> Session<Id> {
         let channels = nodes.find_channels(&source)?;
         let mut graph_state = lock(&self.0.graph_state);
         let spec = SignalSpec::new(channels, graph_state.graph.config().sample_rate());
-        let (recording, tap) = ActiveRecording::new(beats, spec);
+        let (recording, tap) = ActiveRecording::new(beats, spec, nodes.find_input(&source));
         let recording = Arc::new(recording);
         let graph = &mut graph_state.graph;
         nodes.add_recording(graph, source, tap, Arc::clone(&recording))?;
@@ -355,7 +357,7 @@ impl<Id> Session<Id> {
     /// }
     /// ```
     #[must_use]
-    pub fn events(&self) -> Events<Event> {
+    pub fn events(&self) -> Events<Event<Id>> {
         self.0.output.event_sender.subscribe()
     }
 
@@ -464,7 +466,7 @@ pub(crate) struct SessionState<Id> {
     /// The controls of the nodes in the last patch. The lock is held only for moments, so reading
     /// them waits for no patch.
     controls: Mutex<ControlsMap<Id>>,
-    pub(crate) output: SessionOutput,
+    pub(crate) output: SessionOutput<Id>,
 }
 
 struct GraphState {
@@ -476,8 +478,19 @@ struct GraphState {
     is_closed: bool,
 }
 
+impl<Id: NodeId> SessionState<Id> {
+    /// Returns the inputs of the last patch.
+    pub(crate) fn inputs(&self) -> Vec<(Id, InputControls)> {
+        let controls = lock(&self.controls);
+        let nodes = controls.current_controls().iter();
+        nodes
+            .filter_map(|(id, controls)| Some((id.clone(), find_input_controls(&**controls)?)))
+            .collect()
+    }
+}
+
 impl<Id> SessionState<Id> {
-    pub(crate) fn new(graph: Graph<f32>, nodes: Nodes<Id>, output: SessionOutput) -> Self {
+    pub(crate) fn new(graph: Graph<f32>, nodes: Nodes<Id>, output: SessionOutput<Id>) -> Self {
         // The empty graph is the first change: the renderer renders nothing before it has one.
         let (first_change, _) = Applied::new();
         Self {

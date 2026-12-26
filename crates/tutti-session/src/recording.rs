@@ -7,19 +7,24 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::task::{Context, Poll, Waker};
 
 use futures_core::Stream;
+use tutti_audio_device::OutputClock;
 use tutti_buffers::{ChannelCount, InterleavedBuf, PlanesBuf, SignalSpec};
-use tutti_graph::{Frame, Samples};
+use tutti_graph::{Frame, SampleRate, Samples};
 use tutti_nodes_tap::{AudioTap, AudioTapReader, Pull};
 use tutti_timeline::tutti_units::{Beat, Losses};
 use tutti_timeline::{Playback, Transport};
 
 use crate::completion::assert_can_wait;
+use crate::input::InputControls;
 use crate::output::lock;
 
 /// The most frames that a recording gives at once.
 const BLOCK_LENGTH: Samples = Samples::new(1024);
 /// How long the app can take to read before sound is lost.
 const QUEUE_SECONDS: usize = 4;
+
+/// How long the devices can take to say when they played and recorded.
+const DELAY_TIMEOUT_SECONDS: usize = 1;
 
 /// The sound of a node from one beat to another, from [`Session::record`](crate::Session::record).
 ///
@@ -37,6 +42,16 @@ const QUEUE_SECONDS: usize = 4;
 ///
 /// The recording keeps 4 seconds of sound for the app. What it reads later than that is lost: there
 /// is silence instead, so that the rest stays in its place, and [`losses`](Self::losses) counts it.
+///
+/// # Recording an input
+///
+/// A recording of an [`input`](crate::input) has what was played into the microphone while the
+/// start beat was heard. The devices say how much later it comes, and the recording is moved back by
+/// that [delay](Self::input_delay). A node behind the input, such as an effect, is recorded when it
+/// reaches the speakers, and stays late. So record the input itself, and put the effect behind the
+/// recording.
+///
+/// The frames that the device did not bring are silence, and count as lost.
 ///
 /// # When it ends
 ///
@@ -102,9 +117,23 @@ impl Recording {
     }
 
     /// Returns how many frames of the blocks so far are silence because the sound was lost.
+    ///
+    /// For an input these are also the frames that the device did not bring while it was recorded,
+    /// give or take a few blocks at the start and the end.
     #[must_use]
     pub fn losses(&self) -> Losses {
-        Losses::lost(lock(&self.active.state).lost)
+        let state = lock(&self.active.state);
+        Losses::lost(state.lost + state.input_lost)
+    }
+
+    /// Returns by how much a recording of an [`input`](crate::input) was moved back.
+    ///
+    /// It is `None` until the first block, for another node, and if the devices did not say when
+    /// they played and recorded, or no device recorded in the first second. Then the recording is
+    /// not moved, and comes late.
+    #[must_use]
+    pub fn input_delay(&self) -> Option<Samples> {
+        lock(&self.active.state).input_delay
     }
 }
 
@@ -198,7 +227,13 @@ pub(crate) struct ActiveRecording {
 
 impl ActiveRecording {
     /// Creates the recording of `beats`, and the tap that has to be connected to the node.
-    pub(crate) fn new(beats: BeatRange, spec: SignalSpec) -> (Self, AudioTap<f32>) {
+    ///
+    /// `input` is that node if it is an input.
+    pub(crate) fn new(
+        beats: BeatRange,
+        spec: SignalSpec,
+        input: Option<InputControls>,
+    ) -> (Self, AudioTap<f32>) {
         let capacity = Samples::new(QUEUE_SECONDS * spec.sample_rate.get() as usize);
         let (tap, reader) = AudioTap::new(spec.channels, capacity);
         let state = RecordingState {
@@ -206,6 +241,11 @@ impl ActiveRecording {
             start: None,
             end: None,
             followed: Frame::ZERO,
+            moved_by: input.is_none().then_some(Samples::ZERO),
+            input_delay: None,
+            input_lost_before: 0,
+            input_lost: 0,
+            input,
             tap: reader,
             pulled: PulledSound::new(spec.channels.channels()),
             next: None,
@@ -213,6 +253,7 @@ impl ActiveRecording {
             is_closed: false,
             is_finished: false,
             waker: None,
+            sample_rate: spec.sample_rate,
         };
         let recording = Self {
             state: Mutex::new(state),
@@ -240,6 +281,21 @@ impl ActiveRecording {
         }
     }
 
+    /// Looks up how much later than it was heard the sound of an input comes. `output_clock` is
+    /// `None` without a device.
+    pub(crate) fn find_input_delay(&self, output_clock: Option<&OutputClock>) {
+        lock(&self.state).find_input_delay(output_clock);
+    }
+
+    /// Goes on with the controls of a node that was built again.
+    pub(crate) fn set_input(&self, input: Option<InputControls>) {
+        let mut state = lock(&self.state);
+        if state.input.is_some() {
+            state.input = input;
+            state.input_lost_before = state.input_losses();
+        }
+    }
+
     /// Wakes the app if there is something to read.
     pub(crate) fn wake_if_ready(&self) {
         let mut state = lock(&self.state);
@@ -257,7 +313,10 @@ impl ActiveRecording {
 
     /// Ends it, as no more sound comes.
     pub(crate) fn close(&self) {
-        lock(&self.state).is_closed = true;
+        let mut state = lock(&self.state);
+        state.is_closed = true;
+        state.moved_by.get_or_insert(Samples::ZERO);
+        drop(state);
         self.wake_if_ready();
     }
 }
@@ -270,6 +329,14 @@ struct RecordingState {
     end: Option<Frame>,
     /// What was played before this frame is known.
     followed: Frame,
+    /// The recorded node if it is an input.
+    input: Option<InputControls>,
+    /// How much later than the beats the sound to record comes, once that is known.
+    moved_by: Option<Samples>,
+    input_delay: Option<Samples>,
+    /// The losses of the input when the recording started.
+    input_lost_before: u64,
+    input_lost: u64,
     tap: AudioTapReader<f32>,
     pulled: PulledSound,
     /// The frame that the app gets next, once it is known where to start.
@@ -278,6 +345,7 @@ struct RecordingState {
     is_closed: bool,
     is_finished: bool,
     waker: Option<Waker>,
+    sample_rate: SampleRate,
 }
 
 /// The sound that was taken out of the tap last, and not read yet.
@@ -368,6 +436,9 @@ impl RecordingState {
         let Some(start) = self.start else {
             return;
         };
+        if !was_started {
+            self.input_lost_before = self.input_losses();
+        }
         // The jump that led to the start is not one away from it.
         let first_inside = if was_started {
             frames.start
@@ -396,32 +467,64 @@ impl RecordingState {
             .filter(|frame| *frame < end)
     }
 
+    fn find_input_delay(&mut self, output_clock: Option<&OutputClock>) {
+        let (None, Some(start)) = (self.moved_by, self.start) else {
+            return;
+        };
+        let Some(output_clock) = output_clock else {
+            self.moved_by = Some(Samples::ZERO);
+            return;
+        };
+        let input_clock = self.input.as_ref().and_then(InputControls::clock);
+        let frame = output_clock.heard_at(start).zip(input_clock);
+        let frame = frame.and_then(|(heard_at, clock)| clock.graph_frame_at(heard_at));
+        // Before the frame is played, it is a guess.
+        if let Some(frame) = frame.filter(|frame| *frame < self.followed) {
+            let delay = usize::try_from(frame.get().saturating_sub(start.get()));
+            self.input_delay = delay.ok().map(Samples::new);
+            self.moved_by = self.input_delay;
+        }
+        let timeout = Samples::new(DELAY_TIMEOUT_SECONDS * self.sample_rate.get() as usize);
+        if self.moved_by.is_none() && self.followed >= start + timeout {
+            self.moved_by = Some(Samples::ZERO);
+        }
+    }
+
+    fn input_losses(&self) -> u64 {
+        let input = self.input.as_ref();
+        input.map_or(0, |input| input.losses().lost)
+    }
+
     /// Takes sound out of the tap that the app may read, and says what it gets next.
     fn prepare_next(&mut self) -> NextSound {
         if self.is_finished {
             return NextSound::Ended;
         }
-        self.next = self.next.or(self.start);
+        let moved = self.start.zip(self.moved_by);
+        self.next = self
+            .next
+            .or(moved.map(|(start, moved_by)| start + moved_by));
         // Nothing before a frame that is followed can become the start any more.
-        self.skip_to(self.next.unwrap_or(self.followed));
+        let first_needed = self.next.or(self.start);
+        self.skip_to(first_needed.unwrap_or(self.followed));
         let nothing = if self.is_closed {
             NextSound::Ended
         } else {
             NextSound::Nothing
         };
-        let Some(next) = self.next else {
+        let (Some(next), Some(moved_by)) = (self.next, self.moved_by) else {
             return nothing;
         };
-        if self.end.is_some_and(|end| end <= next) {
+        let end = self.end.map(|end| end + moved_by);
+        if end.is_some_and(|end| end <= next) {
             return NextSound::Ended;
         }
         if self.pulled.unread.is_empty() {
             return nothing;
         }
         // The song may have stopped at the first frame that is not known yet.
-        let readable = self
-            .end
-            .unwrap_or(self.followed)
+        let readable = end
+            .unwrap_or(self.followed + moved_by)
             .get()
             .saturating_sub(next.get());
         let readable = usize::try_from(readable).unwrap_or(usize::MAX);
@@ -464,6 +567,9 @@ impl RecordingState {
             }
         };
         self.next = self.next.map(|next| next + Samples::new(frames));
+        let input_losses = self.input_losses();
+        self.input_lost += input_losses.saturating_sub(self.input_lost_before);
+        self.input_lost_before = input_losses;
         ReadResult::Block(block)
     }
 
