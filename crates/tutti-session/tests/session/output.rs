@@ -243,6 +243,8 @@ fn the_first_sound_of_a_new_device_is_the_last_patch() {
     rig.poll();
     let last = rig.play(3.0);
     rig.poll();
+    // Or `wait` would never return.
+    assert!(first.is_finished());
     assert_eq!(first.wait().unwrap(), ChangeResult::Replaced);
     assert!(!last.is_finished());
     let speakers = Fake::new("speakers");
