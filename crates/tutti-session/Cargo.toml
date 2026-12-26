@@ -15,8 +15,9 @@ publish = false
 workspace = true
 
 [features]
-# `Serialize` and `Deserialize` for the saved values.
-serde = ["dep:serde"]
+# `Serialize` and `Deserialize` for the saved values, and for the types of the crates that this one
+# re-exports.
+serde = ["dep:serde", "tutti-param/serde", "tutti-timeline/serde"]
 
 [dependencies]
 # `Publisher`, which the nodes read the transport from.
@@ -35,6 +36,8 @@ tutti-timeline = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+# A binary format that names what it holds.
+ciborium = { workspace = true }
 # A binary and a text format, to save the values in.
 postcard = { workspace = true }
 serde_json = { workspace = true }

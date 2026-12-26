@@ -99,6 +99,36 @@ fn a_saved_value_wins_over_the_one_a_new_node_keeps() {
     assert_eq!(heard(&mut offline), 3.0);
 }
 
+/// A value that was opened stays when the node is built again.
+#[test]
+fn a_saved_value_is_not_taken_for_the_one_a_node_starts_with() {
+    let (session, _offline) = session();
+    let patch = |settings: char| node(level(1), settings, |_| Level::new(2.0));
+    let nine = only(level(1), saved([("level", number(9.0))]));
+    session.patch((patch('a'), nine)).unwrap();
+    session.patch(patch('b')).unwrap();
+    assert_eq!(session.controls(level(1)).unwrap().level.load().get(), 9.0);
+}
+
+/// Two nodes can share a parameter, so a new node must not move it before the patch is accepted.
+#[test]
+fn a_refused_patch_moves_no_shared_parameter() {
+    let (session, _offline) = session();
+    session.patch(level_node(1, 2.0)).unwrap();
+    let running = session.controls(level(1)).unwrap();
+    let patch = |output| {
+        let shared = running.clone();
+        let build = move |(): &()| (Level::new(2.0).0, shared);
+        let nine = only(level(2), saved([("level", number(9.0))]));
+        let nodes = (level_node(1, 2.0), node(level(2), (), build));
+        (nodes, nine, wire(level(1).output(output), Speakers))
+    };
+    assert!(session.patch(patch(5)).is_err());
+    assert_eq!(running.level.load().get(), 2.0);
+    session.patch(patch(0)).unwrap();
+    assert_eq!(running.level.load().get(), 9.0);
+}
+
 /// A node that says the value it was prepared with.
 struct Prepared(Param<Gain>);
 
@@ -249,11 +279,11 @@ fn a_value_that_does_not_fit_is_skipped_and_reported() {
     let invalid = [
         ("bands.0.level", number(f64::INFINITY)),
         ("bands.0.solo", number(2.0)),
-        ("cutoff", step("LowPass")),
+        ("cutoff", number(f64::NEG_INFINITY)),
         ("pan", number(1.5)),
         // The index of a step can change between versions, so only its name counts.
         ("shape", number(1.0)),
-        ("type", number(0.5)),
+        ("type", step("LowPass")),
     ];
     let mut old = saved(invalid.clone());
     old.insert("bands.1.level".to_owned(), number(-3.0));
@@ -300,7 +330,7 @@ fn a_node_without_parameters_has_no_values() {
 }
 
 #[cfg(feature = "serde")]
-mod serde {
+mod files {
     use super::*;
 
     fn values() -> NodeValues {
@@ -345,6 +375,21 @@ mod serde {
         assert!(read(r#"{"$serde_json::private::Number":"inf"}"#).is_err());
         assert!(read(r#"{"number":"300.5"}"#).is_err());
         assert!(read("{}").is_err());
+    }
+
+    /// Inside of an enum with a tag, serde does not tell a value that the format is binary.
+    #[test]
+    fn a_binary_format_reads_values_inside_of_an_enum_with_a_tag() {
+        #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+        #[serde(tag = "version")]
+        enum File {
+            One { knobs: Values<Part> },
+        }
+        let knobs = only(level(1), values());
+        let file = File::One { knobs };
+        let mut bytes = Vec::new();
+        ciborium::into_writer(&file, &mut bytes).unwrap();
+        assert_eq!(ciborium::from_reader::<File, _>(&bytes[..]).unwrap(), file);
     }
 
     #[test]

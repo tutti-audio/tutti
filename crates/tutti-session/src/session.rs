@@ -34,7 +34,7 @@ impl<Id: NodeId> Session<Id> {
 
     /// Changes what sounds into what `patch` describes.
     ///
-    /// The patch is the whole description, not an addition to the last one. For each key:
+    /// The patch is the whole description, not an addition to the last one. For each id:
     ///
     /// - A new one: the node is built.
     /// - One with the same settings as before: the running node is kept.
@@ -42,6 +42,10 @@ impl<Id: NodeId> Session<Id> {
     ///   have now. A parameter whose first value follows from the settings, and changes with them,
     ///   takes the new one.
     /// - One that is not in the patch any more: the node is removed.
+    ///
+    /// [`Values`] in the patch set the parameters when this returns, as
+    /// [`controls`](Self::controls) would. So a node that is kept can be heard with them a moment
+    /// before the rest of the change, and a new node is never heard without them.
     ///
     /// The call does not wait for the audio thread. The returned [`Applied`] tells when the change is
     /// heard, and can be ignored. A patch waits for one that another thread is making.
@@ -67,13 +71,13 @@ impl<Id: NodeId> Session<Id> {
             older.map(|older| (older, Ok(ChangeResult::Replaced)))
         };
         let mut controls = lock(&self.0.controls);
-        // The app can have set a value since the new nodes were built. From here on it finds the new
-        // controls, and the renderer gets no new node before the state is unlocked.
-        nodes.set_values(&plan, &changed);
         for id in changed.removed.keys() {
             controls.remove(id);
         }
         controls.extend(changed.added);
+        // The app can have set a value since the new nodes were built. From here on it finds the new
+        // controls, and the renderer gets no new node before the state is unlocked.
+        nodes.set_values(&plan, &changed.removed);
         drop(controls);
         drop(state);
         drop(nodes);
@@ -105,7 +109,8 @@ impl<Id: NodeId> Session<Id> {
 
     /// Returns the values that the parameters of all nodes have now, to save them.
     ///
-    /// They are a part of a patch, which sets them again: see [`Values`].
+    /// They are a part of a patch, which sets them again: see [`Values`]. A parameter without a valid
+    /// value, such as NaN, is left out.
     pub fn values(&self) -> Values<Id> {
         let controls = lock(&self.0.controls).clone();
         let values = controls.into_iter();

@@ -5,7 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::support::{
-    AddControls, Count, Level, NoControls, Part, add, add_node, heard, level, level_node, session,
+    AddControls, Count, Level, LevelControls, NoControls, Part, add, add_node, heard, level,
+    level_node, session,
 };
 use tutti_param::Param;
 use tutti_session::tutti_graph::{
@@ -72,7 +73,7 @@ fn a_parameter_that_no_input_moves() {
 }
 
 #[test]
-fn a_parameter_of_another_kind_of_node() {
+fn a_wire_with_the_key_of_another_kind_of_node() {
     let wrong: Key<AddControls, Part> = Key::new(Part::Level(1));
     let amount = wrong.param(|node| &node.amount);
     let error = refuse((
@@ -81,6 +82,12 @@ fn a_parameter_of_another_kind_of_node() {
         wire(level(2), amount),
     ));
     assert!(matches!(error, PatchError::WrongControls(Part::Level(1))));
+    let error = refuse((level_node(1, 5.0), wire(wrong, Speakers)));
+    assert!(matches!(error, PatchError::WrongControls(Part::Level(1))));
+    let wrong: Key<LevelControls, Part> = Key::new(Part::Add(1));
+    let wires = (wire(level(1), wrong), wire(add(1), Speakers));
+    let error = refuse((level_node(1, 5.0), add_node(1, 1.0), wires));
+    assert!(matches!(error, PatchError::WrongControls(Part::Add(1))));
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use std::any::Any;
+use std::any::{Any, TypeId};
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -47,7 +47,8 @@ pub(crate) type AddNode =
 ///
 /// While the settings under a key stay equal, the running node is kept and `build` is not called.
 /// When they change, a new node takes the place of the old one, and its parameters start with the
-/// values that the old ones have now.
+/// values that the old ones have now. The same happens when the key has another type of controls, but
+/// then the parameters start with their own values.
 ///
 /// So put into the settings what a node has to be built again for. Change everything else through
 /// its [controls](crate::Session::controls).
@@ -115,11 +116,17 @@ pub struct Speakers;
 pub struct Source<Id> {
     pub(crate) id: Id,
     pub(crate) index: usize,
+    /// The type of the controls that the key has.
+    pub(crate) controls: TypeId,
 }
 
 impl<Id> Source<Id> {
-    pub(crate) const fn new(id: Id, index: usize) -> Self {
-        Self { id, index }
+    pub(crate) const fn new(id: Id, index: usize, controls: TypeId) -> Self {
+        Self {
+            id,
+            index,
+            controls,
+        }
     }
 }
 
@@ -136,13 +143,14 @@ pub struct Target<Id>(pub(crate) TargetKind<Id>);
 #[derive(Debug)]
 pub(crate) enum TargetKind<Id> {
     Speakers,
-    Input(Id, usize),
+    /// With the type of the controls that the key has.
+    Input(Id, usize, TypeId),
     Param(Id, ParamOf),
 }
 
 impl<Id> Target<Id> {
-    pub(crate) const fn input(id: Id, index: usize) -> Self {
-        Self(TargetKind::Input(id, index))
+    pub(crate) const fn input(id: Id, index: usize, controls: TypeId) -> Self {
+        Self(TargetKind::Input(id, index, controls))
     }
 
     pub(crate) const fn param(id: Id, param: ParamOf) -> Self {

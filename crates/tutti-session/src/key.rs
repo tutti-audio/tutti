@@ -1,4 +1,4 @@
-use std::any::Any;
+use std::any::{Any, TypeId};
 use std::fmt;
 use std::marker::PhantomData;
 
@@ -91,7 +91,7 @@ impl<C: Any, Id: NodeId> Key<C, Id> {
     /// and an output, come first, then the other inputs in the order that the node documents. The
     /// inputs that move a parameter are not counted: see [`param`](Self::param).
     pub fn input(&self, index: usize) -> Target<Id> {
-        Target::input(self.id.clone(), index)
+        Target::input(self.id.clone(), index, TypeId::of::<C>())
     }
 
     /// Returns the audio output at `index`, to wire it to something.
@@ -99,7 +99,7 @@ impl<C: Any, Id: NodeId> Key<C, Id> {
     /// The key itself stands for output 0. Ports that change the sound in place come first, as for
     /// [`input`](Self::input).
     pub fn output(&self, index: usize) -> Source<Id> {
-        Source::new(self.id.clone(), index)
+        Source::new(self.id.clone(), index, TypeId::of::<C>())
     }
 
     /// Returns the input that moves a parameter, to wire something to it.

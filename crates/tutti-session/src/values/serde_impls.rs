@@ -110,14 +110,19 @@ impl<'de> Visitor<'de> for TextVisitor {
         Ok(SavedValue::Number(number as f64))
     }
 
-    /// With its feature `arbitrary_precision`, `serde_json` gives a number as a map with its text.
+    /// A binary format looks like one for people inside of `#[serde(flatten)]` and of an enum with a
+    /// tag, so the enum of a binary value ends up here. And with its feature `arbitrary_precision`,
+    /// `serde_json` gives a number as a map with its text.
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<SavedValue, A::Error> {
-        let entry = map.next_entry::<String, String>()?;
-        let number = entry
-            .filter(|(key, _)| key == "$serde_json::private::Number")
-            .and_then(|(_, text)| text.parse().ok());
-        let expected = || A::Error::custom("a map is not a saved value");
-        number.map(SavedValue::Number).ok_or_else(expected)
+        match map.next_key::<String>()?.as_deref() {
+            Some("Number") => map.next_value().map(SavedValue::Number),
+            Some("Step") => map.next_value().map(SavedValue::Step),
+            Some("$serde_json::private::Number") => {
+                let number = map.next_value::<String>()?.parse();
+                number.map(SavedValue::Number).map_err(A::Error::custom)
+            }
+            _ => Err(A::Error::custom("a map is not a saved value")),
+        }
     }
 
     fn visit_str<E>(self, text: &str) -> Result<SavedValue, E> {

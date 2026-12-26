@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use crate::support::{
     Add, Level, Mixed, NoControls, Part, add, add_node, heard, level, level_node, session,
 };
+use tutti_param::{Controls, Param};
 use tutti_session::{IntoPatch, Key, Patch, Session, Speakers, UnknownNode, node, wire};
 use tutti_units::Gain;
 
@@ -232,4 +233,25 @@ fn an_id_can_change_to_another_kind_of_node() {
     assert!(session.controls(second).is_ok());
     let missing = session.controls(first).err();
     assert_eq!(missing, Some(UnknownNode(Part::Other(1))));
+}
+
+/// A parameter with the same name in another kind of node is another parameter.
+#[test]
+fn another_kind_of_node_starts_with_its_own_values() {
+    #[derive(Clone, Controls)]
+    struct Other {
+        level: Param<Gain>,
+    }
+    let (session, _offline) = session();
+    session.patch(level_node(1, 2.0)).unwrap();
+    let controls = session.controls(level(1)).unwrap();
+    controls.level.store(Gain::new(7.0));
+    let key: Key<Other, Part> = Key::new(Part::Level(1));
+    let other = node(key, 2.0, |_| {
+        let (node, controls) = Level::new(2.0);
+        let level = controls.level;
+        (node, Other { level })
+    });
+    session.patch(other).unwrap();
+    assert_eq!(session.controls(key).unwrap().level.load().get(), 2.0);
 }

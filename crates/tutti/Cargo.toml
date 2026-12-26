@@ -16,8 +16,13 @@ publish = false
 workspace = true
 
 [features]
-# Saving and loading values with serde.
-serde = ["tutti-session/serde"]
+# Saving and loading with serde, for the types of all crates here.
+serde = [
+    "tutti-buffers/serde",
+    "tutti-session/serde",
+    "tutti-timeline/serde",
+    "tutti-units/serde",
+]
 
 [dependencies]
 tutti-buffers = { workspace = true }

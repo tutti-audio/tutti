@@ -23,7 +23,7 @@ mod serde_impls;
 ///
 /// With the `serde` feature, a file has a list of nodes, each with a map from names to values. Then
 /// the ids have to be `Serialize` and `Deserialize`, and have to mean the same in the next version of
-/// the app.
+/// the app. If a file has a node twice, the last one counts.
 ///
 /// # Examples
 ///
@@ -154,8 +154,9 @@ pub struct NodeValues(BTreeMap<String, SavedValue>);
 
 /// The value of a parameter in the form it is saved in.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum SavedValue {
-    /// The number of a unit, or the index of a step that has no name.
+    /// The number of a unit, or the index of a step that has no name. `true` is 1.
     Number(f64),
     /// The name of a step, such as `LowPass`. So a file keeps its meaning if the steps of an enum
     /// change their order.
@@ -185,8 +186,8 @@ impl NodeValues {
     }
 
     /// Sets the value of the parameter called `name`, and returns the old one.
-    pub fn insert(&mut self, name: String, value: SavedValue) -> Option<SavedValue> {
-        self.0.insert(name, value)
+    pub fn insert(&mut self, name: impl Into<String>, value: SavedValue) -> Option<SavedValue> {
+        self.0.insert(name.into(), value)
     }
 
     /// Removes and returns the value of the parameter called `name`.

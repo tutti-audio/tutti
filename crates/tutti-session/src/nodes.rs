@@ -1,12 +1,12 @@
 //! The nodes and wires in the graph, and how a patch changes them.
 
-use std::any::Any;
+use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use tutti_graph::port::{AudioSink, AudioSource};
+use tutti_graph::port::{AudioSink, AudioSource, PortLabel};
 use tutti_graph::{AudioInput, Declaration, EditError, Graph, NodeKey, Port, PrepareError, Wire};
 use tutti_nodes_control::control_label;
 use tutti_param::{Controls, NamedParam, ParamCell};
@@ -49,8 +49,8 @@ pub enum PatchError<Id: fmt::Debug> {
         /// The input that the wire names.
         index: usize,
     },
-    /// A wire ends at a parameter, and its key has another type of controls than the node.
-    #[error("{0:?} has other controls than the key of a wire says")]
+    /// A wire names a node with a key that has another type of controls than the node.
+    #[error("a wire names {0:?} with a key for other controls")]
     WrongControls(Id),
     /// A wire ends at a parameter that no input moves. It can only be set.
     #[error("no input of {id:?} moves its parameter {param:?}")]
@@ -92,6 +92,13 @@ pub(crate) struct Placed {
     declaration: Declaration,
 }
 
+impl Placed {
+    fn controls_type(&self) -> TypeId {
+        let controls: &dyn Any = &*self.controls;
+        controls.type_id()
+    }
+}
+
 /// What a patch changes. The functions of the app have run by the time it exists. What is left are
 /// `Node::prepare`, whose panics the graph catches, and the drops of nodes.
 pub(crate) struct Plan<Id> {
@@ -101,6 +108,9 @@ pub(crate) struct Plan<Id> {
     placed: BTreeMap<Id, Placed>,
     wires: Vec<PlannedWire<Id>>,
     values: Vec<Values<Id>>,
+    /// The parameters of the nodes that run now. A new node can share one with them, and it must not
+    /// move before the patch is accepted.
+    running: BTreeSet<PortLabel>,
 }
 
 struct PlannedWire<Id> {
@@ -116,10 +126,11 @@ enum PlannedTarget<Id> {
 
 impl<Id: NodeId> Plan<Id> {
     /// Sets the saved values of the patch on those of its nodes that are in `placed`.
-    fn set_values(&self, placed: &BTreeMap<Id, Placed>) {
+    /// Leaves out the parameters that `allowed` refuses.
+    fn set_values(&self, placed: &BTreeMap<Id, Placed>, allowed: impl Fn(&NamedParam) -> bool) {
         for (id, values) in self.values.iter().flat_map(Values::iter) {
             let params = placed.get(id).into_iter().flat_map(|node| &node.params);
-            for (param, _) in params {
+            for (param, _) in params.filter(|(param, _)| allowed(param)) {
                 values.set(param);
             }
         }
@@ -163,7 +174,7 @@ impl<Id: NodeId> Nodes<Id> {
         for part in &patch.wires {
             let to = match &part.to.0 {
                 TargetKind::Speakers => None,
-                TargetKind::Input(id, _) | TargetKind::Param(id, _) => Some(id),
+                TargetKind::Input(id, ..) | TargetKind::Param(id, _) => Some(id),
             };
             let ends = [Some(&part.from.id), to];
             if let Some(missing) = ends.into_iter().flatten().find(|id| !ids.contains(id)) {
@@ -176,6 +187,7 @@ impl<Id: NodeId> Nodes<Id> {
             placed: BTreeMap::new(),
             wires: Vec::new(),
             values: patch.values,
+            running: self.labels().collect(),
         };
         for NodePart {
             id,
@@ -188,27 +200,30 @@ impl<Id: NodeId> Nodes<Id> {
                 continue;
             }
             let built = build();
-            let params: Vec<_> = built.controls.list().into_iter().map(first).collect();
-            if let Some(old) = old {
-                keep_values(&old.params, &params);
-            }
             let placed = Placed {
                 node: NodeKey::new(self.next),
                 settings,
+                params: built.controls.list().into_iter().map(first).collect(),
                 controls: built.controls,
-                params,
                 declaration: Declaration::new(),
             };
+            if let Some(old) = old {
+                keep_values(old, &placed, &plan.running);
+            }
             self.next += 1;
             plan.placed.insert(id.clone(), placed);
             plan.new.push((id, built.add));
         }
         // A new node is prepared with its values. A running one gets them with the patch.
-        plan.set_values(&plan.placed);
+        plan.set_values(&plan.placed, |param| !is_in(&plan.running, param));
         for part in patch.wires {
+            self.check_controls(&plan, &part.from.id, part.from.controls)?;
             let to = match part.to.0 {
                 TargetKind::Speakers => PlannedTarget::Speakers,
-                TargetKind::Input(id, index) => PlannedTarget::Input(id, index),
+                TargetKind::Input(id, index, controls) => {
+                    self.check_controls(&plan, &id, controls)?;
+                    PlannedTarget::Input(id, index)
+                }
                 TargetKind::Param(id, param) => {
                     let Some(cell) = param.cell(&*self.find(&plan, &id).controls) else {
                         return Err(PatchError::WrongControls(id));
@@ -262,13 +277,33 @@ impl<Id: NodeId> Nodes<Id> {
 
     /// Sets the values that `plan` has, and copies the others of the nodes that were built again
     /// once more.
-    pub(crate) fn set_values(&self, plan: &Plan<Id>, changed: &Changed<Id>) {
-        for (id, old) in &changed.removed {
+    pub(crate) fn set_values(&self, plan: &Plan<Id>, removed: &BTreeMap<Id, Placed>) {
+        for (id, old) in removed {
             if let Some(new) = self.placed.get(id) {
-                keep_values(&old.params, &new.params);
+                keep_values(old, new, &plan.running);
             }
         }
-        plan.set_values(&self.placed);
+        plan.set_values(&self.placed, |_| true);
+    }
+
+    /// Returns what tells the parameters of the nodes apart.
+    fn labels(&self) -> impl Iterator<Item = PortLabel> {
+        let params = self.placed.values().flat_map(|placed| &placed.params);
+        params.map(|(param, _)| control_label(param.cell()))
+    }
+
+    /// Returns an error if the node `id` does not have controls of the type that a key says.
+    fn check_controls(
+        &self,
+        plan: &Plan<Id>,
+        id: &Id,
+        controls: TypeId,
+    ) -> Result<(), PatchError<Id>> {
+        if self.find(plan, id).controls_type() == controls {
+            Ok(())
+        } else {
+            Err(PatchError::WrongControls(id.clone()))
+        }
     }
 
     /// Returns the node that `id` names once `plan` is applied. The plan has every id of its wires.
@@ -318,16 +353,27 @@ fn first(param: NamedParam) -> (NamedParam, f64) {
     (param, first)
 }
 
-/// Gives each parameter in `new` the value it has in `old`, unless the settings changed the value it
-/// is built with.
-fn keep_values(old: &[(NamedParam, f64)], new: &[(NamedParam, f64)]) {
-    for (param, first) in new {
+fn is_in(labels: &BTreeSet<PortLabel>, param: &NamedParam) -> bool {
+    labels.contains(&control_label(param.cell()))
+}
+
+/// Gives each parameter of `new` the value it has in `old`, unless the settings changed the value it
+/// is built with, it is one of `running`, or `new` is another kind of node.
+fn keep_values(old: &Placed, new: &Placed, running: &BTreeSet<PortLabel>) {
+    if old.controls_type() != new.controls_type() {
+        return;
+    }
+    for (param, first) in new
+        .params
+        .iter()
+        .filter(|(param, _)| !is_in(running, param))
+    {
         let same = |(old, old_first): &&(NamedParam, f64)| {
             old.name() == param.name()
                 && old.unit() == param.unit()
                 && old_first.to_bits() == first.to_bits()
         };
-        if let Some((old, _)) = old.iter().find(same) {
+        if let Some((old, _)) = old.params.iter().find(same) {
             param.cell().store(value(old), Ordering::Relaxed);
         }
     }
