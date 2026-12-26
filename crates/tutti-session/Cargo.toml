@@ -14,6 +14,11 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# `Serialize` and `Deserialize` for the saved values, and for the types of the crates that this one
+# re-exports.
+serde = ["dep:serde", "tutti-param/serde", "tutti-timeline/serde"]
+
 [dependencies]
 # `Publisher`, which the nodes read the transport from.
 arc-lend = { workspace = true }
@@ -23,12 +28,19 @@ tutti-graph = { workspace = true }
 tutti-nodes-control = { workspace = true }
 # `Controls`, the list of a node's parameters, and `Param`.
 tutti-param = { workspace = true }
+# Saving, with the `serde` feature.
+serde = { workspace = true, optional = true }
 # The transport.
 tutti-timeline = { workspace = true }
 # The `Error` derive of the crate's errors.
 thiserror = { workspace = true }
 
 [dev-dependencies]
+# A binary format that names what it holds.
+ciborium = { workspace = true }
+# A binary and a text format, to save the values in.
+postcard = { workspace = true }
+serde_json = { workspace = true }
 # Real nodes for the tests: the source and the filter of the README.
 tutti-nodes-filter = { workspace = true }
 tutti-nodes-oscillator = { workspace = true }

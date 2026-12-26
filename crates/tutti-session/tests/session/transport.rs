@@ -1,6 +1,6 @@
 //! The transport: commands on exact frames, the position, and nodes that follow it.
 
-use crate::support::{LATE, NoControls, SPEAKERS, late, session};
+use crate::support::{LATE, NoControls, Part, SPEAKERS, late, session};
 use tutti_nodes_control::SyncedTransport;
 use tutti_session::tutti_graph::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor, Samples,
@@ -59,13 +59,13 @@ impl Processor<f32> for BeatNumberProcessor {
     }
 }
 
-const BEATS: Key<NoControls, u32> = Key::new(1);
+const BEATS: Key<NoControls, Part> = Key::new(Part::Other(1));
 
-fn beats(source: TransportSource) -> Patch<u32> {
+fn beats(source: TransportSource) -> Patch<Part> {
     node(BEATS, (), move |()| (BeatNumber(source), NoControls))
 }
 
-fn render(offline: &mut Offline<u32>, frames: usize) -> Vec<f32> {
+fn render(offline: &mut Offline<Part>, frames: usize) -> Vec<f32> {
     let mut all = Vec::new();
     offline.render(Samples::new(frames), |block| {
         all.extend_from_slice(block.plane(0));
@@ -211,7 +211,7 @@ fn a_command_ends_when_the_session_is_closed() {
 fn latency_that_is_gone_delays_nothing() {
     let (session, mut offline) = session();
     let transport = session.transport();
-    let song = |last: Option<Patch<u32>>| {
+    let song = |last: Option<Patch<Part>>| {
         let end = if last.is_some() {
             wire(LATE, Speakers)
         } else {

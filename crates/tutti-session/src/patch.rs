@@ -1,26 +1,30 @@
-use std::any::Any;
+use std::any::{Any, TypeId};
 use std::fmt;
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 use tutti_graph::{AddError, Declaration, Graph, Node, NodeKey, PrepareError};
 use tutti_param::{Controls, Param, ParamCell, ParamValue};
 
-use crate::key::{AnyKey, Key, NodeId};
+use crate::key::{Key, NodeId};
 use crate::nodes::AnyControls;
+use crate::values::Values;
 
-/// A description of what should sound: nodes and the wires between them.
+/// A description of what should sound: nodes, the wires between them, and the values of their
+/// parameters.
 ///
-/// Make one with [`node`] and [`wire`], and join several in a tuple, a `Vec` or an `Option`
+/// Make one with [`node`] and [`wire`], add [`Values`] to set the parameters, and join several in a tuple, a `Vec` or an `Option`
 /// ([`IntoPatch`]) or with `collect`. [`Session::patch`](crate::Session::patch) compares it with
 /// what sounds now, and changes only the difference.
 #[must_use = "a patch does nothing until a session gets it"]
 pub struct Patch<Id> {
     pub(crate) nodes: Vec<NodePart<Id>>,
     pub(crate) wires: Vec<WirePart<Id>>,
+    pub(crate) values: Vec<Values<Id>>,
 }
 
 pub(crate) struct NodePart<Id> {
-    pub(crate) key: AnyKey<Id>,
+    pub(crate) id: Id,
     pub(crate) settings: Box<dyn Settings>,
     pub(crate) build: Box<dyn FnOnce() -> Built + Send>,
 }
@@ -43,7 +47,8 @@ pub(crate) type AddNode =
 ///
 /// While the settings under a key stay equal, the running node is kept and `build` is not called.
 /// When they change, a new node takes the place of the old one, and its parameters start with the
-/// values that the old ones have now.
+/// values that the old ones have now. The same happens when the key has another type of controls, but
+/// then the parameters start with their own values.
 ///
 /// So put into the settings what a node has to be built again for. Change everything else through
 /// its [controls](crate::Session::controls).
@@ -79,11 +84,12 @@ where
     });
     Patch {
         nodes: vec![NodePart {
-            key: key.any(),
-            settings: Box::new(settings),
+            id: key.id().clone(),
+            // With the type of the controls, so that a node of another kind is not taken for this one.
+            settings: Box::new((settings, PhantomData::<fn() -> C>)),
             build,
         }],
-        wires: Vec::new(),
+        ..Patch::new()
     }
 }
 
@@ -93,11 +99,11 @@ where
 /// Wires into one input are summed. The same wire twice is one wire.
 pub fn wire<Id>(from: impl Into<Source<Id>>, to: impl Into<Target<Id>>) -> Patch<Id> {
     Patch {
-        nodes: Vec::new(),
         wires: vec![WirePart {
             from: from.into(),
             to: to.into(),
         }],
+        ..Patch::new()
     }
 }
 
@@ -108,13 +114,19 @@ pub struct Speakers;
 /// Where a wire starts: an audio output of a node.
 #[derive(Clone, Debug)]
 pub struct Source<Id> {
-    pub(crate) key: AnyKey<Id>,
+    pub(crate) id: Id,
     pub(crate) index: usize,
+    /// The type of the controls that the key has.
+    pub(crate) controls: TypeId,
 }
 
 impl<Id> Source<Id> {
-    pub(crate) const fn new(key: AnyKey<Id>, index: usize) -> Self {
-        Self { key, index }
+    pub(crate) const fn new(id: Id, index: usize, controls: TypeId) -> Self {
+        Self {
+            id,
+            index,
+            controls,
+        }
     }
 }
 
@@ -131,17 +143,18 @@ pub struct Target<Id>(pub(crate) TargetKind<Id>);
 #[derive(Debug)]
 pub(crate) enum TargetKind<Id> {
     Speakers,
-    Input(AnyKey<Id>, usize),
-    Param(AnyKey<Id>, ParamOf),
+    /// With the type of the controls that the key has.
+    Input(Id, usize, TypeId),
+    Param(Id, ParamOf),
 }
 
 impl<Id> Target<Id> {
-    pub(crate) const fn input(key: AnyKey<Id>, index: usize) -> Self {
-        Self(TargetKind::Input(key, index))
+    pub(crate) const fn input(id: Id, index: usize, controls: TypeId) -> Self {
+        Self(TargetKind::Input(id, index, controls))
     }
 
-    pub(crate) const fn param(key: AnyKey<Id>, param: ParamOf) -> Self {
-        Self(TargetKind::Param(key, param))
+    pub(crate) const fn param(id: Id, param: ParamOf) -> Self {
+        Self(TargetKind::Param(id, param))
     }
 }
 
@@ -160,19 +173,21 @@ impl<C: Any, Id: NodeId> From<Key<C, Id>> for Target<Id> {
 /// Finds the cell of one parameter in the controls of a node.
 pub(crate) struct ParamOf(Box<FindCell>);
 
-type FindCell = dyn Fn(&dyn Any) -> ParamCell + Send;
+/// Returns `None` for controls of another type.
+type FindCell = dyn Fn(&dyn Any) -> Option<ParamCell> + Send;
 
 impl ParamOf {
     pub(crate) fn new<C: Any, V: ParamValue>(
         param: impl Fn(&C) -> &Param<V> + Send + 'static,
     ) -> Self {
         Self(Box::new(move |controls| {
-            let controls = controls.downcast_ref();
-            param(controls.expect("the key has the type of the controls")).to_cell()
+            controls
+                .downcast_ref()
+                .map(|controls| param(controls).to_cell())
         }))
     }
 
-    pub(crate) fn cell(&self, controls: &dyn Any) -> ParamCell {
+    pub(crate) fn cell(&self, controls: &dyn Any) -> Option<ParamCell> {
         (self.0)(controls)
     }
 }
@@ -201,6 +216,7 @@ impl<Id> Patch<Id> {
         Self {
             nodes: Vec::new(),
             wires: Vec::new(),
+            values: Vec::new(),
         }
     }
 }
@@ -213,17 +229,18 @@ impl<Id> Default for Patch<Id> {
 
 impl<Id: fmt::Debug> fmt::Debug for Patch<Id> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let nodes: Vec<_> = self.nodes.iter().map(|node| &node.key).collect();
+        let nodes: Vec<_> = self.nodes.iter().map(|node| &node.id).collect();
         let wires: Vec<_> = self.wires.iter().map(|w| (&w.from, &w.to)).collect();
         f.debug_struct("Patch")
             .field("nodes", &nodes)
             .field("wires", &wires)
+            .field("values", &self.values)
             .finish()
     }
 }
 
-/// What can be made into a [`Patch`]: a patch, and a tuple, an array, a `Vec` or an `Option` of
-/// them.
+/// What can be made into a [`Patch`]: a patch, [`Values`], and a tuple, an array, a `Vec` or an
+/// `Option` of them.
 pub trait IntoPatch<Id> {
     /// Returns the patch.
     fn into_patch(self) -> Patch<Id>;
@@ -232,6 +249,15 @@ pub trait IntoPatch<Id> {
 impl<Id> IntoPatch<Id> for Patch<Id> {
     fn into_patch(self) -> Patch<Id> {
         self
+    }
+}
+
+impl<Id> IntoPatch<Id> for Values<Id> {
+    fn into_patch(self) -> Patch<Id> {
+        Patch {
+            values: vec![self],
+            ..Patch::new()
+        }
     }
 }
 
@@ -267,6 +293,7 @@ impl<Id, P: IntoPatch<Id>> Extend<P> for Patch<Id> {
             let part = part.into_patch();
             self.nodes.extend(part.nodes);
             self.wires.extend(part.wires);
+            self.values.extend(part.values);
         }
     }
 }

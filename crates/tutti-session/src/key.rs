@@ -1,4 +1,4 @@
-use std::any::{Any, TypeId, type_name};
+use std::any::{Any, TypeId};
 use std::fmt;
 use std::marker::PhantomData;
 
@@ -6,7 +6,7 @@ use tutti_param::{Controls, Param, ParamValue};
 
 use crate::patch::{ParamOf, Source, Target};
 
-/// What an app can use as its own id of a node: a number, a `uuid`, an enum.
+/// What an app can use as its own id of a node: an enum, a number, a `uuid`.
 ///
 /// Every type with these traits has it.
 pub trait NodeId: Clone + Ord + fmt::Debug + Send + Sync + 'static {}
@@ -18,21 +18,29 @@ impl<Id: Clone + Ord + fmt::Debug + Send + Sync + 'static> NodeId for Id {}
 /// Because the key knows what it names, the compiler refuses a parameter that the node does not
 /// have, and a value of the wrong unit.
 ///
-/// Two keys with the same id and different controls name two nodes. So all nodes of a track can use
-/// the id of the track.
-///
-/// # Examples
+/// An id names one node. An app with several kinds of nodes can use an enum:
 ///
 /// ```
 /// use tutti_nodes_filter::SvfControls;
 /// use tutti_nodes_oscillator::OscillatorControls;
 /// use tutti_session::{Key, wire};
 ///
-/// const TONE: Key<OscillatorControls, u32> = Key::new(1);
-/// const FILTER: Key<SvfControls, u32> = Key::new(1);
+/// #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+/// enum Part {
+///     Tone(u32),
+///     Filter(u32),
+/// }
 ///
-/// let through = wire(TONE, FILTER);
-/// let modulated = wire(TONE, FILTER.param(|filter| &filter.cutoff));
+/// fn tone(track: u32) -> Key<OscillatorControls, Part> {
+///     Key::new(Part::Tone(track))
+/// }
+///
+/// fn filter(track: u32) -> Key<SvfControls, Part> {
+///     Key::new(Part::Filter(track))
+/// }
+///
+/// let through = wire(tone(1), filter(1));
+/// let modulated = wire(tone(2), filter(1).param(|filter| &filter.cutoff));
 /// ```
 ///
 /// An oscillator has no cutoff:
@@ -77,22 +85,13 @@ impl<C, Id> Key<C, Id> {
 }
 
 impl<C: Any, Id: NodeId> Key<C, Id> {
-    /// Returns the key without the type of the controls, for code that works with any node.
-    pub fn any(&self) -> AnyKey<Id> {
-        AnyKey {
-            controls: TypeId::of::<C>(),
-            name: type_name::<C>(),
-            id: self.id.clone(),
-        }
-    }
-
     /// Returns the audio input at `index`, to wire something to it.
     ///
     /// The key itself stands for input 0. Ports that change the sound in place, and so are an input
     /// and an output, come first, then the other inputs in the order that the node documents. The
     /// inputs that move a parameter are not counted: see [`param`](Self::param).
     pub fn input(&self, index: usize) -> Target<Id> {
-        Target::input(self.any(), index)
+        Target::input(self.id.clone(), index, TypeId::of::<C>())
     }
 
     /// Returns the audio output at `index`, to wire it to something.
@@ -100,7 +99,7 @@ impl<C: Any, Id: NodeId> Key<C, Id> {
     /// The key itself stands for output 0. Ports that change the sound in place come first, as for
     /// [`input`](Self::input).
     pub fn output(&self, index: usize) -> Source<Id> {
-        Source::new(self.any(), index)
+        Source::new(self.id.clone(), index, TypeId::of::<C>())
     }
 
     /// Returns the input that moves a parameter, to wire something to it.
@@ -113,7 +112,7 @@ impl<C: Any, Id: NodeId> Key<C, Id> {
     where
         C: Controls,
     {
-        Target::param(self.any(), ParamOf::new(param))
+        Target::param(self.id.clone(), ParamOf::new(param))
     }
 }
 
@@ -125,33 +124,8 @@ impl<C, Id: Clone> Clone for Key<C, Id> {
 
 impl<C, Id: Copy> Copy for Key<C, Id> {}
 
-impl<C: Any, Id: NodeId> fmt::Debug for Key<C, Id> {
+impl<C, Id: fmt::Debug> fmt::Debug for Key<C, Id> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.any().fmt(f)
-    }
-}
-
-/// The key of a node of any kind, made by [`Key::any`].
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct AnyKey<Id> {
-    controls: TypeId,
-    /// The name of the type, for messages.
-    name: &'static str,
-    id: Id,
-}
-
-impl<Id> AnyKey<Id> {
-    /// Returns the app's id.
-    pub const fn id(&self) -> &Id {
-        &self.id
-    }
-}
-
-/// Prints the type of the controls and the id, such as `SvfControls 7`.
-impl<Id: fmt::Debug> fmt::Debug for AnyKey<Id> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let path = self.name.split('<').next().unwrap_or(self.name);
-        let name = path.rsplit("::").next().unwrap_or(path);
-        write!(f, "{name} {:?}", self.id)
+        f.debug_tuple("Key").field(&self.id).finish()
     }
 }

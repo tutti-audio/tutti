@@ -11,7 +11,7 @@ use tutti_session::{IntoPatch, Key, Session, Speakers, node, wire};
 use tutti_units::{Amplitude, Hz, Q};
 
 const TONE: Key<OscillatorControls, u32> = Key::new(1);
-const FILTER: Key<SvfControls, u32> = Key::new(1);
+const FILTER: Key<SvfControls, u32> = Key::new(2);
 
 fn song(response: Response) -> impl IntoPatch<u32> {
     (
@@ -45,8 +45,10 @@ offline.render(Samples::new(48_000), |block| {
 - **`patch`** is the only way to change what sounds. It takes the whole description each time, so
   undo, opening a project and rendering to a file are all the same call. A patch that does not fit
   together is refused, and changes nothing.
-- **A `Key`** is the app's own id with the type of the node's controls. A parameter that the node does
+- **A `Key`** is the app's own id of one node, with the type of the node's controls. A parameter that the node does
   not have, or a value of the wrong unit, does not compile.
+- **`session.values()`** returns the parameters of all nodes as one value to save, with serde
+  (feature `serde`). As a part of a patch it sets them again.
 - **`transport`** plays, stops and seeks on exact frames. Nodes that follow the song take its
   `source()`.
 - **Nothing waits for the audio thread.** `patch` returns an `Applied`, a future that needs no
