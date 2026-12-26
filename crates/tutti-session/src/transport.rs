@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use tutti_audio_device::OutputClock;
 use tutti_graph::{RenderConfig, Samples};
@@ -320,13 +321,13 @@ impl TransportState {
 impl SessionTransport {
     pub(crate) fn new(config: &RenderConfig) -> Self {
         let tempo = TempoMap::constant(Bpm::new(120.0).expect("120 is a tempo"));
-        let start = Transport::new(
+        let initial_transport = Transport::new(
             tempo,
             MeterMap::default(),
             config.sample_rate(),
             config.max_block().samples(),
         );
-        let transport = TransportPublisher::new(start);
+        let transport = TransportPublisher::new(initial_transport);
         Self {
             source: transport.source(),
             state: Mutex::new(TransportState {
@@ -367,12 +368,12 @@ impl SessionTransport {
     }
 
     /// Returns how long it takes until the next command takes effect.
-    pub(crate) fn next_command(&self) -> Option<std::time::Duration> {
+    pub(crate) fn time_to_next_command(&self) -> Option<Duration> {
         let state = self.lock();
         let deadline = state.transport.deadline()?;
         let frames = deadline.get().saturating_sub(state.rendered.get());
         let rate = state.transport.transport().sample_rate().get();
-        std::time::Duration::try_from_secs_f64(frames as f64 / rate).ok()
+        Duration::try_from_secs_f64(frames as f64 / rate).ok()
     }
 
     /// Sets how far a node may be ahead of what is heard.
@@ -408,14 +409,14 @@ impl SessionTransport {
 
     /// Completes every command, because no device plays. Those for later frames take effect all the
     /// same when one does.
-    pub(crate) fn complete_all_applied(&self) {
+    pub(crate) fn complete_all_as_not_heard(&self) {
         let mut state = self.lock();
         state.update_from_clock();
         let rendered = state.rendered;
         let mut finished = state.advance(rendered, rendered);
-        let applied = std::mem::take(&mut state.reached_commands).into_iter();
+        let reached = std::mem::take(&mut state.reached_commands).into_iter();
         let waiting = std::mem::take(&mut state.waiting_commands).into_values();
-        let unheard = applied.map(|(_, change)| change).chain(waiting);
+        let unheard = reached.map(|(_, change)| change).chain(waiting);
         finished.extend(unheard.map(|change| (change, ChangeResult::NotHeard)));
         drop(state);
         for (change, result) in finished {

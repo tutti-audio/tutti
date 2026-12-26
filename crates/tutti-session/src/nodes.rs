@@ -311,7 +311,7 @@ impl<Id: NodeId> Nodes<Id> {
         // New nodes are added beside the old ones, so that a refusal only has to take them away.
         let mut added = Vec::new();
         let result = add_nodes(graph, plan, &mut added).and_then(|()| {
-            let wires = self.find_ports(plan)?;
+            let wires = self.resolve_wires(plan)?;
             change_wires(graph, &self.wires, &wires)?;
             Ok(wires.into_keys().collect())
         });
@@ -339,10 +339,14 @@ impl<Id: NodeId> Nodes<Id> {
 
     /// Sets the values that `plan` has, and copies the others of the nodes that were built again
     /// once more.
-    pub(crate) fn set_values(&self, plan: &PatchPlan<Id>, removed: &BTreeMap<Id, GraphNode>) {
-        for (id, old) in removed {
-            if let Some(new) = self.nodes.get(id) {
-                copy_values(old, new, &plan.running_params);
+    pub(crate) fn set_and_keep_values(
+        &self,
+        plan: &PatchPlan<Id>,
+        removed: &BTreeMap<Id, GraphNode>,
+    ) {
+        for (id, old_node) in removed {
+            if let Some(new_node) = self.nodes.get(id) {
+                copy_values(old_node, new_node, &plan.running_params);
             }
         }
         plan.set_values(&self.nodes, |_| true);
@@ -353,7 +357,7 @@ impl<Id: NodeId> Nodes<Id> {
         let mut skipped = Vec::new();
         for (id, values) in plan.values.iter().flat_map(Values::iter) {
             match self.nodes.get(id) {
-                Some(node) => values.check_params(id, &node.params, &mut skipped),
+                Some(node) => values.check_values(id, &node.params, &mut skipped),
                 None => skipped.push(SetValueError::UnknownNode(id.clone())),
             }
         }
@@ -386,7 +390,7 @@ impl<Id: NodeId> Nodes<Id> {
     }
 
     /// Returns each wire between the ports of the graph, with the nodes at its ends.
-    fn find_ports(
+    fn resolve_wires(
         &self,
         plan: &PatchPlan<Id>,
     ) -> Result<BTreeMap<Wire, WireEnds<Id>>, PatchError<Id>> {
@@ -440,24 +444,25 @@ fn is_running(running_params: &BTreeSet<PortLabel>, param: &NamedParam) -> bool 
     running_params.contains(&control_label(param.cell()))
 }
 
-/// Gives each parameter of `new` the value it has in `old`, unless the settings changed the value
-/// it is built with, it is one of `running_params`, or `new` is another kind of node.
-fn copy_values(old: &GraphNode, new: &GraphNode, running_params: &BTreeSet<PortLabel>) {
-    if old.controls_type() != new.controls_type() {
+/// Gives each parameter of `new_node` the value it has in `old_node`, unless the settings changed
+/// the value it is built with, it is one of `running_params`, or `new_node` is another kind of
+/// node.
+fn copy_values(old_node: &GraphNode, new_node: &GraphNode, running_params: &BTreeSet<PortLabel>) {
+    if old_node.controls_type() != new_node.controls_type() {
         return;
     }
-    for (param, first_value) in new
+    for (param, first_value) in new_node
         .params
         .iter()
         .filter(|(param, _)| !is_running(running_params, param))
     {
-        let is_same = |(old, old_first): &&(NamedParam, f64)| {
-            old.name() == param.name()
-                && old.unit() == param.unit()
-                && old_first.to_bits() == first_value.to_bits()
+        let is_same = |(old_param, old_first_value): &&(NamedParam, f64)| {
+            old_param.name() == param.name()
+                && old_param.unit() == param.unit()
+                && old_first_value.to_bits() == first_value.to_bits()
         };
-        if let Some((old, _)) = old.params.iter().find(is_same) {
-            param.cell().store(load_value(old), Ordering::Relaxed);
+        if let Some((old_param, _)) = old_node.params.iter().find(is_same) {
+            param.cell().store(load_value(old_param), Ordering::Relaxed);
         }
     }
 }
@@ -528,17 +533,25 @@ fn find_param_input<Id: NodeId>(
     })
 }
 
-/// Replaces the wires `old` of `graph` with `new`, or leaves them as they are.
+/// Replaces `old_wires` of `graph` with `new_wires`, or leaves them as they are.
 fn change_wires<Id: NodeId>(
     graph: &mut Graph<f32>,
-    old: &BTreeSet<Wire>,
-    new: &BTreeMap<Wire, WireEnds<Id>>,
+    old_wires: &BTreeSet<Wire>,
+    new_wires: &BTreeMap<Wire, WireEnds<Id>>,
 ) -> Result<(), PatchError<Id>> {
     let disconnect = |graph: &mut Graph<f32>, wire| {
         graph.disconnect(wire).expect("both ends are in the graph");
     };
-    let removed = || old.iter().filter(|wire| !new.contains_key(wire));
-    let added = || new.iter().filter(|(wire, _)| !old.contains(wire));
+    let removed = || {
+        old_wires
+            .iter()
+            .filter(|wire| !new_wires.contains_key(wire))
+    };
+    let added = || {
+        new_wires
+            .iter()
+            .filter(|(wire, _)| !old_wires.contains(wire))
+    };
     // The old ones go first: a new one may close a circle with them.
     for wire in removed() {
         disconnect(graph, *wire);

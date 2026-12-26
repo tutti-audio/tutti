@@ -113,31 +113,31 @@ impl<Id: NodeId> Session<Id> {
         let mut nodes = lock(&self.0.nodes);
         // Everything that runs code of the app comes before the first change.
         nodes.plan(&mut patch, &mut plan)?;
-        let mut state = lock(&self.0.graph_state);
-        let changed = nodes.apply(&mut state.graph, &mut plan)?;
-        let latency = state.graph.topology().timing().alignment();
+        let mut graph_state = lock(&self.0.graph_state);
+        let node_changes = nodes.apply(&mut graph_state.graph, &mut plan)?;
+        let latency = graph_state.graph.topology().timing().alignment();
         self.0.transport.raise_latency(latency.get());
-        let ended_change = if state.is_closed {
+        let ended_change = if graph_state.is_closed {
             Some((change, Err(ApplyError::Closed)))
         } else {
-            let replaced = state.waiting_change.replace(change);
+            let replaced = graph_state.waiting_change.replace(change);
             replaced.map(|replaced| (replaced, Ok(ChangeResult::Replaced)))
         };
         let mut controls = lock(&self.0.controls);
-        let old = controls.replace(changed.removed.keys(), changed.added);
+        let old_controls = controls.replace(node_changes.removed.keys(), node_changes.added);
         // The app can have set a value since the new nodes were built. From here on its handles have the
-        // new controls, and the renderer gets no new node before the state is unlocked.
-        nodes.set_values(&plan, &changed.removed);
+        // new controls, and the renderer gets no new node before `graph_state` is unlocked.
+        nodes.set_and_keep_values(&plan, &node_changes.removed);
         drop(controls);
-        drop(state);
+        drop(graph_state);
         let skipped = nodes.skipped_values(&plan);
         drop(nodes);
         // The end of a change, and a drop of what the app gave, can run code that calls the session.
         if let Some((change, result)) = ended_change {
             change.finish(result);
         }
-        drop(changed.removed);
-        drop(old);
+        drop(node_changes.removed);
+        drop(old_controls);
         self.0.output.wake_driver();
         Ok(Patched { applied, skipped })
     }
@@ -186,9 +186,9 @@ impl<Id: NodeId> Session<Id> {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn values(&self) -> Values<Id> {
-        let controls = lock(&self.0.controls).current().clone();
-        let values = controls.into_iter();
-        values
+        let controls = lock(&self.0.controls).current_controls().clone();
+        let controls = controls.into_iter();
+        controls
             .map(|(id, controls)| (id, NodeValues::from_params(&controls.named_params())))
             .filter(|(_, values)| !values.is_empty())
             .collect()
@@ -411,8 +411,8 @@ impl<Id> SessionState<Id> {
 
     /// Returns whether a change is on its way to the audio thread.
     pub(crate) fn is_changing(&self) -> bool {
-        let state = lock(&self.graph_state);
-        state.waiting_change.is_some() || state.sent_change.is_some()
+        let graph_state = lock(&self.graph_state);
+        graph_state.waiting_change.is_some() || graph_state.sent_change.is_some()
     }
 
     /// Completes the changes that the device plays by now.
@@ -438,12 +438,12 @@ impl<Id> SessionState<Id> {
 
     /// Returns the change that the renderer has taken since the last call.
     fn take_applied_change(&self) -> Option<PendingChange> {
-        let mut state = lock(&self.graph_state);
-        let applied_change = state.take_applied_change();
+        let mut graph_state = lock(&self.graph_state);
+        let applied_change = graph_state.take_applied_change();
         if applied_change.is_some() {
             // What ran before is gone, and with it its latency.
-            let next = state.graph.topology().timing().alignment();
-            let latency = next.max(state.graph.output_latency());
+            let graph_latency = graph_state.graph.topology().timing().alignment();
+            let latency = graph_latency.max(graph_state.graph.output_latency());
             self.transport.set_latency(latency.get());
         }
         applied_change
@@ -460,19 +460,19 @@ impl<Id> SessionState<Id> {
 
     /// Completes all changes, because no device plays. They are made all the same, and heard when
     /// one does.
-    pub(crate) fn complete_all_applied(&self) {
+    pub(crate) fn complete_all_as_not_heard(&self) {
         let applied_change = self.take_applied_change();
-        let state = lock(&self.graph_state);
-        let sent = state.sent_change.iter().map(|(_, change)| change);
-        let changes: Vec<_> = sent.chain(&state.waiting_change).cloned().collect();
-        drop(state);
+        let graph_state = lock(&self.graph_state);
+        let sent = graph_state.sent_change.iter().map(|(_, change)| change);
+        let changes: Vec<_> = sent.chain(&graph_state.waiting_change).cloned().collect();
+        drop(graph_state);
         if let Some(change) = applied_change {
             change.finish(Ok(ChangeResult::Applied));
         }
         for change in changes {
             change.finish(Ok(ChangeResult::NotHeard));
         }
-        self.transport.complete_all_applied();
+        self.transport.complete_all_as_not_heard();
     }
 
     /// Frees what the renderer no longer uses.
@@ -482,10 +482,13 @@ impl<Id> SessionState<Id> {
 
     /// Ends every change: the renderer is about to go.
     pub(crate) fn close(&self) {
-        let mut state = lock(&self.graph_state);
-        state.is_closed = true;
-        let changes = (state.waiting_change.take(), state.sent_change.take());
-        drop(state);
+        let mut graph_state = lock(&self.graph_state);
+        graph_state.is_closed = true;
+        let changes = (
+            graph_state.waiting_change.take(),
+            graph_state.sent_change.take(),
+        );
+        drop(graph_state);
         drop(changes);
         self.transport.close();
         self.output.event_sender.close();

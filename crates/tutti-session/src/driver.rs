@@ -47,14 +47,14 @@ const IDLE_INTERVAL: Duration = Duration::from_millis(50);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub struct Driver<Id> {
-    // The connection holds the renderer and goes before `session`, which holds the graph: the graph
+    // The connection holds the renderer and goes before `session_state`, which holds the graph: the graph
     // waits for its threads when it is dropped, and they end when the renderer is gone.
     connection: OutputConnection<f32>,
     /// What the connection was last told. The function that finds the devices reads it too, and
     /// must not see a newer one before that.
     config: Arc<Mutex<OutputConfig>>,
     max_block: Samples,
-    session: Arc<SessionState<Id>>,
+    session_state: Arc<SessionState<Id>>,
 }
 
 impl<Id> Driver<Id> {
@@ -62,17 +62,19 @@ impl<Id> Driver<Id> {
         renderer: Renderer<f32>,
         graph_outputs: Vec<GraphOutput>,
         devices: &OutputDevices,
-        session: Arc<SessionState<Id>>,
+        session_state: Arc<SessionState<Id>>,
     ) -> Self {
         let max_block = renderer.config().max_block().samples();
-        let config = Arc::new(Mutex::new(session.output.config()));
+        let config = Arc::new(Mutex::new(session_state.output.config()));
         let connection = devices.connect(renderer, graph_outputs, &config);
-        session.transport().set_output_clock(connection.clock());
+        session_state
+            .transport()
+            .set_output_clock(connection.clock());
         Self {
             connection,
             config,
             max_block,
-            session,
+            session_state,
         }
     }
 
@@ -81,10 +83,12 @@ impl<Id> Driver<Id> {
     ///
     /// See the [type's example](Self#examples).
     pub fn run(mut self) {
-        self.session.output.set_driver_thread(thread::current());
-        while let Some(next) = self.poll(Instant::now()) {
+        self.session_state
+            .output
+            .set_driver_thread(thread::current());
+        while let Some(next_poll) = self.poll(Instant::now()) {
             // A patch wakes the thread before that.
-            thread::park_timeout(next.saturating_duration_since(Instant::now()));
+            thread::park_timeout(next_poll.saturating_duration_since(Instant::now()));
         }
     }
 
@@ -124,49 +128,49 @@ impl<Id> Driver<Id> {
         while let Some(event) = self.connection.next_event() {
             self.handle_event(event);
         }
-        let state = self.session.output.state();
+        let state = self.session_state.output.state();
         if matches!(state, OutputState::Ended { .. }) {
             return None;
         }
         if self.connection.device().is_some() {
-            self.session.complete_applied();
+            self.session_state.complete_applied();
             // A device that was opened now starts at the next poll, and so has the change from its
             // first frame on.
-            self.session.send_change();
+            self.session_state.send_change();
         } else if matches!(state, OutputState::Lost { .. }) {
-            self.session.complete_all_applied();
+            self.session_state.complete_all_as_not_heard();
         } else {
             // The last one was closed for another one, which can take long to open.
-            self.session.output.set_state(OutputState::Opening);
+            self.session_state.output.set_state(OutputState::Opening);
         }
-        self.session.free_unused();
+        self.session_state.free_unused();
         Some(next_poll.min(now + self.poll_delay()))
     }
 
     fn all_sessions_dropped(&self) -> bool {
         // The driver has the only one left.
-        Arc::strong_count(&self.session) == 1
+        Arc::strong_count(&self.session_state) == 1
     }
 
     /// Tells the connection what the app wants.
     fn update_config(&mut self, now: Instant) {
-        let config = self.session.output.config();
-        let old = lock(&self.config).clone();
-        if config != old {
+        let config = self.session_state.output.config();
+        let old_config = lock(&self.config).clone();
+        if config != old_config {
             let connection_config = config.to_connection_config(self.max_block);
             let device = self.connection.device();
             // A chosen device that plays goes on, whatever may play instead of it.
             let is_chosen_open = device.is_some_and(|device| !config.is_fallback(device));
-            let is_fallback_changed = config.has_fallback != old.has_fallback;
+            let is_fallback_changed = config.has_fallback != old_config.has_fallback;
             let must_reopen =
-                config.device != old.device || (is_fallback_changed && !is_chosen_open);
+                config.device != old_config.device || (is_fallback_changed && !is_chosen_open);
             *lock(&self.config) = config;
             self.connection.set_config(connection_config, now);
             if must_reopen {
                 self.connection.reopen(now);
             }
         }
-        if self.session.output.take_reopen_request() {
+        if self.session_state.output.take_reopen_request() {
             self.connection.reopen(now);
         }
     }
@@ -191,7 +195,7 @@ impl<Id> Driver<Id> {
             ConnectionEvent::Notice(error) => self.send_event(Event::OutputNotice(error)),
             ConnectionEvent::Ended(error) => {
                 self.send_event(Event::OutputEnded { error });
-                self.session.close();
+                self.session_state.close();
             }
             _ => {}
         }
@@ -212,9 +216,9 @@ impl<Id> Driver<Id> {
             Event::OutputNotOpened { .. } | Event::OutputNotice(_) => None,
         };
         if let Some(state) = state {
-            self.session.output.set_state(state);
+            self.session_state.output.set_state(state);
         }
-        self.session.output.event_sender.send(&event);
+        self.session_state.output.event_sender.send(&event);
     }
 
     /// Returns how long the changes and the transport have nothing to do.
@@ -222,29 +226,29 @@ impl<Id> Driver<Id> {
         if self.connection.device().is_none() {
             return IDLE_INTERVAL;
         }
-        if self.session.is_changing() {
+        if self.session_state.is_changing() {
             return CHANGE_INTERVAL;
         }
-        let command = self.session.transport().next_command();
-        command.map_or(IDLE_INTERVAL, |wait| {
-            wait.clamp(CHANGE_INTERVAL, IDLE_INTERVAL)
+        let time_to_command = self.session_state.transport().time_to_next_command();
+        time_to_command.map_or(IDLE_INTERVAL, |time| {
+            time.clamp(CHANGE_INTERVAL, IDLE_INTERVAL)
         })
     }
 }
 
 impl<Id> Drop for Driver<Id> {
     fn drop(&mut self) {
-        if !matches!(self.session.output.state(), OutputState::Ended { .. }) {
-            self.session.output.set_state(OutputState::Closed);
+        if !matches!(self.session_state.output.state(), OutputState::Ended { .. }) {
+            self.session_state.output.set_state(OutputState::Closed);
         }
-        self.session.close();
+        self.session_state.close();
     }
 }
 
 impl<Id> fmt::Debug for Driver<Id> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Driver")
-            .field("output", &self.session.output)
+            .field("output", &self.session_state.output)
             .finish_non_exhaustive()
     }
 }

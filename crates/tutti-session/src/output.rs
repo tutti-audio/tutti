@@ -171,11 +171,12 @@ impl OutputConfig {
             return devices;
         };
         let is_chosen = |device: &D| device.output_id().as_ref() == Some(chosen);
-        let (mut sorted, others): (Vec<_>, Vec<_>) = devices.into_iter().partition(is_chosen);
+        let (mut sorted_devices, other_devices): (Vec<_>, Vec<_>) =
+            devices.into_iter().partition(is_chosen);
         if self.has_fallback {
-            sorted.extend(others);
+            sorted_devices.extend(other_devices);
         }
-        sorted
+        sorted_devices
     }
 }
 
@@ -202,8 +203,8 @@ type ConnectOutput = dyn Fn(Renderer<f32>, Vec<GraphOutput>, &Arc<Mutex<OutputCo
 pub(crate) struct OutputDevices(Arc<ConnectOutput>);
 
 impl OutputDevices {
-    /// `find` returns the devices there are now, the default one first. It gets the id of the
-    /// chosen one, which it may know without listing it.
+    /// `find_devices` returns the devices there are now, the default one first. It gets the id of
+    /// the chosen one, which it may know without listing it.
     pub(crate) fn new<D: OutputDevice + 'static>(
         find_devices: impl Fn(Option<&DeviceId>) -> Vec<D> + Send + Sync + 'static,
     ) -> Self {
@@ -212,14 +213,19 @@ impl OutputDevices {
             let max_block = renderer.config().max_block().samples();
             let connection_config = lock(config).to_connection_config(max_block);
             let (find_devices, config) = (Arc::clone(&find_devices), Arc::clone(config));
-            let find_sorted = move || {
+            let find_sorted_devices = move || {
                 let config = lock(&config).clone();
                 // A panic is reported by its message, and the search goes on.
                 let found =
                     catch(|| while_finding_devices(|| find_devices(config.device.as_ref())));
                 config.sort_devices(found.unwrap_or_default())
             };
-            OutputConnection::new(renderer, graph_outputs, connection_config, find_sorted)
+            OutputConnection::new(
+                renderer,
+                graph_outputs,
+                connection_config,
+                find_sorted_devices,
+            )
         }))
     }
 
@@ -229,10 +235,14 @@ impl OutputDevices {
         return Self::new(|chosen| {
             // The chosen one comes from the list if it is there, and not from the default one: on some
             // systems that moves the sound along when the default changes.
-            let chosen = chosen.and_then(tutti_cpal::Device::output);
-            let default = tutti_cpal::Device::default_output();
-            let all = tutti_cpal::Device::outputs().unwrap_or_default();
-            chosen.into_iter().chain(default).chain(all).collect()
+            let chosen_device = chosen.and_then(tutti_cpal::Device::output);
+            let default_device = tutti_cpal::Device::default_output();
+            let all_devices = tutti_cpal::Device::outputs().unwrap_or_default();
+            chosen_device
+                .into_iter()
+                .chain(default_device)
+                .chain(all_devices)
+                .collect()
         });
         #[cfg(not(feature = "cpal"))]
         Self::new(|_| Vec::<tutti_audio_device::SilentDevice>::new())

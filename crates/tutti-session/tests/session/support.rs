@@ -112,7 +112,7 @@ pub(crate) struct Delay(usize);
 
 struct DelayProcessor {
     port: (AudioInput, AudioOutput),
-    line: VecDeque<f32>,
+    delay_line: VecDeque<f32>,
 }
 
 impl Node<f32> for Delay {
@@ -124,10 +124,10 @@ impl Node<f32> for Delay {
         let input = declaration.audio_input(SPEAKERS);
         let output = declaration.audio_output(SPEAKERS);
         declaration.set_latency(Latency::new(Samples::new(self.0)).unwrap());
-        let mut line = VecDeque::with_capacity(self.0 + 1);
-        line.extend(std::iter::repeat_n(0.0, self.0));
+        let mut delay_line = VecDeque::with_capacity(self.0 + 1);
+        delay_line.extend(std::iter::repeat_n(0.0, self.0));
         let port = (input, output);
-        Ok((declaration, Box::new(DelayProcessor { port, line })))
+        Ok((declaration, Box::new(DelayProcessor { port, delay_line })))
     }
 }
 
@@ -137,8 +137,8 @@ impl Processor<f32> for DelayProcessor {
         let input = inputs.get(self.port.0);
         let mut output = outputs.get_mut(self.port.1);
         for (from, to) in input.plane(0).iter().zip(output.plane_mut(0)) {
-            self.line.push_back(*from);
-            *to = self.line.pop_front().expect("one was put in");
+            self.delay_line.push_back(*from);
+            *to = self.delay_line.pop_front().expect("one was put in");
         }
     }
 }
@@ -188,8 +188,8 @@ impl Node<f32> for AllPorts {
         let mut declaration = Declaration::new();
         let input = declaration.audio_input(SPEAKERS);
         let output = declaration.audio_output(SPEAKERS);
-        let both = declaration.audio_in_place(SPEAKERS);
-        let processor = AllPortsProcessor(input, both, output);
+        let in_place_port = declaration.audio_in_place(SPEAKERS);
+        let processor = AllPortsProcessor(input, in_place_port, output);
         Ok((declaration, Box::new(processor)))
     }
 }

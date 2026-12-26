@@ -36,14 +36,14 @@ struct TestSession {
 
 impl TestSession {
     fn new(devices: &[&TestDevice]) -> Self {
-        Self::with(devices, Session::builder().speakers(ChannelMap::MONO))
+        Self::with_builder(devices, Session::builder().speakers(ChannelMap::MONO))
     }
 
-    fn with(devices: &[&TestDevice], builder: SessionBuilder) -> Self {
+    fn with_builder(devices: &[&TestDevice], builder: SessionBuilder) -> Self {
         let devices: Vec<_> = devices.iter().copied().cloned().collect();
         let devices = Arc::new(Mutex::new(devices));
-        let listed = Arc::clone(&devices);
-        let builder = builder.output_devices(move || listed.lock().unwrap().clone());
+        let plugged_in = Arc::clone(&devices);
+        let builder = builder.output_devices(move || plugged_in.lock().unwrap().clone());
         let (session, driver) = builder.build().unwrap();
         Self {
             events: session.events(),
@@ -58,7 +58,7 @@ impl TestSession {
         self.session.as_ref().unwrap()
     }
 
-    fn list(&self, devices: &[&TestDevice]) {
+    fn set_devices(&self, devices: &[&TestDevice]) {
         *self.devices.lock().unwrap() = devices.iter().copied().cloned().collect();
     }
 
@@ -96,7 +96,7 @@ impl TestSession {
     }
 
     /// Everything reported since the last call.
-    fn events(&mut self) -> Vec<Event> {
+    fn take_events(&mut self) -> Vec<Event> {
         std::iter::from_fn(|| self.events.try_next()).collect()
     }
 
@@ -119,14 +119,14 @@ fn last_frame(device: &TestDevice) -> Vec<f32> {
 
 /// Ends the test if `applied` would wait for ever.
 #[track_caller]
-fn end(applied: Applied) -> Result<ChangeResult, ApplyError> {
+fn finished_result(applied: Applied) -> Result<ChangeResult, ApplyError> {
     assert!(applied.is_finished());
     applied.wait()
 }
 
 /// Ends the test if there would be no event for ever.
 #[track_caller]
-fn wait(events: &mut Events<Event>) -> Option<Event> {
+fn next_event(events: &mut Events<Event>) -> Option<Event> {
     let end = std::time::Instant::now() + 20 * SECOND;
     while std::time::Instant::now() < end {
         if events.is_closed() {
@@ -141,7 +141,7 @@ fn wait(events: &mut Events<Event>) -> Option<Event> {
 }
 
 /// The names of what happened, with the device or the reason.
-fn names(events: &[Event]) -> Vec<String> {
+fn describe_events(events: &[Event]) -> Vec<String> {
     let name = |event: &Event| match event {
         Event::OutputRunning {
             device,
@@ -167,7 +167,7 @@ fn a_patch_is_heard_on_the_device() {
     let applied = test.play(2.0);
     test.start();
     assert!(test.poll().unwrap() <= Duration::from_millis(2));
-    assert_eq!(names(&test.events()), ["running speakers"]);
+    assert_eq!(describe_events(&test.take_events()), ["running speakers"]);
     let OutputState::Running {
         device,
         is_fallback,
@@ -183,7 +183,7 @@ fn a_patch_is_heard_on_the_device() {
     assert_eq!(last_frame(&speakers), [2.0; 2]);
     assert!(!applied.is_finished());
     let next = test.poll().unwrap();
-    assert_eq!(end(applied).unwrap(), ChangeResult::Applied);
+    assert_eq!(finished_result(applied).unwrap(), ChangeResult::Applied);
     assert!(next > Duration::from_millis(10), "nothing is on its way");
     let controls = test.session().controls(level(1)).unwrap();
     controls.now().level.store(Gain::new(3.0));
@@ -209,7 +209,7 @@ fn the_transport_follows_the_device_between_two_polls() {
     assert_eq!(transport.position().beat, Beat::new(1.0));
     assert!(!playing.is_finished());
     test.poll();
-    assert_eq!(end(playing).unwrap(), ChangeResult::Applied);
+    assert_eq!(finished_result(playing).unwrap(), ChangeResult::Applied);
 }
 
 #[test]
@@ -226,12 +226,12 @@ fn a_lost_device_is_replaced_and_the_song_goes_on() {
     headphones.render(24_000);
     let before = transport.position();
 
-    test.list(&[&speakers]);
+    test.set_devices(&[&speakers]);
     headphones.unplug();
     test.start();
     let lost = "lost: the device failed";
     assert_eq!(
-        names(&test.events()),
+        describe_events(&test.take_events()),
         ["running headphones", lost, "running speakers"]
     );
     assert_eq!(headphones.opened_output(), None);
@@ -249,24 +249,33 @@ fn without_a_device_nobody_waits_and_the_patch_is_heard_later() {
     let transport = test.session().transport();
     let playing = transport.play(At::NextBlock).unwrap();
     let next = test.poll().unwrap();
-    assert_eq!(end(applied).unwrap(), ChangeResult::NotHeard);
-    assert_eq!(end(playing).unwrap(), ChangeResult::NotHeard);
+    assert_eq!(finished_result(applied).unwrap(), ChangeResult::NotHeard);
+    assert_eq!(finished_result(playing).unwrap(), ChangeResult::NotHeard);
     // A command that is given now is answered soon, too.
     assert_eq!(next, Duration::from_millis(50));
     let meter = transport.set_meter(MeterMap::default(), At::Frame(Frame::new(9_999)));
-    assert_eq!(names(&test.events()), ["lost: there is no device"]);
+    assert_eq!(
+        describe_events(&test.take_events()),
+        ["lost: there is no device"]
+    );
     let state = test.session().output_state();
     let is_lost =
         matches!(state, OutputState::Lost { error, .. } if error == ConnectionError::NoDevice);
     assert!(is_lost);
     test.run(3 * SECOND);
-    assert!(test.events().is_empty(), "the same reason is reported once");
-    assert_eq!(end(meter.unwrap()).unwrap(), ChangeResult::NotHeard);
+    assert!(
+        test.take_events().is_empty(),
+        "the same reason is reported once"
+    );
+    assert_eq!(
+        finished_result(meter.unwrap()).unwrap(),
+        ChangeResult::NotHeard
+    );
 
     let speakers = device("speakers");
-    test.list(&[&speakers]);
+    test.set_devices(&[&speakers]);
     test.run(3 * SECOND);
-    assert_eq!(names(&test.events()), ["running speakers"]);
+    assert_eq!(describe_events(&test.take_events()), ["running speakers"]);
     assert_eq!(last_frame(&speakers), [2.0; 2]);
     let state = transport.position().state;
     assert_eq!(state, PlayState::Playing);
@@ -280,10 +289,10 @@ fn the_first_sound_of_a_new_device_is_the_last_patch() {
     test.poll();
     let last = test.play(3.0);
     test.poll();
-    assert_eq!(end(first).unwrap(), ChangeResult::NotHeard);
-    assert_eq!(end(last).unwrap(), ChangeResult::NotHeard);
+    assert_eq!(finished_result(first).unwrap(), ChangeResult::NotHeard);
+    assert_eq!(finished_result(last).unwrap(), ChangeResult::NotHeard);
     let speakers = device("speakers");
-    test.list(&[&speakers]);
+    test.set_devices(&[&speakers]);
     test.now += 2 * SECOND;
     test.start();
     assert_eq!(last_frame(&speakers), [3.0; 2]);
@@ -302,10 +311,10 @@ fn a_device_that_never_asks_for_sound_lets_nobody_wait() {
         test.now += SECOND;
         test.poll();
     }
-    assert_eq!(end(applied).unwrap(), ChangeResult::NotHeard);
-    assert_eq!(end(playing).unwrap(), ChangeResult::NotHeard);
+    assert_eq!(finished_result(applied).unwrap(), ChangeResult::NotHeard);
+    assert_eq!(finished_result(playing).unwrap(), ChangeResult::NotHeard);
     assert_eq!(
-        names(&test.events()),
+        describe_events(&test.take_events()),
         ["running speakers", "lost: the device has stopped"]
     );
 }
@@ -319,11 +328,11 @@ fn changes_that_a_lost_device_did_not_play_end_even_if_another_one_takes_over() 
     let applied = test.play(2.0);
     let playing = test.session().transport().play(At::NextBlock).unwrap();
     test.start();
-    test.list(&[&speakers]);
+    test.set_devices(&[&speakers]);
     headphones.unplug();
     test.poll();
-    assert_eq!(end(applied).unwrap(), ChangeResult::NotHeard);
-    assert_eq!(end(playing).unwrap(), ChangeResult::NotHeard);
+    assert_eq!(finished_result(applied).unwrap(), ChangeResult::NotHeard);
+    assert_eq!(finished_result(playing).unwrap(), ChangeResult::NotHeard);
     test.start();
     assert_eq!(last_frame(&speakers), [2.0; 2]);
 }
@@ -339,11 +348,11 @@ fn changes_that_a_lost_device_played_were_heard() {
     speakers.render(480);
     speakers.render(4_800);
     assert!(!applied.is_finished() && !playing.is_finished());
-    test.list(&[]);
+    test.set_devices(&[]);
     speakers.unplug();
     test.poll();
-    assert_eq!(end(applied).unwrap(), ChangeResult::Applied);
-    assert_eq!(end(playing).unwrap(), ChangeResult::Applied);
+    assert_eq!(finished_result(applied).unwrap(), ChangeResult::Applied);
+    assert_eq!(finished_result(playing).unwrap(), ChangeResult::Applied);
 }
 
 /// What waits is heard on the next device, so it does not end in between.
@@ -367,8 +376,8 @@ fn a_change_of_the_device_ends_no_change() {
     speakers.render(FADE);
     speakers.render(FADE);
     test.poll();
-    assert_eq!(end(applied).unwrap(), ChangeResult::Applied);
-    assert_eq!(end(stop).unwrap(), ChangeResult::Applied);
+    assert_eq!(finished_result(applied).unwrap(), ChangeResult::Applied);
+    assert_eq!(finished_result(stop).unwrap(), ChangeResult::Applied);
 }
 
 /// The session waits for the function that finds the devices, so that one cannot wait for the
@@ -447,9 +456,12 @@ fn a_function_that_waits_for_the_session_finds_nothing_instead() {
 fn a_function_that_panics_does_not_end_the_session() {
     let panics = Arc::new(AtomicBool::new(true));
     let speakers = device("speakers");
-    let (find, found) = (Arc::clone(&panics), speakers.clone());
+    let (is_panicking, found) = (Arc::clone(&panics), speakers.clone());
     let builder = Session::builder().output_devices(move || {
-        assert!(!find.load(Ordering::Relaxed), "in the function of the app");
+        assert!(
+            !is_panicking.load(Ordering::Relaxed),
+            "in the function of the app"
+        );
         [found.clone()]
     });
     let (session, mut driver) = builder.build::<TestId>().unwrap();
@@ -468,10 +480,10 @@ fn a_notice_does_not_stop_the_sound() {
     let speakers = device("speakers");
     let mut test = TestSession::new(&[&speakers]);
     test.start();
-    test.events();
+    test.take_events();
     speakers.report(DeviceErrorKind::Moved);
     test.poll();
-    let events = test.events();
+    let events = test.take_events();
     assert!(
         matches!(&events[..], [Event::OutputNotice(error)] if error.kind() == DeviceErrorKind::Moved)
     );
@@ -491,7 +503,7 @@ fn the_user_can_choose_another_device() {
     assert_eq!(test.session().output_config(), choice);
     test.run(SECOND);
     assert_eq!(
-        names(&test.events()),
+        describe_events(&test.take_events()),
         ["running speakers", "running headphones"]
     );
     assert_eq!(last_frame(&headphones), [2.0; 2]);
@@ -503,7 +515,7 @@ fn the_user_can_choose_another_device() {
     assert_eq!(headphones.open_count(), 1);
     test.session().set_output(OutputConfig::default());
     test.run(SECOND);
-    assert_eq!(names(&test.events()), ["running speakers"]);
+    assert_eq!(describe_events(&test.take_events()), ["running speakers"]);
 }
 
 #[test]
@@ -511,17 +523,18 @@ fn another_device_plays_while_the_chosen_one_is_missing() {
     let speakers = device("speakers");
     let headphones = device("headphones");
     let choice = OutputConfig::device(headphones.id());
-    let mut test = TestSession::with(&[&speakers], Session::builder().output(choice.clone()));
+    let mut test =
+        TestSession::with_builder(&[&speakers], Session::builder().output(choice.clone()));
     test.run(SECOND);
     let state = test.session().output_state();
     let is_instead = matches!(state, OutputState::Running { is_fallback, .. } if is_fallback);
     assert!(is_instead);
-    test.list(&[&speakers, &headphones]);
+    test.set_devices(&[&speakers, &headphones]);
     test.run(3 * SECOND);
-    test.list(&[&speakers]);
+    test.set_devices(&[&speakers]);
     headphones.unplug();
     test.run(SECOND);
-    let events = names(&test.events());
+    let events = describe_events(&test.take_events());
     let lost = "lost: the device failed";
     let instead = "running speakers instead";
     assert_eq!(events, [instead, "running headphones", lost, instead]);
@@ -535,11 +548,11 @@ fn the_reason_is_told_when_the_chosen_device_does_not_open() {
     headphones.refuse_to_open(DeviceErrorKind::Busy);
     let choice = OutputConfig::device(headphones.id());
     let builder = Session::builder().output(choice);
-    let mut test = TestSession::with(&[&speakers, &headphones], builder);
+    let mut test = TestSession::with_builder(&[&speakers, &headphones], builder);
     test.run(SECOND);
-    let events = test.events();
+    let events = test.take_events();
     assert_eq!(
-        names(&events),
+        describe_events(&events),
         ["not opened headphones", "running speakers instead"]
     );
     let Event::OutputNotOpened { id, error, .. } = &events[0] else {
@@ -553,7 +566,7 @@ fn the_reason_is_told_when_the_chosen_device_does_not_open() {
     headphones.refuse_to_open(None);
     test.session().reopen_output();
     test.run(SECOND);
-    assert_eq!(names(&test.events()), ["running headphones"]);
+    assert_eq!(describe_events(&test.take_events()), ["running headphones"]);
 }
 
 #[test]
@@ -564,14 +577,20 @@ fn without_a_fallback_only_the_chosen_device_plays() {
     let mut test = TestSession::new(&[&speakers]);
     test.session().set_output(choice.clone());
     test.run(SECOND);
-    assert_eq!(names(&test.events()), ["running speakers instead"]);
+    assert_eq!(
+        describe_events(&test.take_events()),
+        ["running speakers instead"]
+    );
     test.session().set_output(choice.without_fallback());
     test.run(SECOND);
-    assert_eq!(names(&test.events()), ["lost: there is no device"]);
+    assert_eq!(
+        describe_events(&test.take_events()),
+        ["lost: there is no device"]
+    );
     assert_eq!(speakers.opened_output(), None);
-    test.list(&[&speakers, &headphones]);
+    test.set_devices(&[&speakers, &headphones]);
     test.run(3 * SECOND);
-    assert_eq!(names(&test.events()), ["running headphones"]);
+    assert_eq!(describe_events(&test.take_events()), ["running headphones"]);
 }
 
 #[test]
@@ -594,7 +613,7 @@ fn a_device_without_the_rate_of_the_session_plays_the_same() {
     let mut test = TestSession::new(&[&other]);
     test.play(2.0);
     test.start();
-    let events = test.events();
+    let events = test.take_events();
     let [Event::OutputRunning { device, .. }] = &events[..] else {
         panic!("{events:?}")
     };
@@ -619,14 +638,14 @@ fn a_device_without_the_rate_of_the_session_plays_the_same() {
     test.session().set_output(exact.clone());
     test.run(SECOND);
     assert_eq!(
-        names(&test.events()),
+        describe_events(&test.take_events()),
         ["lost: the device has 44100 Hz, and the graph 48000 Hz"]
     );
     // A session with the rate of the device needs no conversion.
     let builder = Session::builder().sample_rate(low).output(exact);
-    let mut test = TestSession::with(&[&other], builder);
+    let mut test = TestSession::with_builder(&[&other], builder);
     test.start();
-    assert_eq!(names(&test.events()), ["running other"]);
+    assert_eq!(describe_events(&test.take_events()), ["running other"]);
 }
 
 #[test]
@@ -636,7 +655,7 @@ fn the_app_can_choose_the_buffer_size_and_the_channels() {
     let config = OutputConfig::default()
         .buffer_size(Samples::new(64))
         .channels([2, 3]);
-    let mut test = TestSession::with(&[&interface], Session::builder().output(config));
+    let mut test = TestSession::with_builder(&[&interface], Session::builder().output(config));
     let patch = (
         numbers_node(1, ChannelMap::STEREO),
         wire(numbers(1), Speakers),
@@ -648,7 +667,8 @@ fn the_app_can_choose_the_buffer_size_and_the_channels() {
     assert_eq!(last_frame(&interface), [0.0, 0.0, 1.0, 2.0]);
 
     let max_block = tutti_session::tutti_graph::MaxBlock::new(Samples::new(128)).unwrap();
-    let mut test = TestSession::with(&[&interface], Session::builder().max_block(max_block));
+    let mut test =
+        TestSession::with_builder(&[&interface], Session::builder().max_block(max_block));
     test.start();
     let buffer_size = interface.opened_output().unwrap().buffer_size;
     assert_eq!(buffer_size, Some(Samples::new(128)));
@@ -660,7 +680,8 @@ fn the_app_can_choose_the_buffer_size_and_the_channels() {
 fn another_fallback_does_not_interrupt_the_sound() {
     let speakers = device("speakers");
     for choice in [OutputConfig::default(), OutputConfig::device(speakers.id())] {
-        let mut test = TestSession::with(&[&speakers], Session::builder().output(choice.clone()));
+        let mut test =
+            TestSession::with_builder(&[&speakers], Session::builder().output(choice.clone()));
         test.run(SECOND);
         let open_count = speakers.open_count();
         test.session().set_output(choice.clone().without_fallback());
@@ -668,7 +689,7 @@ fn another_fallback_does_not_interrupt_the_sound() {
         test.session().set_output(choice);
         test.run(SECOND);
         assert_eq!(speakers.open_count(), open_count);
-        assert_eq!(names(&test.events()), ["running speakers"]);
+        assert_eq!(describe_events(&test.take_events()), ["running speakers"]);
     }
 }
 
@@ -677,7 +698,8 @@ fn another_fallback_does_not_interrupt_the_sound() {
 fn an_offset_that_is_no_number_is_left_out() {
     let speakers = device("speakers");
     let invalid = OutputConfig::default().latency_offset(Seconds::new(f64::NAN));
-    let mut test = TestSession::with(&[&speakers], Session::builder().output(invalid.clone()));
+    let mut test =
+        TestSession::with_builder(&[&speakers], Session::builder().output(invalid.clone()));
     test.session().set_output(invalid);
     test.run(SECOND);
     assert_eq!(speakers.open_count(), 1);
@@ -691,12 +713,12 @@ fn a_device_that_is_listed_twice_is_one() {
     let headphones = device("headphones");
     let choice = OutputConfig::device(speakers.id());
     let devices = [&headphones, &speakers, &headphones, &speakers];
-    let mut test = TestSession::with(&devices, Session::builder().output(choice));
+    let mut test = TestSession::with_builder(&devices, Session::builder().output(choice));
     test.run(5 * SECOND);
-    assert_eq!(names(&test.events()), ["running speakers"]);
+    assert_eq!(describe_events(&test.take_events()), ["running speakers"]);
     test.session().set_output(OutputConfig::default());
     test.run(5 * SECOND);
-    assert_eq!(names(&test.events()), ["running headphones"]);
+    assert_eq!(describe_events(&test.take_events()), ["running headphones"]);
     assert_eq!((speakers.open_count(), headphones.open_count()), (1, 1));
 }
 
@@ -713,7 +735,7 @@ fn the_last_of_two_choices_counts() {
     test.session()
         .set_output(OutputConfig::device(speakers.id()));
     test.run(SECOND);
-    let events = names(&test.events());
+    let events = describe_events(&test.take_events());
     assert_eq!(events, ["running speakers", "running speakers"]);
     assert_eq!(headphones.open_count(), 0);
 }
@@ -723,8 +745,12 @@ fn the_last_of_two_choices_counts() {
 fn the_state_says_that_the_next_device_is_being_opened() {
     let speakers = device("speakers");
     let states = Arc::new(Mutex::new(Vec::new()));
-    let shared: Arc<Mutex<Option<Session<TestId>>>> = Arc::default();
-    let (found, seen, session) = (speakers.clone(), Arc::clone(&states), Arc::clone(&shared));
+    let session_for_search: Arc<Mutex<Option<Session<TestId>>>> = Arc::default();
+    let (found, seen, session) = (
+        speakers.clone(),
+        Arc::clone(&states),
+        Arc::clone(&session_for_search),
+    );
     let builder = Session::builder().output_devices(move || {
         if let Some(session) = &*session.lock().unwrap() {
             seen.lock().unwrap().push(session.output_state());
@@ -733,7 +759,7 @@ fn the_state_says_that_the_next_device_is_being_opened() {
     });
     let (session, mut driver) = builder.build().unwrap();
     let now = Instant::now();
-    *shared.lock().unwrap() = Some(session.clone());
+    *session_for_search.lock().unwrap() = Some(session.clone());
     driver.poll(now);
     driver.poll(now);
     speakers.render(FADE);
@@ -751,7 +777,7 @@ fn the_state_says_that_the_next_device_is_being_opened() {
     }
     let states = states.lock().unwrap();
     assert!(matches!(states[0], OutputState::Lost { .. }), "{states:?}");
-    *shared.lock().unwrap() = None;
+    *session_for_search.lock().unwrap() = None;
 }
 
 /// It corrects only a number, so the sound need not stop.
@@ -778,7 +804,7 @@ fn more_channels_than_the_speakers_stay_silent() {
     test.start();
     assert_eq!(last_frame(&wide), [2.0, 2.0, 0.0, 0.0]);
     let narrow = device("narrow").with_channels(ChannelMap::MONO);
-    test.list(&[&narrow]);
+    test.set_devices(&[&narrow]);
     wide.unplug();
     test.start();
     assert_eq!(last_frame(&narrow), [2.0]);
@@ -797,7 +823,10 @@ fn the_sound_ends_with_the_last_session() {
     drop(test.driver);
     assert_eq!(speakers.opened_output(), None);
     assert!(test.events.is_closed());
-    assert_eq!(names(&[test.events.wait().unwrap()]), ["running speakers"]);
+    assert_eq!(
+        describe_events(&[test.events.wait().unwrap()]),
+        ["running speakers"]
+    );
     assert_eq!(test.events.wait(), None);
 }
 
@@ -816,11 +845,11 @@ fn a_session_whose_driver_is_dropped_is_closed() {
     let session = test.session.take().unwrap();
     drop(test.driver);
     assert_eq!(speakers.opened_output(), None);
-    assert!(matches!(end(applied), Err(ApplyError::Closed)));
+    assert!(matches!(finished_result(applied), Err(ApplyError::Closed)));
     assert_eq!(session.output_state(), OutputState::Closed);
     assert!(session.events().is_closed());
     let late = session.patch(level_node(1, 1.0)).unwrap().applied;
-    assert!(matches!(end(late), Err(ApplyError::Closed)));
+    assert!(matches!(finished_result(late), Err(ApplyError::Closed)));
     assert_eq!(transport.position().beat, position.beat);
 }
 
@@ -834,14 +863,17 @@ fn a_device_that_is_never_closed_ends_the_session() {
     speakers.unplug();
     assert_eq!(test.poll(), None);
     let ended = "ended: the system did not close the device";
-    assert_eq!(names(&test.events()), ["running speakers", ended]);
+    assert_eq!(
+        describe_events(&test.take_events()),
+        ["running speakers", ended]
+    );
     assert!(test.events.is_closed());
     test.session().reopen_output();
     assert_eq!(test.poll(), None);
     let state = test.session().output_state();
     assert!(matches!(state, OutputState::Ended { .. }));
     let late = test.play(2.0);
-    assert!(matches!(end(late), Err(ApplyError::Closed)));
+    assert!(matches!(finished_result(late), Err(ApplyError::Closed)));
 }
 
 #[test]
@@ -860,7 +892,7 @@ fn every_listener_has_its_own_events_and_counts_the_lost_ones() {
     }
     // The first list has the start of the device on top.
     assert_eq!((test.events.lost(), late.lost()), (1, 0));
-    assert_eq!(test.events().len(), Events::<Event>::CAPACITY);
+    assert_eq!(test.take_events().len(), Events::<Event>::CAPACITY);
     let next = pin!(late.next()).poll(&mut context);
     assert!(matches!(next, Poll::Ready(Some(Event::OutputNotice(_)))));
 }
@@ -876,7 +908,7 @@ fn a_started_session_runs_by_itself() {
     let mut events = session.events();
     if !matches!(session.output_state(), OutputState::Running { .. }) {
         assert!(matches!(
-            wait(&mut events),
+            next_event(&mut events),
             Some(Event::OutputRunning { .. })
         ));
     }
@@ -888,11 +920,11 @@ fn a_started_session_runs_by_itself() {
         speakers.render(64);
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert_eq!(end(applied).unwrap(), ChangeResult::Applied);
+    assert_eq!(finished_result(applied).unwrap(), ChangeResult::Applied);
     assert_eq!(last_frame(&speakers), [2.0; 2]);
     let mut events = session.events();
     drop(session);
-    assert_eq!(wait(&mut events), None);
+    assert_eq!(next_event(&mut events), None);
 }
 
 struct RunInWake<F>(F);
@@ -942,10 +974,10 @@ fn code_of_the_app_in_a_wake_can_use_the_session() {
 #[test]
 fn a_command_during_a_change_of_the_device_starts_at_the_next_frame() {
     let speakers = device("speakers");
-    let command = Arc::new(Mutex::new(None::<TransportControls>));
-    let (found, taken) = (speakers.clone(), Arc::clone(&command));
+    let transport_for_search = Arc::new(Mutex::new(None::<TransportControls>));
+    let (found, search_transport) = (speakers.clone(), Arc::clone(&transport_for_search));
     let builder = Session::builder().output_devices(move || {
-        if let Some(transport) = taken.lock().unwrap().take() {
+        if let Some(transport) = search_transport.lock().unwrap().take() {
             transport.play(At::NextBlock).unwrap();
         }
         [found.clone()]
@@ -955,7 +987,7 @@ fn a_command_during_a_change_of_the_device_starts_at_the_next_frame() {
     driver.poll(now);
     driver.poll(now);
     speakers.render(48_000);
-    *command.lock().unwrap() = Some(session.transport());
+    *transport_for_search.lock().unwrap() = Some(session.transport());
     speakers.report(DeviceErrorKind::Invalidated);
     for _ in 0..3 {
         driver.poll(now);
@@ -972,13 +1004,16 @@ fn a_device_that_does_not_play_is_tried_again() {
     let mut test = TestSession::new(&[&speakers]);
     let applied = test.play(2.0);
     test.start();
-    assert_eq!(end(applied).unwrap(), ChangeResult::NotHeard);
-    assert_eq!(names(&test.events()), ["lost: the device failed"]);
+    assert_eq!(finished_result(applied).unwrap(), ChangeResult::NotHeard);
+    assert_eq!(
+        describe_events(&test.take_events()),
+        ["lost: the device failed"]
+    );
     assert_eq!(speakers.opened_output(), None);
     speakers.refuse_to_play(None);
     test.now += SECOND;
     test.start();
-    assert_eq!(names(&test.events()), ["running speakers"]);
+    assert_eq!(describe_events(&test.take_events()), ["running speakers"]);
     assert_eq!(last_frame(&speakers), [2.0; 2]);
 }
 
@@ -987,29 +1022,32 @@ fn a_device_that_does_not_play_is_tried_again() {
 fn an_unknown_id_plays_on_the_default_device() {
     let speakers = device("speakers");
     let choice = OutputConfig::device(DeviceId::new("gone"));
-    let mut test = TestSession::with(&[&speakers], Session::builder().output(choice));
+    let mut test = TestSession::with_builder(&[&speakers], Session::builder().output(choice));
     test.start();
-    assert_eq!(names(&test.events()), ["running speakers instead"]);
+    assert_eq!(
+        describe_events(&test.take_events()),
+        ["running speakers instead"]
+    );
 }
 
 /// Speakers in this order.
-fn speakers<const N: usize>(list: [Speaker; N]) -> ChannelMap {
+fn speaker_map<const N: usize>(list: [Speaker; N]) -> ChannelMap {
     SpeakerArrangement::new(list).unwrap().into()
 }
 
 /// Opens a device with the channels `of_device` for speakers with `channels`, which have the values 1, 2
 /// and so on, and returns one frame of it.
-fn frame(channels: ChannelMap, of_device: ChannelMap) -> Vec<f32> {
+fn play_one_frame(channels: ChannelMap, of_device: ChannelMap) -> Vec<f32> {
     let device = device("device").with_channels(of_device);
-    let mut test = TestSession::with(&[&device], Session::builder().speakers(channels));
+    let mut test = TestSession::with_builder(&[&device], Session::builder().speakers(channels));
     let patch = (numbers_node(1, channels), wire(numbers(1), Speakers));
     test.session().patch(patch).unwrap();
     test.start();
-    assert_eq!(names(&test.events()), ["running device"]);
+    assert_eq!(describe_events(&test.take_events()), ["running device"]);
     last_frame(&device)
 }
 
-fn close(frame: &[f32], expected: &[f32]) {
+fn assert_close(frame: &[f32], expected: &[f32]) {
     let mut pairs = frame.iter().zip(expected);
     let is_close = pairs.all(|(a, b)| (a - b).abs() < 1e-5);
     assert!(
@@ -1019,13 +1057,19 @@ fn close(frame: &[f32], expected: &[f32]) {
 }
 
 /// The level at which BS.775 adds a channel to another one.
-const HALF: f32 = std::f32::consts::FRAC_1_SQRT_2;
+const MINUS_3_DB: f32 = std::f32::consts::FRAC_1_SQRT_2;
 
 #[test]
 fn a_device_with_the_same_speakers_plays_them_straight() {
-    assert_eq!(frame(ChannelMap::STEREO, ChannelMap::STEREO), [1.0, 2.0]);
+    assert_eq!(
+        play_one_frame(ChannelMap::STEREO, ChannelMap::STEREO),
+        [1.0, 2.0]
+    );
     let surround = SoundSystem::Surround51.into();
-    assert_eq!(frame(surround, surround), [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    assert_eq!(
+        play_one_frame(surround, surround),
+        [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    );
 }
 
 /// Not by their numbers: the third channel is the centre on one system, and the back left on another.
@@ -1042,15 +1086,24 @@ fn each_channel_finds_its_speaker() {
         FrontCenter,
         LowFrequency,
     ];
-    let alsa = speakers(alsa);
+    let alsa = speaker_map(alsa);
     let quad = SoundSystem::Quad.into();
     let surround = SoundSystem::Surround51.into();
     // The sides are the back where a device has only one of the two pairs.
-    assert_eq!(frame(surround, alsa), [1.0, 2.0, 5.0, 6.0, 3.0, 4.0]);
-    assert_eq!(frame(quad, alsa), [1.0, 2.0, 3.0, 4.0, 0.0, 0.0]);
-    assert_eq!(frame(quad, surround), [1.0, 2.0, 0.0, 0.0, 3.0, 4.0]);
+    assert_eq!(
+        play_one_frame(surround, alsa),
+        [1.0, 2.0, 5.0, 6.0, 3.0, 4.0]
+    );
+    assert_eq!(play_one_frame(quad, alsa), [1.0, 2.0, 3.0, 4.0, 0.0, 0.0]);
+    assert_eq!(
+        play_one_frame(quad, surround),
+        [1.0, 2.0, 0.0, 0.0, 3.0, 4.0]
+    );
     let without_low = SoundSystem::Surround50.into();
-    assert_eq!(frame(without_low, surround), [1.0, 2.0, 3.0, 0.0, 4.0, 5.0]);
+    assert_eq!(
+        play_one_frame(without_low, surround),
+        [1.0, 2.0, 3.0, 0.0, 4.0, 5.0]
+    );
 
     // Windows with 7.1 has the back before the sides.
     let eight = [
@@ -1063,17 +1116,20 @@ fn each_channel_finds_its_speaker() {
         SideLeft,
         SideRight,
     ];
-    let found = frame(SoundSystem::Surround71.into(), speakers(eight));
+    let found = play_one_frame(SoundSystem::Surround71.into(), speaker_map(eight));
     assert_eq!(found, [1.0, 2.0, 3.0, 4.0, 7.0, 8.0, 5.0, 6.0]);
 
     // As many channels, in another order.
-    let swapped = speakers([FrontRight, FrontLeft]);
-    assert_eq!(frame(swapped, ChannelMap::STEREO), [2.0, 1.0]);
-    assert_eq!(frame(ChannelMap::STEREO, swapped), [2.0, 1.0]);
+    let swapped = speaker_map([FrontRight, FrontLeft]);
+    assert_eq!(play_one_frame(swapped, ChannelMap::STEREO), [2.0, 1.0]);
+    assert_eq!(play_one_frame(ChannelMap::STEREO, swapped), [2.0, 1.0]);
 
     // Mono plays on both front speakers, wherever they are.
-    let centre_first = speakers([FrontCenter, FrontLeft, FrontRight]);
-    assert_eq!(frame(ChannelMap::MONO, centre_first), [0.0, 1.0, 1.0]);
+    let centre_first = speaker_map([FrontCenter, FrontLeft, FrontRight]);
+    assert_eq!(
+        play_one_frame(ChannelMap::MONO, centre_first),
+        [0.0, 1.0, 1.0]
+    );
 }
 
 /// A speaker that the device does not have plays on others, even if the device has as many channels.
@@ -1081,35 +1137,50 @@ fn each_channel_finds_its_speaker() {
 fn a_missing_speaker_is_mixed_into_the_others() {
     use Speaker::{BackCenter, FrontCenter, FrontLeft, FrontRight};
     let quad = SoundSystem::Quad.into();
-    let front = speakers([FrontLeft, FrontRight, FrontCenter]);
-    let centre = HALF * 3.0;
-    close(&frame(front, quad), &[1.0 + centre, 2.0 + centre, 0.0, 0.0]);
+    let front = speaker_map([FrontLeft, FrontRight, FrontCenter]);
+    let centre = MINUS_3_DB * 3.0;
+    assert_close(
+        &play_one_frame(front, quad),
+        &[1.0 + centre, 2.0 + centre, 0.0, 0.0],
+    );
     // Left, centre and right, and one at the back.
-    let around = speakers([FrontLeft, FrontRight, FrontCenter, BackCenter]);
-    let back = HALF * 4.0;
+    let around = speaker_map([FrontLeft, FrontRight, FrontCenter, BackCenter]);
+    let back = MINUS_3_DB * 4.0;
     let expected = [1.0 + centre, 2.0 + centre, back, back];
-    close(&frame(around, quad), &expected);
+    assert_close(&play_one_frame(around, quad), &expected);
     // On a wider device, only the one at the back is missing.
     let expected = [1.0, 2.0, 3.0, 0.0, back, back];
-    close(&frame(around, SoundSystem::Surround51.into()), &expected);
+    assert_close(
+        &play_one_frame(around, SoundSystem::Surround51.into()),
+        &expected,
+    );
 }
 
 #[test]
 fn a_device_with_fewer_channels_plays_all_of_the_sound() {
-    assert_eq!(frame(ChannelMap::STEREO, ChannelMap::MONO), [1.5]);
+    assert_eq!(play_one_frame(ChannelMap::STEREO, ChannelMap::MONO), [1.5]);
     // Left, right, centre, low frequencies, and the sides, by ITU-R BS.775.
     let surround = SoundSystem::Surround51.into();
-    let (left, right) = (1.0 + HALF * (3.0 + 5.0), 2.0 + HALF * (3.0 + 6.0));
-    close(&frame(surround, ChannelMap::STEREO), &[left, right]);
-    close(&frame(surround, ChannelMap::MONO), &[HALF * (left + right)]);
+    let (left, right) = (
+        1.0 + MINUS_3_DB * (3.0 + 5.0),
+        2.0 + MINUS_3_DB * (3.0 + 6.0),
+    );
+    assert_close(
+        &play_one_frame(surround, ChannelMap::STEREO),
+        &[left, right],
+    );
+    assert_close(
+        &play_one_frame(surround, ChannelMap::MONO),
+        &[MINUS_3_DB * (left + right)],
+    );
     // The sides of 5.1 are the back of quad.
-    close(
-        &frame(surround, SoundSystem::Quad.into()),
-        &[1.0 + HALF * 3.0, 2.0 + HALF * 3.0, 5.0, 6.0],
+    assert_close(
+        &play_one_frame(surround, SoundSystem::Quad.into()),
+        &[1.0 + MINUS_3_DB * 3.0, 2.0 + MINUS_3_DB * 3.0, 5.0, 6.0],
     );
     // From 7.1, the front stays as it is, and the back goes to the sides.
-    let found = frame(SoundSystem::Surround71.into(), surround);
-    close(&found[..4], &[1.0, 2.0, 3.0, 4.0]);
+    let found = play_one_frame(SoundSystem::Surround71.into(), surround);
+    assert_close(&found[..4], &[1.0, 2.0, 3.0, 4.0]);
     assert!(found[4] > 5.0 && found[5] > 6.0, "{found:?}");
 }
 
@@ -1117,24 +1188,33 @@ fn a_device_with_fewer_channels_plays_all_of_the_sound() {
 #[test]
 fn numbered_channels_play_in_order_and_are_not_mixed() {
     let numbered = |count| ChannelMap::Discrete(ChannelCount::from_count(count));
-    assert_eq!(frame(numbered(4), numbered(4)), [1.0, 2.0, 3.0, 4.0]);
+    assert_eq!(
+        play_one_frame(numbered(4), numbered(4)),
+        [1.0, 2.0, 3.0, 4.0]
+    );
     let surround = SoundSystem::Surround51.into();
-    assert_eq!(frame(numbered(3), surround), [1.0, 2.0, 3.0, 0.0, 0.0, 0.0]);
+    assert_eq!(
+        play_one_frame(numbered(3), surround),
+        [1.0, 2.0, 3.0, 0.0, 0.0, 0.0]
+    );
     let quad = SoundSystem::Quad.into();
-    assert_eq!(frame(quad, numbered(5)), [1.0, 2.0, 3.0, 4.0, 0.0]);
-    assert_eq!(frame(ChannelMap::MONO, numbered(3)), [1.0, 1.0, 0.0]);
+    assert_eq!(play_one_frame(quad, numbered(5)), [1.0, 2.0, 3.0, 4.0, 0.0]);
+    assert_eq!(
+        play_one_frame(ChannelMap::MONO, numbered(3)),
+        [1.0, 1.0, 0.0]
+    );
     // Speakers with names can be mixed for it all the same.
-    assert_eq!(frame(surround, numbered(4)).len(), 4);
+    assert_eq!(play_one_frame(surround, numbered(4)).len(), 4);
 
     let narrow = device("narrow");
-    let mut test = TestSession::with(&[&narrow], Session::builder().speakers(numbered(4)));
+    let mut test = TestSession::with_builder(&[&narrow], Session::builder().speakers(numbered(4)));
     test.poll();
     let refused = "lost: the device has 2 channels, which do not fit the graph's 4";
-    assert_eq!(names(&test.events()), [refused]);
+    assert_eq!(describe_events(&test.take_events()), [refused]);
 }
 
 /// The speakers of a layout.
-fn listed(channels: &ChannelMap) -> &[Speaker] {
+fn speaker_list(channels: &ChannelMap) -> &[Speaker] {
     let ChannelMap::Speakers(speakers) = channels else {
         panic!("{channels:?} has no speakers");
     };
@@ -1145,36 +1225,36 @@ fn listed(channels: &ChannelMap) -> &[Speaker] {
 fn is_filled(channels: ChannelMap, speaker: Speaker) -> bool {
     // Mono plays on these two, and not in the centre.
     let is_front = matches!(speaker, Speaker::FrontLeft | Speaker::FrontRight);
-    is_front || (channels != ChannelMap::MONO && listed(&channels).contains(&speaker))
+    is_front || (channels != ChannelMap::MONO && speaker_list(&channels).contains(&speaker))
 }
 
 /// A mono signal takes its own way to the speakers, which has to end in the mix too.
 #[test]
 fn a_mono_signal_is_mixed_down_too() {
     let device = device("device").with_channels(ChannelMap::MONO);
-    let mut test = TestSession::with(&[&device], Session::builder());
+    let mut test = TestSession::with_builder(&[&device], Session::builder());
     let patch = (
         numbers_node(1, ChannelMap::MONO),
         wire(numbers(1), Speakers),
     );
     test.session().patch(patch).unwrap();
     test.start();
-    close(&last_frame(&device), &[1.0]);
+    assert_close(&last_frame(&device), &[1.0]);
 }
 
 /// Several channels can be of no speaker, and none of them is another one's.
 #[test]
 fn channels_without_a_speaker_play_in_order() {
-    let unassigned = speakers([Speaker::Unassigned, Speaker::Unassigned]);
-    assert_eq!(frame(unassigned, unassigned), [1.0, 2.0]);
-    assert_eq!(frame(ChannelMap::STEREO, unassigned), [1.0, 2.0]);
-    assert_eq!(frame(ChannelMap::MONO, unassigned), [1.0, 1.0]);
+    let unassigned = speaker_map([Speaker::Unassigned, Speaker::Unassigned]);
+    assert_eq!(play_one_frame(unassigned, unassigned), [1.0, 2.0]);
+    assert_eq!(play_one_frame(ChannelMap::STEREO, unassigned), [1.0, 2.0]);
+    assert_eq!(play_one_frame(ChannelMap::MONO, unassigned), [1.0, 1.0]);
 }
 
 /// Only what the device has no speaker for is mixed: the two pairs stay apart.
 #[test]
 fn the_top_is_mixed_into_the_floor() {
-    let found = frame(
+    let found = play_one_frame(
         SoundSystem::Surround714.into(),
         SoundSystem::Surround71.into(),
     );
@@ -1200,10 +1280,10 @@ fn every_layout_plays_on_every_device() {
     let maps = systems.map(ChannelMap::from);
     for channels in maps {
         for device in maps {
-            let found = frame(channels, device);
+            let found = play_one_frame(channels, device);
             // What the sound has none for may be silent, and nothing else.
             let expected = |&(speaker, _): &(&Speaker, _)| is_filled(channels, *speaker);
-            let speakers = listed(&device).iter().zip(&found);
+            let speakers = speaker_list(&device).iter().zip(&found);
             let silent = speakers.filter(expected).any(|(_, &value)| value <= 0.0);
             let is_heard = found.iter().any(|&value| value > 0.0);
             assert!(

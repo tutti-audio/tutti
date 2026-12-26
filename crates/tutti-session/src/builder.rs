@@ -25,7 +25,7 @@ pub struct SessionBuilder {
 
 /// What a session is made of.
 struct SessionParts<Id> {
-    state: Arc<SessionState<Id>>,
+    session_state: Arc<SessionState<Id>>,
     renderer: Renderer<f32>,
     graph_outputs: Vec<GraphOutput>,
 }
@@ -126,20 +126,22 @@ impl SessionBuilder {
     /// ```
     pub fn offline<Id: NodeId>(self) -> Result<(Session<Id>, Offline<Id>), GraphBuildError> {
         let SessionParts {
-            state, renderer, ..
+            session_state,
+            renderer,
+            ..
         } = self.build_parts(RenderMode::Offline)?;
-        let offline = Offline::new(renderer, Arc::clone(&state));
-        Ok((Session::new(state), offline))
+        let offline = Offline::new(renderer, Arc::clone(&session_state));
+        Ok((Session::new(session_state), offline))
     }
 
     /// Creates the graph with its outputs, and what renders it.
     fn build_parts<Id>(&self, mode: RenderMode) -> Result<SessionParts<Id>, GraphBuildError> {
-        let parts = Graph::builder()
+        let graph_parts = Graph::builder()
             .sample_rate(self.sample_rate)
             .max_block(self.max_block)
             .mode(mode)
             .build()?;
-        let mut graph = parts.graph;
+        let mut graph = graph_parts.graph;
         let is_for_device = mode == RenderMode::Realtime;
         let (speaker_inputs, graph_outputs) =
             add_speakers(&mut graph, self.speakers, is_for_device);
@@ -149,10 +151,10 @@ impl SessionBuilder {
             OutputState::Offline
         };
         let output = SessionOutput::new(output_state, self.output.clone());
-        let state = SessionState::new(graph, Nodes::new(speaker_inputs), output);
+        let session_state = SessionState::new(graph, Nodes::new(speaker_inputs), output);
         Ok(SessionParts {
-            state: Arc::new(state),
-            renderer: parts.renderer,
+            session_state: Arc::new(session_state),
+            renderer: graph_parts.renderer,
             graph_outputs,
         })
     }
@@ -245,12 +247,17 @@ impl SessionBuilder {
     /// [`GraphBuildError`], if the threads that render cannot be started.
     pub fn build<Id: NodeId>(self) -> Result<(Session<Id>, Driver<Id>), GraphBuildError> {
         let SessionParts {
-            state,
+            session_state,
             renderer,
             graph_outputs,
         } = self.build_parts(RenderMode::Realtime)?;
-        let driver = Driver::new(renderer, graph_outputs, &self.devices, Arc::clone(&state));
-        Ok((Session::new(state), driver))
+        let driver = Driver::new(
+            renderer,
+            graph_outputs,
+            &self.devices,
+            Arc::clone(&session_state),
+        );
+        Ok((Session::new(session_state), driver))
     }
 }
 

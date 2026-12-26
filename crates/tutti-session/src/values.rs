@@ -306,7 +306,7 @@ impl NodeValues {
 
     /// Adds to `errors` why each value that does not fit the parameters of the node `id` cannot be
     /// set.
-    pub(crate) fn check_params<Id: Clone + fmt::Debug>(
+    pub(crate) fn check_values<Id: Clone + fmt::Debug>(
         &self,
         id: &Id,
         params: &[(NamedParam, f64)],
@@ -331,7 +331,8 @@ impl NodeValues {
 
     /// Reads the parameters. One without a valid value, such as NaN, is left out.
     pub(crate) fn from_params(params: &[NamedParam]) -> Self {
-        let to_saved = |param: &NamedParam| Some((param.name().to_owned(), load_value(param)?));
+        let to_saved =
+            |param: &NamedParam| Some((param.name().to_owned(), read_saved_value(param)?));
         Self(params.iter().filter_map(to_saved).collect())
     }
 
@@ -379,7 +380,7 @@ pub enum SetValueError<Id: fmt::Debug> {
 }
 
 /// Returns the value of `param`, or `None` if it is not a valid one.
-fn load_value(param: &NamedParam) -> Option<SavedValue> {
+fn read_saved_value(param: &NamedParam) -> Option<SavedValue> {
     let number = param.cell().load(Ordering::Acquire);
     if !is_accepted(param, number) {
         return None;

@@ -123,14 +123,14 @@ trait AnyControlsCell: Any + Send + Sync {
 impl<C: Any + Send + Sync> AnyControlsCell for ControlsCell<C> {
     fn replace(&self, controls: AnyArc) -> AnyArc {
         let controls = controls.downcast().expect("controls of the same type");
-        let old: Arc<C> = std::mem::replace(&mut *self.lock(), controls);
-        old
+        let old_controls: Arc<C> = std::mem::replace(&mut *self.lock(), controls);
+        old_controls
     }
 }
 
 /// The controls of each node of the last patch.
 pub(crate) struct ControlsMap<Id> {
-    current: BTreeMap<Id, Arc<dyn AnyControls>>,
+    current_controls: BTreeMap<Id, Arc<dyn AnyControls>>,
     /// The cell of each key that the app has a handle for.
     cells: BTreeMap<(Id, TypeId), Weak<dyn AnyControlsCell>>,
 }
@@ -138,22 +138,22 @@ pub(crate) struct ControlsMap<Id> {
 impl<Id> ControlsMap<Id> {
     pub(crate) const fn new() -> Self {
         Self {
-            current: BTreeMap::new(),
+            current_controls: BTreeMap::new(),
             cells: BTreeMap::new(),
         }
     }
 }
 
 impl<Id: NodeId> ControlsMap<Id> {
-    pub(crate) const fn current(&self) -> &BTreeMap<Id, Arc<dyn AnyControls>> {
-        &self.current
+    pub(crate) const fn current_controls(&self) -> &BTreeMap<Id, Arc<dyn AnyControls>> {
+        &self.current_controls
     }
 
     pub(crate) fn find_controls<C: Any + Send + Sync>(
         &mut self,
         id: &Id,
     ) -> Option<NodeControls<C>> {
-        let controls: AnyArc = Arc::clone(self.current.get(id)?) as _;
+        let controls: AnyArc = Arc::clone(self.current_controls.get(id)?) as _;
         let controls = controls.downcast().ok()?;
         let key = (id.clone(), TypeId::of::<C>());
         let cell: Option<AnyArc> = self
@@ -181,21 +181,21 @@ impl<Id: NodeId> ControlsMap<Id> {
         removed: impl Iterator<Item = &'a Id>,
         added: Vec<(Id, Arc<dyn AnyControls>)>,
     ) -> Vec<AnyArc> {
-        let mut old: Vec<AnyArc> = Vec::new();
+        let mut to_drop: Vec<AnyArc> = Vec::new();
         for id in removed {
             // The caller has the node, and with it the same controls.
-            self.current.remove(id);
+            self.current_controls.remove(id);
         }
         for (id, controls) in added {
             let key = (id.clone(), (*controls).type_id());
             if let Some(cell) = self.cells.get(&key).and_then(Weak::upgrade) {
-                old.push(cell.replace(Arc::clone(&controls) as _));
+                to_drop.push(cell.replace(Arc::clone(&controls) as _));
                 // The app can have dropped its last handle by now.
-                old.push(cell);
+                to_drop.push(cell);
             }
-            self.current.insert(id, controls);
+            self.current_controls.insert(id, controls);
         }
         self.cells.retain(|_, cell| cell.strong_count() > 0);
-        old
+        to_drop
     }
 }
