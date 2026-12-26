@@ -108,8 +108,8 @@ impl InputConfig {
     /// Sets which channels of the device are recorded, counted from 0.
     ///
     /// The node has as many: one is mono, two are stereo, and more are numbered channels. No
-    /// channels count as the first one. A device with only one channel is recorded on all of them,
-    /// and one that lacks a channel does not fit.
+    /// channels count as the first one. A device that lacks one of them does not fit, so stereo
+    /// does not open a microphone with one channel.
     #[must_use]
     pub fn channels(mut self, channels: impl IntoIterator<Item = u16>) -> Self {
         self.channels = Some(channels.into_iter().collect());
@@ -135,6 +135,15 @@ impl InputConfig {
         self
     }
 
+    /// Removes an offset that is infinite or not a number. NaN differs from itself, and so would
+    /// open the device again with each patch.
+    const fn without_invalid_offset(mut self) -> Self {
+        if !self.latency_offset.get().is_finite() {
+            self.latency_offset = Seconds::new(0.0);
+        }
+        self
+    }
+
     fn device_channels(&self) -> Vec<u16> {
         let channels = self
             .channels
@@ -155,10 +164,8 @@ impl InputConfig {
     fn to_connection_config(&self, max_block: Samples) -> ConnectionConfig {
         let mut config = ConnectionConfig::new()
             .buffer_size(self.buffer_size.unwrap_or(max_block))
-            .channels(self.device_channels());
-        if self.latency_offset.get().is_finite() {
-            config = config.latency_offset(self.latency_offset);
-        }
+            .channels(self.device_channels())
+            .latency_offset(self.latency_offset);
         if self.is_sample_rate_exact {
             config = config.exact_sample_rate();
         }
@@ -216,7 +223,7 @@ impl Default for InputConfig {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn input<Id: NodeId>(key: Key<InputControls, Id>, config: InputConfig) -> Patch<Id> {
-    node(key, config, |config| {
+    node(key, config.without_invalid_offset(), |config| {
         let controls = InputControls(Arc::new(Mutex::new(InputParts {
             config: config.clone(),
             state: InputState::Opening,
@@ -339,7 +346,9 @@ impl Node<f32> for InputNode {
             let max_block = cx.config().max_block().samples();
             let buffer_size = parts.config.buffer_size.unwrap_or(max_block);
             // Twice what each side should move at once, for devices with larger buffers.
-            let target = Samples::new(2 * buffer_size.get().saturating_add(max_block.get()));
+            // No device has a second in a buffer, but saved settings can say anything.
+            let second = cx.config().sample_rate().get() as usize;
+            let target = Samples::new(2 * (buffer_size.get().min(second) + max_block.get()));
             let capacity = Samples::new(4 * target.get());
             let (inlet, writer, readings) = FollowingInlet::new(
                 parts.config.node_channels(),

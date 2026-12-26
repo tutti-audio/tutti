@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use tutti_session::tutti_audio_device::TestDevice;
 use tutti_session::tutti_graph::{ChannelMap, SampleRate, Samples};
-use tutti_session::tutti_timeline::At;
+use tutti_session::tutti_timeline::{At, LoopRegion, StopMode};
 use tutti_session::web_time::Instant;
 use tutti_session::{
     Driver, Events, InputConfig, InputControls, InputState, Key, Recording, Session, Speakers,
@@ -95,6 +95,19 @@ impl Room {
         self.poll();
     }
 
+    /// Lets so many buffers pass, which no microphone records.
+    fn miss(&mut self, buffers: usize) {
+        for _ in 0..buffers {
+            self.poll();
+            self.now += Duration::from_millis(10);
+            self.speakers.render(BUFFER).unwrap();
+            for microphone in self.microphones.lock().unwrap().iter() {
+                microphone.advance(Duration::from_millis(10));
+            }
+        }
+        self.poll();
+    }
+
     fn state(&self) -> InputState {
         self.session.controls(MICROPHONE).unwrap().now().state()
     }
@@ -133,6 +146,26 @@ fn assert_beats(samples: &[f32], start: f64, frames: f64) {
     }
 }
 
+/// Records the input five times at once, and returns the one with the middle delay.
+///
+/// The clock of a test device stands still while real time passes. If the system takes the thread
+/// away between the reading of two clocks, that delay is wrong by as much.
+fn record_input(room: &mut Room, start: f64, end: f64) -> (Vec<f32>, usize) {
+    let range = Beat::new(start)..Beat::new(end);
+    let recordings = [(); 5].map(|()| room.session.record(MICROPHONE, range.clone()).unwrap());
+    room.session.transport().play(At::NextBlock).unwrap();
+    room.run(150);
+    let mut results = recordings.map(|mut recording| {
+        let samples = read_all(&mut recording);
+        assert!(recording.is_finished());
+        assert_eq!(recording.losses().lost, 0);
+        (samples, recording.input_delay().unwrap().get())
+    });
+    results.sort_by_key(|(_, delay)| *delay);
+    let [_, _, middle, ..] = results;
+    middle
+}
+
 /// Someone who sings with beat 1 as they hear it is recorded on beat 1.
 #[test]
 fn a_recording_has_what_was_sung_to_the_beat() {
@@ -141,17 +174,10 @@ fn a_recording_has_what_was_sung_to_the_beat() {
         let mut room = Room::with_latency(&[&microphone], output, input);
         room.patch(InputConfig::default());
         room.run(50);
-        let range = Beat::new(1.0)..Beat::new(2.0);
-        let mut recording = room.session.record(MICROPHONE, range).unwrap();
-        room.session.transport().play(At::NextBlock).unwrap();
-        room.run(150);
-        let samples = read_all(&mut recording);
+        let (samples, delay) = record_input(&mut room, 1.0, 2.0);
         assert_eq!(samples.len(), BEAT as usize);
         assert_beats(&samples, 1.0, 2.0);
-        assert!(recording.is_finished());
-        assert_eq!(recording.losses().lost, 0);
-        let delay = recording.input_delay().unwrap().get() as u64;
-        assert!(delay >= (output + input) * 48, "{delay}");
+        assert!(delay as u64 >= (output + input) * 48, "{delay}");
     }
 }
 
@@ -288,10 +314,7 @@ fn what_the_device_does_not_bring_counts_as_lost() {
     room.run(50);
     assert!(!read_all(&mut recording).is_empty());
     assert_eq!(recording.losses().lost, 0);
-    for _ in 0..10 {
-        room.poll();
-        room.speakers.render(BUFFER).unwrap();
-    }
+    room.miss(10);
     room.run(50);
     read_all(&mut recording);
     let lost = recording.losses().lost;
@@ -353,12 +376,137 @@ fn a_latency_offset_moves_the_recording() {
     let mut room = Room::new(&[&microphone]);
     room.patch(InputConfig::default().latency_offset(Seconds::new(0.01)));
     room.run(50);
-    let range = Beat::new(1.0)..Beat::new(2.0);
+    let (samples, _) = record_input(&mut room, 1.0, 2.0);
+    assert_eq!(samples.len(), BEAT as usize);
+    assert_beats(&samples, 1.0 + 480.0 / BEAT as f64, 2.0);
+}
+
+/// The microphone brings nothing for 80 ms just when the song starts.
+#[test]
+fn a_gap_at_the_start_does_not_hide_the_delay() {
+    let microphone = microphone("microphone");
+    let mut room = Room::new(&[&microphone]);
+    room.patch(InputConfig::default());
+    room.run(50);
+    let mut recording = room.session.record(MICROPHONE, Beat::ZERO..).unwrap();
+    room.session.transport().play(At::NextBlock).unwrap();
+    room.miss(8);
+    room.run(50);
+    assert!(recording.input_delay().unwrap().get() > 1_000);
+    assert!(!read_all(&mut recording).is_empty());
+}
+
+/// The device goes on badly after the end beat, and the app reads only then.
+#[test]
+fn what_is_lost_after_the_end_does_not_count() {
+    let microphone = microphone("microphone");
+    let mut room = Room::new(&[&microphone]);
+    room.patch(InputConfig::default());
+    room.run(50);
+    let range = Beat::new(0.5)..Beat::new(1.5);
     let mut recording = room.session.record(MICROPHONE, range).unwrap();
     room.session.transport().play(At::NextBlock).unwrap();
-    room.run(150);
+    room.run(100);
+    room.miss(100);
     let samples = read_all(&mut recording);
-    assert_beats(&samples, 1.0 + 480.0 / BEAT as f64, 2.0);
+    assert_eq!(samples.len(), BEAT as usize);
+    assert!(samples.iter().all(|sample| *sample != 0.0));
+    assert_eq!(recording.losses().lost, 0);
+}
+
+/// A patch changes nothing about the input, or takes it away and brings it back.
+#[test]
+fn losses_count_across_patches() {
+    for is_removed in [false, true] {
+        let microphone = microphone("microphone");
+        let mut room = Room::new(&[&microphone]);
+        room.patch(InputConfig::default());
+        room.run(50);
+        let recording = room.session.record(MICROPHONE, Beat::ZERO..).unwrap();
+        room.session.transport().play(At::NextBlock).unwrap();
+        room.run(50);
+        assert_eq!(recording.losses().lost, 0);
+        room.miss(10);
+        room.run(20);
+        let first_loss = recording.losses().lost;
+        assert!(first_loss > 2_000, "{first_loss}");
+        if is_removed {
+            let source = room.session.transport().source();
+            room.session.patch(beats(source)).unwrap();
+            room.run(5);
+        }
+        room.patch(InputConfig::default());
+        room.run(50);
+        assert_eq!(recording.losses().lost, first_loss);
+        room.miss(10);
+        room.run(20);
+        assert!(recording.losses().lost > first_loss + 2_000);
+    }
+}
+
+#[test]
+fn it_ends_with_the_loop_or_the_song() {
+    let microphone = microphone("microphone");
+    let mut room = Room::new(&[&microphone]);
+    room.patch(InputConfig::default());
+    room.run(50);
+    let transport = room.session.transport();
+    let region = LoopRegion::new(Beat::new(0.5), Beat::new(1.5));
+    transport.set_loop(region, At::NextBlock).unwrap();
+    let mut looped = room.session.record(MICROPHONE, Beat::new(0.5)..).unwrap();
+    transport.play(At::NextBlock).unwrap();
+    room.run(100);
+    assert_eq!(read_all(&mut looped).len(), BEAT as usize);
+    assert!(looped.is_finished());
+    let mut open = room.session.record(MICROPHONE, ..Beat::new(1.5)).unwrap();
+    room.run(10);
+    transport.stop(StopMode::Pause, At::NextBlock).unwrap();
+    room.run(20);
+    let samples = read_all(&mut open);
+    assert!(open.is_finished());
+    let expected = 10 * BUFFER;
+    assert!((expected - 2 * BUFFER..=expected + 2 * BUFFER).contains(&samples.len()));
+}
+
+#[test]
+fn two_inputs_record_from_their_own_devices() {
+    const OTHER: Key<InputControls, TestId> = Key::new(TestId::Level(91));
+    let (first, second) = (microphone("first"), microphone("second"));
+    let mut room = Room::new(&[&first, &second]);
+    let patch = (
+        input(MICROPHONE, InputConfig::device(first.id())),
+        input(OTHER, InputConfig::device(second.id())),
+    );
+    room.session.patch(patch).unwrap();
+    room.poll();
+    let mut recordings = [MICROPHONE, OTHER].map(|key| room.session.record(key, ..).unwrap());
+    room.session.transport().play(At::NextBlock).unwrap();
+    for _ in 0..30 {
+        room.poll();
+        room.speakers.render(BUFFER).unwrap();
+        first.record(&[0.25; BUFFER]);
+        second.record(&[0.5; BUFFER]);
+    }
+    room.poll();
+    let last = recordings
+        .each_mut()
+        .map(|recording| *read_all(recording).last().unwrap());
+    assert!(
+        (last[0] - 0.25).abs() < 1e-3 && (last[1] - 0.5).abs() < 1e-3,
+        "{last:?}"
+    );
+}
+
+/// NaN differs from itself, so the settings would look changed each time.
+#[test]
+fn an_offset_that_is_not_a_number_does_not_open_the_device_again() {
+    let microphone = microphone("microphone");
+    let mut room = Room::new(&[&microphone]);
+    for _ in 0..3 {
+        room.patch(InputConfig::default().latency_offset(Seconds::new(f64::NAN)));
+        room.run(2);
+    }
+    assert_eq!(microphone.open_count(), 1);
 }
 
 #[cfg(feature = "serde")]

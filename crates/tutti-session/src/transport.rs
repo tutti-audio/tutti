@@ -295,7 +295,7 @@ impl TransportState {
         self.recordings.retain(|recording| !recording.is_finished());
         for recording in &self.recordings {
             recording.follow(self.transport.transport(), frames.clone());
-            recording.find_input_delay(self.output_clock.as_ref());
+            recording.follow_input(self.output_clock.as_ref());
         }
     }
 
