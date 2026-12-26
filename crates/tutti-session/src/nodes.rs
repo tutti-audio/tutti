@@ -1,6 +1,6 @@
 //! The nodes and wires in the graph, and how a patch changes them.
 
-use std::any::TypeId;
+use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
@@ -128,7 +128,8 @@ pub(crate) struct Placed {
 
 impl Placed {
     fn controls_type(&self) -> TypeId {
-        self.controls.get().type_id()
+        let controls: &dyn Any = &*self.controls;
+        controls.type_id()
     }
 }
 
@@ -262,7 +263,7 @@ impl<Id: NodeId> Nodes<Id> {
                     PlannedTarget::Input(id, index)
                 }
                 TargetKind::Param(id, param) => {
-                    let Some(cell) = param.cell(self.find(&plan, &id).controls.get()) else {
+                    let Some(cell) = param.cell(&*self.find(&plan, &id).controls) else {
                         return Err(PatchError::WrongControls(id));
                     };
                     PlannedTarget::Param(id, cell)

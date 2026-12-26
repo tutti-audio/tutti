@@ -70,6 +70,7 @@ fn only_a_node_with_other_settings_is_built_again() {
     session
         .controls(level(1))
         .unwrap()
+        .now()
         .level
         .store(Gain::new(7.0));
 
@@ -84,8 +85,8 @@ fn a_first_value_that_follows_the_settings_is_taken_from_them() {
     let patch = |value| (level_node(1, value), wire(level(1), Speakers));
     session.patch(patch(2.0)).unwrap();
     let controls = session.controls(level(1)).unwrap();
-    controls.level.store(Gain::new(7.0));
-    controls.trim.store(Gain::new(0.5));
+    controls.now().level.store(Gain::new(7.0));
+    controls.now().trim.store(Gain::new(0.5));
 
     session.patch(patch(3.0)).unwrap();
     assert_eq!(
@@ -93,6 +94,21 @@ fn a_first_value_that_follows_the_settings_is_taken_from_them() {
         3.5,
         "a new level, and the trim as it was"
     );
+}
+
+/// The settings do not say which of them it is.
+#[test]
+fn another_way_to_build_a_node_with_the_same_settings_is_noticed() {
+    let (session, mut offline) = session();
+    for (is_loud, value) in [(false, 2.0), (true, 9.0), (false, 2.0)] {
+        let one = if is_loud {
+            node(level(1), (), |()| Level::new(9.0))
+        } else {
+            node(level(1), (), |()| Level::new(2.0))
+        };
+        session.patch((one, wire(level(1), Speakers))).unwrap();
+        assert_eq!(heard(&mut offline), value);
+    }
 }
 
 #[test]
@@ -114,8 +130,14 @@ fn nodes_with_the_same_id_and_other_controls_are_two_nodes() {
     session
         .patch((level_node(1, 2.0), add_node(1, 3.0)))
         .unwrap();
-    assert_eq!(session.controls(level(1)).unwrap().level.load().get(), 2.0);
-    assert_eq!(session.controls(add(1)).unwrap().amount.load().get(), 3.0);
+    assert_eq!(
+        session.controls(level(1)).unwrap().now().level.load().get(),
+        2.0
+    );
+    assert_eq!(
+        session.controls(add(1)).unwrap().now().amount.load().get(),
+        3.0
+    );
 }
 
 #[test]
@@ -205,7 +227,7 @@ fn a_value_set_while_a_patch_is_made_is_kept() {
     // The second node is built after the first, which has taken over its value by then.
     let sets = |handle: &Uncompared<Session<Part>>| {
         let controls = handle.0.controls(level(1)).unwrap();
-        controls.level.store(Gain::new(7.0));
+        controls.now().level.store(Gain::new(7.0));
         Level::new(0.0)
     };
     session
@@ -246,7 +268,7 @@ fn another_kind_of_node_starts_with_its_own_values() {
     let (session, _offline) = session();
     session.patch(level_node(1, 2.0)).unwrap();
     let controls = session.controls(level(1)).unwrap();
-    controls.level.store(Gain::new(7.0));
+    controls.now().level.store(Gain::new(7.0));
     let key: Key<Other, Part> = Key::new(Part::Level(1));
     let other = node(key, 2.0, |_| {
         let (node, controls) = Level::new(2.0);
@@ -254,5 +276,5 @@ fn another_kind_of_node_starts_with_its_own_values() {
         (node, Other { level })
     });
     session.patch(other).unwrap();
-    assert_eq!(session.controls(key).unwrap().level.load().get(), 2.0);
+    assert_eq!(session.controls(key).unwrap().now().level.load().get(), 2.0);
 }

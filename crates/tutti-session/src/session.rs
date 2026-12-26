@@ -79,8 +79,8 @@ impl<Id: NodeId> Session<Id> {
         };
         let mut controls = lock(&self.0.controls);
         let old = controls.replace(changed.removed.keys(), changed.added);
-        // The app can have set a value since the new nodes were built. From here on it finds the new
-        // controls, and the renderer gets no new node before the state is unlocked.
+        // The app can have set a value since the new nodes were built. From here on its handles have the
+        // new controls, and the renderer gets no new node before the state is unlocked.
         nodes.set_values(&plan, &changed.removed);
         drop(controls);
         drop(state);
@@ -96,10 +96,10 @@ impl<Id: NodeId> Session<Id> {
         Ok(applied)
     }
 
-    /// Returns the controls of the node at `key`: its parameters, to read and to set, and what it
+    /// Returns a handle to the controls of the node at `key`: its parameters, to read and to set, and what it
     /// reports.
     ///
-    /// The app can keep them: they follow the key when a patch builds the node again.
+    /// The app can keep the handle: it follows the key when a patch builds the node again.
     ///
     /// # Errors
     ///
@@ -108,7 +108,7 @@ impl<Id: NodeId> Session<Id> {
         &self,
         key: Key<C, Id>,
     ) -> Result<NodeControls<C>, UnknownNode<Id>> {
-        let controls = lock(&self.0.controls).get(key.id());
+        let controls = lock(&self.0.controls).handle(key.id());
         controls.ok_or_else(|| UnknownNode(key.id().clone()))
     }
 

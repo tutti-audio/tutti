@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::support::{Level, LevelControls, Part, heard, level, level_node, session};
 use tutti_param::{Controls, ParamList};
-use tutti_session::{IntoPatch, Key, Patch, Speakers, node, wire};
+use tutti_session::{IntoPatch, Key, Patch, Session, Speakers, Uncompared, node, wire};
 use tutti_units::Gain;
 
 fn play(value: f64) -> impl IntoPatch<Part> {
@@ -21,7 +21,7 @@ fn a_handle_follows_a_node_that_is_built_again() {
     let copy = first.clone();
     session.patch(play(4.0)).unwrap();
     for (value, handle) in [(7.0, first), (8.0, second), (9.0, copy)] {
-        handle.level.store(Gain::new(value));
+        handle.now().level.store(Gain::new(value));
         assert_eq!(heard(&mut offline), value as f32);
     }
 }
@@ -34,11 +34,11 @@ fn a_handle_follows_a_node_that_comes_back() {
     let handle = session.controls(level(1)).unwrap();
     session.patch(Patch::new()).unwrap();
     // The app sets what nobody hears, and another patch passes.
-    handle.level.store(Gain::new(5.0));
+    handle.now().level.store(Gain::new(5.0));
     session.patch(level_node(2, 1.0)).unwrap();
     session.patch(play(2.0)).unwrap();
     assert_eq!(heard(&mut offline), 2.0, "a new node has its own values");
-    handle.level.store(Gain::new(7.0));
+    handle.now().level.store(Gain::new(7.0));
     assert_eq!(heard(&mut offline), 7.0);
 }
 
@@ -58,11 +58,11 @@ fn a_handle_waits_while_its_id_names_another_kind_of_node() {
         (node, Other { inner: controls })
     });
     session.patch((other_node, wire(other, Speakers))).unwrap();
-    handle.level.store(Gain::new(7.0));
+    handle.now().level.store(Gain::new(7.0));
     assert_eq!(heard(&mut offline), 3.0);
 
     session.patch(play(2.0)).unwrap();
-    handle.level.store(Gain::new(8.0));
+    handle.now().level.store(Gain::new(8.0));
     assert_eq!(heard(&mut offline), 8.0);
 }
 
@@ -76,13 +76,14 @@ fn a_refused_patch_leaves_a_handle_where_it_is() {
         wire(level(1), level(1).param(|level| &level.trim)),
     );
     assert!(session.patch(bad).is_err());
-    handle.level.store(Gain::new(7.0));
+    handle.now().level.store(Gain::new(7.0));
     assert_eq!(heard(&mut offline), 7.0);
 }
 
-/// The nodes of a session do not stay in memory because of what replaced them.
+/// A handle that is kept while the user drags something costs no more and no more memory.
 #[test]
-fn old_controls_are_dropped_with_the_last_handle() {
+fn old_controls_are_dropped() {
+    // Not `Clone`, which controls need not be.
     struct Counted(#[expect(dead_code, reason = "it counts")] Arc<()>);
     impl Controls for Counted {
         fn list(&self, _: &mut ParamList) {}
@@ -90,26 +91,61 @@ fn old_controls_are_dropped_with_the_last_handle() {
     const KEY: Key<Counted, Part> = Key::new(Part::Other(1));
     let count = Arc::new(());
     let (session, _offline) = session();
-    let patch = |version: u32, count: &Arc<()>| {
-        let settings = (version, tutti_session::Uncompared(Arc::clone(count)));
+    let patch = |version: u32| {
+        let settings = (version, Uncompared(Arc::clone(&count)));
         node(KEY, settings, |(_, count)| {
             (Level::new(1.0).0, Counted(Arc::clone(&count.0)))
         })
     };
-    let kept = |count: &Arc<()>| Arc::strong_count(count) - 1;
-    session.patch(patch(0, &count)).unwrap();
-    let one = kept(&count);
-    // Enough that dropping them one inside the other would overflow the stack.
+    session.patch(patch(0)).unwrap();
+    let one = Arc::strong_count(&count);
     let handle = session.controls(KEY).unwrap();
-    for version in 1..=20_000 {
-        session.patch(patch(version, &count)).unwrap();
+    for version in 1..100 {
+        session.patch(patch(version)).unwrap();
     }
-    assert!(kept(&count) > 20_000);
-    std::thread::Builder::new()
-        .stack_size(64 * 1024)
-        .spawn(move || drop(handle))
-        .unwrap()
-        .join()
-        .unwrap();
-    assert_eq!(kept(&count), one);
+    assert_eq!(Arc::strong_count(&count), one);
+    session.patch(Patch::new()).unwrap();
+    assert_eq!(Arc::strong_count(&count), 2, "the last ones stay");
+    drop(handle);
+    assert_eq!(Arc::strong_count(&count), 1);
+}
+
+/// Dropped inside a patch, it must find nothing locked.
+#[test]
+fn old_controls_may_use_the_session_when_they_are_dropped() {
+    struct Uses(Session<Part>);
+    impl Controls for Uses {
+        fn list(&self, _: &mut ParamList) {}
+    }
+    impl Drop for Uses {
+        fn drop(&mut self) {
+            let _ = self.0.values();
+            let _ = self.0.transport().position();
+            self.0.patch(level_node(2, 1.0)).unwrap();
+        }
+    }
+    const KEY: Key<Uses, Part> = Key::new(Part::Other(1));
+    let (session, _offline) = session();
+    let uses = |session: &Session<Part>| {
+        node(KEY, Uncompared(session.clone()), |session| {
+            (Level::new(1.0).0, Uses(session.0.clone()))
+        })
+    };
+    session.patch(uses(&session)).unwrap();
+    let handle = session.controls(KEY).unwrap();
+    let (sent, done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        session.patch(Patch::new()).unwrap();
+        // Only the handle has the old ones now, and gets others.
+        session.patch(uses(&session)).unwrap();
+        assert!(
+            session.controls(level(2)).is_ok(),
+            "the old ones are dropped"
+        );
+        session.patch(Patch::new()).unwrap();
+        drop(handle);
+        sent.send(session.controls(level(2)).is_ok()).unwrap();
+    });
+    let found = done.recv_timeout(std::time::Duration::from_secs(20));
+    assert_eq!(found, Ok(true), "a deadlock");
 }

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use tutti_graph::{AddError, Declaration, Graph, Node, NodeKey, PrepareError};
 use tutti_param::{Controls, Param, ParamCell, ParamList, ParamValue};
 
-use crate::controls::{AnyControls, Link};
+use crate::controls::AnyControls;
 use crate::key::{Key, NodeId};
 use crate::values::Values;
 
@@ -45,16 +45,17 @@ pub(crate) type AddNode =
 
 /// Describes a node: `build` makes it, and its controls, from `settings`.
 ///
-/// While the settings under a key stay equal, the running node is kept and `build` is not called.
+/// While the settings under a key stay equal, and `build` is the same function or closure, the running
+/// node is kept and `build` is not called.
 /// When they change, a new node takes the place of the old one, and its parameters start with the
 /// values that the old ones have now. The same happens when the key has another type of controls, but
 /// then the parameters start with their own values.
 ///
 /// So put into the settings what a node has to be built again for. Change everything else through
 /// its [controls](crate::Session::controls). `build` cannot use variables from around it, because a
-/// change to one would not be noticed:
+/// change to one would not be noticed. That does not compile, though `cargo check` does not say so:
 ///
-/// ```compile_fail,E0308
+/// ```compile_fail,E0080
 /// # use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
 /// # use tutti_session::{Key, Patch, node};
 /// # use tutti_units::{Amplitude, Hz};
@@ -82,25 +83,33 @@ pub(crate) type AddNode =
 /// # let _: Patch = tone;
 /// ```
 ///
-/// What cannot be compared goes into [`Uncompared`].
+/// What cannot be compared goes into [`Uncompared`]. A change to a `static` that `build` reads, or behind
+/// an `Arc` in the settings, is not noticed either.
 ///
 /// Settings with a NaN in them equal nothing, so the node is built again by every patch.
 ///
 /// The session calls `build`, and compares the settings, while it makes the patch. They may read the
 /// session, but must not call [`patch`](crate::Session::patch), which would wait for itself. The same
 /// is true of the node's `prepare`, and of what runs when it is dropped.
-pub fn node<C, Id, S, N>(key: Key<C, Id>, settings: S, build: fn(&S) -> (N, C)) -> Patch<Id>
+pub fn node<C, Id, S, N, F>(key: Key<C, Id>, settings: S, build: F) -> Patch<Id>
 where
     C: Controls + Any + Send + Sync,
     Id: NodeId,
     S: PartialEq + Clone + Send + 'static,
     N: Node<f32> + 'static,
+    F: Fn(&S) -> (N, C) + Send + 'static,
 {
+    const {
+        assert!(
+            size_of::<F>() == 0,
+            "`build` uses a variable from around it: put it into the settings, which are compared"
+        );
+    }
     let of = settings.clone();
     let build = Box::new(move || {
         let (node, controls) = build(&of);
         Built {
-            controls: Arc::new(Link::new(controls)),
+            controls: Arc::new(controls),
             add: Box::new(move |graph, key| {
                 graph.add(key, node).map_err(|error| match error {
                     AddError::Prepare(error, _) => error,
@@ -112,8 +121,9 @@ where
     Patch {
         nodes: vec![NodePart {
             id: key.id().clone(),
-            // With the type of the controls, so that a node of another kind is not taken for this one.
-            settings: Box::new((settings, PhantomData::<fn() -> C>)),
+            // With the types of the controls and of `build`, so that another node with equal settings is
+            // not taken for this one.
+            settings: Box::new((settings, PhantomData::<fn() -> (C, F)>)),
             build,
         }],
         ..Patch::new()

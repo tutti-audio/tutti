@@ -41,7 +41,10 @@ fn refuse(patch: impl IntoPatch<Part>) -> PatchError<Part> {
     session.patch(good(2.0)).unwrap();
     assert_eq!(heard(&mut offline), 12.0);
     assert_eq!(runs.load(Ordering::Relaxed), 0);
-    assert_eq!(session.controls(level(1)).unwrap().level.load().get(), 2.0);
+    assert_eq!(
+        session.controls(level(1)).unwrap().now().level.load().get(),
+        2.0
+    );
     session.patch(good(3.0)).unwrap();
     assert_eq!(heard(&mut offline), 13.0);
     error

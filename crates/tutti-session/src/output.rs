@@ -223,8 +223,8 @@ pub enum OutputError {
         /// The rate of the session.
         session: SampleRate,
     },
-    /// The device has fewer channels than the speakers, and theirs are numbered or ambisonic: nothing
-    /// says how to mix them down. A node can, before the [`Speakers`](crate::Speakers).
+    /// The device has fewer channels than the speakers, and theirs are numbered or ambisonic, or of an
+    /// unknown speaker: nothing says how to mix them down. A node can, before the [`Speakers`](crate::Speakers).
     #[error("the device has {} channels, and the speakers {}, which cannot be mixed down", .device.count(), .speakers.count())]
     Channels {
         /// The channels of the device.

@@ -24,7 +24,7 @@ pub use applied::{Applied, ApplyError, ChangeResult};
 pub use builder::SessionBuilder;
 #[cfg(feature = "cpal")]
 pub use builder::StartError;
-pub use controls::NodeControls;
+pub use controls::{CurrentControls, NodeControls};
 #[cfg(feature = "cpal")]
 pub use driver::Driver;
 #[cfg(feature = "cpal")]
