@@ -238,8 +238,8 @@ impl SessionBuilder {
         self
     }
 
-    /// Creates a session that plays on a sound card, and a thread that keeps it running until the
-    /// last [`Session`] is dropped.
+    /// Creates a session that plays on a sound card, and keeps it running on a thread of its own
+    /// until the last [`Session`] is dropped.
     ///
     /// Without the feature `cpal`, it plays only on what [`output_devices`](Self::output_devices)
     /// gives, and otherwise on nothing.
@@ -310,6 +310,15 @@ pub enum StartError {
     #[error("the graph could not be built")]
     Graph(#[from] GraphBuildError),
     /// The thread that keeps the session running could not be started.
-    #[error("the thread of the session could not be started")]
+    ///
+    /// It is always so in a web page without the feature `wasm-bindgen`.
+    #[error(
+        "the thread of the session could not be started{}",
+        if cfg!(all(target_arch = "wasm32", not(feature = "wasm-bindgen"))) {
+            " (a web page needs the feature `wasm-bindgen`)"
+        } else {
+            ""
+        }
+    )]
     Thread(#[source] std::io::Error),
 }

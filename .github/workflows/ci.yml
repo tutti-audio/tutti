@@ -74,7 +74,7 @@ jobs:
   result:
     name: CI result
     if: always()
-    needs: [check, deny, book]
+    needs: [check, web, deny, book]
     runs-on: ubuntu-latest
     steps:
-      - run: test "${{ needs.check.result }} ${{ needs.deny.result }} ${{ needs.book.result }}" = "success success success"
+      - run: test "${{ needs.check.result }} ${{ needs.web.result }} ${{ needs.deny.result }} ${{ needs.book.result }}" = "success success success success"

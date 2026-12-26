@@ -10,6 +10,22 @@ use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 
 wasm_bindgen_test_configure!(run_in_browser);
 
+/// Nothing polls the driver, so that nothing of the session runs on after the panic.
+#[wasm_bindgen_test]
+#[should_panic(expected = "a web page cannot wait: use the future or the stream instead")]
+fn waiting_for_a_patch_panics() {
+    let (session, _driver) = Session::builder().build::<u32>().unwrap();
+    let applied = session.patch(Patch::new()).unwrap().applied;
+    let _ = applied.wait();
+}
+
+#[wasm_bindgen_test]
+#[should_panic(expected = "a web page cannot wait: start the session")]
+fn running_the_driver_panics() {
+    let (_session, driver) = Session::builder().build::<u32>().unwrap();
+    driver.run();
+}
+
 #[wasm_bindgen_test]
 async fn a_started_session_runs_by_itself_and_waits_for_a_click() {
     let session = Session::builder().start::<u32>().unwrap();

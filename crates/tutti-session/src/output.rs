@@ -285,6 +285,9 @@ pub enum OutputState {
     /// A web page may not play before the user has clicked on it or pressed a key. The first frame
     /// is heard then.
     ///
+    /// A browser takes the first two buffers before that, so a change can already be
+    /// [applied](crate::ChangeResult::Applied) while nothing is heard.
+    ///
     /// It is also so for a moment whenever a page opens a device. The other systems never wait.
     #[non_exhaustive]
     WaitingForUser {
@@ -326,7 +329,8 @@ pub enum OutputState {
 #[non_exhaustive]
 pub enum Event<Id = u32> {
     /// The browser holds the sound back until the user clicks on the page or presses a key. Show
-    /// something to click on. [`OutputRunning`](Self::OutputRunning) follows.
+    /// something to click on. After the click comes [`OutputRunning`](Self::OutputRunning), unless
+    /// the device is lost before.
     ///
     /// It also comes for a moment whenever a page opens a device. The other systems never wait.
     #[non_exhaustive]

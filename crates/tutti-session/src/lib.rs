@@ -128,10 +128,10 @@
 //!
 //! With the features `cpal` and `wasm-bindgen`, a session plays in a browser:
 //!
-//! * Browsers let a page play only after the user has clicked on it or pressed a key. Best call
-//!   [`start`](SessionBuilder::start) in the function that handles the click. A session that was
-//!   started before waits for one, and [`OutputState::WaitingForUser`] says so. Then it starts by
-//!   itself in Chrome. Other browsers may want a session that is started in the click.
+//! * Browsers let a page play only after the user has clicked on it or pressed a key. It is best to
+//!   call [`start`](SessionBuilder::start) in the function that handles the click. A session that
+//!   was started before waits for one, and [`OutputState::WaitingForUser`] says so. Then it starts
+//!   by itself in Chrome. Other browsers may want a session that is started in the click.
 //! * A page cannot block, so [`Applied::wait`], [`Events::wait`] and [`Recording::wait`]
 //!   panic there. Use the futures and streams.
 //! * Browsers slow the timers of a page that is not seen, so a patch can take a second or more to

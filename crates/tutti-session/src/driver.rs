@@ -7,6 +7,7 @@ use tutti_audio_device::web_time::Instant;
 use tutti_audio_device::{ConnectionEvent, GraphOutput, OutputConnection};
 use tutti_graph::{Renderer, Samples};
 
+use crate::completion::assert_not_in_page;
 use crate::input::{InputConnections, InputDevices};
 use crate::key::NodeId;
 use crate::output::{Event, OutputConfig, OutputDevices, OutputState, lock};
@@ -87,10 +88,14 @@ impl<Id: NodeId> Driver<Id> {
     /// Runs until the last [`Session`](crate::Session) is dropped, or the sound can never come
     /// back.
     ///
-    /// It needs a thread that can wait, which a web page does not have.
-    ///
     /// See the [type's example](Self#examples).
+    ///
+    /// # Panics
+    ///
+    /// If this is called in a web page, which cannot wait.
+    /// [`SessionBuilder::start`](crate::SessionBuilder::start) runs it there.
     pub fn run(mut self) {
+        assert_not_in_page("start the session with `SessionBuilder::start`");
         self.session_state
             .output
             .set_driver_thread(thread::current());
