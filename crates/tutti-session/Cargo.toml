@@ -22,6 +22,8 @@ cpal = ["dep:tutti-cpal"]
 serde = ["dep:serde", "tutti-audio-device/serde", "tutti-param/serde", "tutti-timeline/serde"]
 
 [dependencies]
+# `Stream`, which async code reads the events with. The standard library has no stable one.
+futures-core = { workspace = true }
 # `OutputConnection`, which plays the graph on whichever device there is.
 tutti-audio-device = { workspace = true }
 # The channels of speakers and devices.
@@ -50,6 +52,8 @@ name = "play"
 required-features = ["cpal"]
 
 [dev-dependencies]
+# `StreamExt`, to read the events as an app does.
+futures-lite = { workspace = true }
 # `TestDevice`, a sound card that the tests control.
 tutti-audio-device = { workspace = true, features = ["test-device"] }
 # A binary format that names what it holds.

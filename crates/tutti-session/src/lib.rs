@@ -112,7 +112,7 @@
 //!
 //! * [`Applied`] tells when a change is heard. It is a future, and it can also be waited for.
 //! * [`Session::output_state`] says whether a sound card plays, and [`Session::events`] reports
-//!   when one starts to play or is lost.
+//!   when one starts to play or is lost. Async code can read them as a stream.
 //!
 //! To choose where it plays:
 //!
@@ -165,7 +165,7 @@ pub use builder::SessionBuilder;
 pub use builder::StartError;
 pub use controls::{CurrentControls, NodeControls};
 pub use driver::Driver;
-pub use events::{Events, NextEvent};
+pub use events::Events;
 pub use key::{Key, NodeId};
 pub use nodes::PatchError;
 pub use offline::Offline;

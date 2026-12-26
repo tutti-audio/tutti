@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 
+use futures_lite::{Stream, StreamExt};
 use tutti_buffers::{ChannelCount, SoundSystem, Speaker, SpeakerArrangement};
 use tutti_session::tutti_audio_device::{DeviceErrorKind, TestDevice};
 use tutti_session::tutti_graph::{ChannelMap, Frame, SampleRate, Samples, Seconds};
@@ -895,6 +896,36 @@ fn every_listener_has_its_own_events_and_counts_the_lost_ones() {
     assert_eq!(test.take_events().len(), Events::<Event>::CAPACITY);
     let next = pin!(late.next()).poll(&mut context);
     assert!(matches!(next, Poll::Ready(Some(Event::OutputNotice(_)))));
+}
+
+#[test]
+fn the_events_are_a_stream_that_ends_with_the_session() {
+    let speakers = device("speakers");
+    let mut test = TestSession::new(&[&speakers]);
+    test.start();
+    let mut events = test.session().events();
+    assert_eq!(events.size_hint(), (0, None));
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&wakes);
+    let waker = Waker::from(Arc::new(RunInWake(move || {
+        count.fetch_add(1, Ordering::Relaxed);
+    })));
+    let mut context = Context::from_waker(&waker);
+    assert!(events.poll_next(&mut context).is_pending());
+
+    speakers.report(DeviceErrorKind::Moved);
+    test.poll();
+    assert_eq!(wakes.load(Ordering::Relaxed), 1);
+    assert_eq!(events.size_hint(), (1, None));
+    let event = events.poll_next(&mut context);
+    assert!(matches!(event, Poll::Ready(Some(Event::OutputNotice(_)))));
+    assert!(events.poll_next(&mut context).is_pending());
+
+    drop(test);
+    assert_eq!(wakes.load(Ordering::Relaxed), 2);
+    assert_eq!(events.size_hint(), (0, Some(0)));
+    assert_eq!(events.poll_next(&mut context), Poll::Ready(None));
+    assert_eq!(events.poll_next(&mut context), Poll::Ready(None));
 }
 
 /// The thread of the session does what the other tests do by hand.
