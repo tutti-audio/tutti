@@ -148,7 +148,7 @@ impl<Id: NodeId> Driver<Id> {
             return None;
         }
         if self.connection.device().is_some() {
-            self.session_state.complete_applied();
+            self.session_state.complete_heard();
             // A device that was opened now starts at the next poll, and so has the change from its
             // first frame on.
             self.session_state.send_change();
@@ -278,8 +278,8 @@ impl<Id: NodeId> Driver<Id> {
         if self.session_state.is_changing() {
             return CHANGE_INTERVAL;
         }
-        let time_to_command = self.session_state.transport().time_to_next_command();
-        time_to_command.map_or(IDLE_INTERVAL, |time| {
+        let time_to_change = self.session_state.transport().time_to_next_change();
+        time_to_change.map_or(IDLE_INTERVAL, |time| {
             time.clamp(CHANGE_INTERVAL, IDLE_INTERVAL)
         })
     }

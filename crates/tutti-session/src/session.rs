@@ -526,21 +526,19 @@ impl<Id> SessionState<Id> {
         graph_state.waiting_change.is_some() || graph_state.sent_change.is_some()
     }
 
-    /// Completes the changes that the device plays by now.
-    pub(crate) fn complete_applied(&self) {
-        let applied_change = self.take_applied_change();
-        self.transport.complete_applied();
-        // A change that ends can run code of the app, which may call the session.
-        if let Some(change) = applied_change {
-            change.finish(Ok(ChangeResult::Applied));
+    /// Completes the changes that are heard by now.
+    pub(crate) fn complete_heard(&self) {
+        if let Some(change) = self.take_applied_change() {
+            self.transport.complete_when_heard(change);
         }
+        self.transport.complete_heard();
     }
 
-    /// Completes the changes that are heard in the frames before `rendered`. A command that is
-    /// given now can take effect from `earliest_frame` on.
+    /// Completes the changes that are in the frames before `rendered`, which are all heard. A
+    /// command that is given now can take effect from `earliest_frame` on.
     pub(crate) fn complete_rendered(&self, rendered: Frame, earliest_frame: Frame) {
         let applied_change = self.take_applied_change();
-        self.transport.advance(rendered, earliest_frame);
+        self.transport.advance_heard(rendered, earliest_frame);
         // A change that ends can run code of the app, which may call the session.
         if let Some(change) = applied_change {
             change.finish(Ok(ChangeResult::Applied));

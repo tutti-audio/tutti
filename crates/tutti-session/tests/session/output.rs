@@ -249,6 +249,81 @@ fn the_transport_follows_the_device_between_two_polls() {
     assert_eq!(finished_result(playing).unwrap(), ChangeResult::Applied);
 }
 
+/// A change is finished when it is heard, and not before. The position is the one that is heard, so
+/// both agree.
+#[test]
+fn a_change_is_finished_when_it_is_heard() {
+    let speakers = device("speakers").with_latency(SECOND);
+    let mut test = TestSession::new(&[&speakers]);
+    test.start();
+    let patched = test.play(2.0);
+    let transport = test.session().transport();
+    let playing = transport.play(At::NextBlock).unwrap();
+    // The block with both is rendered, and heard a second later.
+    test.poll();
+    speakers.render(480);
+    test.poll();
+    speakers.render(4_800);
+    test.poll();
+    assert_eq!(last_frame(&speakers), [2.0; 2]);
+    speakers.advance(SECOND / 2);
+    let next = test.poll().unwrap();
+    // Not all the time, and not only when it is idle.
+    let next = next.as_millis();
+    assert!((5..20).contains(&next), "it looks again in {next} ms");
+    assert!(!patched.is_finished() && !playing.is_finished());
+    assert_eq!(transport.position().state, PlayState::Stopped);
+
+    speakers.advance(SECOND);
+    test.poll();
+    assert_eq!(finished_result(patched).unwrap(), ChangeResult::Applied);
+    assert_eq!(finished_result(playing).unwrap(), ChangeResult::Applied);
+    assert_eq!(transport.position().state, PlayState::Playing);
+}
+
+/// A second of the song is on its way to the ear, with a jump, a stop and a new start in it.
+#[test]
+fn the_position_is_the_one_that_is_heard() {
+    // Real time passes between two readings, but not as much as this.
+    let assert_beat = |transport: &TransportControls, beat: f64| {
+        let heard = transport.position().beat.get();
+        assert!((beat..beat + 0.1).contains(&heard), "{heard} at {beat}");
+    };
+    let speakers = device("speakers").with_latency(SECOND);
+    let mut test = TestSession::new(&[&speakers]);
+    test.start();
+    let transport = test.session().transport();
+    speakers.render(4_800);
+    // A beat is half a second.
+    let play = Frame::new(24_000);
+    transport.play(At::Frame(play)).unwrap();
+    transport
+        .seek(Beat::new(100.0), At::Frame(Frame::new(36_000)))
+        .unwrap();
+    let stop = At::Frame(Frame::new(48_000));
+    transport.stop(StopMode::Pause, stop).unwrap();
+    transport.play(At::Frame(Frame::new(60_000))).unwrap();
+    for _ in 0..15 {
+        test.poll();
+        speakers.render(4_800);
+    }
+    test.poll();
+    // The clock is at 76,800 frames, so frame 28,800 is heard.
+    assert_beat(&transport, 0.2);
+    speakers.advance(SECOND / 5);
+    test.poll();
+    assert_beat(&transport, 100.1);
+    speakers.advance(SECOND / 5);
+    assert_beat(&transport, 100.5);
+    assert_eq!(transport.position().state, PlayState::Stopped);
+    speakers.advance(SECOND / 5);
+    test.poll();
+    assert_eq!(transport.position().state, PlayState::Stopped);
+    speakers.advance(SECOND / 10);
+    assert_eq!(transport.position().state, PlayState::Playing);
+    assert_beat(&transport, 100.5 + 0.1);
+}
+
 #[test]
 fn a_lost_device_is_replaced_and_the_song_goes_on() {
     let headphones = device("headphones");
