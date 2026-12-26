@@ -214,7 +214,8 @@ impl<Id: NodeId> Nodes<Id> {
             plan.placed.insert(id.clone(), placed);
             plan.new.push((id, built.add));
         }
-        // A new node is prepared with its values. A running one gets them with the patch.
+        // A new node is prepared with its values. A running one, and a parameter shared with it, gets
+        // them with the patch.
         plan.set_values(&plan.placed, |param| !is_in(&plan.running, param));
         for part in patch.wires {
             self.check_controls(&plan, &part.from.id, part.from.controls)?;

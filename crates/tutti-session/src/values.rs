@@ -12,6 +12,8 @@ mod serde_impls;
 ///
 /// [`Session::values`](crate::Session::values) reads them. As a part of a patch they are set
 /// together with it, to open a project or to undo: a new node has them from its first sound on.
+/// Only a parameter that a running node has too is set after the new node is prepared, so that a
+/// refused patch moves nothing.
 ///
 /// Leave them out of a patch that should not move what the user has set in the meantime. A parameter
 /// without a saved value is not changed, and a value without a node or parameter that it fits is
@@ -156,7 +158,8 @@ pub struct NodeValues(BTreeMap<String, SavedValue>);
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum SavedValue {
-    /// The number of a unit, or the index of a step that has no name. `true` is 1.
+    /// The number of a unit, or the index of a step that has no name. A `bool` is
+    /// saved as 0 or 1.
     Number(f64),
     /// The name of a step, such as `LowPass`. So a file keeps its meaning if the steps of an enum
     /// change their order.

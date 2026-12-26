@@ -129,6 +129,23 @@ fn a_refused_patch_moves_no_shared_parameter() {
     assert_eq!(running.level.load().get(), 9.0);
 }
 
+/// The same for a node that is built again and would keep its value.
+#[test]
+fn a_refused_patch_keeps_no_value_in_a_shared_parameter() {
+    let (session, _offline) = session();
+    session
+        .patch((level_node(1, 2.0), node(level(2), 'a', |_| Level::new(2.0))))
+        .unwrap();
+    let first = session.controls(level(1)).unwrap();
+    let second = session.controls(level(2)).unwrap();
+    second.level.store(Gain::new(7.0));
+    let shared = first.clone();
+    let again = node(level(2), 'b', move |_| (Level::new(2.0).0, shared));
+    let bad = wire(level(1).output(5), Speakers);
+    assert!(session.patch((level_node(1, 2.0), again, bad)).is_err());
+    assert_eq!(first.level.load().get(), 2.0);
+}
+
 /// A node that says the value it was prepared with.
 struct Prepared(Param<Gain>);
 
