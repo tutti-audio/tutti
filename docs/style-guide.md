@@ -133,13 +133,22 @@ finding until it is added. Ids of removed rules are not reused.
 
 ## D. Documentation
 
-- **D1. Crate docs** (`C-CRATE-DOC`): every crate root says what the crate is for,
-  what it is not, its place in the layering, and a short example.
-- **D2. Every public item is documented** (`missing_docs` warns). The first line is
-  one sentence saying what it is or does, not how; a module has a doc saying what it
-  holds.
-- **D4. Examples** (`C-EXAMPLE`, `C-QUESTION-MARK`): a type a user starts from has a
-  doctest; examples use `?`, not `unwrap`, through a hidden `fn main() -> Result`.
+The model is the standard library's own documentation. The reader knows Rust and has used
+audio software, but has never seen this code or read a book on signal processing. The first
+paragraph of a README is for a reader who may not program at all.
+
+- **D1. Crate page** (`C-CRATE-DOC`), written in `lib.rs`: one sentence saying what the crate
+  does, what you can do with it, a complete example, then the main types grouped by what the
+  reader wants to do, then details under headings. Someone reads it to the end: what explains
+  one type is on that type's page.
+- **D2. Every public item is documented** (`missing_docs` warns). The first line is one short
+  sentence in everyday words, saying what the thing is or does, not how. A method starts with a
+  verb ("Returns", "Creates"). When to use it comes next, and limits, formulas and citations last.
+- **D4. Examples** (`C-EXAMPLE`, `C-QUESTION-MARK`) explain, as in std. Every type a user starts
+  from has one, and so has every public function that takes arguments, or it links to the one that
+  shows it. A sentence ending in a colon introduces it. It asserts a value the reader can work out,
+  shows the edge as well as the happy case, and uses `?` where a caller would. An example that
+  needs a device, a window or a file is `no_run`, never `ignore`.
 - **D6. A comment states what the code does and the invariant it holds**
   (`M-NO-META-DESIGN-DOCUMENTATION`): safety, ordering, real-time, in the present
   tense. Delete history, why something was added, past failures, removed names,
@@ -149,6 +158,18 @@ finding until it is added. Ids of removed rules are not reused.
 - **D9. Rustdoc is the documentation.** What a reader needs to use or change an item
   lives in its rustdoc: the item's doc, its module's doc, or its crate's doc. A
   comment or doc never points elsewhere for it (a design doc number, a plan item).
+- **D10. Air.** A paragraph is one idea in one to three sentences; past 60 words it is split, or
+  becomes a list or an example. A sentence names at most two items of code. In std a paragraph
+  averages 21 words, and half of all documentation lines are example code.
+- **D11. A term is explained where a page first uses it**, in half a sentence: "the tail (how long
+  it keeps sounding after the input stops)". House words are not used as if known.
+- **D12. Section names are std's**, exactly: `# Examples`, `# Errors`, `# Panics`, `# Safety`,
+  `# Platform-specific behavior`. `# Safety` lists what the caller must make true. A rule taken
+  from a specification or an operating system is said in plain words, with its section or
+  function named after it.
+- **D13. README**: what it lets you do, in a sentence anyone can follow; a few bullets; a whole
+  program that the doctests compile; for a repository of several crates, a table "Looking for /
+  Use". What only a contributor needs is in `CONTRIBUTING.md`.
 
 ## C. Code
 
@@ -231,9 +252,8 @@ Where tutti decided otherwise, on purpose. An audit does not raise these.
   allocates (E5). The rest of the upstream rule holds.
 - **Getters** (`C-GETTER`): a range-checked or unit newtype's raw is `get()`
   (N3).
-- **Examples on every item** (`C-EXAMPLE`): required on the types a user
-  starts from (D4), not on every item; a method whose doc and signature say it
-  all needs none.
+- **Examples on every item** (`C-EXAMPLE`): a plain getter, a trait implementation and
+  a method whose twin is shown beside it need none (D4).
 - **Serde everywhere** (`C-SERDE`): only where a consumer persists the value,
   behind a `serde` feature, and never on wire storage (`Ump`).
 
