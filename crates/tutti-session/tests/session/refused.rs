@@ -9,10 +9,8 @@ use crate::support::{
     level_node, session,
 };
 use tutti_param::Param;
-use tutti_session::tutti_graph::{
-    ChannelMap, Declaration, EditError, Node, PrepareContext, PrepareError, Processor,
-};
-use tutti_session::{IntoPatch, Key, PatchError, Session, Speakers, node, wire};
+use tutti_session::tutti_graph::{Declaration, Node, PrepareContext, PrepareError, Processor};
+use tutti_session::{IntoPatch, Key, PatchError, Speakers, node, wire};
 use tutti_units::Gain;
 
 const COUNT: Key<NoControls, Part> = Key::new(Part::Other(99));
@@ -112,24 +110,9 @@ fn a_circle() {
         ),
         wire(add(2), Speakers),
     ));
-    let PatchError::Connect { source, .. } = error else {
-        panic!("{error}");
-    };
-    assert!(matches!(source, EditError::Cycle(_)));
-}
-
-#[test]
-fn other_channels() {
-    let (session, _offline) = Session::builder()
-        .speakers(ChannelMap::STEREO)
-        .offline()
-        .unwrap();
-    let error = session.patch((level_node(1, 5.0), wire(level(1), Speakers)));
-    let Err(PatchError::Connect { from, source }) = error else {
-        panic!("{error:?}");
-    };
-    assert_eq!(from, *level(1).id());
-    assert!(matches!(source, EditError::ChannelMismatch { .. }));
+    let message = error.to_string();
+    assert!(matches!(error, PatchError::Circle { .. }));
+    assert_eq!(message, "the wire from Add(2) to Add(1) closes a circle");
 }
 
 struct Broken;
@@ -192,5 +175,5 @@ fn new_wires_beside_a_circle() {
         (wire(level(1), Speakers), wire(level(1), add(1))),
         (wire(add(1), Speakers), wire(add(1), add(1))),
     ));
-    assert!(matches!(error, PatchError::Connect { .. }));
+    assert!(matches!(error, PatchError::Circle { .. }));
 }

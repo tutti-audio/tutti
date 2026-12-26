@@ -24,12 +24,16 @@ serde = ["dep:serde", "tutti-param/serde", "tutti-timeline/serde"]
 [dependencies]
 # `Publisher`, which the nodes read the transport from.
 arc-lend = { workspace = true }
+# The channels of speakers and devices.
+tutti-buffers = { workspace = true }
 # The sound card.
 tutti-cpal = { workspace = true, optional = true }
 # The running graph: `Graph`, `Renderer`, and the nodes and wires a patch is made of.
 tutti-graph = { workspace = true }
 # `control_label`, which finds the input that moves a parameter.
 tutti-nodes-control = { workspace = true }
+# `Fold`, which converts between the channels of the speakers, of mono and of a device.
+tutti-nodes-spatial = { workspace = true }
 # Contains a panic of the app's function that chooses the output.
 tutti-rt-panic = { workspace = true, optional = true }
 # `Controls`, the list of a node's parameters, and `Param`.

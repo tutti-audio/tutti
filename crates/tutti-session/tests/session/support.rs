@@ -250,3 +250,38 @@ pub(crate) fn heard(offline: &mut Offline<Part>) -> f32 {
     assert!(frames.iter().all(|frame| *frame == frames[0]), "{frames:?}");
     frames[0]
 }
+
+/// Plays 1 on its first channel, 2 on the second, and so on.
+struct Numbers(ChannelMap);
+
+struct NumbersProcessor(AudioOutput);
+
+impl Node<f32> for Numbers {
+    fn prepare(
+        &mut self,
+        _: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+        let mut declaration = Declaration::new();
+        let output = declaration.audio_output(self.0);
+        Ok((declaration, Box::new(NumbersProcessor(output))))
+    }
+}
+
+impl Processor<f32> for NumbersProcessor {
+    fn process(&mut self, io: &mut Io<'_, '_, f32>) {
+        let mut output = io.audio_output(self.0);
+        for channel in 0..output.channels().count() {
+            output.plane_mut(channel).fill((channel + 1) as f32);
+        }
+    }
+}
+
+pub(crate) const fn numbers(id: u32) -> Key<NoControls, Part> {
+    Key::new(Part::Other(id))
+}
+
+pub(crate) fn numbers_node(id: u32, channels: ChannelMap) -> Patch<Part> {
+    node(numbers(id), channels, |channels| {
+        (Numbers(*channels), NoControls)
+    })
+}

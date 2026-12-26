@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tutti_graph::{CommitError, Frame, Generation, Graph};
 
 use crate::applied::{Applied, ApplyError, Change, ChangeResult};
-use crate::builder::Builder;
+use crate::builder::SessionBuilder;
+#[cfg(feature = "cpal")]
+use crate::builder::StartError;
 #[cfg(feature = "cpal")]
 use crate::events::Events;
 use crate::key::{Key, NodeId};
@@ -22,12 +24,13 @@ use crate::values::{NodeValues, SetValueError, Values};
 /// It is a handle: a clone is the same session, and it can be used on any thread. Do not call it in a
 /// node while it processes: the methods allocate, and wait for locks. `Id` is the app's own type of
 /// id.
-pub struct Session<Id>(Arc<Shared<Id>>);
+#[must_use = "the sound stops when the last handle of a session is dropped"]
+pub struct Session<Id = u32>(Arc<Shared<Id>>);
 
 impl Session<()> {
     /// Returns the settings of a new session, all at their defaults.
-    pub fn builder() -> Builder {
-        Builder::new()
+    pub fn builder() -> SessionBuilder {
+        SessionBuilder::new()
     }
 }
 
@@ -144,6 +147,48 @@ impl<Id: NodeId> Session<Id> {
 }
 
 #[cfg(feature = "cpal")]
+impl<Id: NodeId> Session<Id> {
+    /// Creates a session that plays on the default sound card, until the last handle is dropped. So keep
+    /// it in a variable: after `Session::start()?.patch(song)?;` nothing is heard.
+    ///
+    /// It is [`Session::builder`] with nothing changed, and [`start`](crate::SessionBuilder::start).
+    /// Having no sound card is not an error, because the user can plug one in later:
+    /// [`output_state`](Self::output_state) and [`events`](Self::events) tell.
+    ///
+    /// # Errors
+    ///
+    /// [`StartError`], if a thread cannot be started.
+    ///
+    /// # Examples
+    ///
+    /// A quiet tone for a second:
+    ///
+    /// ```no_run
+    /// use std::thread;
+    /// use std::time::Duration;
+    ///
+    /// use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
+    /// use tutti_session::{Key, Session, Speakers, node, wire};
+    /// use tutti_units::{Amplitude, Hz};
+    ///
+    /// const TONE: Key<OscillatorControls> = Key::new(1);
+    ///
+    /// let session = Session::start()?;
+    /// session.patch((
+    ///     node(TONE, OscillatorWave::Sine, |wave| {
+    ///         Oscillator::new(*wave, Hz::new(440.0), Amplitude::new(0.1).unwrap())
+    ///     }),
+    ///     wire(TONE, Speakers),
+    /// ))?;
+    /// thread::sleep(Duration::from_secs(1));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn start() -> Result<Self, StartError> {
+        SessionBuilder::new().start()
+    }
+}
+
+#[cfg(feature = "cpal")]
 impl<Id> Session<Id> {
     /// Returns what happens to the session from now on, such as the loss of the sound card.
     ///
@@ -159,7 +204,7 @@ impl<Id> Session<Id> {
         self.0.output.state()
     }
 
-    /// Closes the sound card, and asks the function of [`Builder::output`](crate::Builder::output)
+    /// Closes the sound card, and asks the function of [`SessionBuilder::output`](crate::SessionBuilder::output)
     /// for the next one. Call it when the user has chosen another device.
     ///
     /// The sound stops for a moment and goes on from where it was. [`Event::OutputOpened`] tells when.

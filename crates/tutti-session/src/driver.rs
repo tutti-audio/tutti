@@ -8,8 +8,9 @@ use tutti_cpal::{Output, StallTimer, cpal};
 use tutti_graph::{Frame, Renderer, Samples};
 use tutti_rt_panic::catch;
 
-use crate::output::{Event, FindOutput, OutputError, OutputState, SpeakerChannels};
+use crate::output::{Event, FindOutput, OutputError, OutputState};
 use crate::session::Shared;
+use crate::speakers::SpeakerOutput;
 use crate::transport::Rendered;
 
 /// While a change is on its way to the audio thread.
@@ -24,8 +25,8 @@ const STALLED: Duration = Duration::from_secs(2);
 /// Keeps a session running: it opens the sound card, sends the changes to the audio thread and
 /// notices when the device is lost.
 ///
-/// Most apps do not need it: [`Builder::start`](crate::Builder::start) runs it on a thread of its
-/// own. Take it from [`Builder::build`](crate::Builder::build) to [`run`](Self::run) it on a thread
+/// Most apps do not need it: [`SessionBuilder::start`](crate::SessionBuilder::start) runs it on a thread of its
+/// own. Take it from [`SessionBuilder::build`](crate::SessionBuilder::build) to [`run`](Self::run) it on a thread
 /// of the app, or to call [`poll`](Self::poll) from a loop that the app has already.
 ///
 /// When it is dropped, the sound stops and the session is closed.
@@ -35,7 +36,7 @@ pub struct Driver<Id> {
     // The renderer goes before `shared`, which holds the graph: the graph waits for its threads when
     // it is dropped, and they end when the renderer is gone.
     device: Device,
-    speakers: SpeakerChannels,
+    speakers: Vec<SpeakerOutput>,
     find: FindOutput,
     shared: Arc<Shared<Id>>,
 }
@@ -58,7 +59,7 @@ enum Device {
 impl<Id> Driver<Id> {
     pub(crate) const fn new(
         renderer: Renderer<f32>,
-        speakers: SpeakerChannels,
+        speakers: Vec<SpeakerOutput>,
         find: FindOutput,
         shared: Arc<Shared<Id>>,
     ) -> Self {
@@ -231,7 +232,7 @@ impl<Id> Driver<Id> {
     ) -> Result<(OutputState, Output<f32>), OutputError> {
         let config = catch(|| (self.find)()).map_err(|_| OutputError::FindPanicked)?;
         let config = config.ok_or(OutputError::NoDevice)?;
-        let (output, sample_rate) = config.open(renderer, &self.speakers)?;
+        let (output, supported) = config.open(renderer, &self.speakers)?;
         // The device counts the frames that it renders before the first change arrives, and the
         // renderer does not. So the change goes first.
         self.shared.send_change();
@@ -239,11 +240,7 @@ impl<Id> Driver<Id> {
             *renderer = Some(output.stop()?);
             return Err(error.into());
         }
-        let playing = OutputState::Playing {
-            device: config.device_name(),
-            sample_rate,
-        };
-        Ok((playing, output))
+        Ok((config.playing(&supported), output))
     }
 
     fn play(&mut self, output: Output<f32>, now: Instant) {

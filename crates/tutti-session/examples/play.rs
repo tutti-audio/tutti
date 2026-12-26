@@ -13,11 +13,11 @@ use tutti_session::tutti_graph::ChannelMap;
 use tutti_session::{Key, Session, Speakers, node, wire};
 use tutti_units::{Amplitude, Hz, Q};
 
-const TONE: Key<OscillatorControls, u32> = Key::new(1);
-const FILTER: Key<SvfControls, u32> = Key::new(2);
+const TONE: Key<OscillatorControls> = Key::new(1);
+const FILTER: Key<SvfControls> = Key::new(2);
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let session = Session::builder().speakers(ChannelMap::MONO).start()?;
+    let session = Session::start()?;
     let mut events = session.events();
     println!("{:?}", session.output_state());
     thread::spawn(move || {

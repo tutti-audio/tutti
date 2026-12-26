@@ -10,8 +10,8 @@ use tutti_session::tutti_graph::{ChannelMap, Samples};
 use tutti_session::{IntoPatch, Key, Session, Speakers, node, wire};
 use tutti_units::{Amplitude, Hz, Q};
 
-const TONE: Key<OscillatorControls, u32> = Key::new(1);
-const FILTER: Key<SvfControls, u32> = Key::new(2);
+const TONE: Key<OscillatorControls> = Key::new(1);
+const FILTER: Key<SvfControls> = Key::new(2);
 
 fn song(response: Response) -> impl IntoPatch<u32> {
     (
@@ -26,8 +26,7 @@ fn song(response: Response) -> impl IntoPatch<u32> {
     )
 }
 
-let builder = Session::builder().speakers(ChannelMap::MONO);
-let (session, mut offline) = builder.offline()?;
+let (session, mut offline) = Session::builder().offline()?;
 session.patch(song(Response::LowPass))?;
 
 // A parameter is set at once, without a patch.
@@ -37,7 +36,7 @@ session.controls(FILTER)?.cutoff.store(Hz::new(300.0));
 session.patch(song(Response::HighPass))?;
 
 offline.render(Samples::new(48_000), |block| {
-    let _samples: &[f32] = block.plane(0);
+    let (_left, _right): (&[f32], &[f32]) = (block.plane(0), block.plane(1));
 });
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
@@ -47,13 +46,15 @@ offline.render(Samples::new(48_000), |block| {
   together is refused, and changes nothing.
 - **A `Key`** is the app's own id of one node, with the type of the node's controls. A parameter that the node does
   not have, or a value of the wrong unit, does not compile.
+- **The `Speakers`** take sound with their channels, stereo by default, or mono. Any other wire
+  between different channels is refused, with an error that names both sides.
 - **`session.values()`** returns the parameters of all nodes as one value to save, with serde
   (feature `serde`). As a part of a patch it sets them again.
 - **`transport`** plays, stops and seeks on exact frames. Nodes that follow the song take its
   `source()`.
-- **`start()`** in place of `offline()` plays on a sound card (feature `cpal`), as in
+- **`Session::start()`** plays on the default sound card (feature `cpal`), as in
   `examples/play.rs`. When the device is lost, the session goes on with the next one. The app can say
-  which one with `Builder::output`, and `events()` tells what happens.
+  which one with `SessionBuilder::output`, and `events()` tells what happens.
 - **Nothing waits for the audio thread.** `patch` returns an `Applied`, a future that needs no
   runtime. It tells when the change is heard, and can be ignored.
 

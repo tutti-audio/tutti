@@ -17,7 +17,7 @@ use crate::values::Values;
 /// ([`IntoPatch`]) or with `collect`. [`Session::patch`](crate::Session::patch) compares it with
 /// what sounds now, and changes only the difference.
 #[must_use = "a patch does nothing until a session gets it"]
-pub struct Patch<Id> {
+pub struct Patch<Id = u32> {
     pub(crate) nodes: Vec<NodePart<Id>>,
     pub(crate) wires: Vec<WirePart<Id>>,
     pub(crate) values: Vec<Values<Id>>,
@@ -108,6 +108,10 @@ pub fn wire<Id>(from: impl Into<Source<Id>>, to: impl Into<Target<Id>>) -> Patch
 }
 
 /// What the session plays: its audio output.
+///
+/// A wire to them has their channels ([`SessionBuilder::speakers`](crate::SessionBuilder::speakers),
+/// stereo by default), or is mono. Mono plays on the centre speaker, or at full level on both front
+/// ones if there is none. It does not fit numbered or ambisonic channels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Speakers;
 

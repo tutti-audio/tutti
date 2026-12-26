@@ -60,8 +60,8 @@ impl<E> Events<E> {
 
     /// Returns a future of the next event, or of `None` once the session is closed and all events are
     /// read.
-    pub const fn next(&mut self) -> Next<'_, E> {
-        Next(self)
+    pub const fn next(&mut self) -> NextEvent<'_, E> {
+        NextEvent(self)
     }
 
     /// Blocks until there is an event and returns it, or `None` once the session is closed and all
@@ -106,9 +106,9 @@ impl<E> fmt::Debug for Events<E> {
 
 /// The future of [`Events::next`]. No event is lost when it is dropped.
 #[must_use = "a future does nothing until it is awaited"]
-pub struct Next<'a, E>(&'a mut Events<E>);
+pub struct NextEvent<'a, E>(&'a mut Events<E>);
 
-impl<E> Future for Next<'_, E> {
+impl<E> Future for NextEvent<'_, E> {
     type Output = Option<E>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<E>> {
@@ -124,9 +124,9 @@ impl<E> Future for Next<'_, E> {
     }
 }
 
-impl<E> fmt::Debug for Next<'_, E> {
+impl<E> fmt::Debug for NextEvent<'_, E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("Next").field(&self.0).finish()
+        f.debug_tuple("NextEvent").field(&self.0).finish()
     }
 }
 
