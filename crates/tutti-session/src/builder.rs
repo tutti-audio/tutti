@@ -8,8 +8,8 @@ use crate::driver::Driver;
 use crate::key::NodeId;
 use crate::nodes::Nodes;
 use crate::offline::Offline;
-use crate::output::{OutputConfig, OutputDevices, OutputState, SharedOutput};
-use crate::session::{Session, Shared};
+use crate::output::{OutputConfig, OutputDevices, OutputState, SessionOutput};
+use crate::session::{Session, SessionState};
 use crate::speakers::add_speakers;
 
 /// The settings of a [`Session`], from [`Session::builder`].
@@ -24,10 +24,10 @@ pub struct SessionBuilder {
 }
 
 /// What a session is made of.
-struct Parts<Id> {
-    shared: Arc<Shared<Id>>,
+struct SessionParts<Id> {
+    state: Arc<SessionState<Id>>,
     renderer: Renderer<f32>,
-    outputs: Vec<GraphOutput>,
+    graph_outputs: Vec<GraphOutput>,
 }
 
 impl SessionBuilder {
@@ -125,34 +125,35 @@ impl SessionBuilder {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn offline<Id: NodeId>(self) -> Result<(Session<Id>, Offline<Id>), GraphBuildError> {
-        let Parts {
-            shared, renderer, ..
-        } = self.shared(RenderMode::Offline)?;
-        let offline = Offline::new(renderer, Arc::clone(&shared));
-        Ok((Session::new(shared), offline))
+        let SessionParts {
+            state, renderer, ..
+        } = self.build_parts(RenderMode::Offline)?;
+        let offline = Offline::new(renderer, Arc::clone(&state));
+        Ok((Session::new(state), offline))
     }
 
     /// Creates the graph with its outputs, and what renders it.
-    fn shared<Id>(&self, mode: RenderMode) -> Result<Parts<Id>, GraphBuildError> {
+    fn build_parts<Id>(&self, mode: RenderMode) -> Result<SessionParts<Id>, GraphBuildError> {
         let parts = Graph::builder()
             .sample_rate(self.sample_rate)
             .max_block(self.max_block)
             .mode(mode)
             .build()?;
         let mut graph = parts.graph;
-        let for_device = mode == RenderMode::Realtime;
-        let (inputs, outputs) = add_speakers(&mut graph, self.speakers, for_device);
-        let state = if for_device {
+        let is_for_device = mode == RenderMode::Realtime;
+        let (speaker_inputs, graph_outputs) =
+            add_speakers(&mut graph, self.speakers, is_for_device);
+        let output_state = if is_for_device {
             OutputState::Opening
         } else {
             OutputState::Offline
         };
-        let output = SharedOutput::new(state, self.output.clone());
-        let shared = Shared::new(graph, Nodes::new(inputs), output);
-        Ok(Parts {
-            shared: Arc::new(shared),
+        let output = SessionOutput::new(output_state, self.output.clone());
+        let state = SessionState::new(graph, Nodes::new(speaker_inputs), output);
+        Ok(SessionParts {
+            state: Arc::new(state),
             renderer: parts.renderer,
-            outputs,
+            graph_outputs,
         })
     }
 }
@@ -243,13 +244,13 @@ impl SessionBuilder {
     ///
     /// [`GraphBuildError`], if the threads that render cannot be started.
     pub fn build<Id: NodeId>(self) -> Result<(Session<Id>, Driver<Id>), GraphBuildError> {
-        let Parts {
-            shared,
+        let SessionParts {
+            state,
             renderer,
-            outputs,
-        } = self.shared(RenderMode::Realtime)?;
-        let driver = Driver::new(renderer, outputs, &self.devices, Arc::clone(&shared));
-        Ok((Session::new(shared), driver))
+            graph_outputs,
+        } = self.build_parts(RenderMode::Realtime)?;
+        let driver = Driver::new(renderer, graph_outputs, &self.devices, Arc::clone(&state));
+        Ok((Session::new(state), driver))
     }
 }
 

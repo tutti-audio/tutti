@@ -6,12 +6,15 @@ use tutti_session::tutti_graph::{ChannelMap, Samples};
 use tutti_session::{IntoPatch, Key, PatchError, Session, Speakers, node, wire};
 use tutti_units::{Hz, Q};
 
-use crate::support::{Part, level, level_node, numbers, numbers_node};
+use crate::support::{TestId, level, level_node, numbers, numbers_node};
 
-const FILTER: Key<SvfControls, Part> = Key::new(Part::Other(20));
+const FILTER: Key<SvfControls, TestId> = Key::new(TestId::Other(20));
 
 /// Returns the last frame of a block on speakers with `channels`, or why `patch` is refused.
-fn frame(channels: ChannelMap, patch: impl IntoPatch<Part>) -> Result<Vec<f32>, PatchError<Part>> {
+fn frame(
+    channels: ChannelMap,
+    patch: impl IntoPatch<TestId>,
+) -> Result<Vec<f32>, PatchError<TestId>> {
     let builder = Session::builder().speakers(channels);
     let (session, mut offline) = builder.offline().unwrap();
     session.patch(patch)?;
@@ -23,7 +26,7 @@ fn frame(channels: ChannelMap, patch: impl IntoPatch<Part>) -> Result<Vec<f32>, 
     Ok(frame)
 }
 
-fn refused(channels: ChannelMap, patch: impl IntoPatch<Part>) -> String {
+fn refused(channels: ChannelMap, patch: impl IntoPatch<TestId>) -> String {
     let error = frame(channels, patch).unwrap_err();
     assert!(matches!(error, PatchError::Channels { .. }));
     error.to_string()

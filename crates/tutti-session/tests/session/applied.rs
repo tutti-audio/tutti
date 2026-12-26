@@ -5,12 +5,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread;
 
-use crate::support::{Part, heard, level, level_node, session};
+use crate::support::{TestId, level, level_node, render_value, session};
 use tutti_session::tutti_graph::Samples;
 use tutti_session::tutti_timeline::At;
 use tutti_session::{ApplyError, ChangeResult, Patch, Session, Speakers, wire};
 
-fn plays(value: f64) -> (Patch<Part>, Patch<Part>) {
+fn plays(value: f64) -> (Patch<TestId>, Patch<TestId>) {
     (level_node(1, value), wire(level(1), Speakers))
 }
 
@@ -19,7 +19,7 @@ fn a_patch_is_applied_once_it_is_rendered() {
     let (session, mut offline) = session();
     let applied = session.patch(plays(1.0)).unwrap().applied;
     assert!(!applied.is_finished());
-    assert_eq!(heard(&mut offline), 1.0);
+    assert_eq!(render_value(&mut offline), 1.0);
     assert!(applied.is_finished());
     assert_eq!(applied.wait().unwrap(), ChangeResult::Applied);
 }
@@ -28,9 +28,9 @@ fn a_patch_is_applied_once_it_is_rendered() {
 fn a_patch_that_changes_nothing_is_applied_too() {
     let (session, mut offline) = session();
     session.patch(plays(1.0)).unwrap();
-    heard(&mut offline);
+    render_value(&mut offline);
     let applied = session.patch(plays(1.0)).unwrap().applied;
-    heard(&mut offline);
+    render_value(&mut offline);
     assert_eq!(applied.wait().unwrap(), ChangeResult::Applied);
 }
 
@@ -40,7 +40,7 @@ fn a_newer_patch_replaces_one_that_was_not_heard() {
     let first = session.patch(plays(1.0)).unwrap().applied;
     let second = session.patch(plays(2.0)).unwrap().applied;
     assert_eq!(first.wait().unwrap(), ChangeResult::Replaced);
-    assert_eq!(heard(&mut offline), 2.0, "the first is never heard");
+    assert_eq!(render_value(&mut offline), 2.0, "the first is never heard");
     assert_eq!(second.wait().unwrap(), ChangeResult::Applied);
 }
 
@@ -59,12 +59,12 @@ fn another_thread_can_wait() {
     let (session, mut offline) = session();
     let applied = session.patch(plays(1.0)).unwrap().applied;
     let waiting = thread::spawn(move || applied.wait());
-    heard(&mut offline);
+    render_value(&mut offline);
     assert_eq!(waiting.join().unwrap().unwrap(), ChangeResult::Applied);
 }
 
 /// Uses the session when it is woken, as an executor does that runs the task at once.
-struct UseSession(Session<Part>, AtomicBool);
+struct UseSession(Session<TestId>, AtomicBool);
 
 impl Wake for UseSession {
     fn wake(self: Arc<Self>) {
@@ -84,7 +84,7 @@ fn a_waker_may_call_the_session() {
     let mut cx = Context::from_waker(&waker);
     assert!(Future::poll(std::pin::Pin::new(&mut applied), &mut cx).is_pending());
     assert!(Future::poll(std::pin::Pin::new(&mut play), &mut cx).is_pending());
-    heard(&mut offline);
+    render_value(&mut offline);
     assert!(task.1.load(Ordering::Relaxed));
     let end = Future::poll(std::pin::Pin::new(&mut applied), &mut cx);
     assert!(matches!(end, Poll::Ready(Ok(ChangeResult::Applied))));
@@ -101,5 +101,5 @@ fn a_render_starts_with_the_last_patch() {
     session.patch(plays(3.0)).unwrap();
     offline.render(Samples::ZERO, |_| panic!("there is no block"));
     session.patch(plays(4.0)).unwrap();
-    assert_eq!(heard(&mut offline), 4.0);
+    assert_eq!(render_value(&mut offline), 4.0);
 }

@@ -4,7 +4,7 @@ use std::marker::PhantomData;
 
 use tutti_param::{Controls, Param, ParamValue};
 
-use crate::patch::{ParamOf, Source, Target};
+use crate::patch::{ParamFinder, Source, Target};
 
 /// What an app can use as its own id of a node: an enum, a number, a `uuid`.
 ///
@@ -160,7 +160,7 @@ impl<C: Any, Id: NodeId> Key<C, Id> {
     where
         C: Controls,
     {
-        Target::param(self.id.clone(), ParamOf::new(param))
+        Target::param(self.id.clone(), ParamFinder::new(param))
     }
 }
 

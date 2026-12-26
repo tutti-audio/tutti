@@ -8,7 +8,7 @@ use tutti_audio_device::{ConnectionEvent, GraphOutput, OutputConnection};
 use tutti_graph::{Renderer, Samples};
 
 use crate::output::{Event, OutputConfig, OutputDevices, OutputState, lock};
-use crate::session::Shared;
+use crate::session::SessionState;
 
 /// Between two looks while a change is on its way to the audio thread.
 const CHANGE_INTERVAL: Duration = Duration::from_millis(2);
@@ -47,14 +47,14 @@ const IDLE_INTERVAL: Duration = Duration::from_millis(50);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub struct Driver<Id> {
-    // The connection holds the renderer and goes before `shared`, which holds the graph: the graph
+    // The connection holds the renderer and goes before `session`, which holds the graph: the graph
     // waits for its threads when it is dropped, and they end when the renderer is gone.
     connection: OutputConnection<f32>,
     /// What the connection was last told. The function that finds the devices reads it too, and
     /// must not see a newer one before that.
     config: Arc<Mutex<OutputConfig>>,
     max_block: Samples,
-    shared: Arc<Shared<Id>>,
+    session: Arc<SessionState<Id>>,
 }
 
 impl<Id> Driver<Id> {
@@ -62,17 +62,17 @@ impl<Id> Driver<Id> {
         renderer: Renderer<f32>,
         graph_outputs: Vec<GraphOutput>,
         devices: &OutputDevices,
-        shared: Arc<Shared<Id>>,
+        session: Arc<SessionState<Id>>,
     ) -> Self {
         let max_block = renderer.config().max_block().samples();
-        let config = Arc::new(Mutex::new(shared.output.config()));
+        let config = Arc::new(Mutex::new(session.output.config()));
         let connection = devices.connect(renderer, graph_outputs, &config);
-        shared.transport().set_clock(connection.clock());
+        session.transport().set_output_clock(connection.clock());
         Self {
             connection,
             config,
             max_block,
-            shared,
+            session,
         }
     }
 
@@ -81,7 +81,7 @@ impl<Id> Driver<Id> {
     ///
     /// See the [type's example](Self#examples).
     pub fn run(mut self) {
-        self.shared.output.set_driver(thread::current());
+        self.session.output.set_driver_thread(thread::current());
         while let Some(next) = self.poll(Instant::now()) {
             // A patch wakes the thread before that.
             thread::park_timeout(next.saturating_duration_since(Instant::now()));
@@ -124,33 +124,33 @@ impl<Id> Driver<Id> {
         while let Some(event) = self.connection.next_event() {
             self.handle_event(event);
         }
-        let state = self.shared.output.state();
+        let state = self.session.output.state();
         if matches!(state, OutputState::Ended { .. }) {
             return None;
         }
         if self.connection.device().is_some() {
-            self.shared.complete_applied();
+            self.session.complete_applied();
             // A device that was opened now starts at the next poll, and so has the change from its
             // first frame on.
-            self.shared.send_change();
+            self.session.send_change();
         } else if matches!(state, OutputState::Lost { .. }) {
-            self.shared.complete_all_applied();
+            self.session.complete_all_applied();
         } else {
             // The last one was closed for another one, which can take long to open.
-            self.shared.output.set_state(OutputState::Opening);
+            self.session.output.set_state(OutputState::Opening);
         }
-        self.shared.free_unused();
+        self.session.free_unused();
         Some(next_poll.min(now + self.poll_delay()))
     }
 
     fn all_sessions_dropped(&self) -> bool {
         // The driver has the only one left.
-        Arc::strong_count(&self.shared) == 1
+        Arc::strong_count(&self.session) == 1
     }
 
     /// Tells the connection what the app wants.
     fn update_config(&mut self, now: Instant) {
-        let config = self.shared.output.config();
+        let config = self.session.output.config();
         let old = lock(&self.config).clone();
         if config != old {
             let connection_config = config.to_connection_config(self.max_block);
@@ -166,7 +166,7 @@ impl<Id> Driver<Id> {
                 self.connection.reopen(now);
             }
         }
-        if self.shared.output.take_reopen() {
+        if self.session.output.take_reopen_request() {
             self.connection.reopen(now);
         }
     }
@@ -191,7 +191,7 @@ impl<Id> Driver<Id> {
             ConnectionEvent::Notice(error) => self.send_event(Event::OutputNotice(error)),
             ConnectionEvent::Ended(error) => {
                 self.send_event(Event::OutputEnded { error });
-                self.shared.close();
+                self.session.close();
             }
             _ => {}
         }
@@ -212,9 +212,9 @@ impl<Id> Driver<Id> {
             Event::OutputNotOpened { .. } | Event::OutputNotice(_) => None,
         };
         if let Some(state) = state {
-            self.shared.output.set_state(state);
+            self.session.output.set_state(state);
         }
-        self.shared.output.events.send(&event);
+        self.session.output.event_sender.send(&event);
     }
 
     /// Returns how long the changes and the transport have nothing to do.
@@ -222,10 +222,10 @@ impl<Id> Driver<Id> {
         if self.connection.device().is_none() {
             return IDLE_INTERVAL;
         }
-        if self.shared.is_changing() {
+        if self.session.is_changing() {
             return CHANGE_INTERVAL;
         }
-        let command = self.shared.transport().next_command();
+        let command = self.session.transport().next_command();
         command.map_or(IDLE_INTERVAL, |wait| {
             wait.clamp(CHANGE_INTERVAL, IDLE_INTERVAL)
         })
@@ -234,17 +234,17 @@ impl<Id> Driver<Id> {
 
 impl<Id> Drop for Driver<Id> {
     fn drop(&mut self) {
-        if !matches!(self.shared.output.state(), OutputState::Ended { .. }) {
-            self.shared.output.set_state(OutputState::Closed);
+        if !matches!(self.session.output.state(), OutputState::Ended { .. }) {
+            self.session.output.set_state(OutputState::Closed);
         }
-        self.shared.close();
+        self.session.close();
     }
 }
 
 impl<Id> fmt::Debug for Driver<Id> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Driver")
-            .field("output", &self.shared.output)
+            .field("output", &self.session.output)
             .finish_non_exhaustive()
     }
 }

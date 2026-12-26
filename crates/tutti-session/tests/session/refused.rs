@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::support::{
-    AddControls, Count, Level, LevelControls, Part, add, add_node, heard, level, level_node,
-    session,
+    AddControls, BlockCounter, Level, LevelControls, TestId, add, add_node, level, level_node,
+    render_value, session,
 };
 use tutti_param::Param;
 use tutti_session::NoControls;
@@ -14,12 +14,12 @@ use tutti_session::tutti_graph::{Declaration, Node, PrepareContext, PrepareError
 use tutti_session::{IntoPatch, Key, PatchError, Speakers, Uncompared, node, wire};
 use tutti_units::Gain;
 
-const COUNT: Key<NoControls, Part> = Key::new(Part::Other(99));
+const BLOCK_COUNTER: Key<NoControls, TestId> = Key::new(TestId::Other(99));
 
 /// Plays a 2 through an adder of 10, tries `patch`, and checks that the 12 goes on, that the graph
 /// is as it was and that the next patch works. `patch` gets a node that must never run.
 #[track_caller]
-fn refuse(patch: impl IntoPatch<Part>) -> PatchError<Part> {
+fn refuse(patch: impl IntoPatch<TestId>) -> PatchError<TestId> {
     let good = |value| {
         (
             (level_node(1, value), add_node(1, 10.0)),
@@ -29,24 +29,24 @@ fn refuse(patch: impl IntoPatch<Part>) -> PatchError<Part> {
     };
     let (session, mut offline) = session();
     session.patch(good(2.0)).unwrap();
-    assert_eq!(heard(&mut offline), 12.0);
+    assert_eq!(render_value(&mut offline), 12.0);
     let runs = Arc::new(AtomicU32::new(0));
     let counted = Arc::clone(&runs);
-    let count = node(COUNT, Uncompared(counted), |runs| {
-        (Count(Arc::clone(&runs.0)), NoControls)
+    let count = node(BLOCK_COUNTER, Uncompared(counted), |runs| {
+        (BlockCounter(Arc::clone(&runs.0)), NoControls)
     });
     let error = session.patch((count, patch.into_patch())).unwrap_err();
-    assert_eq!(heard(&mut offline), 12.0);
+    assert_eq!(render_value(&mut offline), 12.0);
     // The same patch again sends the graph as the refused one left it.
     session.patch(good(2.0)).unwrap();
-    assert_eq!(heard(&mut offline), 12.0);
+    assert_eq!(render_value(&mut offline), 12.0);
     assert_eq!(runs.load(Ordering::Relaxed), 0);
     assert_eq!(
         session.controls(level(1)).unwrap().now().level.load().get(),
         2.0
     );
     session.patch(good(3.0)).unwrap();
-    assert_eq!(heard(&mut offline), 13.0);
+    assert_eq!(render_value(&mut offline), 13.0);
     error
 }
 
@@ -78,20 +78,20 @@ fn a_parameter_that_no_input_moves() {
 
 #[test]
 fn a_wire_with_the_key_of_another_kind_of_node() {
-    let wrong: Key<AddControls, Part> = Key::new(Part::Level(1));
+    let wrong: Key<AddControls, TestId> = Key::new(TestId::Level(1));
     let amount = wrong.param(|node| &node.amount);
     let error = refuse((
         level_node(1, 5.0),
         level_node(2, 6.0),
         wire(level(2), amount),
     ));
-    assert!(matches!(error, PatchError::WrongControls(Part::Level(1))));
+    assert!(matches!(error, PatchError::WrongControls(TestId::Level(1))));
     let error = refuse((level_node(1, 5.0), wire(wrong, Speakers)));
-    assert!(matches!(error, PatchError::WrongControls(Part::Level(1))));
-    let wrong: Key<LevelControls, Part> = Key::new(Part::Add(1));
+    assert!(matches!(error, PatchError::WrongControls(TestId::Level(1))));
+    let wrong: Key<LevelControls, TestId> = Key::new(TestId::Add(1));
     let wires = (wire(level(1), wrong), wire(add(1), Speakers));
     let error = refuse((level_node(1, 5.0), add_node(1, 1.0), wires));
-    assert!(matches!(error, PatchError::WrongControls(Part::Add(1))));
+    assert!(matches!(error, PatchError::WrongControls(TestId::Add(1))));
 }
 
 #[test]
@@ -134,7 +134,7 @@ impl Node<f32> for Broken {
 
 #[test]
 fn a_node_that_cannot_be_prepared() {
-    let broken = Key::new(Part::Other(9));
+    let broken = Key::new(TestId::Other(9));
     let error = refuse((
         level_node(1, 5.0),
         node(broken, (), |()| (Broken, Level::new(0.0).1)),
@@ -151,8 +151,8 @@ fn a_node_that_cannot_be_prepared() {
 fn a_panic_changes_nothing() {
     let runs = Arc::new(AtomicU32::new(0));
     let counted = || {
-        node(COUNT, Uncompared(Arc::clone(&runs)), |runs| {
-            (Count(Arc::clone(&runs.0)), NoControls)
+        node(BLOCK_COUNTER, Uncompared(Arc::clone(&runs)), |runs| {
+            (BlockCounter(Arc::clone(&runs.0)), NoControls)
         })
     };
     let in_build = node(level(7), (), |()| -> (Level, _) { panic!("in a build") });
@@ -169,7 +169,7 @@ fn a_panic_changes_nothing() {
         assert!(catch_unwind(patch).is_err());
         let next = (level_node(1, 1.0), wire(level(1), Speakers));
         session.patch(next).unwrap();
-        assert_eq!(heard(&mut offline), 1.0);
+        assert_eq!(render_value(&mut offline), 1.0);
         assert_eq!(runs.load(Ordering::Relaxed), 0);
     }
 }

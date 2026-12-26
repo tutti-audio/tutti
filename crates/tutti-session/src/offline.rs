@@ -3,22 +3,22 @@ use std::sync::Arc;
 
 use tutti_graph::{Frame, Planes, Renderer, Samples};
 
-use crate::session::Shared;
+use crate::session::SessionState;
 
 /// The sound of a session that plays on no device, from
 /// [`SessionBuilder::offline`](crate::SessionBuilder::offline).
 ///
 /// When it is dropped, the session is closed.
 pub struct Offline<Id> {
-    // Before `shared`, which holds the graph: the graph waits for its threads when it is dropped,
+    // Before `session`, which holds the graph: the graph waits for its threads when it is dropped,
     // and they end when the renderer is gone.
     renderer: Renderer<f32>,
-    shared: Arc<Shared<Id>>,
+    session: Arc<SessionState<Id>>,
 }
 
 impl<Id> Offline<Id> {
-    pub(crate) const fn new(renderer: Renderer<f32>, shared: Arc<Shared<Id>>) -> Self {
-        Self { renderer, shared }
+    pub(crate) const fn new(renderer: Renderer<f32>, session: Arc<SessionState<Id>>) -> Self {
+        Self { renderer, session }
     }
 
     /// Renders the next `frames` frames, and gives them to `output` in blocks, in order.
@@ -59,22 +59,22 @@ impl<Id> Offline<Id> {
         while left > 0 {
             let block = left.min(largest);
             let frame = Frame::new(self.renderer.frames_rendered());
-            self.shared
+            self.session
                 .complete_rendered(frame, frame + Samples::new(block));
-            self.shared.send_change();
+            self.session.send_change();
             self.renderer
                 .render(Samples::new(block), |_, _, planes| output(planes));
             left -= block;
         }
         let frame = Frame::new(self.renderer.frames_rendered());
-        self.shared.complete_rendered(frame, frame);
-        self.shared.free_unused();
+        self.session.complete_rendered(frame, frame);
+        self.session.free_unused();
     }
 }
 
 impl<Id> Drop for Offline<Id> {
     fn drop(&mut self) {
-        self.shared.close();
+        self.session.close();
     }
 }
 

@@ -1,6 +1,6 @@
 //! The transport: commands on exact frames, the position, and nodes that follow it.
 
-use crate::support::{LATE, Part, SPEAKERS, late, session};
+use crate::support::{DELAY, SPEAKERS, TestId, delay_node, session};
 use tutti_nodes_control::{SyncedTransport, TransportReadings};
 use tutti_session::NoControls;
 use tutti_session::tutti_graph::{
@@ -62,15 +62,15 @@ impl Processor<f32> for BeatNumberProcessor {
     }
 }
 
-const BEATS: Key<NoControls, Part> = Key::new(Part::Other(1));
+const BEATS: Key<NoControls, TestId> = Key::new(TestId::Other(1));
 
-fn beats(source: TransportSource) -> Patch<Part> {
+fn beats(source: TransportSource) -> Patch<TestId> {
     node(BEATS, Uncompared(source), |source| {
         (BeatNumber(source.0.clone()), NoControls)
     })
 }
 
-fn render(offline: &mut Offline<Part>, frames: usize) -> Vec<f32> {
+fn render(offline: &mut Offline<TestId>, frames: usize) -> Vec<f32> {
     let mut all = Vec::new();
     offline.render(Samples::new(frames), |block| {
         all.extend_from_slice(block.plane(0));
@@ -118,8 +118,8 @@ fn a_song_starts_at_its_first_beat_behind_a_node_with_latency() {
     let transport = session.transport();
     session
         .patch((
-            (beats(transport.source()), late(LATENCY)),
-            (wire(BEATS, LATE), wire(LATE, Speakers)),
+            (beats(transport.source()), delay_node(LATENCY)),
+            (wire(BEATS, DELAY), wire(DELAY, Speakers)),
         ))
         .unwrap();
     transport.play(At::NextBlock).unwrap();
@@ -216,18 +216,18 @@ fn a_command_ends_when_the_session_is_closed() {
 fn latency_that_is_gone_delays_nothing() {
     let (session, mut offline) = session();
     let transport = session.transport();
-    let song = |last: Option<Patch<Part>>| {
+    let song = |last: Option<Patch<TestId>>| {
         let end = if last.is_some() {
-            wire(LATE, Speakers)
+            wire(DELAY, Speakers)
         } else {
             wire(BEATS, Speakers)
         };
-        let through = last.is_some().then(|| wire(BEATS, LATE));
+        let through = last.is_some().then(|| wire(BEATS, DELAY));
         session
             .patch((beats(transport.source()), last, through, end))
             .unwrap();
     };
-    song(Some(late(600)));
+    song(Some(delay_node(600)));
     render(&mut offline, 1_024);
     song(None);
     render(&mut offline, 1_024);
@@ -240,7 +240,9 @@ fn latency_that_is_gone_delays_nothing() {
 fn a_command_counts_the_latency_of_the_graph_that_still_runs() {
     let (session, mut offline) = session();
     let transport = session.transport();
-    session.patch((late(600), wire(LATE, Speakers))).unwrap();
+    session
+        .patch((delay_node(600), wire(DELAY, Speakers)))
+        .unwrap();
     render(&mut offline, 64);
     session.patch(Patch::new()).unwrap();
     let play = transport.play(At::NextBlock).unwrap();
@@ -279,7 +281,9 @@ fn a_closed_session_never_has_too_many_commands() {
 fn a_waiting_patch_does_not_hide_the_latency_that_runs() {
     let (session, mut offline) = session();
     let transport = session.transport();
-    session.patch((late(600), wire(LATE, Speakers))).unwrap();
+    session
+        .patch((delay_node(600), wire(DELAY, Speakers)))
+        .unwrap();
     offline.render(Samples::new(64), |_| {
         session.patch(Patch::new()).unwrap();
     });

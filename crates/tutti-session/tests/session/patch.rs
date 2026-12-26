@@ -3,7 +3,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use crate::support::{Add, Level, Mixed, Part, add, add_node, heard, level, level_node, session};
+use crate::support::{
+    Add, AllPorts, Level, TestId, add, add_node, level, level_node, render_value, session,
+};
 use tutti_param::{Controls, Param};
 use tutti_session::NoControls;
 use tutti_session::{
@@ -14,7 +16,7 @@ use tutti_units::Gain;
 #[test]
 fn an_empty_session_is_silent() {
     let (_session, mut offline) = session();
-    assert_eq!(heard(&mut offline), 0.0);
+    assert_eq!(render_value(&mut offline), 0.0);
 }
 
 #[test]
@@ -28,7 +30,7 @@ fn wires_carry_sound_through_nodes_and_sum() {
         wire(add(1), Speakers),
     );
     session.patch(patch).unwrap();
-    assert_eq!(heard(&mut offline), 15.0);
+    assert_eq!(render_value(&mut offline), 15.0);
 }
 
 #[test]
@@ -41,7 +43,7 @@ fn a_wire_to_a_parameter_moves_it() {
         wire(level(1), Speakers),
     );
     session.patch(patch).unwrap();
-    assert_eq!(heard(&mut offline), 5.0);
+    assert_eq!(render_value(&mut offline), 5.0);
 }
 
 #[test]
@@ -49,7 +51,7 @@ fn a_wire_given_twice_is_one_wire() {
     let (session, mut offline) = session();
     let out = || wire(level(1), Speakers);
     session.patch((level_node(1, 2.0), out(), out())).unwrap();
-    assert_eq!(heard(&mut offline), 2.0);
+    assert_eq!(render_value(&mut offline), 2.0);
 }
 
 #[test]
@@ -76,7 +78,11 @@ fn only_a_node_with_other_settings_is_built_again() {
 
     session.patch(patch("b")).unwrap();
     assert_eq!(builds.load(Ordering::Relaxed), 2);
-    assert_eq!(heard(&mut offline), 7.0, "the value set by hand stays");
+    assert_eq!(
+        render_value(&mut offline),
+        7.0,
+        "the value set by hand stays"
+    );
 }
 
 #[test]
@@ -90,7 +96,7 @@ fn a_first_value_that_follows_the_settings_is_taken_from_them() {
 
     session.patch(patch(3.0)).unwrap();
     assert_eq!(
-        heard(&mut offline),
+        render_value(&mut offline),
         3.5,
         "a new level, and the trim as it was"
     );
@@ -107,7 +113,7 @@ fn another_way_to_build_a_node_with_the_same_settings_is_noticed() {
             node(level(1), (), |()| Level::new(2.0))
         };
         session.patch((one, wire(level(1), Speakers))).unwrap();
-        assert_eq!(heard(&mut offline), value);
+        assert_eq!(render_value(&mut offline), value);
     }
 }
 
@@ -116,10 +122,10 @@ fn a_node_left_out_is_removed() {
     let (session, mut offline) = session();
     let one = |id, value| (level_node(id, value), wire(level(id), Speakers));
     session.patch((one(1, 2.0), one(2, 3.0))).unwrap();
-    assert_eq!(heard(&mut offline), 5.0);
+    assert_eq!(render_value(&mut offline), 5.0);
 
     session.patch(one(2, 3.0)).unwrap();
-    assert_eq!(heard(&mut offline), 3.0);
+    assert_eq!(render_value(&mut offline), 3.0);
     let missing = session.controls(level(1)).err();
     assert_eq!(missing, Some(UnknownNode(*level(1).id())));
 }
@@ -152,35 +158,35 @@ fn the_direction_of_a_wire_can_be_turned_around() {
         )
     };
     session.patch(chain(1, 2)).unwrap();
-    assert_eq!(heard(&mut offline), 31.0);
+    assert_eq!(render_value(&mut offline), 31.0);
     session.patch(chain(2, 1)).unwrap();
-    assert_eq!(heard(&mut offline), 31.0);
+    assert_eq!(render_value(&mut offline), 31.0);
 }
 
 #[test]
 fn parts_can_be_collected_and_left_out() {
     let (session, mut offline) = session();
     let tracks = (1..=3).map(|id| (level_node(id, 1.0), wire(level(id), Speakers)));
-    let metronome: Option<Patch<Part>> = None;
+    let metronome: Option<Patch<TestId>> = None;
     session
         .patch((tracks.collect::<Patch<_>>(), metronome.into_patch()))
         .unwrap();
-    assert_eq!(heard(&mut offline), 3.0);
+    assert_eq!(render_value(&mut offline), 3.0);
 }
 
 #[test]
 fn ports_in_place_are_counted_first() {
-    const MIXED: Key<NoControls, Part> = Key::new(Part::Other(9));
+    const MIXED: Key<NoControls, TestId> = Key::new(TestId::Other(9));
     let listen = |output: usize| {
         let (session, mut offline) = session();
         let patch = (
             (level_node(1, 2.0), level_node(2, 3.0)),
-            node(MIXED, (), |()| (Mixed, NoControls)),
+            node(MIXED, (), |()| (AllPorts, NoControls)),
             [wire(level(1), MIXED), wire(level(2), MIXED.input(1))],
             wire(MIXED.output(output), Speakers),
         );
         session.patch(patch).unwrap();
-        heard(&mut offline)
+        render_value(&mut offline)
     };
     assert_eq!(listen(0), 5.0);
     assert_eq!(listen(1), 30.0);
@@ -189,7 +195,7 @@ fn ports_in_place_are_counted_first() {
 #[test]
 fn what_a_patch_calls_may_read_the_session() {
     #[derive(Clone)]
-    struct Reads(Session<Part>);
+    struct Reads(Session<TestId>);
 
     impl PartialEq for Reads {
         fn eq(&self, _: &Self) -> bool {
@@ -211,7 +217,7 @@ fn what_a_patch_calls_may_read_the_session() {
     };
     session.patch(patch()).unwrap();
     session.patch(patch()).unwrap();
-    assert_eq!(heard(&mut offline), 2.0);
+    assert_eq!(render_value(&mut offline), 2.0);
 }
 
 #[test]
@@ -225,7 +231,7 @@ fn a_value_set_while_a_patch_is_made_is_kept() {
         .unwrap();
     let handle = session.clone();
     // The second node is built after the first, which has taken over its value by then.
-    let sets = |handle: &Uncompared<Session<Part>>| {
+    let sets = |handle: &Uncompared<Session<TestId>>| {
         let controls = handle.0.controls(level(1)).unwrap();
         controls.now().level.store(Gain::new(7.0));
         Level::new(0.0)
@@ -237,25 +243,25 @@ fn a_value_set_while_a_patch_is_made_is_kept() {
             wire(level(1), Speakers),
         ))
         .unwrap();
-    assert_eq!(heard(&mut offline), 7.0);
+    assert_eq!(render_value(&mut offline), 7.0);
 }
 
 /// The controls of the old node would not fit the key.
 #[test]
 fn an_id_can_change_to_another_kind_of_node() {
     let (session, mut offline) = session();
-    let first = Key::new(Part::Other(1));
-    let second = Key::new(Part::Other(1));
+    let first = Key::new(TestId::Other(1));
+    let second = Key::new(TestId::Other(1));
     let one = node(first, (), |()| Level::new(2.0));
     session.patch((one, wire(first, Speakers))).unwrap();
-    assert_eq!(heard(&mut offline), 2.0);
+    assert_eq!(render_value(&mut offline), 2.0);
 
     let other = node(second, (), |()| Add::new(3.0));
     session.patch((other, wire(second, Speakers))).unwrap();
-    assert_eq!(heard(&mut offline), 3.0);
+    assert_eq!(render_value(&mut offline), 3.0);
     assert!(session.controls(second).is_ok());
     let missing = session.controls(first).err();
-    assert_eq!(missing, Some(UnknownNode(Part::Other(1))));
+    assert_eq!(missing, Some(UnknownNode(TestId::Other(1))));
 }
 
 /// A parameter with the same name in another kind of node is another parameter.
@@ -269,7 +275,7 @@ fn another_kind_of_node_starts_with_its_own_values() {
     session.patch(level_node(1, 2.0)).unwrap();
     let controls = session.controls(level(1)).unwrap();
     controls.now().level.store(Gain::new(7.0));
-    let key: Key<Other, Part> = Key::new(Part::Level(1));
+    let key: Key<Other, TestId> = Key::new(TestId::Level(1));
     let other = node(key, 2.0, |_| {
         let (node, controls) = Level::new(2.0);
         let level = controls.level;

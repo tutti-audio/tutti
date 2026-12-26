@@ -5,51 +5,51 @@ use std::pin::Pin;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::task::{Context, Poll, Waker};
 
-use crate::answer::check_wait;
+use crate::completion::assert_can_wait;
 
 /// What a session reports, oldest first, from [`Session::events`](crate::Session::events).
 ///
 /// Every call of `events` gives a list of its own, which starts empty. It keeps the last
 /// [`CAPACITY`](Self::CAPACITY) events: if the app reads too slowly, the oldest are
 /// [lost](Self::lost).
-pub struct Events<E>(Arc<Queue<E>>);
+pub struct Events<E>(Arc<EventQueue<E>>);
 
-struct Queue<E> {
-    state: Mutex<State<E>>,
-    arrived: Condvar,
+struct EventQueue<E> {
+    state: Mutex<EventQueueState<E>>,
+    changed: Condvar,
 }
 
-struct State<E> {
+struct EventQueueState<E> {
     events: VecDeque<E>,
     lost: u64,
-    closed: bool,
+    is_closed: bool,
     waker: Option<Waker>,
 }
 
-impl<E> Queue<E> {
-    fn new(closed: bool) -> Self {
+impl<E> EventQueue<E> {
+    fn new(is_closed: bool) -> Self {
         Self {
-            state: Mutex::new(State {
+            state: Mutex::new(EventQueueState {
                 events: VecDeque::new(),
                 lost: 0,
-                closed,
+                is_closed,
                 waker: None,
             }),
-            arrived: Condvar::new(),
+            changed: Condvar::new(),
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, State<E>> {
+    fn lock(&self) -> MutexGuard<'_, EventQueueState<E>> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn change(&self, change: impl FnOnce(&mut State<E>)) {
+    fn update(&self, update: impl FnOnce(&mut EventQueueState<E>)) {
         let mut state = self.lock();
-        change(&mut state);
+        update(&mut state);
         let waker = state.waker.take();
         // An executor may run the task inside `wake`, so the lock is released first.
         drop(state);
-        self.arrived.notify_all();
+        self.changed.notify_all();
         if let Some(waker) = waker {
             waker.wake();
         }
@@ -75,11 +75,12 @@ impl<E> Events<E> {
     /// [finds the devices](crate::SessionBuilder::output_devices). The session waits for that one.
     pub fn wait(&mut self) -> Option<E> {
         let mut state = self.0.lock();
-        let is_waiting = |state: &mut State<E>| state.events.is_empty() && !state.closed;
+        let is_waiting =
+            |state: &mut EventQueueState<E>| state.events.is_empty() && !state.is_closed;
         if is_waiting(&mut state) {
-            check_wait();
+            assert_can_wait();
         }
-        let state = self.0.arrived.wait_while(state, is_waiting);
+        let state = self.0.changed.wait_while(state, is_waiting);
         let mut state = state.unwrap_or_else(PoisonError::into_inner);
         state.events.pop_front()
     }
@@ -93,7 +94,7 @@ impl<E> Events<E> {
     /// Returns whether no more events will come. Those that came before can still be read.
     #[must_use]
     pub fn is_closed(&self) -> bool {
-        self.0.lock().closed
+        self.0.lock().is_closed
     }
 
     /// Returns how many events were lost because they were not read in time.
@@ -109,7 +110,7 @@ impl<E> fmt::Debug for Events<E> {
         f.debug_struct("Events")
             .field("len", &state.events.len())
             .field("lost", &state.lost)
-            .field("is_closed", &state.closed)
+            .field("is_closed", &state.is_closed)
             .finish()
     }
 }
@@ -126,10 +127,10 @@ impl<E> Future for NextEvent<'_, E> {
         if let Some(event) = state.events.pop_front() {
             return Poll::Ready(Some(event));
         }
-        if state.closed {
+        if state.is_closed {
             return Poll::Ready(None);
         }
-        check_wait();
+        assert_can_wait();
         state.waker = Some(cx.waker().clone());
         Poll::Pending
     }
@@ -142,20 +143,20 @@ impl<E> fmt::Debug for NextEvent<'_, E> {
 }
 
 /// The session's end: one queue for each [`Events`]. `None` once it is closed.
-pub(crate) struct Listeners<E>(Mutex<Option<Vec<Weak<Queue<E>>>>>);
+pub(crate) struct EventSender<E>(Mutex<Option<Vec<Weak<EventQueue<E>>>>>);
 
-impl<E: Clone> Listeners<E> {
+impl<E: Clone> EventSender<E> {
     pub(crate) const fn new() -> Self {
         Self(Mutex::new(Some(Vec::new())))
     }
 
-    fn lock(&self) -> MutexGuard<'_, Option<Vec<Weak<Queue<E>>>>> {
+    fn lock(&self) -> MutexGuard<'_, Option<Vec<Weak<EventQueue<E>>>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(crate) fn listen(&self) -> Events<E> {
+    pub(crate) fn subscribe(&self) -> Events<E> {
         let mut queues = self.lock();
-        let queue = Arc::new(Queue::new(queues.is_none()));
+        let queue = Arc::new(EventQueue::new(queues.is_none()));
         if let Some(queues) = &mut *queues {
             queues.push(Arc::downgrade(&queue));
         }
@@ -164,12 +165,14 @@ impl<E: Clone> Listeners<E> {
 
     pub(crate) fn send(&self, event: &E) {
         let mut queues = self.lock();
-        let Some(all) = &mut *queues else { return };
-        all.retain(|queue| queue.strong_count() > 0);
-        let all: Vec<_> = all.iter().filter_map(Weak::upgrade).collect();
+        let Some(open_queues) = &mut *queues else {
+            return;
+        };
+        open_queues.retain(|queue| queue.strong_count() > 0);
+        let open_queues: Vec<_> = open_queues.iter().filter_map(Weak::upgrade).collect();
         drop(queues);
-        for queue in all {
-            queue.change(|state| {
+        for queue in open_queues {
+            queue.update(|state| {
                 if state.events.len() == Events::<E>::CAPACITY {
                     state.events.pop_front();
                     state.lost += 1;
@@ -182,7 +185,7 @@ impl<E: Clone> Listeners<E> {
     pub(crate) fn close(&self) {
         let queues = self.lock().take();
         for queue in queues.iter().flatten().filter_map(Weak::upgrade) {
-            queue.change(|state| state.closed = true);
+            queue.update(|state| state.is_closed = true);
         }
     }
 }

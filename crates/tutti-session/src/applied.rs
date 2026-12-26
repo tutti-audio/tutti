@@ -6,10 +6,10 @@ use std::task::{Context, Poll};
 
 use tutti_graph::CommitError;
 
-use crate::answer::Answer;
+use crate::completion::Completion;
 use crate::values::SetValueError;
 
-type Ended = Result<ChangeResult, ApplyError>;
+type AppliedResult = Result<ChangeResult, ApplyError>;
 
 /// What a patch did, from [`Session::patch`](crate::Session::patch).
 #[derive(Debug)]
@@ -48,18 +48,18 @@ pub struct Patched<Id: fmt::Debug> {
 /// assert_eq!(second.wait()?, ChangeResult::Applied);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub struct Applied(Arc<Answer<Ended>>);
+pub struct Applied(Arc<Completion<AppliedResult>>);
 
 impl Applied {
-    pub(crate) fn new() -> (Change, Self) {
-        let answer = Arc::new(Answer::new());
-        (Change(Arc::clone(&answer)), Self(answer))
+    pub(crate) fn new() -> (PendingChange, Self) {
+        let completion = Arc::new(Completion::new());
+        (PendingChange(Arc::clone(&completion)), Self(completion))
     }
 
     /// Returns whether the change has ended, so that [`wait`](Self::wait) returns at once.
     #[must_use]
     pub fn is_finished(&self) -> bool {
-        self.0.is_set()
+        self.0.is_complete()
     }
 
     /// Blocks until the change has ended.
@@ -126,23 +126,21 @@ pub enum ApplyError {
     Commit(#[source] CommitError),
 }
 
-/// The session's end of an [`Applied`]. If it is dropped, the change ends with
-/// [`ApplyError::Closed`].
-pub(crate) struct Change(Arc<Answer<Ended>>);
+/// A change that is not finished yet: what the session has of an [`Applied`].
+///
+/// A clone is the same change, and the first one that finishes counts. If one is dropped before,
+/// the change finishes with [`ApplyError::Closed`].
+#[derive(Clone)]
+pub(crate) struct PendingChange(Arc<Completion<AppliedResult>>);
 
-impl Change {
-    /// Returns another end of the same change. The first one that finishes counts.
-    pub(crate) fn share(&self) -> Self {
-        Self(Arc::clone(&self.0))
-    }
-
-    pub(crate) fn finish(self, end: Ended) {
-        self.0.set(end);
+impl PendingChange {
+    pub(crate) fn finish(self, result: AppliedResult) {
+        self.0.complete(result);
     }
 }
 
-impl Drop for Change {
+impl Drop for PendingChange {
     fn drop(&mut self) {
-        self.0.set(Err(ApplyError::Closed));
+        self.0.complete(Err(ApplyError::Closed));
     }
 }
