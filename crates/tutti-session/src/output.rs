@@ -9,7 +9,7 @@ use tutti_audio_device::{
     DeviceError, DeviceErrorKind, OpenError, OpenErrorKind, Output, OutputDevice, Routing,
     StopError, StreamConfig,
 };
-use tutti_buffers::{ChannelCount, ChannelMap, Speaker};
+use tutti_buffers::ChannelCount;
 use tutti_graph::{Renderer, SampleRate, Samples};
 
 use crate::events::Listeners;
@@ -17,7 +17,7 @@ use crate::speakers::SpeakerOutput;
 
 /// The sound card that a session plays on, and how, for [`SessionBuilder::output`](crate::SessionBuilder::output).
 ///
-/// The device plays at the session's sample rate if it can. If it cannot, it plays at its own rate and
+/// The device plays at the session's sample rate if it can with all its channels. If not, it plays at its own rate and
 /// the sound is converted. That takes a little work, delays it by about 130 frames of the lower rate
 /// (3 ms at 44.1 kHz, 16 ms at 8 kHz), and removes what is above half of that rate or close to it.
 ///
@@ -35,7 +35,7 @@ impl OutputConfig {
     /// Creates the configuration for `device`, with a buffer of the session's largest block.
     ///
     /// The devices of the system are a `tutti_cpal::Device`. Any other kind can implement
-    /// [`OutputDevice`].
+    /// [`OutputDevice`]. It must not panic: that ends the thread of the session.
     #[must_use]
     pub fn new(device: impl OutputDevice + Send + Sync + 'static) -> Self {
         Self {
@@ -66,7 +66,7 @@ impl OutputConfig {
         self
     }
 
-    /// Refuses a device that cannot play at the session's sample rate, with
+    /// Refuses a device that cannot play at the session's sample rate with all its channels, with
     /// [`OutputError::SampleRate`], instead of converting the sound.
     ///
     /// Use it to choose the rate of the session by the device, for example.
@@ -94,9 +94,13 @@ impl OutputConfig {
         // At most as long as those of the session.
         let frames = (frames.get() as f64 * device.get() / session.get()) as usize;
         config.buffer_size = Some(Samples::new(frames.max(1)));
-        let Some(routing) = routing(speakers, config.channels) else {
+        // The session's own speakers come first, and then the best ones to mix them to.
+        let mut routings = speakers
+            .iter()
+            .filter_map(|output| Routing::by_speaker(output.key, output.channels, config.channels));
+        let Some(routing) = routings.next() else {
             return Err(OutputError::Channels {
-                device: config.channels,
+                device: config.channels.channels(),
                 speakers: speakers[0].channels.channels(),
             });
         };
@@ -116,7 +120,7 @@ impl OutputConfig {
         OutputState::Playing {
             device: self.device.to_string(),
             sample_rate: config.sample_rate,
-            channels: config.channels,
+            channels: config.channels.channels(),
         }
     }
 }
@@ -158,78 +162,22 @@ impl<D: OutputDevice + Send + Sync> AnyDevice for D {
     }
 }
 
-/// Returns what plays on a device with `width` channels: the output with the most channels that has
-/// a place for each of them. Returns `None` if there is none.
-fn routing(outputs: &[SpeakerOutput], width: ChannelCount) -> Option<Routing> {
-    let placed = outputs
-        .iter()
-        .filter_map(|output| Some((output, places(output.channels, width)?)));
-    let best = placed.max_by_key(|(output, _)| output.channels.channels());
-    // The session's own channels, if nothing says where they belong.
-    let straight = outputs
-        .first()
-        .filter(|own| own.channels.channels() <= width);
-    let (output, places) =
-        best.or_else(|| straight.map(|own| (own, in_order(own.channels.channels()))))?;
-    let mut routing = Routing::new();
-    for (from, to) in places {
-        routing = routing.connect(output.key, from, to);
-    }
-    Some(routing)
-}
-
-/// Returns the channel of a device with `width` channels for each of `channels`, or `None` if it has
-/// no speaker for one.
-fn places(channels: ChannelMap, width: ChannelCount) -> Option<Vec<(u16, u16)>> {
-    let count = channels.channels();
-    if channels == ChannelMap::MONO {
-        // Both front speakers.
-        return Some((0..u16::from(width).min(2)).map(|to| (0, to)).collect());
-    }
-    if count >= width {
-        return (count == width).then(|| in_order(count));
-    }
-    // A device does not say which speakers it has, so they are the usual ones for its width.
-    let (ChannelMap::Speakers(from), ChannelMap::Speakers(device)) =
-        (channels, ChannelMap::default_for(width))
-    else {
-        return Some(in_order(count));
-    };
-    let place = |&speaker: &Speaker| {
-        // One pair behind the listener is that at the sides or at the back.
-        let other = speaker.counterpart();
-        let other = other.filter(|&other| from.index_of(other).is_none());
-        let to = device.index_of(speaker);
-        to.or_else(|| device.index_of(other?))
-    };
-    let places: Option<Vec<_>> = from.as_slice().iter().map(place).collect();
-    let places = places?.into_iter().map(|to| to.get() as u16);
-    Some((0..).zip(places).collect())
-}
-
-/// Returns each channel at the same place.
-fn in_order(channels: ChannelCount) -> Vec<(u16, u16)> {
-    (0..u16::from(channels))
-        .map(|channel| (channel, channel))
-        .collect()
-}
-
 /// Why a session does not play on a sound card.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum OutputError {
     /// There is no output device, or the app gave none.
-    #[error("there is no output device")]
+    #[error("there is no output device, or the app gave none")]
     NoDevice,
     /// The function given to [`SessionBuilder::output`](crate::SessionBuilder::output) panicked.
     #[error("the function that chooses the output device panicked")]
     FindPanicked,
-    /// The device cannot play at the sample rate of the session, and
+    /// The device cannot play at the sample rate of the session with all its channels, and
     /// [`OutputConfig::exact_sample_rate`] asks for it or the two cannot be converted: the session's
     /// rate is not a whole number of hertz, or more than 64 times the device's.
     #[error("the device plays at {} Hz, and the session at {} Hz", .device.get(), .session.get())]
     SampleRate {
-        /// The rate that the device has by default.
+        /// The rate that the device would play at.
         device: SampleRate,
         /// The rate of the session.
         session: SampleRate,

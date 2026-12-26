@@ -56,12 +56,11 @@ impl SessionBuilder {
 
     /// Sets the channels of the [`Speakers`](crate::Speakers). The default is stereo.
     ///
-    /// They need not be those of the device. On a wider one, each channel plays on the speaker of the
-    /// same name, by the usual order for 4, 6, 8 or 12 channels. Other widths have none, and play the
-    /// first channels in order.
+    /// They need not be those of the device. Each channel plays on the speaker of the same name. If the
+    /// channels of the device are numbered, as on an audio interface, they play in order.
     ///
-    /// On one with fewer channels, or without one of the speakers, the sound is mixed down by
-    /// ITU-R BS.775, to 5.1, quad, stereo or mono. That adds channels up without turning them down:
+    /// On a device without one of the speakers, the sound is mixed by ITU-R BS.775, to 5.1, quad,
+    /// stereo or mono. That adds channels up without turning them down:
     /// 5.1 can be 2.4 times as loud on each side of a stereo device, and is clipped there above full
     /// scale. The low-frequency channel is left out. Numbered and ambisonic channels, and unknown
     /// speakers, cannot be mixed down, and a device with fewer is refused with
@@ -153,6 +152,9 @@ impl SessionBuilder {
 
     /// Creates a session that plays on a sound card, and a thread that keeps it running until the last
     /// [`Session`] is dropped.
+    ///
+    /// Without the feature `cpal`, it plays only on what [`output`](Self::output) gives, and otherwise on
+    /// nothing.
     ///
     /// It does not wait for the sound card. If there is none, or it cannot play at the session's sample
     /// rate, the session tries again every second: see [`Session::output_state`] and

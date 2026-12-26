@@ -4,7 +4,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use tutti_buffers::{ChannelCount, SampleFormat};
+use tutti_buffers::{ChannelMap, SampleFormat};
 use tutti_session::tutti_audio_device::{
     DeviceError, DeviceErrorKind, OutputCallback, OutputDevice, OutputTime, Reporter, Stream,
     StreamConfig,
@@ -21,7 +21,7 @@ struct Shared {
     name: &'static str,
     /// The first is the default.
     rates: Vec<SampleRate>,
-    channels: ChannelCount,
+    channels: ChannelMap,
     state: Mutex<State>,
     render: Mutex<Option<Render>>,
     reporter: Mutex<Option<Reporter>>,
@@ -33,6 +33,7 @@ struct Shared {
 struct State {
     opened: Option<StreamConfig>,
     opens: usize,
+    refuses_to_open: bool,
     refuses_to_play: bool,
     /// The frames it asks for while it starts to play.
     asks_early: usize,
@@ -46,15 +47,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Fake {
     /// A stereo device at 48 kHz.
     pub(crate) fn new(name: &'static str) -> Self {
-        Self::with(name, &[48_000.0], 2)
+        Self::with(name, &[48_000.0], ChannelMap::STEREO)
     }
 
-    pub(crate) fn with(name: &'static str, rates: &[f64], channels: u16) -> Self {
+    pub(crate) fn with(name: &'static str, rates: &[f64], channels: ChannelMap) -> Self {
         let rates = rates.iter().map(|&rate| SampleRate::new(rate).unwrap());
         Self(Arc::new(Shared {
             name,
             rates: rates.collect(),
-            channels: ChannelCount::from_count(channels),
+            channels,
             state: Mutex::default(),
             render: Mutex::default(),
             reporter: Mutex::default(),
@@ -70,6 +71,11 @@ impl Fake {
     /// How many streams were opened.
     pub(crate) fn opens(&self) -> usize {
         lock(&self.0.state).opens
+    }
+
+    /// Refuses to be opened from now on, or no longer.
+    pub(crate) fn refuse_to_open(&self, refuses: bool) {
+        lock(&self.0.state).refuses_to_open = refuses;
     }
 
     /// Refuses to play from now on, or no longer.
@@ -95,7 +101,7 @@ impl Fake {
     /// Asks for `frames` frames and returns them, one channel after the other in each frame. They are
     /// 9 if no stream is open.
     pub(crate) fn ask(&self, frames: usize) -> Vec<f32> {
-        let mut buffer = vec![9.0; frames * self.0.channels.count()];
+        let mut buffer = vec![9.0; frames * self.0.channels.channels().count()];
         if let Some(render) = &mut *lock(&self.0.render) {
             render(&mut buffer);
         }
@@ -142,6 +148,9 @@ impl OutputDevice for Fake {
         reporter: Reporter,
     ) -> Result<Box<dyn Stream>, DeviceError> {
         let mut state = lock(&self.0.state);
+        if state.refuses_to_open {
+            return Err(DeviceError::new(DeviceErrorKind::Busy));
+        }
         state.opened = Some(config);
         state.opens += 1;
         *lock(&self.0.render) = Some(Box::new(move |buffer| {
