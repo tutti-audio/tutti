@@ -142,3 +142,7 @@ pub use tutti_session::{
 #[cfg(all(doctest, feature = "cpal", feature = "nodes"))]
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;
+
+#[cfg(all(doctest, feature = "cpal", feature = "nodes"))]
+#[doc = include_str!("../../../README.md")]
+struct RepositoryReadmeDoctests;
