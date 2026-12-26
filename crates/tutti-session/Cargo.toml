@@ -15,12 +15,16 @@ publish = false
 workspace = true
 
 [dependencies]
+# `Publisher`, which the nodes read the transport from.
+arc-lend = { workspace = true }
 # The running graph: `Graph`, `Renderer`, and the nodes and wires a patch is made of.
 tutti-graph = { workspace = true }
 # `control_label`, which finds the input that moves a parameter.
 tutti-nodes-control = { workspace = true }
 # `Controls`, the list of a node's parameters, and `Param`.
 tutti-param = { workspace = true }
+# The transport.
+tutti-timeline = { workspace = true }
 # The `Error` derive of the crate's errors.
 thiserror = { workspace = true }
 

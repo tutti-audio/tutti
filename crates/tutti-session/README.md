@@ -47,6 +47,8 @@ offline.render(Samples::new(48_000), |block| {
   together is refused, and changes nothing.
 - **A `Key`** is the app's own id with the type of the node's controls. A parameter that the node does
   not have, or a value of the wrong unit, does not compile.
+- **`transport`** plays, stops and seeks on exact frames. Nodes that follow the song take its
+  `source()`.
 - **Nothing waits for the audio thread.** `patch` returns an `Applied`, a future that needs no
   runtime. It tells when the change is heard, and can be ignored.
 

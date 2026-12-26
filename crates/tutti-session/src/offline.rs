@@ -1,7 +1,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use tutti_graph::{Planes, Renderer, Samples};
+use tutti_graph::{Frame, Planes, Renderer, Samples};
 
 use crate::session::Shared;
 
@@ -29,13 +29,15 @@ impl<Id> Offline<Id> {
         let largest = self.renderer.config().max_block().samples().get();
         let mut left = frames.get();
         while left > 0 {
-            self.shared.advance();
             let block = left.min(largest);
+            let frame = Frame::new(self.renderer.frames_rendered());
+            self.shared.advance(frame, frame + Samples::new(block));
             self.renderer
                 .render(Samples::new(block), |_, _, planes| output(planes));
             left -= block;
         }
-        self.shared.advance();
+        let frame = Frame::new(self.renderer.frames_rendered());
+        self.shared.advance(frame, frame);
         self.shared.reclaim();
     }
 }
