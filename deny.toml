@@ -8,7 +8,10 @@ yanked = "deny"
 unmaintained = "workspace"
 
 [licenses]
-allow = ["MIT", "Apache-2.0", "Unicode-3.0", "Zlib"]
+allow = ["MIT", "Apache-2.0", "BSD-3-Clause", "Unicode-3.0", "Zlib"]
+# cpal asks for the priority of the audio thread through this crate. MPL-2.0 covers its own files and
+# combines with the licenses here. `tutti-cpal` has the same exception.
+exceptions = [{ allow = ["MPL-2.0"], crate = "audio_thread_priority" }]
 confidence-threshold = 0.9
 
 [bans]

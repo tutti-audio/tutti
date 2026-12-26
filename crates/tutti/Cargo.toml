@@ -16,6 +16,9 @@ publish = false
 workspace = true
 
 [features]
+default = ["cpal"]
+# Playing on a sound card. On Linux it needs the ALSA headers (`libasound2-dev`).
+cpal = ["tutti-session/cpal"]
 # Saving and loading with serde, for the types of all crates here.
 serde = [
     "tutti-buffers/serde",

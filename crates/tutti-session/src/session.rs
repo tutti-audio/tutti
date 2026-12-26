@@ -7,8 +7,12 @@ use tutti_graph::{CommitError, Frame, Generation, Graph};
 
 use crate::applied::{Applied, ApplyError, Change, ChangeResult};
 use crate::builder::Builder;
+#[cfg(feature = "cpal")]
+use crate::events::Events;
 use crate::key::{Key, NodeId};
 use crate::nodes::{AnyControls, Nodes, PatchError};
+#[cfg(feature = "cpal")]
+use crate::output::{Event, OutputState, SharedOutput};
 use crate::patch::IntoPatch;
 use crate::transport::{SharedTransport, TransportControls};
 use crate::values::{NodeValues, SetValueError, Values};
@@ -86,6 +90,8 @@ impl<Id: NodeId> Session<Id> {
             change.finish(end);
         }
         drop(changed.removed);
+        #[cfg(feature = "cpal")]
+        self.0.output.wake();
         Ok(applied)
     }
 
@@ -137,6 +143,31 @@ impl<Id: NodeId> Session<Id> {
     }
 }
 
+#[cfg(feature = "cpal")]
+impl<Id> Session<Id> {
+    /// Returns what happens to the session from now on, such as the loss of the sound card.
+    ///
+    /// Each call gives a list of its own.
+    #[must_use]
+    pub fn events(&self) -> Events<Event> {
+        self.0.output.events.listen()
+    }
+
+    /// Returns whether the session plays on a sound card now, and why not.
+    #[must_use]
+    pub fn output_state(&self) -> OutputState {
+        self.0.output.state()
+    }
+
+    /// Closes the sound card, and asks the function of [`Builder::output`](crate::Builder::output)
+    /// for the next one. Call it when the user has chosen another device.
+    ///
+    /// The sound stops for a moment and goes on from where it was. [`Event::OutputOpened`] tells when.
+    pub fn reopen_output(&self) {
+        self.0.output.reopen();
+    }
+}
+
 impl<Id> Session<Id> {
     /// Returns the controls of the transport: play, stop, seek, the loop, the tempo and the position.
     #[must_use]
@@ -173,6 +204,8 @@ pub(crate) struct Shared<Id> {
     /// The controls of the nodes in the last patch. The lock is held only for moments, so reading
     /// them waits for no patch.
     controls: Mutex<BTreeMap<Id, Arc<dyn AnyControls>>>,
+    #[cfg(feature = "cpal")]
+    pub(crate) output: SharedOutput,
 }
 
 struct State {
@@ -203,7 +236,21 @@ impl<Id> Shared<Id> {
                 closed: false,
             }),
             controls: Mutex::new(BTreeMap::new()),
+            #[cfg(feature = "cpal")]
+            output: SharedOutput::new(OutputState::Offline),
         }
+    }
+
+    #[cfg(feature = "cpal")]
+    pub(crate) fn transport(&self) -> &SharedTransport {
+        &self.transport
+    }
+
+    /// Returns whether a change is on its way to the audio thread.
+    #[cfg(feature = "cpal")]
+    pub(crate) fn is_changing(&self) -> bool {
+        let state = lock(&self.state);
+        state.waiting.is_some() || state.sent.is_some()
     }
 
     /// Ends the changes that are heard. The frames before `rendered` are rendered, and those before
@@ -247,6 +294,8 @@ impl<Id> Shared<Id> {
         drop(state);
         drop(changes);
         self.transport.close();
+        #[cfg(feature = "cpal")]
+        self.output.events.close();
     }
 }
 

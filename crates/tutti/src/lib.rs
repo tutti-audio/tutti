@@ -1,4 +1,5 @@
 #![doc = include_str!("../README.md")]
+#![forbid(unsafe_code)]
 
 /// Views of audio in memory: samples, channels and blocks.
 #[doc(inline)]

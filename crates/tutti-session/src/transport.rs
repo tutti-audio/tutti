@@ -121,7 +121,8 @@ impl TransportControls {
     /// It is cheap enough to read for every frame of a user interface.
     #[must_use]
     pub fn position(&self) -> Position {
-        let state = self.0.lock();
+        let mut state = self.0.lock();
+        state.read_clock();
         let transport = state.machine.transport().at(state.rendered);
         transport.position_at(state.rendered)
     }
@@ -153,13 +154,34 @@ struct State {
     published: Publisher<Transport>,
     /// The first frame that is not rendered yet: the next one heard.
     rendered: Frame,
-    /// The end of the block that is being rendered, or `rendered` between two blocks.
+    /// No frame from this one on is rendered before a command that is given now arrives.
     rendered_soon: Frame,
     /// How far a node may be ahead of what is heard.
     latency: Samples,
     changes: BTreeMap<CommandId, Change>,
+    /// Reads what the sound card has rendered by now, while one plays. The driver knows it only from
+    /// time to time.
+    clock: Option<Clock>,
     closed: bool,
 }
+
+impl State {
+    fn read_clock(&mut self) {
+        if let Some(clock) = &self.clock {
+            let Rendered { done, soon } = clock();
+            self.rendered = done;
+            self.rendered_soon = soon;
+        }
+    }
+}
+
+/// The frames before `done` are rendered, and those before `soon` can be before a command arrives.
+pub(crate) struct Rendered {
+    pub(crate) done: Frame,
+    pub(crate) soon: Frame,
+}
+
+pub(crate) type Clock = Box<dyn Fn() -> Rendered + Send>;
 
 impl SharedTransport {
     pub(crate) fn new(config: &RenderConfig) -> Self {
@@ -180,6 +202,7 @@ impl SharedTransport {
                 rendered_soon: Frame::ZERO,
                 latency: Samples::ZERO,
                 changes: BTreeMap::new(),
+                clock: None,
                 closed: false,
             }),
         }
@@ -199,6 +222,7 @@ impl SharedTransport {
             Machine::new(transport).command(command, state.rendered)?;
             return Ok(applied);
         }
+        state.read_clock();
         // The first frame that no node has rendered or is rendering.
         let from = state.rendered_soon + state.latency;
         let State {
@@ -211,6 +235,26 @@ impl SharedTransport {
         let id = queued.id;
         state.changes.insert(id, change);
         Ok(applied)
+    }
+
+    #[cfg(feature = "cpal")]
+    pub(crate) fn set_clock(&self, clock: Option<Clock>) {
+        let mut state = self.lock();
+        // Closing a device takes a while, and a command can come in between.
+        state.read_clock();
+        let old = std::mem::replace(&mut state.clock, clock);
+        drop(state);
+        drop(old);
+    }
+
+    /// Returns how long it takes until the next command takes effect.
+    #[cfg(feature = "cpal")]
+    pub(crate) fn next_command(&self) -> Option<std::time::Duration> {
+        let state = self.lock();
+        let deadline = state.machine.deadline()?;
+        let frames = deadline.get().saturating_sub(state.rendered.get());
+        let rate = state.machine.transport().sample_rate().get();
+        std::time::Duration::try_from_secs_f64(frames as f64 / rate).ok()
     }
 
     /// Sets how far a node may be ahead of what is heard.
