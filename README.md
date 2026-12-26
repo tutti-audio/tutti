@@ -31,7 +31,7 @@ engine yet**. Each part has a repository of its own:
 | The graph and its renderer | [tutti-graph](https://github.com/tutti-audio/tutti-graph), [tutti-rt](https://github.com/tutti-audio/tutti-rt) |
 | Transport | [tutti-timeline](https://github.com/tutti-audio/tutti-timeline), [tutti-sync](https://github.com/tutti-audio/tutti-sync) |
 | DSP and nodes | [tutti-dsp](https://github.com/tutti-audio/tutti-dsp), [tutti-nodes](https://github.com/tutti-audio/tutti-nodes) |
-| Sound cards | [tutti-cpal](https://github.com/tutti-audio/tutti-cpal) |
+| Sound cards | [tutti-audio-device](https://github.com/tutti-audio/tutti-audio-device) |
 | Audio files, export | [tutti-audio-formats](https://github.com/tutti-audio/tutti-audio-formats), [tutti-export](https://github.com/tutti-audio/tutti-export) |
 | SFZ and SoundFont | [tutti-sfz](https://github.com/tutti-audio/tutti-sfz), [tutti-soundfont](https://github.com/tutti-audio/tutti-soundfont) |
 | MIDI | [tutti-midi-spec](https://github.com/tutti-audio/tutti-midi-spec), [tutti-midi](https://github.com/tutti-audio/tutti-midi), [tutti-midi-platform](https://github.com/tutti-audio/tutti-midi-platform) |
