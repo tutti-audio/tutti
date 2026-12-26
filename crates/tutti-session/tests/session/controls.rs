@@ -1,0 +1,151 @@
+//! The handles to controls that an app keeps.
+
+use std::sync::Arc;
+
+use crate::support::{Level, LevelControls, Part, heard, level, level_node, session};
+use tutti_param::{Controls, ParamList};
+use tutti_session::{IntoPatch, Key, Patch, Session, Speakers, Uncompared, node, wire};
+use tutti_units::Gain;
+
+fn play(value: f64) -> impl IntoPatch<Part> {
+    (level_node(1, value), wire(level(1), Speakers))
+}
+
+#[test]
+fn a_handle_follows_a_node_that_is_built_again() {
+    let (session, mut offline) = session();
+    session.patch(play(2.0)).unwrap();
+    let first = session.controls(level(1)).unwrap();
+    session.patch(play(3.0)).unwrap();
+    let second = session.controls(level(1)).unwrap();
+    let copy = first.clone();
+    session.patch(play(4.0)).unwrap();
+    for (value, handle) in [(7.0, first), (8.0, second), (9.0, copy)] {
+        handle.now().level.store(Gain::new(value));
+        assert_eq!(heard(&mut offline), value as f32);
+    }
+}
+
+/// An undo puts a node back that the app still has a knob for.
+#[test]
+fn a_handle_follows_a_node_that_comes_back() {
+    let (session, mut offline) = session();
+    session.patch(play(2.0)).unwrap();
+    let handle = session.controls(level(1)).unwrap();
+    session.patch(Patch::new()).unwrap();
+    // The app sets what nobody hears, and another patch passes.
+    handle.now().level.store(Gain::new(5.0));
+    session.patch(level_node(2, 1.0)).unwrap();
+    session.patch(play(2.0)).unwrap();
+    assert_eq!(heard(&mut offline), 2.0, "a new node has its own values");
+    handle.now().level.store(Gain::new(7.0));
+    assert_eq!(heard(&mut offline), 7.0);
+}
+
+#[test]
+fn a_handle_waits_while_its_id_names_another_kind_of_node() {
+    #[derive(Controls)]
+    struct Other {
+        inner: LevelControls,
+    }
+    let (session, mut offline) = session();
+    session.patch(play(2.0)).unwrap();
+    let handle = session.controls(level(1)).unwrap();
+
+    let other: Key<Other, Part> = Key::new(Part::Level(1));
+    let other_node = node(other, (), |()| {
+        let (node, controls) = Level::new(3.0);
+        (node, Other { inner: controls })
+    });
+    session.patch((other_node, wire(other, Speakers))).unwrap();
+    handle.now().level.store(Gain::new(7.0));
+    assert_eq!(heard(&mut offline), 3.0);
+
+    session.patch(play(2.0)).unwrap();
+    handle.now().level.store(Gain::new(8.0));
+    assert_eq!(heard(&mut offline), 8.0);
+}
+
+#[test]
+fn a_refused_patch_leaves_a_handle_where_it_is() {
+    let (session, mut offline) = session();
+    session.patch(play(2.0)).unwrap();
+    let handle = session.controls(level(1)).unwrap();
+    let bad = (
+        level_node(1, 3.0),
+        wire(level(1), level(1).param(|level| &level.trim)),
+    );
+    assert!(session.patch(bad).is_err());
+    handle.now().level.store(Gain::new(7.0));
+    assert_eq!(heard(&mut offline), 7.0);
+}
+
+/// A handle that is kept while the user drags something costs no more and no more memory.
+#[test]
+fn old_controls_are_dropped() {
+    // Not `Clone`, which controls need not be.
+    struct Counted(#[expect(dead_code, reason = "it counts")] Arc<()>);
+    impl Controls for Counted {
+        fn list(&self, _: &mut ParamList) {}
+    }
+    const KEY: Key<Counted, Part> = Key::new(Part::Other(1));
+    let count = Arc::new(());
+    let (session, _offline) = session();
+    let patch = |version: u32| {
+        let settings = (version, Uncompared(Arc::clone(&count)));
+        node(KEY, settings, |(_, count)| {
+            (Level::new(1.0).0, Counted(Arc::clone(&count.0)))
+        })
+    };
+    session.patch(patch(0)).unwrap();
+    let one = Arc::strong_count(&count);
+    let handle = session.controls(KEY).unwrap();
+    for version in 1..100 {
+        session.patch(patch(version)).unwrap();
+    }
+    assert_eq!(Arc::strong_count(&count), one);
+    session.patch(Patch::new()).unwrap();
+    assert_eq!(Arc::strong_count(&count), 2, "the last ones stay");
+    drop(handle);
+    assert_eq!(Arc::strong_count(&count), 1);
+}
+
+/// Dropped inside a patch, it must find nothing locked.
+#[test]
+fn old_controls_may_use_the_session_when_they_are_dropped() {
+    struct Uses(Session<Part>);
+    impl Controls for Uses {
+        fn list(&self, _: &mut ParamList) {}
+    }
+    impl Drop for Uses {
+        fn drop(&mut self) {
+            let _ = self.0.values();
+            let _ = self.0.transport().position();
+            self.0.patch(level_node(2, 1.0)).unwrap();
+        }
+    }
+    const KEY: Key<Uses, Part> = Key::new(Part::Other(1));
+    let (session, _offline) = session();
+    let uses = |session: &Session<Part>| {
+        node(KEY, Uncompared(session.clone()), |session| {
+            (Level::new(1.0).0, Uses(session.0.clone()))
+        })
+    };
+    session.patch(uses(&session)).unwrap();
+    let handle = session.controls(KEY).unwrap();
+    let (sent, done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        session.patch(Patch::new()).unwrap();
+        // Only the handle has the old ones now, and gets others.
+        session.patch(uses(&session)).unwrap();
+        assert!(
+            session.controls(level(2)).is_ok(),
+            "the old ones are dropped"
+        );
+        session.patch(Patch::new()).unwrap();
+        drop(handle);
+        sent.send(session.controls(level(2)).is_ok()).unwrap();
+    });
+    let found = done.recv_timeout(std::time::Duration::from_secs(20));
+    assert_eq!(found, Ok(true), "a deadlock");
+}

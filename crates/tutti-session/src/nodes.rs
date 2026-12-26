@@ -9,8 +9,9 @@ use std::sync::atomic::Ordering;
 use tutti_graph::port::{AudioSink, AudioSource, PortLabel};
 use tutti_graph::{ChannelMap, Declaration, EditError, Graph, NodeKey, Port, PrepareError, Wire};
 use tutti_nodes_control::control_label;
-use tutti_param::{Controls, NamedParam, ParamCell};
+use tutti_param::{NamedParam, ParamCell};
 
+use crate::controls::AnyControls;
 use crate::key::NodeId;
 use crate::patch::{AddNode, NodePart, Patch, Settings, Source, TargetKind};
 use crate::speakers::{FIRST_FREE, SpeakerInputs};
@@ -111,17 +112,6 @@ fn kind(channels: &ChannelMap) -> String {
         ChannelMap::Speakers(speakers) => format!("the channels {:?}", speakers.as_slice()),
         ChannelMap::Ambisonic(_) => "ambisonic channels".to_owned(),
         ChannelMap::Discrete(_) => "numbered channels".to_owned(),
-    }
-}
-
-/// Controls of any type.
-pub(crate) trait AnyControls: Any + Send + Sync {
-    fn list(&self) -> Vec<NamedParam>;
-}
-
-impl<C: Controls + Any + Send + Sync> AnyControls for C {
-    fn list(&self) -> Vec<NamedParam> {
-        self.params()
     }
 }
 

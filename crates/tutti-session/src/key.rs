@@ -62,7 +62,7 @@ impl<Id: Clone + Ord + fmt::Debug + Send + Sync + 'static> NodeId for Id {}
 /// use tutti_units::Db;
 ///
 /// const FILTER: Key<SvfControls> = Key::new(1);
-/// session.controls(FILTER).unwrap().cutoff.store(Db::new(3.0));
+/// session.controls(FILTER).unwrap().now().cutoff.store(Db::new(3.0));
 /// ```
 pub struct Key<C, Id = u32> {
     id: Id,

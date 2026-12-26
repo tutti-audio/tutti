@@ -30,7 +30,7 @@ let (session, mut offline) = Session::builder().offline()?;
 session.patch(song(Response::LowPass))?;
 
 // A parameter is set at once, without a patch.
-session.controls(FILTER)?.cutoff.store(Hz::new(300.0));
+session.controls(FILTER)?.now().cutoff.store(Hz::new(300.0));
 
 // The oscillator goes on. Only the filter is built again, and its cutoff is still 300 Hz.
 session.patch(song(Response::HighPass))?;

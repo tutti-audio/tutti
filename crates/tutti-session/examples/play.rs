@@ -44,7 +44,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             break;
         }
         match line.parse() {
-            Ok(hertz) => session.controls(FILTER)?.cutoff.store(Hz::new(hertz)),
+            Ok(hertz) => session.controls(FILTER)?.now().cutoff.store(Hz::new(hertz)),
             Err(error) => println!("{error}"),
         }
     }

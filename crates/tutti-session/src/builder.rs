@@ -64,7 +64,7 @@ impl SessionBuilder {
     /// They need not be those of the device. On one with fewer channels, the sound is mixed down by
     /// ITU-R BS.775, to 5.1, quad, stereo or mono. That adds channels up without turning them down: 5.1
     /// can be 2.4 times as loud on each side of a stereo device, and is clipped there above full scale.
-    /// The low-frequency channel is left out. Numbered and ambisonic channels cannot be mixed down, and
+    /// The low-frequency channel is left out. Numbered and ambisonic channels, and unknown speakers, cannot be mixed down, and
     /// such a device is refused with `OutputError::Channels`.
     pub fn speakers(mut self, channels: ChannelMap) -> Self {
         self.speakers = channels;

@@ -4,17 +4,17 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use tutti_graph::{AddError, Declaration, Graph, Node, NodeKey, PrepareError};
-use tutti_param::{Controls, Param, ParamCell, ParamValue};
+use tutti_param::{Controls, Param, ParamCell, ParamList, ParamValue};
 
+use crate::controls::AnyControls;
 use crate::key::{Key, NodeId};
-use crate::nodes::AnyControls;
 use crate::values::Values;
 
 /// A description of what should sound: nodes, the wires between them, and the values of their
 /// parameters.
 ///
-/// Make one with [`node`] and [`wire`], add [`Values`] to set the parameters, and join several in a tuple, a `Vec` or an `Option`
-/// ([`IntoPatch`]) or with `collect`. [`Session::patch`](crate::Session::patch) compares it with
+/// Make one with [`node`] and [`wire`], add [`Values`] to set the parameters, and join several in
+/// a tuple, a `Vec` or an `Option` ([`IntoPatch`]) or with `collect`. [`Session::patch`](crate::Session::patch) compares it with
 /// what sounds now, and changes only the difference.
 #[must_use = "a patch does nothing until a session gets it"]
 pub struct Patch<Id = u32> {
@@ -45,30 +45,66 @@ pub(crate) type AddNode =
 
 /// Describes a node: `build` makes it, and its controls, from `settings`.
 ///
-/// While the settings under a key stay equal, the running node is kept and `build` is not called.
+/// While the settings under a key stay equal, and `build` is the same function or closure, the running
+/// node is kept and `build` is not called.
 /// When they change, a new node takes the place of the old one, and its parameters start with the
 /// values that the old ones have now. The same happens when the key has another type of controls, but
 /// then the parameters start with their own values.
 ///
 /// So put into the settings what a node has to be built again for. Change everything else through
-/// its [controls](crate::Session::controls).
+/// its [controls](crate::Session::controls). `build` cannot use variables from around it, because a
+/// change to one would not be noticed. That does not compile, though `cargo check` does not say so:
+///
+/// ```compile_fail,E0080
+/// # use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
+/// # use tutti_session::{Key, Patch, node};
+/// # use tutti_units::{Amplitude, Hz};
+/// # const TONE: Key<OscillatorControls> = Key::new(1);
+/// # let amplitude = Amplitude::new(0.1).unwrap();
+/// let pitch = Hz::new(440.0);
+/// let tone = node(TONE, OscillatorWave::Sine, move |wave| {
+///     # let amplitude = Amplitude::new(0.1).unwrap();
+///     Oscillator::new(*wave, pitch, amplitude)
+/// });
+/// ```
+///
+/// With the pitch in the settings, the node is built again when it changes:
+///
+/// ```
+/// # use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
+/// # use tutti_session::{Key, Patch, node};
+/// # use tutti_units::{Amplitude, Hz};
+/// # const TONE: Key<OscillatorControls> = Key::new(1);
+/// let pitch = Hz::new(440.0);
+/// let tone = node(TONE, (OscillatorWave::Sine, pitch), |(wave, pitch)| {
+///     # let amplitude = Amplitude::new(0.1).unwrap();
+///     Oscillator::new(*wave, *pitch, amplitude)
+/// });
+/// # let _: Patch = tone;
+/// ```
+///
+/// What cannot be compared goes into [`Uncompared`]. A change to a `static` that `build` reads, or behind
+/// an `Arc` in the settings, is not noticed either.
 ///
 /// Settings with a NaN in them equal nothing, so the node is built again by every patch.
 ///
 /// The session calls `build`, and compares the settings, while it makes the patch. They may read the
 /// session, but must not call [`patch`](crate::Session::patch), which would wait for itself. The same
 /// is true of the node's `prepare`, and of what runs when it is dropped.
-pub fn node<C, Id, S, N>(
-    key: Key<C, Id>,
-    settings: S,
-    build: impl FnOnce(&S) -> (N, C) + Send + 'static,
-) -> Patch<Id>
+pub fn node<C, Id, S, N, F>(key: Key<C, Id>, settings: S, build: F) -> Patch<Id>
 where
-    C: Controls + Any + Clone + Send + Sync,
+    C: Controls + Any + Send + Sync,
     Id: NodeId,
     S: PartialEq + Clone + Send + 'static,
     N: Node<f32> + 'static,
+    F: Fn(&S) -> (N, C) + Send + 'static,
 {
+    const {
+        assert!(
+            size_of::<F>() == 0,
+            "`build` uses a variable from around it: put it into the settings, which are compared"
+        );
+    }
     let of = settings.clone();
     let build = Box::new(move || {
         let (node, controls) = build(&of);
@@ -85,12 +121,85 @@ where
     Patch {
         nodes: vec![NodePart {
             id: key.id().clone(),
-            // With the type of the controls, so that a node of another kind is not taken for this one.
-            settings: Box::new((settings, PhantomData::<fn() -> C>)),
+            // With the types of the controls and of `build`, so that another node with equal settings is
+            // not taken for this one.
+            settings: Box::new((settings, PhantomData::<fn() -> (C, F)>)),
             build,
         }],
         ..Patch::new()
     }
+}
+
+/// A part of the settings of a [`node`] that is not compared: every value of it equals every other.
+///
+/// A change to it alone is not noticed, and the running node keeps the value it was built with. So use
+/// it for what cannot be compared, or stays the same as long as the session does.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_nodes_metronome::{Metronome, MetronomeControls};
+/// use tutti_session::{Key, Session, Speakers, Uncompared, node, wire};
+///
+/// const CLICK: Key<MetronomeControls> = Key::new(1);
+///
+/// # let (session, _offline) = Session::builder().offline()?;
+/// let source = session.transport().source();
+/// session.patch((
+///     node(CLICK, Uncompared(source), |source| Metronome::new(source.0.clone())),
+///     wire(CLICK, Speakers),
+/// ))?;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Uncompared<T>(pub T);
+
+impl<T> PartialEq for Uncompared<T> {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl<T> Eq for Uncompared<T> {}
+
+/// The controls of a node that has no parameters.
+///
+/// # Examples
+///
+/// Playing a surround source on stereo speakers, which has to be asked for:
+///
+/// ```
+/// # use tutti_buffers::SoundSystem;
+/// # use tutti_nodes_filter::{Response, Svf, SvfControls};
+/// use tutti_nodes_spatial::Fold;
+/// use tutti_session::tutti_graph::ChannelMap;
+/// use tutti_session::{Key, NoControls, Session, Speakers, node, wire};
+/// # use tutti_units::{Hz, Q};
+///
+/// # const FILM: Key<SvfControls> = Key::new(1);
+/// const FOLD: Key<NoControls> = Key::new(2);
+///
+/// # let (session, _offline) = Session::builder().offline()?;
+/// let surround = ChannelMap::from(SoundSystem::Surround51);
+/// # let film = node(FILM, surround, |surround| {
+/// #     Svf::new(*surround, Response::LowPass, Hz::new(1_000.0), Q::BUTTERWORTH)
+/// # });
+/// session.patch((
+///     film,
+///     node(FOLD, surround, |from| {
+///         let fold = Fold::new(from, &ChannelMap::STEREO);
+///         (fold.expect("both are speakers"), NoControls)
+///     }),
+///     wire(FILM, FOLD),
+///     wire(FOLD, Speakers),
+/// ))?;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NoControls;
+
+impl Controls for NoControls {
+    fn list(&self, _: &mut ParamList) {}
 }
 
 /// Describes a wire that carries sound from the output of a node to `to`: the [`Speakers`], the

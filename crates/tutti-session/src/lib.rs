@@ -4,6 +4,7 @@
 mod answer;
 mod applied;
 mod builder;
+mod controls;
 #[cfg(feature = "cpal")]
 mod driver;
 #[cfg(feature = "cpal")]
@@ -23,6 +24,7 @@ pub use applied::{Applied, ApplyError, ChangeResult};
 pub use builder::SessionBuilder;
 #[cfg(feature = "cpal")]
 pub use builder::StartError;
+pub use controls::{CurrentControls, NodeControls};
 #[cfg(feature = "cpal")]
 pub use driver::Driver;
 #[cfg(feature = "cpal")]
@@ -32,7 +34,7 @@ pub use nodes::PatchError;
 pub use offline::Offline;
 #[cfg(feature = "cpal")]
 pub use output::{Event, OutputConfig, OutputError, OutputState};
-pub use patch::{IntoPatch, Patch, Source, Speakers, Target, node, wire};
+pub use patch::{IntoPatch, NoControls, Patch, Source, Speakers, Target, Uncompared, node, wire};
 pub use session::{Session, UnknownNode};
 pub use transport::TransportControls;
 pub use tutti_buffers;

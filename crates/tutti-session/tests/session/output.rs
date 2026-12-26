@@ -145,7 +145,7 @@ fn a_patch_is_heard_on_the_device() {
     assert_eq!(end(applied).unwrap(), ChangeResult::Applied);
     assert!(next > Duration::from_millis(10), "nothing is on its way");
     let controls = rig.session().controls(level(1)).unwrap();
-    controls.level.store(Gain::new(3.0));
+    controls.now().level.store(Gain::new(3.0));
     assert_eq!(speakers.ask(10), [3.0; 20]);
 }
 
