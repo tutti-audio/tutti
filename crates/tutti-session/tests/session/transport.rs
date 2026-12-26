@@ -1,7 +1,7 @@
 //! The transport: commands on exact frames, the position, and nodes that follow it.
 
 use crate::support::{LATE, Part, SPEAKERS, late, session};
-use tutti_nodes_control::SyncedTransport;
+use tutti_nodes_control::{SyncedTransport, TransportReadings};
 use tutti_session::NoControls;
 use tutti_session::tutti_graph::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor, Samples,
@@ -32,7 +32,8 @@ impl Node<f32> for BeatNumber {
     ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
         let mut declaration = Declaration::new();
         let out = declaration.audio_output(SPEAKERS);
-        let transport = SyncedTransport::new(self.0.clone(), Default::default(), cx)
+        let (losses, _readings) = TransportReadings::new();
+        let transport = SyncedTransport::new(self.0.clone(), losses, cx)
             .map_err(|error| PrepareError::Failed(error.into()))?;
         Ok((
             declaration,

@@ -22,8 +22,6 @@ cpal = ["dep:tutti-cpal"]
 serde = ["dep:serde", "tutti-audio-device/serde", "tutti-param/serde", "tutti-timeline/serde"]
 
 [dependencies]
-# `Publisher`, which the nodes read the transport from.
-arc-lend = { workspace = true }
 # `OutputConnection`, which plays the graph on whichever device there is.
 tutti-audio-device = { workspace = true }
 # The channels of speakers and devices.
