@@ -1,13 +1,17 @@
 # tutti
 
-tutti is a real-time audio engine for Rust, meant as a base for building a digital audio workstation or other audio software.
+A real-time audio engine for building DAWs in Rust.
 
-This crate is the one most people add. It brings the separate parts of tutti together behind one dependency, and cargo features choose which ones you get, such as sound devices, audio file formats, MIDI, built-in instruments and effects, plugin hosting, and offline export.
+This crate is the one an app will depend on. It is being built again: for now it only re-exports
+the crates below, and the session that wires them together is not written yet.
 
-## License
+```rust
+use tutti::timeline::tutti_music::MeterMap;
+use tutti::timeline::tutti_tempo::TempoMap;
+use tutti::timeline::Transport;
+use tutti::units::{Beat, Bpm, Frame, SampleRate, Samples};
 
-Licensed under either of [Apache License, Version 2.0](https://github.com/tutti-audio/tutti/blob/main/LICENSE-APACHE) or [MIT license](https://github.com/tutti-audio/tutti/blob/main/LICENSE-MIT) at your option.
-
-### Contribution
-
-Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in tutti by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
+let tempo = TempoMap::constant(Bpm::new(120.0).unwrap());
+let transport = Transport::new(tempo, MeterMap::default(), SampleRate::HZ_48000, Samples::new(512));
+assert_eq!(transport.position_at(Frame::ZERO).beat, Beat::ZERO);
+```

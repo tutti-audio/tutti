@@ -1,28 +1,26 @@
-# cargo-deny policy: `cargo deny check advisories bans`.
+# cargo-deny: what the dependency tree may hold. CI runs `cargo deny check`.
 
 [graph]
 all-features = true
 
 [advisories]
-# A vulnerability fails, and so does an advisory for an unmaintained or
-# unsound crate unless it is ignored below with a reason.
-unmaintained = "all"
 yanked = "deny"
-ignore = []
+unmaintained = "workspace"
+
+[licenses]
+allow = ["MIT", "Apache-2.0", "Unicode-3.0", "Zlib"]
+confidence-threshold = 0.9
 
 [bans]
-multiple-versions = "allow"
-# A wrapped library is named by its home crate alone. `tutti-export` reads symphonia only
-# in its tests, to verify what it wrote (a dev-dependency). The WinRT, `winnow`,
-# browser-binding and `coreaudio-sys` libraries have third-party dependents too, so
-# a wrapper row for them would list those crates.
-deny = [
-    # The engine stays usable without Bevy: nothing in the workspace's closure, with every
-    # feature on, is a Bevy crate (`bevy-tutti` is its own repository).
-    { crate = "bevy" },
-    { crate = "symphonia", wrappers = ["tutti-codec", "tutti-export"] },
-    { crate = "flacenc", wrappers = ["tutti-codec"] },
-    { crate = "aifc", wrappers = ["tutti-codec"] },
-    { crate = "web-time", wrappers = ["tutti-platform"] },
-    { crate = "thread-priority", wrappers = ["tutti-platform"] },
-]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+
+# Pinned by revision in Cargo.toml until they are on crates.io.
+[sources.allow-org]
+github = ["tutti-audio"]

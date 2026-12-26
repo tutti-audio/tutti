@@ -8,6 +8,9 @@ the timeline on top.
 This book will help you make sound with tutti, whether you have written audio
 software before or this is your very first time.
 
+> **This book is waiting for the new session.** tutti is being put together again, and the
+> chapters are written once its API is there.
+
 ## Why tutti?
 
 Audio software has always felt a little chaotic to us: formats with their own

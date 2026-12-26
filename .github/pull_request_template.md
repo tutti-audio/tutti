@@ -8,6 +8,5 @@
 
 - Reviewer:
 - Commit reviewed:
-- Second review (soundness and real-time safety), if `unsafe`, FFI, `tutti-rt`, the
-  audio thread or a breaking API changed:
+- Second review (real-time safety), if what runs on the audio thread changed:
 - Findings (blocking / follow-up / nit, and how each was resolved):

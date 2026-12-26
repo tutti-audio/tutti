@@ -7,7 +7,7 @@ finding until it is added. Ids of removed rules are not reused.
 
 **Sources, in order of precedence.**
 1. [`CLAUDE.md`](../CLAUDE.md): tutti's own rules (units, range-checked values,
-   publishing to the audio thread, layering, the testing policy). This guide does
+   publishing to the audio thread, crate boundaries, the testing policy). This guide does
    not restate them; where the two disagree `CLAUDE.md` wins and this guide is the
    bug.
 2. This guide: what a tutti crate adds to normal Rust.
@@ -24,7 +24,7 @@ finding until it is added. Ids of removed rules are not reused.
    Clippy's lint groups. Where tutti departs from one of them on purpose, the
    departure is written in "Departures" below with its reason.
 
-**Scope.** Every workspace member. `vendor/` is third-party and never restyled.
+**Scope.** Every crate of the tutti-audio repositories.
 
 ---
 
@@ -64,8 +64,7 @@ finding until it is added. Ids of removed rules are not reused.
   unless it is a plain record with no invariant.
 - **T5. Construction.** A configured thing is a struct literal with `Default`,
   `Type::new(required..)` plus options that take `self` and return `Self`, or a
-  separate builder with a terminal `build()` where finishing does work or can fail
-  (`SessionBuilder` makes the engine and opens the device). Where width is a choice it
+  separate builder with a terminal `build()` where finishing does work or can fail. Where width is a choice it
   is the first argument of `new`, a `ChannelLayout` or `ChannelTopology`, never a
   default. A sample rate or a transport is bound where the description is inserted. A
   `*Node` has no public constructor: the app builds its `*Config` and the node is made
@@ -87,8 +86,7 @@ finding until it is added. Ids of removed rules are not reused.
   (`DecodeError` over symphonia) unless the crate re-exports that dependency from its
   root and means it.
 - **T18. No global state** (`M-AVOID-STATICS`): a `static` holding mutable state is a
-  finding unless it is a process-wide fact (the play clock's epoch counter, the
-  stranded-work count `MainWork::stranded`).
+  finding unless it is a process-wide fact.
 - **T19. A kind is a type; a setting is a value.** Two things that differ in what
   they own, in what they need to be built, or in what they can do are two types
   sharing their common part, never one type with a tag and fields beside it that must
@@ -97,7 +95,7 @@ finding until it is added. Ids of removed rules are not reused.
   behaviour across methods. The shape follows who holds them: two structs or one
   constructor per kind where the caller knows the kind; an enum whose variants hold
   each kind's own fields where one holder stores either; a generic over a sealed trait
-  where the kinds share code (`ControlLaneNode` over a `LaneKind`). Advice, with these
+  where the kinds share code. Advice, with these
   tells: a method documented as answering `None`, `false` or "ignored" for one kind;
   an `unreachable!` whose message says two tags agree; a field that is `Some` exactly
   when a flag is set; a `bool` or `Option` that joins two causes (refused and lost),
@@ -159,7 +157,7 @@ finding until it is added. Ids of removed rules are not reused.
   file's tests live in a sibling `tests.rs`.
 - **C2. Duplicated logic**: one copy of each algorithm, walk, parser or table. A
   second copy is a review finding even if both are tested.
-- **C3. `unsafe` only where `CLAUDE.md` puts it** (`cargo xtask check-ffi`; `M-UNSAFE`,
+- **C3. `unsafe` only at a foreign interface or in `tutti-rt`** (`M-UNSAFE`,
   `M-UNSOUND`, `M-FFI-TRANSLATES`), every block with a `// SAFETY:` comment that states
   why the precondition holds here, not what the code does
   (`clippy::undocumented_unsafe_blocks`, denied by the workspace). It is concentrated:
@@ -176,7 +174,7 @@ finding until it is added. Ids of removed rules are not reused.
 - **C9. Features are additive** (`M-FEATURES-ADDITIVE`): a feature only adds items,
   never changes behaviour or removes them; no `cfg(not(feature))` arm that refuses at
   runtime.
-- **C10. Layering holds** (`cargo xtask check-layout`): no new edge that points up, and
+- **C10. Layering holds**: no new edge that points up, and
   no indirection whose only job is to avoid moving code to the right crate.
 
 ## X. Tests
@@ -186,18 +184,16 @@ analytic figure or an invariant; it can fail; no reference-render comparison, no
 migration test, no recorded digest of tutti's own output.
 
 - **X1. A test that cannot fail** (`M-TAUTOLOGICAL-TESTS`: always true, asserts only no
-  panic, compares a function with itself) is deleted (`cargo xtask check-passive-tests`).
+  panic, compares a function with itself) is deleted.
 - **X2. Names state the property** (`a_rate_that_is_no_rate_does_not_decode`), and the
   doc comment says which spec or invariant it holds.
 - **X3. Layout**: unit tests in sibling files, shared helpers in one `support` module
-  or `tutti-fixtures`, never copied between binaries.
+  or `tutti-test-support`, never copied between binaries.
 - **X4. No test-only seams in library code** (`M-TEST-UTIL`): an item that exists only
   for a test is deleted, or is a helper, fake or rig in a `testing` module built on the
   public API.
-- **X5. Determinism**: no sleep-based timing where a condition can be waited on
-  (`cargo xtask check-test-time`); a test that has flaked is fixed at the cause.
-- **X6. Feature-gated suites are listed** where CI runs them (the `-p` list of
-  `test-features` and the dark-features job).
+- **X5. Determinism**: no sleep-based timing where a condition can be waited on; a test that has flaked is fixed at the cause.
+- **X6. Feature-gated suites are listed** where CI runs them.
 
 ## P. Packaging
 
@@ -209,22 +205,19 @@ migration test, no recorded digest of tutti's own output.
   say so in their name (`testing`, `contract`).
 - **P3. Dependencies**: from `[workspace.dependencies]` where shared; the fewest crates
   and default features that do the job; no C library where a pure-Rust one exists;
-  `cargo xtask deny` clean.
+  `cargo deny check` clean.
 - **P4. Docs.rs**: a published crate has `[package.metadata.docs.rs]` with its features
   and `--cfg docsrs`, and gated items show their feature (`doc_cfg`).
-- **P5. SemVer**: a breaking change is marked `!` in the PR title; `CHANGELOG.md`
-  records user-visible changes per release.
+- **P5. SemVer**: a breaking change is marked `!` in the PR title.
 - **P6. Licences** (`C-PERMISSIVE`): `MIT OR Apache-2.0`, both licence files at the
   root; code derived from elsewhere carries its notice and licence file.
 
 ## S. Crates that support `no_std`
 
-A crate that runs on a target with no operating system (`NO_STD_CRATES` in
-`xtask/src/recipes.rs`): `#![no_std]` at the root, `extern crate alloc` only where it
+A crate that runs on a target with no operating system: `#![no_std]` at the root, `extern crate alloc` only where it
 allocates; `std` is a feature that adds; errors implement `core::error::Error`; float
 maths is `libm`; no spin locks (shared state goes through `tutti-rt`). The build is the
-check: `cargo xtask check-no-std` builds each listed crate for `aarch64-unknown-none`
-(`rustup target add aarch64-unknown-none`), and CI's dark-features job runs it.
+check: CI builds the crate for such a target.
 
 ---
 
@@ -277,7 +270,7 @@ README.
 | Check | How |
 |---|---|
 | Lints | `cargo clippy -p <crate> --all-targets --all-features -- -D warnings -W clippy::pedantic` (pedantic is advisory: report, do not gate) |
-| Docs | `cargo xtask doc` (prints the public-item count per crate) |
+| Docs | `cargo doc -p <crate> --all-features --no-deps` |
 | Size | files over ~1,500 lines (C1), inline `mod tests {` (C1) |
 | Lint exceptions | `#[allow(` / `#![allow(` per crate (C4) |
 | Bare primitives | public fields and signatures of `usize`, `u32`, `f32`, `f64`, `bool`, `String` (T2, T3) |

@@ -2,7 +2,7 @@
 
 [Introduction](introduction.md)
 
-- [Getting started](getting-started.md)
+- [Getting started]()
 
 # Guide: a song from nothing
 
@@ -17,7 +17,7 @@
 
 # Building blocks
 
-- [Units](units.md)
+- [Units]()
 - [The graph]()
 - [Parameters and modulation]()
 - [Time and the transport]()

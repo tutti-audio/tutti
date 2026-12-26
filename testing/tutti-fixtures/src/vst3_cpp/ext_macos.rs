@@ -1,4 +1,0 @@
-//! macOS.
-
-/// The extension its `build.rs` gives the C++ plugin's module.
-pub(super) const MODULE_EXT: &str = "dylib";
