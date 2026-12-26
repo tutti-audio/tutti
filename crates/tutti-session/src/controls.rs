@@ -5,9 +5,10 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::marker::PhantomData;
 use std::ops::Deref;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Weak};
 
 use tutti_param::{Controls, NamedParam};
+use tutti_rt_lock::Mutex;
 
 use crate::key::NodeId;
 
@@ -58,7 +59,7 @@ impl<C> NodeControls<C> {
     #[must_use]
     pub fn now(&self) -> CurrentControls<'_, C> {
         CurrentControls {
-            controls: Arc::clone(&self.0.lock()),
+            controls: Arc::clone(&self.0.0.lock()),
             borrowed: PhantomData,
         }
     }
@@ -106,12 +107,6 @@ impl<C: Controls + Any + Send + Sync> AnyControls for C {
 /// Where the handles with one key find the controls.
 struct ControlsCell<C>(Mutex<Arc<C>>);
 
-impl<C> ControlsCell<C> {
-    fn lock(&self) -> MutexGuard<'_, Arc<C>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
 type AnyArc = Arc<dyn Any + Send + Sync>;
 
 /// A [`ControlsCell`] for controls of any type.
@@ -123,7 +118,7 @@ trait AnyControlsCell: Any + Send + Sync {
 impl<C: Any + Send + Sync> AnyControlsCell for ControlsCell<C> {
     fn replace(&self, controls: AnyArc) -> AnyArc {
         let controls = controls.downcast().expect("controls of the same type");
-        let old_controls: Arc<C> = std::mem::replace(&mut *self.lock(), controls);
+        let old_controls: Arc<C> = std::mem::replace(&mut *self.0.lock(), controls);
         old_controls
     }
 }

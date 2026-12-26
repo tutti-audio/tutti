@@ -861,3 +861,17 @@ fn a_task_is_woken_when_the_device_is_lost() {
     assert!(flag.0.load(Ordering::Relaxed));
     assert!(!read_all(&mut recording).is_empty());
 }
+
+#[test]
+fn a_recording_that_is_dropped_lets_go_of_the_task() {
+    let (session, _offline) = beat_session();
+    let mut recording = session.record(BEATS, beat(1.0)..).unwrap();
+    let task = Arc::new(WakeFlag(AtomicBool::new(false)));
+    let waker = Waker::from(Arc::clone(&task));
+    let next = pin!(&mut recording).poll_next(&mut Context::from_waker(&waker));
+    assert!(next.is_pending());
+    drop(waker);
+    assert_eq!(Arc::strong_count(&task), 2);
+    drop(recording);
+    assert_eq!(Arc::strong_count(&task), 1);
+}

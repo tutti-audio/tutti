@@ -3,28 +3,28 @@
 use std::fmt;
 use std::ops::{Bound, Range, RangeBounds};
 use std::pin::Pin;
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::task::{Context, Poll, Waker};
+use std::sync::Arc;
+use std::task::{Context, Poll};
 
 use futures_core::Stream;
 use tutti_audio_device::OutputClock;
 use tutti_buffers::{ChannelCount, InterleavedBuf, PlanesBuf, SignalSpec};
 use tutti_graph::{Frame, SampleRate, Samples};
 use tutti_nodes_tap::{AudioTap, AudioTapReader, Pull};
-use tutti_timeline::tutti_units::{Beat, Losses};
+use tutti_timeline::tutti_units::{Beat, Losses, Seconds};
 use tutti_timeline::{Playback, Transport};
 
-use crate::completion::{assert_can_block, assert_can_wait};
 use crate::input::InputControls;
-use crate::output::lock;
+use crate::transport::samples_since;
+use crate::waitable::Waitable;
 
 /// The most frames that a recording gives at once.
 const BLOCK_LENGTH: Samples = Samples::new(1024);
 /// How long the app can take to read before sound is lost.
-const QUEUE_SECONDS: usize = 4;
+const QUEUE_LENGTH: Seconds = Seconds::new(4.0);
 
 /// How long the devices can take to say when they played and recorded.
-const DELAY_TIMEOUT_SECONDS: usize = 1;
+const DELAY_TIMEOUT: Seconds = Seconds::new(1.0);
 
 /// The sound of a node from one beat to another, from [`Session::record`](crate::Session::record).
 ///
@@ -98,9 +98,9 @@ impl Recording {
     /// Returns the next block if there is one now.
     #[must_use]
     pub fn try_next(&mut self) -> Option<InterleavedBuf> {
-        match lock(&self.active.state).read() {
-            ReadResult::Block(block) => Some(block),
-            ReadResult::Waiting | ReadResult::Ended => None,
+        match self.active.0.lock().read() {
+            Poll::Ready(block) => block,
+            Poll::Pending => None,
         }
     }
 
@@ -116,22 +116,13 @@ impl Recording {
     /// cannot wait. Read it as a stream there.
     #[must_use]
     pub fn wait(&mut self) -> Option<InterleavedBuf> {
-        let mut state = lock(&self.active.state);
-        loop {
-            match state.read() {
-                ReadResult::Block(block) => return Some(block),
-                ReadResult::Ended => return None,
-                ReadResult::Waiting => assert_can_block(),
-            }
-            let woken = self.active.changed.wait(state);
-            state = woken.unwrap_or_else(PoisonError::into_inner);
-        }
+        self.active.0.wait(RecordingState::read)
     }
 
     /// Returns whether it has ended and all of its blocks are read.
     #[must_use]
     pub fn is_finished(&self) -> bool {
-        matches!(lock(&self.active.state).prepare_next(), NextSound::Ended)
+        matches!(self.active.0.lock().prepare_next(), NextSound::Ended)
     }
 
     /// Returns how many frames of the blocks so far are silence because the sound was lost.
@@ -141,8 +132,8 @@ impl Recording {
     /// read.
     #[must_use]
     pub fn losses(&self) -> Losses {
-        let state = lock(&self.active.state);
-        Losses::lost(state.lost + state.input_lost)
+        let state = self.active.0.lock();
+        state.losses + state.input_losses
     }
 
     /// Returns by how much a recording of an [`input`](crate::input) was moved back.
@@ -152,7 +143,7 @@ impl Recording {
     /// not moved, and comes late.
     #[must_use]
     pub fn input_delay(&self) -> Option<Samples> {
-        lock(&self.active.state).input_delay
+        self.active.0.lock().input_delay
     }
 }
 
@@ -160,30 +151,14 @@ impl Stream for Recording {
     type Item = InterleavedBuf;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<InterleavedBuf>> {
-        let mut state = lock(&self.active.state);
-        match state.read() {
-            ReadResult::Block(block) => Poll::Ready(Some(block)),
-            ReadResult::Ended => Poll::Ready(None),
-            ReadResult::Waiting => {
-                assert_can_wait();
-                let old_waker = state.waker.replace(cx.waker().clone());
-                // As in `drop`.
-                drop(state);
-                drop(old_waker);
-                Poll::Pending
-            }
-        }
+        self.active.0.poll(cx, RecordingState::read)
     }
 }
 
 impl Drop for Recording {
     fn drop(&mut self) {
-        let mut state = lock(&self.active.state);
-        state.is_finished = true;
-        let waker = state.waker.take();
-        // Its drop can run code of the app, which may call the session.
-        drop(state);
-        drop(waker);
+        self.active.0.lock().is_finished = true;
+        self.active.0.drop_waker();
     }
 }
 
@@ -247,10 +222,7 @@ impl BeatRange {
 }
 
 /// What the [`Recording`] of the app and the session share.
-pub(crate) struct ActiveRecording {
-    state: Mutex<RecordingState>,
-    changed: Condvar,
-}
+pub(crate) struct ActiveRecording(Waitable<RecordingState>);
 
 impl ActiveRecording {
     /// Creates the recording of `beats`, and the tap that has to be connected to the node.
@@ -261,7 +233,7 @@ impl ActiveRecording {
         spec: SignalSpec,
         input: Option<InputControls>,
     ) -> (Self, AudioTap<f32>) {
-        let capacity = Samples::new(QUEUE_SECONDS * spec.sample_rate.get() as usize);
+        let capacity = QUEUE_LENGTH.to_samples_ceil(spec.sample_rate);
         let (tap, reader) = AudioTap::new(spec.channels, capacity);
         let state = RecordingState {
             beats,
@@ -271,9 +243,9 @@ impl ActiveRecording {
             followed: Frame::ZERO,
             moved_by: input.is_none().then_some(Samples::ZERO),
             input_delay: None,
-            input_lost_before: input.as_ref().map_or(0, |input| input.losses().lost),
+            input_losses_before: input.as_ref().map_or(Losses::ZERO, InputControls::losses),
             losses_counted_to: Frame::ZERO,
-            input_lost: 0,
+            input_losses: Losses::ZERO,
             is_input: input.is_some(),
             input,
             tap: reader,
@@ -281,27 +253,22 @@ impl ActiveRecording {
             lost_when_empty: 0,
             pulled: PulledSound::new(spec.channels.channels()),
             next: None,
-            lost: 0,
+            losses: Losses::ZERO,
             is_closed: false,
             is_finished: false,
-            waker: None,
             sample_rate: spec.sample_rate,
         };
-        let recording = Self {
-            state: Mutex::new(state),
-            changed: Condvar::new(),
-        };
-        (recording, tap)
+        (Self(Waitable::new(state)), tap)
     }
 
     /// Returns whether nobody reads it any more.
     pub(crate) fn is_finished(&self) -> bool {
-        lock(&self.state).is_finished
+        self.0.lock().is_finished
     }
 
     /// Looks for the start and the end in `frames`, which `transport` played.
     pub(crate) fn follow(&self, transport: &Transport, frames: Range<Frame>) {
-        let mut state = lock(&self.state);
+        let mut state = self.0.lock();
         for (frames, transport) in transport.spans(frames) {
             state.follow_span(transport, &frames);
             state.followed = frames.end;
@@ -310,7 +277,7 @@ impl ActiveRecording {
 
     /// Counts what the input lost, and finds its delay. `output_clock` is `None` without a device.
     pub(crate) fn follow_input(&self, output_clock: Option<&OutputClock>) {
-        let mut state = lock(&self.state);
+        let mut state = self.0.lock();
         if state.is_input {
             state.follow_input(output_clock);
         }
@@ -318,32 +285,27 @@ impl ActiveRecording {
 
     /// Goes on with the controls of a node that was built again.
     pub(crate) fn set_input(&self, input: Option<InputControls>) {
-        let mut state = lock(&self.state);
+        let mut state = self.0.lock();
         if state.is_input {
             state.count_input_losses();
             state.input = input;
-            state.input_lost_before = state.input_losses();
+            state.input_losses_before = state.current_input_losses();
         }
     }
 
     /// Wakes the app if there is something to read.
     pub(crate) fn wake_if_ready(&self) {
-        let mut state = lock(&self.state);
+        let mut state = self.0.lock();
         if matches!(state.prepare_next(), NextSound::Nothing) {
             return;
         }
-        let waker = state.waker.take();
-        // An executor may run the task inside `wake`, so the lock is released first.
         drop(state);
-        self.changed.notify_all();
-        if let Some(waker) = waker {
-            waker.wake();
-        }
+        self.0.wake();
     }
 
     /// Ends it, as no more sound comes.
     pub(crate) fn close(&self) {
-        let mut state = lock(&self.state);
+        let mut state = self.0.lock();
         state.is_closed = true;
         state.moved_by.get_or_insert(Samples::ZERO);
         drop(state);
@@ -369,10 +331,10 @@ struct RecordingState {
     moved_by: Option<Samples>,
     input_delay: Option<Samples>,
     /// The losses of the input when they were counted last.
-    input_lost_before: u64,
+    input_losses_before: Losses,
     /// How far the song was then.
     losses_counted_to: Frame,
-    input_lost: u64,
+    input_losses: Losses,
     tap: AudioTapReader<f32>,
     /// How many frames the tap has lost before the pulled sound.
     lost_before_pulled: u64,
@@ -381,10 +343,9 @@ struct RecordingState {
     pulled: PulledSound,
     /// The frame that the app gets next, once it is known where to start.
     next: Option<Frame>,
-    lost: u64,
+    losses: Losses,
     is_closed: bool,
     is_finished: bool,
-    waker: Option<Waker>,
     sample_rate: SampleRate,
 }
 
@@ -409,10 +370,13 @@ impl PulledSound {
         self.buffer_start + Samples::new(self.unread.start)
     }
 
+    fn unread_length(&self) -> Samples {
+        Samples::new(self.unread.len())
+    }
+
     /// Drops what is before `frame`.
     fn skip_to(&mut self, frame: Frame) {
-        let skipped = frame.get().saturating_sub(self.start().get());
-        let skipped = usize::try_from(skipped).unwrap_or(usize::MAX);
+        let skipped = samples_since(self.start(), frame).get();
         self.unread.start = self
             .unread
             .start
@@ -421,10 +385,10 @@ impl PulledSound {
     }
 
     /// Copies the first unread `frames`, which stay unread.
-    fn copy(&self, frames: usize) -> InterleavedBuf {
+    fn copy(&self, frames: Samples) -> InterleavedBuf {
         let channels = self.buffer.channels();
         let planes = self.buffer.as_planes();
-        let frames = self.unread.start..self.unread.start + frames;
+        let frames = self.unread.start..self.unread.start + frames.get();
         let samples = frames
             .flat_map(|frame| {
                 (0..channels.count()).map(move |channel| planes.plane(channel)[frame])
@@ -437,16 +401,10 @@ impl PulledSound {
 /// What the app gets next.
 enum NextSound {
     /// So many frames of the pulled sound.
-    Pulled(usize),
+    Pulled(Samples),
     /// So many frames that were lost.
-    Lost(usize),
+    Lost(Samples),
     Nothing,
-    Ended,
-}
-
-enum ReadResult {
-    Block(InterleavedBuf),
-    Waiting,
     Ended,
 }
 
@@ -526,7 +484,7 @@ impl RecordingState {
             return;
         };
         self.input_delay = output_clock.and_then(|clock| self.measure_input_delay(clock));
-        let timeout = Samples::new(DELAY_TIMEOUT_SECONDS * self.sample_rate.get() as usize);
+        let timeout = DELAY_TIMEOUT.to_samples_ceil(self.sample_rate);
         let is_too_late = output_clock.is_none() || self.followed >= start + timeout;
         let unmoved = is_too_late.then_some(Samples::ZERO);
         self.moved_by = self.input_delay.or(unmoved);
@@ -543,28 +501,27 @@ impl RecordingState {
             let heard = Frame::new(self.followed.get().checked_sub(steps * step)?);
             let recorded = input_clock.graph_frame_at(output_clock.heard_at(heard)?)?;
             // A frame that is not played yet is a guess.
-            let is_played = heard <= recorded && recorded < self.followed;
-            let delay = is_played.then(|| recorded.get() - heard.get())?;
-            usize::try_from(delay).ok().map(Samples::new)
+            let is_played = recorded < self.followed;
+            is_played.then(|| recorded.checked_samples_since(heard))?
         })
     }
 
     /// Adds what the input lost since the last call, if it was recorded then.
     fn count_input_losses(&mut self) {
-        let input_losses = self.input_losses();
-        let new_losses = input_losses.saturating_sub(self.input_lost_before);
-        self.input_lost_before = input_losses;
+        let input_losses = self.current_input_losses();
+        let new_losses = input_losses.saturating_sub(self.input_losses_before);
+        self.input_losses_before = input_losses;
         let end = self.end.zip(self.moved_by);
         let is_over = end.is_some_and(|(end, moved_by)| end + moved_by <= self.losses_counted_to);
         if self.start.is_some() && !is_over {
-            self.input_lost += new_losses;
+            self.input_losses += new_losses;
         }
         self.losses_counted_to = self.followed;
     }
 
-    fn input_losses(&self) -> u64 {
+    fn current_input_losses(&self) -> Losses {
         let input = self.input.as_ref();
-        input.map_or(0, |input| input.losses().lost)
+        input.map_or(Losses::ZERO, InputControls::losses)
     }
 
     /// Takes sound out of the tap that the app may read, and says what it gets next.
@@ -600,28 +557,23 @@ impl RecordingState {
             return NextSound::Ended;
         }
         // The song may have stopped at the first frame that is not known yet.
-        let readable = end
-            .unwrap_or(self.followed + moved_by)
-            .get()
-            .saturating_sub(next.get());
-        let readable = usize::try_from(readable).unwrap_or(usize::MAX);
+        let readable = samples_since(next, end.unwrap_or(self.followed + moved_by));
         let next_sound = if self.pulled.unread.is_empty() {
             // The tap has lost so much since the last sound. If it has lost nothing, the sound is
             // still to come.
             let lost = self.lost_when_empty.saturating_sub(self.lost_before_pulled);
-            self.pulled.start() + Samples::new(usize::try_from(lost).unwrap_or(usize::MAX))
+            self.pulled.start() + Samples::saturating_from(lost)
         } else {
             self.pulled.start()
         };
-        let missing = next_sound.get().saturating_sub(next.get());
-        let missing = usize::try_from(missing).unwrap_or(usize::MAX);
-        if missing == 0 && self.pulled.unread.is_empty() {
+        let missing = samples_since(next, next_sound);
+        if missing.is_zero() && self.pulled.unread.is_empty() {
             return nothing;
         }
         match (readable, missing) {
-            (0, _) => nothing,
-            (_, 0) => NextSound::Pulled(readable.min(self.pulled.unread.len())),
-            _ => NextSound::Lost(readable.min(missing).min(BLOCK_LENGTH.get())),
+            (Samples::ZERO, _) => nothing,
+            (_, Samples::ZERO) => NextSound::Pulled(readable.min(self.pulled.unread_length())),
+            _ => NextSound::Lost(readable.min(missing).min(BLOCK_LENGTH)),
         }
     }
 
@@ -668,21 +620,22 @@ impl RecordingState {
         }
     }
 
-    fn read(&mut self) -> ReadResult {
+    /// Returns the next block, or `None` if no more come. It is pending while one may come.
+    fn read(&mut self) -> Poll<Option<InterleavedBuf>> {
         let (block, frames) = match self.prepare_next() {
             NextSound::Pulled(frames) => (self.pulled.copy(frames), frames),
             NextSound::Lost(frames) => {
-                self.lost += frames as u64;
+                self.losses += Losses::lost(frames.get() as u64);
                 let channels = self.pulled.buffer.channels();
-                (InterleavedBuf::zero(channels, Samples::new(frames)), frames)
+                (InterleavedBuf::zero(channels, frames), frames)
             }
-            NextSound::Nothing => return ReadResult::Waiting,
+            NextSound::Nothing => return Poll::Pending,
             NextSound::Ended => {
                 self.is_finished = true;
-                return ReadResult::Ended;
+                return Poll::Ready(None);
             }
         };
-        self.next = self.next.map(|next| next + Samples::new(frames));
-        ReadResult::Block(block)
+        self.next = self.next.map(|next| next + frames);
+        Poll::Ready(Some(block))
     }
 }

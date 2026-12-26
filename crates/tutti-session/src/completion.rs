@@ -1,8 +1,9 @@
 //! One value that arrives later.
 
 use std::cell::Cell;
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
-use std::task::{Context, Poll, Waker};
+use std::task::{Context, Poll};
+
+use crate::waitable::Waitable;
 
 thread_local! {
     static IS_FINDING_DEVICES: Cell<bool> = const { Cell::new(false) };
@@ -46,60 +47,39 @@ pub(crate) fn assert_not_in_page(instead: &str) {
     }
 }
 
-pub(crate) struct Completion<T> {
-    state: Mutex<CompletionState<T>>,
-    completed: Condvar,
-}
+pub(crate) struct Completion<T>(Waitable<CompletionState<T>>);
 
 enum CompletionState<T> {
-    Waiting(Option<Waker>),
+    Waiting,
     Completed(T),
     Taken,
 }
 
 impl<T> Completion<T> {
-    pub(crate) fn new() -> Self {
-        Self {
-            state: Mutex::new(CompletionState::Waiting(None)),
-            completed: Condvar::new(),
-        }
-    }
-
-    fn lock(&self) -> MutexGuard<'_, CompletionState<T>> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    pub(crate) const fn new() -> Self {
+        Self(Waitable::new(CompletionState::Waiting))
     }
 
     /// Sets the value. The first one stands: a later one is dropped.
     pub(crate) fn complete(&self, value: T) {
-        let mut state = self.lock();
-        let CompletionState::Waiting(waker) = &mut *state else {
+        let mut state = self.0.lock();
+        if !matches!(*state, CompletionState::Waiting) {
             return;
-        };
-        let waker = waker.take();
-        *state = CompletionState::Completed(value);
-        // An executor may run the task inside `wake`, so the lock is released first.
-        drop(state);
-        self.completed.notify_all();
-        if let Some(waker) = waker {
-            waker.wake();
         }
+        *state = CompletionState::Completed(value);
+        drop(state);
+        self.0.wake();
     }
 
     pub(crate) fn is_complete(&self) -> bool {
-        !matches!(*self.lock(), CompletionState::Waiting(_))
+        !matches!(*self.0.lock(), CompletionState::Waiting)
     }
 
     /// # Panics
     ///
     /// If the value has been taken, as any future may that is polled after its end.
     pub(crate) fn poll(&self, cx: &Context<'_>) -> Poll<T> {
-        let mut state = self.lock();
-        if let CompletionState::Waiting(waker) = &mut *state {
-            assert_can_wait();
-            *waker = Some(cx.waker().clone());
-            return Poll::Pending;
-        }
-        Poll::Ready(take_value(&mut state))
+        self.0.poll(cx, take_value)
     }
 
     /// Blocks until the value is there.
@@ -108,22 +88,18 @@ impl<T> Completion<T> {
     ///
     /// If the value has been taken, or could never come.
     pub(crate) fn wait(&self) -> T {
-        let state = self.lock();
-        if matches!(*state, CompletionState::Waiting(_)) {
-            assert_can_block();
-        }
-        let mut state = self
-            .completed
-            .wait_while(state, |state| matches!(state, CompletionState::Waiting(_)))
-            .unwrap_or_else(PoisonError::into_inner);
-        take_value(&mut state)
+        self.0.wait(take_value)
     }
 }
 
-fn take_value<T>(state: &mut CompletionState<T>) -> T {
+/// Takes the value if it is there.
+fn take_value<T>(state: &mut CompletionState<T>) -> Poll<T> {
+    if matches!(state, CompletionState::Waiting) {
+        return Poll::Pending;
+    }
     match std::mem::replace(state, CompletionState::Taken) {
-        CompletionState::Completed(value) => value,
-        CompletionState::Waiting(_) | CompletionState::Taken => {
+        CompletionState::Completed(value) => Poll::Ready(value),
+        CompletionState::Waiting | CompletionState::Taken => {
             panic!("the future was polled after it finished")
         }
     }

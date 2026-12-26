@@ -1,9 +1,10 @@
 //! Microphones as nodes, with devices that the tests control.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
+use tutti_rt_lock::Mutex;
 use tutti_session::tutti_audio_device::TestDevice;
 use tutti_session::tutti_graph::{ChannelMap, SampleRate, Samples};
 use tutti_session::tutti_timeline::{At, LoopRegion, StopMode};
@@ -50,7 +51,7 @@ impl Room {
         let builder = Session::builder()
             .speakers(ChannelMap::MONO)
             .output_devices(move || [plugged_in.clone()])
-            .input_devices(move || found.lock().unwrap().clone());
+            .input_devices(move || found.lock().clone());
         let (session, driver) = builder.build().unwrap();
         Self {
             events: session.events(),
@@ -88,7 +89,7 @@ impl Room {
             let frames = self.speakers.render(BUFFER).unwrap();
             self.air.extend(frames.iter().step_by(2));
             let heard: Vec<f32> = self.air.drain(..BUFFER).collect();
-            for microphone in self.microphones.lock().unwrap().iter() {
+            for microphone in self.microphones.lock().iter() {
                 microphone.record(&heard);
             }
         }
@@ -101,7 +102,7 @@ impl Room {
             self.poll();
             self.now += Duration::from_millis(10);
             self.speakers.render(BUFFER).unwrap();
-            for microphone in self.microphones.lock().unwrap().iter() {
+            for microphone in self.microphones.lock().iter() {
                 microphone.advance(Duration::from_millis(10));
             }
         }
@@ -228,7 +229,7 @@ fn it_goes_on_with_another_device_and_says_so() {
     assert_eq!((device.name.as_str(), is_fallback), ("second", true));
 
     second.unplug();
-    room.microphones.lock().unwrap().clear();
+    room.microphones.lock().clear();
     room.run(1);
     assert!(matches!(room.state(), InputState::Lost { .. }));
     let last = room.take_input_events().pop();
@@ -281,7 +282,7 @@ fn it_records_the_channels_that_were_chosen() {
         tutti_session::tutti_buffers::SoundSystem::Quad,
     ));
     let mut room = Room::new(&[]);
-    room.microphones.lock().unwrap().push(interface.clone());
+    room.microphones.lock().push(interface.clone());
     room.patch(InputConfig::default().channels([3, 1]));
     room.poll();
     let mut recording = room.session.record(MICROPHONE, ..).unwrap();

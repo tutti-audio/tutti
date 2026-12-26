@@ -1,0 +1,6 @@
+# The locks of `tutti-rt-lock` panic in a debug build if the audio thread waits on one.
+disallowed-types = [
+    { path = "std::sync::Mutex", replacement = "tutti_rt_lock::Mutex" },
+    { path = "std::sync::RwLock", replacement = "tutti_rt_lock::RwLock" },
+    { path = "std::sync::Condvar", replacement = "tutti_rt_lock::Condvar" },
+]

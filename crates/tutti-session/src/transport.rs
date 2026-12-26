@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
 use std::time::Duration;
 
 use tutti_audio_device::OutputClock;
 use tutti_graph::{RenderConfig, Samples};
 use tutti_nodes_control::{TransportPublisher, TransportSource};
+use tutti_rt_lock::Mutex;
 use tutti_timeline::tutti_music::MeterMap;
 use tutti_timeline::tutti_tempo::TempoMap;
 use tutti_timeline::tutti_units::{Beat, Bpm, Frame};
@@ -240,7 +241,7 @@ impl TransportControls {
     /// ```
     #[must_use]
     pub fn position(&self) -> Position {
-        let mut state = self.0.lock();
+        let mut state = self.0.state.lock();
         state.update_from_clock();
         state.transport.position_at(state.rendered)
     }
@@ -361,13 +362,9 @@ impl SessionTransport {
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, TransportState> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
     fn command(&self, command: Command) -> Result<Applied, CommandError> {
         let (change, applied) = Applied::new();
-        let mut state = self.lock();
+        let mut state = self.state.lock();
         if state.is_closed {
             // A wrong command is refused all the same. The queue of the machine is not used, as it
             // would only fill up. The change is dropped, which ends it as closed.
@@ -383,33 +380,33 @@ impl SessionTransport {
     }
 
     pub(crate) fn set_output_clock(&self, clock: OutputClock) {
-        self.lock().output_clock = Some(clock);
+        self.state.lock().output_clock = Some(clock);
     }
 
     /// Returns how long it takes until the next command takes effect.
     pub(crate) fn time_to_next_command(&self) -> Option<Duration> {
-        let state = self.lock();
+        let state = self.state.lock();
         let deadline = state.transport.deadline()?;
-        let frames = deadline.get().saturating_sub(state.rendered.get());
-        let rate = state.transport.transport().sample_rate().get();
-        Duration::try_from_secs_f64(frames as f64 / rate).ok()
+        let sample_rate = state.transport.transport().sample_rate();
+        let time = samples_since(state.rendered, deadline).to_seconds(sample_rate);
+        Duration::try_from_secs_f64(time.get()).ok()
     }
 
     /// Sets how far a node may be ahead of what is heard.
     pub(crate) fn set_latency(&self, latency: Samples) {
-        self.lock().transport.set_latency(latency);
+        self.state.lock().transport.set_latency(latency);
     }
 
     /// Says that a graph with `latency` may run soon, beside the one that runs now.
     pub(crate) fn raise_latency(&self, latency: Samples) {
-        let mut state = self.lock();
+        let mut state = self.state.lock();
         let latency = state.transport.latency().max(latency);
         state.transport.set_latency(latency);
     }
 
     /// Completes the commands that took effect on what the device has rendered by now.
     pub(crate) fn complete_applied(&self) {
-        let mut state = self.lock();
+        let mut state = self.state.lock();
         state.update_from_clock();
         let (rendered, earliest_frame) = (state.rendered, state.earliest_frame);
         drop(state);
@@ -419,7 +416,7 @@ impl SessionTransport {
     /// Says that the frames before `rendered` are heard, and that a command given now can take
     /// effect from `earliest_frame` on. Completes the commands that took effect.
     pub(crate) fn advance(&self, rendered: Frame, earliest_frame: Frame) {
-        let mut state = self.lock();
+        let mut state = self.state.lock();
         let finished = state.advance(rendered, earliest_frame);
         let recordings = state.recordings.clone();
         drop(state);
@@ -435,7 +432,7 @@ impl SessionTransport {
     /// Completes every command, because no device plays. Those for later frames take effect all the
     /// same when one does.
     pub(crate) fn complete_all_as_not_heard(&self) {
-        let mut state = self.lock();
+        let mut state = self.state.lock();
         state.update_from_clock();
         let rendered = state.rendered;
         let mut finished = state.advance(rendered, rendered);
@@ -455,7 +452,7 @@ impl SessionTransport {
 
     /// Ends every command: nothing is rendered any more.
     pub(crate) fn close(&self) {
-        let mut state = self.lock();
+        let mut state = self.state.lock();
         state.is_closed = true;
         state.update_from_clock();
         let rendered = state.rendered;
@@ -473,7 +470,7 @@ impl SessionTransport {
     }
 
     pub(crate) fn add_recording(&self, recording: Arc<ActiveRecording>) {
-        let mut state = self.lock();
+        let mut state = self.state.lock();
         if state.is_closed {
             drop(state);
             recording.close();
@@ -485,4 +482,9 @@ impl SessionTransport {
             state.recordings.push(recording);
         }
     }
+}
+
+/// Returns how many frames `frame` is after `earlier`, or zero if it is before.
+pub(crate) fn samples_since(earlier: Frame, frame: Frame) -> Samples {
+    Samples::saturating_from(frame.get().saturating_sub(earlier.get()))
 }

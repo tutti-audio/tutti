@@ -1,0 +1,158 @@
+//! A value that a thread or a task can wait for.
+
+use std::sync::MutexGuard;
+use std::task::{Context, Poll, Waker};
+
+use tutti_rt_lock::{Condvar, Mutex};
+
+use crate::completion::{assert_can_block, assert_can_wait};
+
+/// A value behind a lock, with a thread or a task that waits until it changes.
+///
+/// One task waits at a time: the one that polled last.
+pub(crate) struct Waitable<T> {
+    value: Mutex<T>,
+    changed: Condvar,
+    /// The task that waits. It is stored while `value` is locked, so no change comes in between.
+    waker: Mutex<Option<Waker>>,
+}
+
+impl<T> Waitable<T> {
+    pub(crate) const fn new(value: T) -> Self {
+        Self {
+            value: Mutex::new(value),
+            changed: Condvar::new(),
+            waker: Mutex::new(None),
+        }
+    }
+
+    /// Locks the value. After a change that somebody can wait for, call [`wake`](Self::wake) when
+    /// the lock is released.
+    pub(crate) fn lock(&self) -> MutexGuard<'_, T> {
+        self.value.lock()
+    }
+
+    /// Changes the value, and wakes who waits for it.
+    pub(crate) fn update(&self, change: impl FnOnce(&mut T)) {
+        change(&mut self.lock());
+        self.wake();
+    }
+
+    /// Wakes who waits. The value must not be locked by this thread: an executor may run the task
+    /// here, and that one looks at the value.
+    pub(crate) fn wake(&self) {
+        self.changed.notify_all();
+        let waker = self.waker.lock().take();
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+
+    /// Returns what `take_ready` finds in the value. If that is pending, the next change wakes the
+    /// task of `cx`.
+    ///
+    /// # Panics
+    ///
+    /// If it is not ready, and this thread looks for devices.
+    pub(crate) fn poll<R>(
+        &self,
+        cx: &Context<'_>,
+        take_ready: impl FnOnce(&mut T) -> Poll<R>,
+    ) -> Poll<R> {
+        let mut value = self.lock();
+        if let Poll::Ready(ready) = take_ready(&mut value) {
+            return Poll::Ready(ready);
+        }
+        assert_can_wait();
+        let old_waker = self.waker.lock().replace(cx.waker().clone());
+        // Its drop can run code of the app, which may call the session.
+        drop(value);
+        drop(old_waker);
+        Poll::Pending
+    }
+
+    /// Blocks until `take_ready` finds something in the value.
+    ///
+    /// # Panics
+    ///
+    /// If it has to wait where a thread cannot.
+    pub(crate) fn wait<R>(&self, mut take_ready: impl FnMut(&mut T) -> Poll<R>) -> R {
+        let mut value = self.lock();
+        loop {
+            if let Poll::Ready(ready) = take_ready(&mut value) {
+                return ready;
+            }
+            assert_can_block();
+            value = self.changed.wait(value);
+        }
+    }
+
+    /// Forgets the task that waits.
+    pub(crate) fn drop_waker(&self) {
+        let waker = self.waker.lock().take();
+        // As in `poll`.
+        drop(waker);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::task::Wake;
+
+    use super::*;
+
+    /// A task that looks at the value when it is woken, and when it is dropped.
+    struct LookingTask {
+        value: Arc<Waitable<Option<i32>>>,
+        /// For each look, whether the value was free.
+        looks: Arc<Mutex<Vec<bool>>>,
+    }
+
+    impl LookingTask {
+        fn look(&self) {
+            let is_free = self.value.value.try_lock().is_some();
+            self.looks.lock().push(is_free);
+        }
+    }
+
+    impl Wake for LookingTask {
+        fn wake(self: Arc<Self>) {
+            self.look();
+        }
+    }
+
+    impl Drop for LookingTask {
+        fn drop(&mut self) {
+            self.look();
+        }
+    }
+
+    fn take(value: &mut Option<i32>) -> Poll<i32> {
+        value.take().map_or(Poll::Pending, Poll::Ready)
+    }
+
+    #[test]
+    fn code_of_a_task_never_runs_while_the_value_is_locked() {
+        let value = Arc::new(Waitable::new(None));
+        let looks = Arc::new(Mutex::new(Vec::new()));
+        let poll = || {
+            let task = LookingTask {
+                value: Arc::clone(&value),
+                looks: Arc::clone(&looks),
+            };
+            value.poll(&Context::from_waker(&Waker::from(Arc::new(task))), take)
+        };
+        assert_eq!(poll(), Poll::Pending);
+        // The second task takes the place of the first, which is dropped.
+        assert_eq!(poll(), Poll::Pending);
+        assert_eq!(*looks.lock(), [true]);
+        // The second is woken, and dropped then.
+        value.update(|value| *value = Some(7));
+        assert_eq!(*looks.lock(), [true; 3]);
+        assert_eq!(value.wait(take), 7);
+        assert_eq!(poll(), Poll::Pending);
+        value.drop_waker();
+        assert_eq!(*looks.lock(), [true; 4]);
+    }
+}
