@@ -460,6 +460,38 @@ fn a_node_that_is_not_heard_loses_sound_only_once() {
     assert_beats(&samples[11 * BEAT_FRAMES..], 12.0);
 }
 
+/// While the queue is full, a patch makes the sound of the node later still.
+#[test]
+fn a_change_of_latency_after_a_loss_does_not_silence_the_rest() {
+    let (session, mut offline) = session();
+    let source = session.transport().source();
+    let patch = |latency| {
+        let source = source.clone();
+        (beats(source), delay_node(latency), wire(BEATS, DELAY))
+    };
+    session.patch(patch(1_000)).unwrap();
+    let mut recording = session.record(DELAY, beat(0.0)..).unwrap();
+    session.transport().play(At::NextBlock).unwrap();
+    render(&mut offline, 10 * BEAT_FRAMES);
+    session.patch(patch(3_000)).unwrap();
+    render(&mut offline, BEAT_FRAMES);
+    read_all(&mut recording);
+    for _ in 0..20 {
+        render(&mut offline, 512);
+        read_all(&mut recording);
+    }
+    let lost = recording.losses().lost;
+    let mut samples = Vec::new();
+    for _ in 0..100 {
+        render(&mut offline, 512);
+        samples.append(&mut read_all(&mut recording));
+    }
+    assert_eq!(recording.losses().lost, lost);
+    assert_eq!(samples.len(), 100 * 512);
+    assert_beats(&samples, f64::from(samples[0]));
+    assert!(samples[0] > 11.0);
+}
+
 /// The session connects the recording at the next poll, when the song has moved on already.
 #[test]
 fn an_open_recording_starts_after_a_jump_that_came_too_soon() {

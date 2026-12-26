@@ -45,7 +45,8 @@ const QUEUE_SECONDS: usize = 4;
 ///
 /// * The start, if the song reaches it before the session has connected the recording. That takes
 ///   until the next poll of the [`Driver`](crate::Driver), and as long as the latency of the graph.
-///   With `..` the recording starts that much later instead.
+///   With `..` the recording starts that much later instead, or with the next play if the song has
+///   stopped by then.
 /// * As many frames as a patch adds to the latency between the node and the speakers while the song
 ///   plays.
 ///
@@ -231,6 +232,7 @@ impl ActiveRecording {
             followed: Frame::ZERO,
             tap: reader,
             dropped_before: 0,
+            dropped_at_drain: None,
             pulled: PulledSound::new(spec.channels.channels()),
             next: None,
             lost: 0,
@@ -294,6 +296,8 @@ struct RecordingState {
     tap: AudioTapReader<f32>,
     /// How many of the frames that the tap has dropped are before the pulled sound.
     dropped_before: u64,
+    /// How many it had dropped when it was empty, until it gives sound again.
+    dropped_at_drain: Option<u64>,
     pulled: PulledSound,
     /// The frame that the app gets next, once it is known where to start.
     next: Option<Frame>,
@@ -510,11 +514,17 @@ impl RecordingState {
                 return;
             }
             let Pull::Ready(span) = self.tap.pull(self.pulled.buffer.as_planes_mut()) else {
+                self.dropped_at_drain = Some(self.tap.losses().lost);
                 return;
             };
             let gap = span.gap.get() as u64;
             let dropped = self.tap.losses().lost.saturating_sub(self.dropped_before);
-            self.dropped_before += gap.min(dropped);
+            // A patch that changes the latency changes the gap, so the count begins again whenever
+            // the tap was empty: all that it had dropped by then is before this sound.
+            self.dropped_before = match self.dropped_at_drain.take() {
+                Some(dropped) => dropped,
+                None => self.dropped_before + gap.min(dropped),
+            };
             self.pulled.buffer_start = span.start;
             self.pulled.unread = 0..span.frames.get();
         }
