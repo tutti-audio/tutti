@@ -59,12 +59,15 @@ impl SessionBuilder {
     /// They need not be those of the device. Each channel plays on the speaker of the same name. If the
     /// channels of the device are numbered, as on an audio interface, they play in order.
     ///
-    /// On a device without one of the speakers, the sound is mixed by ITU-R BS.775, to 5.1, quad,
-    /// stereo or mono. That adds channels up without turning them down:
-    /// 5.1 can be 2.4 times as loud on each side of a stereo device, and is clipped there above full
-    /// scale. The low-frequency channel is left out. Numbered and ambisonic channels, and unknown
-    /// speakers, cannot be mixed down, and a device with fewer is refused with
-    /// [`OutputError::Channels`](crate::OutputError::Channels).
+    /// On a device without one of the speakers, the sound is mixed to the widest layout that the
+    /// device has, from 7.1.4 to mono. Stereo is mixed by ITU-R BS.775, and the others in the same
+    /// way. The low-frequency channel is left out if the device has none.
+    ///
+    /// Mixing adds channels up without turning them down: 5.1 can be 2.4 times as loud on each side
+    /// of a stereo device, and is clipped there above full scale.
+    ///
+    /// Numbered and ambisonic channels, and unknown speakers, cannot be mixed down. A device with
+    /// fewer is refused with [`OutputError::Channels`](crate::OutputError::Channels).
     pub fn speakers(mut self, channels: ChannelMap) -> Self {
         self.speakers = channels;
         self

@@ -13,9 +13,16 @@ const FROM_MONO: NodeKey = NodeKey::new(1);
 /// Gives what the speakers play to each of the outputs.
 const SPLIT: NodeKey = NodeKey::new(2);
 /// The channels that the sound is mixed to for a device without the speakers of the session. The
-/// widest one that the device has is used.
-const OTHERS: [SoundSystem; 4] = [
+/// first one that the device has is used, so each comes before those it contains.
+const OTHERS: [SoundSystem; 11] = [
+    SoundSystem::Surround714,
+    SoundSystem::Surround712,
+    SoundSystem::Surround514,
+    SoundSystem::Surround512,
+    SoundSystem::Surround71,
+    SoundSystem::Surround70,
     SoundSystem::Surround51,
+    SoundSystem::Surround50,
     SoundSystem::Quad,
     SoundSystem::Stereo,
     SoundSystem::Mono,

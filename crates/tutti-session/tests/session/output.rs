@@ -1016,6 +1016,56 @@ fn numbered_channels_play_in_order_and_are_not_mixed() {
     assert_eq!(names(&rig.events()), [refused]);
 }
 
+/// The speakers of a layout.
+fn listed(channels: &ChannelMap) -> &[Speaker] {
+    let ChannelMap::Speakers(speakers) = channels else {
+        panic!("{channels:?} has no speakers");
+    };
+    speakers.as_slice()
+}
+
+/// Whether sound with `channels` has something for `speaker`, on any device that has it.
+fn is_filled(channels: ChannelMap, speaker: Speaker) -> bool {
+    // Mono plays on these two, and not in the centre.
+    let is_front = matches!(speaker, Speaker::FrontLeft | Speaker::FrontRight);
+    is_front || (channels != ChannelMap::MONO && listed(&channels).contains(&speaker))
+}
+
+/// A mono signal takes its own way to the speakers, which has to end in the mix too.
+#[test]
+fn a_mono_signal_is_mixed_down_too() {
+    let device = Fake::with("device", &[48_000.0], ChannelMap::MONO);
+    let mut rig = Rig::with(Some(&device), Session::builder(), |config| config);
+    let patch = (
+        numbers_node(1, ChannelMap::MONO),
+        wire(numbers(1), Speakers),
+    );
+    rig.session().patch(patch).unwrap();
+    rig.poll();
+    device.ask(64);
+    close(&device.ask(1), &[1.0]);
+}
+
+/// Several channels can be of no speaker, and none of them is another one's.
+#[test]
+fn channels_without_a_speaker_play_in_order() {
+    let unassigned = speakers([Speaker::Unassigned, Speaker::Unassigned]);
+    assert_eq!(frame(unassigned, unassigned), [1.0, 2.0]);
+    assert_eq!(frame(ChannelMap::STEREO, unassigned), [1.0, 2.0]);
+    assert_eq!(frame(ChannelMap::MONO, unassigned), [1.0, 1.0]);
+}
+
+/// Only what the device has no speaker for is mixed: the two pairs stay apart.
+#[test]
+fn the_top_is_mixed_into_the_floor() {
+    let found = frame(
+        SoundSystem::Surround714.into(),
+        SoundSystem::Surround71.into(),
+    );
+    assert_eq!(found[2..4], [3.0, 4.0]);
+    assert!(found.iter().all(|&value| value > 0.0), "{found:?}");
+}
+
 #[test]
 fn every_layout_plays_on_every_device() {
     let systems = [
@@ -1035,10 +1085,14 @@ fn every_layout_plays_on_every_device() {
     for channels in maps {
         for device in maps {
             let found = frame(channels, device);
+            // What the sound has none for may be silent, and nothing else.
+            let expected = |&(speaker, _): &(&Speaker, _)| is_filled(channels, *speaker);
+            let speakers = listed(&device).iter().zip(&found);
+            let silent = speakers.filter(expected).any(|(_, &value)| value <= 0.0);
             let is_heard = found.iter().any(|&value| value > 0.0);
             assert!(
-                is_heard && found.len() == device.channels().count(),
-                "{channels:?} {device:?}"
+                is_heard && !silent && found.len() == device.channels().count(),
+                "{channels:?} {device:?} {found:?}"
             );
         }
     }
