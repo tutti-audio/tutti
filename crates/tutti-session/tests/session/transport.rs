@@ -1,7 +1,8 @@
 //! The transport: commands on exact frames, the position, and nodes that follow it.
 
-use crate::support::{LATE, NoControls, Part, SPEAKERS, late, session};
+use crate::support::{LATE, Part, SPEAKERS, late, session};
 use tutti_nodes_control::SyncedTransport;
+use tutti_session::NoControls;
 use tutti_session::tutti_graph::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor, Samples,
 };

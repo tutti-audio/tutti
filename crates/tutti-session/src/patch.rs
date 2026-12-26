@@ -4,7 +4,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use tutti_graph::{AddError, Declaration, Graph, Node, NodeKey, PrepareError};
-use tutti_param::{Controls, Param, ParamCell, ParamValue};
+use tutti_param::{Controls, Param, ParamCell, ParamList, ParamValue};
 
 use crate::key::{Key, NodeId};
 use crate::nodes::AnyControls;
@@ -91,6 +91,44 @@ where
         }],
         ..Patch::new()
     }
+}
+
+/// The controls of a node that has no parameters.
+///
+/// # Examples
+///
+/// Playing a surround source on stereo speakers, which has to be asked for:
+///
+/// ```
+/// # use tutti_buffers::SoundSystem;
+/// # use tutti_nodes_filter::{Response, Svf, SvfControls};
+/// use tutti_nodes_spatial::Fold;
+/// use tutti_session::tutti_graph::ChannelMap;
+/// use tutti_session::{Key, NoControls, Session, Speakers, node, wire};
+/// # use tutti_units::{Hz, Q};
+///
+/// # const FILM: Key<SvfControls> = Key::new(1);
+/// const FOLD: Key<NoControls> = Key::new(2);
+///
+/// # let (session, _offline) = Session::builder().offline()?;
+/// let surround = ChannelMap::from(SoundSystem::Surround51);
+/// # let film = node(FILM, Response::LowPass, move |response| {
+/// #     Svf::new(surround, *response, Hz::new(1_000.0), Q::BUTTERWORTH)
+/// # });
+/// let fold = Fold::new(&surround, &ChannelMap::STEREO)?;
+/// session.patch((
+///     film,
+///     node(FOLD, surround, |_| (fold, NoControls)),
+///     wire(FILM, FOLD),
+///     wire(FOLD, Speakers),
+/// ))?;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NoControls;
+
+impl Controls for NoControls {
+    fn list(&self, _: &mut ParamList) {}
 }
 
 /// Describes a wire that carries sound from the output of a node to `to`: the [`Speakers`], the

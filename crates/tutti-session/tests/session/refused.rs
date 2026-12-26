@@ -5,10 +5,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::support::{
-    AddControls, Count, Level, LevelControls, NoControls, Part, add, add_node, heard, level,
-    level_node, session,
+    AddControls, Count, Level, LevelControls, Part, add, add_node, heard, level, level_node,
+    session,
 };
 use tutti_param::Param;
+use tutti_session::NoControls;
 use tutti_session::tutti_graph::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_session::{IntoPatch, Key, PatchError, Speakers, node, wire};
 use tutti_units::Gain;

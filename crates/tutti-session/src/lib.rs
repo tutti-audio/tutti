@@ -32,7 +32,7 @@ pub use nodes::PatchError;
 pub use offline::Offline;
 #[cfg(feature = "cpal")]
 pub use output::{Event, OutputConfig, OutputError, OutputState};
-pub use patch::{IntoPatch, Patch, Source, Speakers, Target, node, wire};
+pub use patch::{IntoPatch, NoControls, Patch, Source, Speakers, Target, node, wire};
 pub use session::{Session, UnknownNode};
 pub use transport::TransportControls;
 pub use tutti_buffers;
