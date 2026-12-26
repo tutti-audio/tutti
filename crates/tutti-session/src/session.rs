@@ -7,11 +7,11 @@ use tutti_graph::{CommitError, Frame, Generation, Graph};
 
 use crate::applied::{Applied, ApplyError, Change, ChangeResult};
 use crate::builder::Builder;
-use crate::key::{AnyKey, Key, NodeId};
+use crate::key::{Key, NodeId};
 use crate::nodes::{AnyControls, Nodes, PatchError};
 use crate::patch::IntoPatch;
 use crate::transport::{SharedTransport, TransportControls};
-use crate::values::SavedValues;
+use crate::values::{NodeValues, SetValueError, Values};
 
 /// A running graph that follows the descriptions an app gives it.
 ///
@@ -70,8 +70,8 @@ impl<Id: NodeId> Session<Id> {
         // The app can have set a value since the new nodes were built. From here on it finds the new
         // controls, and the renderer gets no new node before the state is unlocked.
         nodes.set_values(&plan, &changed);
-        for key in changed.removed.keys() {
-            controls.remove(key);
+        for id in changed.removed.keys() {
+            controls.remove(id);
         }
         controls.extend(changed.added);
         drop(controls);
@@ -88,34 +88,47 @@ impl<Id: NodeId> Session<Id> {
     /// Returns the controls of the node at `key`: its parameters, to read and to set, and what it
     /// reports.
     ///
-    /// They belong to the node that runs now. After a patch with other settings for the key, ask
+    /// They belong to the node that runs now. After a patch with other settings for the node, ask
     /// again.
     ///
     /// # Errors
     ///
-    /// [`UnknownNode`], if the last patch has no node at `key`.
+    /// [`UnknownNode`], if the last patch has no node at `key`, or one with other controls.
     pub fn controls<C: Any + Clone>(&self, key: Key<C, Id>) -> Result<C, UnknownNode<Id>> {
-        let key = key.any();
-        let found = lock(&self.0.controls).get(&key).cloned();
+        let found = lock(&self.0.controls).get(key.id()).cloned();
         let controls = found.and_then(|controls| {
             let controls: &dyn Any = &*controls;
             controls.downcast_ref::<C>().cloned()
         });
-        controls.ok_or(UnknownNode(key))
+        controls.ok_or_else(|| UnknownNode(key.id().clone()))
     }
 
-    /// Returns the values that the parameters of the node at `key` have now, to save them.
+    /// Returns the values that the parameters of all nodes have now, to save them.
     ///
-    /// [`values`](crate::values) sets them again.
+    /// They are a part of a patch, which sets them again: see [`Values`].
+    pub fn values(&self) -> Values<Id> {
+        let controls = lock(&self.0.controls).clone();
+        let values = controls.into_iter();
+        values
+            .map(|(id, controls)| (id, NodeValues::read(&controls.list())))
+            .filter(|(_, values)| !values.is_empty())
+            .collect()
+    }
+
+    /// Returns why each value that does not fit the nodes cannot be set, for example because a
+    /// parameter has another name since the file was saved.
     ///
-    /// # Errors
-    ///
-    /// [`UnknownNode`], if the last patch has no node at `key`.
-    pub fn values(&self, key: impl Into<AnyKey<Id>>) -> Result<SavedValues, UnknownNode<Id>> {
-        let key = key.into();
-        let controls = lock(&self.0.controls).get(&key).cloned();
-        let values = controls.map(|controls| SavedValues::read(&controls.list()));
-        values.ok_or(UnknownNode(key))
+    /// A patch skips these and sets the others.
+    pub fn check_values(&self, values: &Values<Id>) -> Vec<SetValueError<Id>> {
+        let controls = lock(&self.0.controls).clone();
+        let mut errors = Vec::new();
+        for (id, values) in values.iter() {
+            match controls.get(id) {
+                Some(controls) => values.check(id, &controls.list(), &mut errors),
+                None => errors.push(SetValueError::UnknownNode(id.clone())),
+            }
+        }
+        errors
     }
 }
 
@@ -139,10 +152,10 @@ impl<Id> fmt::Debug for Session<Id> {
     }
 }
 
-/// The last patch has no node with this key.
+/// The last patch has no node with this id and the controls of its key.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the session has no node {0:?}")]
-pub struct UnknownNode<Id: fmt::Debug>(pub AnyKey<Id>);
+pub struct UnknownNode<Id: fmt::Debug>(pub Id);
 
 /// What the handles of a session and the thread that drives it share.
 ///
@@ -154,7 +167,7 @@ pub(crate) struct Shared<Id> {
     transport: Arc<SharedTransport>,
     /// The controls of the nodes in the last patch. The lock is held only for moments, so reading
     /// them waits for no patch.
-    controls: Mutex<BTreeMap<AnyKey<Id>, Arc<dyn AnyControls>>>,
+    controls: Mutex<BTreeMap<Id, Arc<dyn AnyControls>>>,
 }
 
 struct State {

@@ -1,13 +1,14 @@
-//! A number or a text in a format for people, and an enum in a binary one, which cannot tell the
+//! All values are a list, because an id is often no text, and a map in JSON has only text for keys. A
+//! single value is a number or a text in a format for people, and an enum in a binary one, which cannot tell the
 //! two apart when it reads.
 
 use std::fmt;
 
-use serde::de::{Error as _, Visitor};
+use serde::de::{Error as _, MapAccess, Visitor};
 use serde::ser::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::SavedValue;
+use super::{NodeValues, SavedValue, Values};
 
 /// Negative infinity, which JSON has no number for.
 const SILENCE: &str = "-inf";
@@ -15,6 +16,33 @@ const INVALID: &str = "a saved number is neither NaN nor positive infinity";
 
 fn is_valid(number: f64) -> bool {
     number < f64::INFINITY
+}
+
+#[derive(Serialize)]
+struct Entry<'a, Id> {
+    node: &'a Id,
+    values: &'a NodeValues,
+}
+
+impl<Id: Serialize> Serialize for Values<Id> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let entries = self.iter().map(|(node, values)| Entry { node, values });
+        serializer.collect_seq(entries)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename = "Entry")]
+struct OwnedEntry<Id> {
+    node: Id,
+    values: NodeValues,
+}
+
+impl<'de, Id: Deserialize<'de> + Ord> Deserialize<'de> for Values<Id> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let entries = Vec::<OwnedEntry<Id>>::deserialize(deserializer)?.into_iter();
+        Ok(entries.map(|entry| (entry.node, entry.values)).collect())
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -63,7 +91,7 @@ impl<'de> Deserialize<'de> for SavedValue {
 
 struct TextVisitor;
 
-impl Visitor<'_> for TextVisitor {
+impl<'de> Visitor<'de> for TextVisitor {
     type Value = SavedValue;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -80,6 +108,16 @@ impl Visitor<'_> for TextVisitor {
 
     fn visit_u64<E>(self, number: u64) -> Result<SavedValue, E> {
         Ok(SavedValue::Number(number as f64))
+    }
+
+    /// With its feature `arbitrary_precision`, `serde_json` gives a number as a map with its text.
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<SavedValue, A::Error> {
+        let entry = map.next_entry::<String, String>()?;
+        let number = entry
+            .filter(|(key, _)| key == "$serde_json::private::Number")
+            .and_then(|(_, text)| text.parse().ok());
+        let expected = || A::Error::custom("a map is not a saved value");
+        number.map(SavedValue::Number).ok_or_else(expected)
     }
 
     fn visit_str<E>(self, text: &str) -> Result<SavedValue, E> {

@@ -5,12 +5,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread;
 
-use crate::support::{heard, level, level_node, session};
+use crate::support::{Part, heard, level, level_node, session};
 use tutti_session::tutti_graph::Samples;
 use tutti_session::tutti_timeline::At;
 use tutti_session::{ApplyError, ChangeResult, Patch, Session, Speakers, wire};
 
-fn plays(value: f64) -> (Patch<u32>, Patch<u32>) {
+fn plays(value: f64) -> (Patch<Part>, Patch<Part>) {
     (level_node(1, value), wire(level(1), Speakers))
 }
 
@@ -64,7 +64,7 @@ fn another_thread_can_wait() {
 }
 
 /// Uses the session when it is woken, as an executor does that runs the task at once.
-struct UseSession(Session<u32>, AtomicBool);
+struct UseSession(Session<Part>, AtomicBool);
 
 impl Wake for UseSession {
     fn wake(self: Arc<Self>) {

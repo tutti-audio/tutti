@@ -150,9 +150,9 @@ impl Processor<f32> for LateProcessor {
     }
 }
 
-pub(crate) const LATE: Key<NoControls, u32> = Key::new(2);
+pub(crate) const LATE: Key<NoControls, Part> = Key::new(Part::Other(2));
 
-pub(crate) fn late(latency: usize) -> Patch<u32> {
+pub(crate) fn late(latency: usize) -> Patch<Part> {
     node(LATE, latency, |latency| (Late(*latency), NoControls))
 }
 
@@ -208,31 +208,40 @@ impl Processor<f32> for MixedProcessor {
     }
 }
 
-pub(crate) const fn level(id: u32) -> Key<LevelControls, u32> {
-    Key::new(id)
+/// The ids of the nodes in the tests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub(crate) enum Part {
+    Level(u32),
+    Add(u32),
+    Other(u32),
 }
 
-pub(crate) const fn add(id: u32) -> Key<AddControls, u32> {
-    Key::new(id)
+pub(crate) const fn level(id: u32) -> Key<LevelControls, Part> {
+    Key::new(Part::Level(id))
+}
+
+pub(crate) const fn add(id: u32) -> Key<AddControls, Part> {
+    Key::new(Part::Add(id))
 }
 
 /// A [`Level`] at `level(id)` that starts at `value`.
-pub(crate) fn level_node(id: u32, value: f64) -> Patch<u32> {
+pub(crate) fn level_node(id: u32, value: f64) -> Patch<Part> {
     node(level(id), value, |value| Level::new(*value))
 }
 
 /// An [`Add`] at `add(id)` of `amount`.
-pub(crate) fn add_node(id: u32, amount: f64) -> Patch<u32> {
+pub(crate) fn add_node(id: u32, amount: f64) -> Patch<Part> {
     node(add(id), amount, |amount| Add::new(*amount))
 }
 
-pub(crate) fn session() -> (Session<u32>, Offline<u32>) {
+pub(crate) fn session() -> (Session<Part>, Offline<Part>) {
     let builder = Session::builder().speakers(SPEAKERS);
     builder.offline().unwrap()
 }
 
 /// Renders one block and returns the value of its frames, which are all the same.
-pub(crate) fn heard(offline: &mut Offline<u32>) -> f32 {
+pub(crate) fn heard(offline: &mut Offline<Part>) -> f32 {
     let mut frames = Vec::new();
     offline.render(Samples::new(64), |block| {
         frames.extend_from_slice(block.plane(0));

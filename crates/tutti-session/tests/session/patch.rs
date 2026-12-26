@@ -3,7 +3,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use crate::support::{Level, Mixed, NoControls, add, add_node, heard, level, level_node, session};
+use crate::support::{
+    Add, Level, Mixed, NoControls, Part, add, add_node, heard, level, level_node, session,
+};
 use tutti_session::{IntoPatch, Key, Patch, Session, Speakers, UnknownNode, node, wire};
 use tutti_units::Gain;
 
@@ -101,7 +103,7 @@ fn a_node_left_out_is_removed() {
     session.patch(one(2, 3.0)).unwrap();
     assert_eq!(heard(&mut offline), 3.0);
     let missing = session.controls(level(1)).err();
-    assert_eq!(missing, Some(UnknownNode(level(1).any())));
+    assert_eq!(missing, Some(UnknownNode(*level(1).id())));
 }
 
 #[test]
@@ -135,7 +137,7 @@ fn the_direction_of_a_wire_can_be_turned_around() {
 fn parts_can_be_collected_and_left_out() {
     let (session, mut offline) = session();
     let tracks = (1..=3).map(|id| (level_node(id, 1.0), wire(level(id), Speakers)));
-    let metronome: Option<Patch<u32>> = None;
+    let metronome: Option<Patch<Part>> = None;
     session
         .patch((tracks.collect::<Patch<_>>(), metronome.into_patch()))
         .unwrap();
@@ -144,7 +146,7 @@ fn parts_can_be_collected_and_left_out() {
 
 #[test]
 fn ports_in_place_are_counted_first() {
-    const MIXED: Key<NoControls, u32> = Key::new(9);
+    const MIXED: Key<NoControls, Part> = Key::new(Part::Other(9));
     let listen = |output: usize| {
         let (session, mut offline) = session();
         let patch = (
@@ -163,7 +165,7 @@ fn ports_in_place_are_counted_first() {
 #[test]
 fn what_a_patch_calls_may_read_the_session() {
     #[derive(Clone)]
-    struct Reads(Session<u32>);
+    struct Reads(Session<Part>);
 
     impl PartialEq for Reads {
         fn eq(&self, _: &Self) -> bool {
@@ -175,7 +177,7 @@ fn what_a_patch_calls_may_read_the_session() {
     let patch = || {
         let build = |reads: &Reads| {
             let _ = reads.0.controls(level(1));
-            let _ = reads.0.values(level(1));
+            let _ = reads.0.values();
             Level::new(2.0)
         };
         (
@@ -212,4 +214,22 @@ fn a_value_set_while_a_patch_is_made_is_kept() {
         ))
         .unwrap();
     assert_eq!(heard(&mut offline), 7.0);
+}
+
+/// The controls of the old node would not fit the key.
+#[test]
+fn an_id_can_change_to_another_kind_of_node() {
+    let (session, mut offline) = session();
+    let first = Key::new(Part::Other(1));
+    let second = Key::new(Part::Other(1));
+    let one = node(first, (), |()| Level::new(2.0));
+    session.patch((one, wire(first, Speakers))).unwrap();
+    assert_eq!(heard(&mut offline), 2.0);
+
+    let other = node(second, (), |()| Add::new(3.0));
+    session.patch((other, wire(second, Speakers))).unwrap();
+    assert_eq!(heard(&mut offline), 3.0);
+    assert!(session.controls(second).is_ok());
+    let missing = session.controls(first).err();
+    assert_eq!(missing, Some(UnknownNode(Part::Other(1))));
 }

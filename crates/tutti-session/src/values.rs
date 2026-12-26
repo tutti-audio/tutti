@@ -2,20 +2,131 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::atomic::Ordering;
 
-use tutti_param::{Controls, DeclaredUnit, NamedParam};
+use tutti_param::{DeclaredUnit, NamedParam};
 use tutti_timeline::tutti_units::Db;
 
 #[cfg(feature = "serde")]
 mod serde_impls;
 
-/// The values of a node's parameters by name, to save them and to set them again.
+/// The values of the parameters of all nodes, to save them and to set them again.
 ///
-/// [`Session::values`](crate::Session::values) reads them, and [`values`](crate::values) sets them
-/// with a patch. The names are those of the fields of the node's controls, such as `cutoff` or
-/// `bands.0.level`.
+/// [`Session::values`](crate::Session::values) reads them. As a part of a patch they are set
+/// together with it, to open a project or to undo: a new node has them from its first sound on.
+///
+/// Leave them out of a patch that should not move what the user has set in the meantime. A parameter
+/// without a saved value is not changed, and a value without a node or parameter that it fits is
+/// skipped. [`Session::check_values`](crate::Session::check_values) tells which do not fit. If a patch
+/// has several values for a parameter, the last one counts.
 ///
 /// It holds parameters and nothing else. The settings of a node, and data such as a clip or a
 /// pattern, are the app's own.
+///
+/// With the `serde` feature, a file has a list of nodes, each with a map from names to values. Then
+/// the ids have to be `Serialize` and `Deserialize`, and have to mean the same in the next version of
+/// the app.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
+/// use tutti_session::{IntoPatch, Key, Session, Speakers, Values, node, wire};
+/// use tutti_units::{Amplitude, Hz};
+///
+/// #[derive(Clone)]
+/// struct Song {
+///     wave: OscillatorWave,
+///     values: Values<u32>,
+/// }
+///
+/// const TONE: Key<OscillatorControls, u32> = Key::new(1);
+///
+/// fn sound(song: &Song) -> impl IntoPatch<u32> {
+///     let tone = node(TONE, song.wave, |wave| {
+///         Oscillator::new(*wave, Hz::new(440.0), Amplitude::new(0.5).unwrap())
+///     });
+///     (tone, song.values.clone())
+/// }
+///
+/// let mut song = Song { wave: OscillatorWave::Sine, values: Values::new() };
+/// let (session, _offline) = Session::builder().offline()?;
+/// session.patch(sound(&song))?;
+/// session.controls(TONE)?.frequency.store(Hz::new(220.0));
+///
+/// // Save, and open again.
+/// song.values = session.values();
+/// let (opened, _offline) = Session::builder().offline()?;
+/// opened.patch(sound(&song))?;
+/// assert_eq!(opened.controls(TONE)?.frequency.load(), Hz::new(220.0));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+#[derive(Clone, Debug, PartialEq)]
+pub struct Values<Id>(BTreeMap<Id, NodeValues>);
+
+impl<Id> Values<Id> {
+    /// Creates an empty map.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self(BTreeMap::new())
+    }
+
+    /// Returns the ids and values of the nodes, sorted by id.
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = (&Id, &NodeValues)> {
+        self.0.iter()
+    }
+
+    /// Returns the number of nodes with values.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Returns whether there are no values.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl<Id: Ord> Values<Id> {
+    /// Returns the values of the node `id`.
+    #[must_use]
+    pub fn get(&self, id: &Id) -> Option<&NodeValues> {
+        self.0.get(id)
+    }
+
+    /// Returns the values of the node `id`, to change them.
+    pub fn get_mut(&mut self, id: &Id) -> Option<&mut NodeValues> {
+        self.0.get_mut(id)
+    }
+
+    /// Sets the values of the node `id`, and returns the old ones.
+    ///
+    /// Use it to set the knobs of one node to a preset, or of a copy to those of the original.
+    pub fn insert(&mut self, id: Id, values: NodeValues) -> Option<NodeValues> {
+        self.0.insert(id, values)
+    }
+
+    /// Removes and returns the values of the node `id`.
+    pub fn remove(&mut self, id: &Id) -> Option<NodeValues> {
+        self.0.remove(id)
+    }
+}
+
+impl<Id> Default for Values<Id> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<Id: Ord> FromIterator<(Id, NodeValues)> for Values<Id> {
+    fn from_iter<I: IntoIterator<Item = (Id, NodeValues)>>(values: I) -> Self {
+        Self(values.into_iter().collect())
+    }
+}
+
+/// The values of one node's parameters by name.
+///
+/// The names are those of the fields of the node's controls, such as `cutoff` or `bands.0.level`.
 ///
 /// With the `serde` feature it is a map from names to values. In a text format such as JSON, a value
 /// is a number or the name of a step. Silence, negative infinity in decibels, is the text `"-inf"`,
@@ -25,10 +136,10 @@ mod serde_impls;
 ///
 /// ```
 /// # #[cfg(feature = "serde")] {
-/// use tutti_session::{SavedValue, SavedValues};
+/// use tutti_session::{NodeValues, SavedValue};
 ///
 /// let json = r#"{"cutoff":300.0,"response":"LowPass"}"#;
-/// let values: SavedValues = serde_json::from_str(json).unwrap();
+/// let values: NodeValues = serde_json::from_str(json).unwrap();
 /// assert_eq!(values.get("cutoff"), Some(&SavedValue::Number(300.0)));
 /// assert_eq!(serde_json::to_string(&values).unwrap(), json);
 /// # }
@@ -39,7 +150,7 @@ mod serde_impls;
     derive(serde::Serialize, serde::Deserialize),
     serde(transparent)
 )]
-pub struct SavedValues(BTreeMap<String, SavedValue>);
+pub struct NodeValues(BTreeMap<String, SavedValue>);
 
 /// The value of a parameter in the form it is saved in.
 #[derive(Clone, Debug, PartialEq)]
@@ -60,7 +171,7 @@ impl fmt::Display for SavedValue {
     }
 }
 
-impl SavedValues {
+impl NodeValues {
     /// Creates an empty map.
     #[must_use]
     pub const fn new() -> Self {
@@ -102,42 +213,25 @@ impl SavedValues {
         self.0.is_empty()
     }
 
-    /// Returns why each value that does not fit `controls` cannot be set, for example after a
-    /// parameter was renamed. A patch skips these and sets the others.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use tutti_param::{Controls, Param};
-    /// use tutti_session::{SavedValue, SavedValues};
-    /// use tutti_units::Hz;
-    ///
-    /// #[derive(Controls)]
-    /// struct ToneControls {
-    ///     frequency: Param<Hz>,
-    /// }
-    ///
-    /// let mut old = SavedValues::new();
-    /// old.insert("pitch".to_owned(), SavedValue::Number(440.0));
-    ///
-    /// let tone = ToneControls { frequency: Param::new(Hz::new(100.0)) };
-    /// let errors = old.check(&tone);
-    /// assert_eq!(errors[0].to_string(), "no parameter is called `pitch`");
-    /// ```
-    pub fn check(&self, controls: &impl Controls) -> Vec<SetValueError> {
-        let params = controls.params();
-        let error = |(name, value): (&str, &SavedValue)| {
+    /// Adds to `errors` why each value that does not fit the parameters of the node `id` cannot be set.
+    pub(crate) fn check<Id: Clone + fmt::Debug>(
+        &self,
+        id: &Id,
+        params: &[NamedParam],
+        errors: &mut Vec<SetValueError<Id>>,
+    ) {
+        for (name, value) in self.iter() {
+            let node = id.clone();
             let name = name.to_owned();
             match params.iter().find(|param| param.name() == name) {
-                None => Some(SetValueError::UnknownParameter { name }),
+                None => errors.push(SetValueError::UnknownParameter { node, name }),
                 Some(param) if number(param, value).is_none() => {
                     let value = value.clone();
-                    Some(SetValueError::InvalidValue { name, value })
+                    errors.push(SetValueError::InvalidValue { node, name, value });
                 }
-                Some(_) => None,
+                Some(_) => {}
             }
-        };
-        self.iter().filter_map(error).collect()
+        }
     }
 
     /// Reads the parameters. One without a valid value, such as NaN, is left out.
@@ -155,26 +249,34 @@ impl SavedValues {
     }
 }
 
-impl FromIterator<(String, SavedValue)> for SavedValues {
+impl FromIterator<(String, SavedValue)> for NodeValues {
     fn from_iter<I: IntoIterator<Item = (String, SavedValue)>>(values: I) -> Self {
         Self(values.into_iter().collect())
     }
 }
 
-/// Why a saved value cannot be set, from [`SavedValues::check`].
+/// Why a saved value cannot be set, from
+/// [`Session::check_values`](crate::Session::check_values).
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
-pub enum SetValueError {
-    /// No parameter has this name.
-    #[error("no parameter is called `{name}`")]
+pub enum SetValueError<Id: fmt::Debug> {
+    /// The last patch has no such node.
+    #[error("the session has no node {0:?}")]
+    UnknownNode(Id),
+    /// The node has no parameter with this name.
+    #[error("{node:?} has no parameter called `{name}`")]
     UnknownParameter {
+        /// The node.
+        node: Id,
         /// The name of the value.
         name: String,
     },
     /// The parameter cannot have this value: it is out of the range of the unit, or a step that does
     /// not exist.
-    #[error("`{name}` cannot be set to {value}")]
+    #[error("`{name}` of {node:?} cannot be set to {value}")]
     InvalidValue {
+        /// The node.
+        node: Id,
         /// The name of the parameter.
         name: String,
         /// The value.

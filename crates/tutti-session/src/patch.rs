@@ -1,29 +1,30 @@
 use std::any::Any;
 use std::fmt;
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 use tutti_graph::{AddError, Declaration, Graph, Node, NodeKey, PrepareError};
 use tutti_param::{Controls, Param, ParamCell, ParamValue};
 
-use crate::key::{AnyKey, Key, NodeId};
+use crate::key::{Key, NodeId};
 use crate::nodes::AnyControls;
-use crate::values::SavedValues;
+use crate::values::Values;
 
 /// A description of what should sound: nodes, the wires between them, and the values of their
 /// parameters.
 ///
-/// Make one with [`node`], [`wire`] and [`values`], and join several in a tuple, a `Vec` or an `Option`
+/// Make one with [`node`] and [`wire`], add [`Values`] to set the parameters, and join several in a tuple, a `Vec` or an `Option`
 /// ([`IntoPatch`]) or with `collect`. [`Session::patch`](crate::Session::patch) compares it with
 /// what sounds now, and changes only the difference.
 #[must_use = "a patch does nothing until a session gets it"]
 pub struct Patch<Id> {
     pub(crate) nodes: Vec<NodePart<Id>>,
     pub(crate) wires: Vec<WirePart<Id>>,
-    pub(crate) values: Vec<(AnyKey<Id>, SavedValues)>,
+    pub(crate) values: Vec<Values<Id>>,
 }
 
 pub(crate) struct NodePart<Id> {
-    pub(crate) key: AnyKey<Id>,
+    pub(crate) id: Id,
     pub(crate) settings: Box<dyn Settings>,
     pub(crate) build: Box<dyn FnOnce() -> Built + Send>,
 }
@@ -82,8 +83,9 @@ where
     });
     Patch {
         nodes: vec![NodePart {
-            key: key.any(),
-            settings: Box::new(settings),
+            id: key.id().clone(),
+            // With the type of the controls, so that a node of another kind is not taken for this one.
+            settings: Box::new((settings, PhantomData::<fn() -> C>)),
             build,
         }],
         ..Patch::new()
@@ -104,48 +106,6 @@ pub fn wire<Id>(from: impl Into<Source<Id>>, to: impl Into<Target<Id>>) -> Patch
     }
 }
 
-/// Sets the parameters of the node at `key` to `values`, to open a project or to undo.
-///
-/// A new node has them from its first sound on, and a running one gets them when it is patched. So
-/// leave this out of a patch that should not move what the user has set in the meantime, or read
-/// the values first ([`Session::values`](crate::Session::values)).
-///
-/// A parameter without a saved value is not changed. A saved value that does not fit the node is
-/// skipped, and [`SavedValues::check`] tells which do not.
-///
-/// # Examples
-///
-/// ```
-/// use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
-/// use tutti_session::{Key, Patch, SavedValues, Session, Speakers, node, values, wire};
-/// use tutti_units::{Amplitude, Hz};
-///
-/// const TONE: Key<OscillatorControls, u32> = Key::new(1);
-///
-/// fn song(saved: SavedValues) -> Patch<u32> {
-///     let tone = node(TONE, OscillatorWave::Sine, |wave| {
-///         Oscillator::new(*wave, Hz::new(440.0), Amplitude::new(0.5).unwrap())
-///     });
-///     Patch::from_iter([tone, values(TONE, saved)])
-/// }
-///
-/// let (session, _offline) = Session::builder().offline()?;
-/// session.patch(song(SavedValues::new()))?;
-/// session.controls(TONE)?.frequency.store(Hz::new(220.0));
-/// let saved = session.values(TONE)?;
-///
-/// let (opened, _offline) = Session::builder().offline()?;
-/// opened.patch(song(saved))?;
-/// assert_eq!(opened.controls(TONE)?.frequency.load(), Hz::new(220.0));
-/// # Ok::<(), Box<dyn std::error::Error>>(())
-/// ```
-pub fn values<Id>(key: impl Into<AnyKey<Id>>, values: SavedValues) -> Patch<Id> {
-    Patch {
-        values: vec![(key.into(), values)],
-        ..Patch::new()
-    }
-}
-
 /// What the session plays: its audio output.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Speakers;
@@ -153,13 +113,13 @@ pub struct Speakers;
 /// Where a wire starts: an audio output of a node.
 #[derive(Clone, Debug)]
 pub struct Source<Id> {
-    pub(crate) key: AnyKey<Id>,
+    pub(crate) id: Id,
     pub(crate) index: usize,
 }
 
 impl<Id> Source<Id> {
-    pub(crate) const fn new(key: AnyKey<Id>, index: usize) -> Self {
-        Self { key, index }
+    pub(crate) const fn new(id: Id, index: usize) -> Self {
+        Self { id, index }
     }
 }
 
@@ -176,17 +136,17 @@ pub struct Target<Id>(pub(crate) TargetKind<Id>);
 #[derive(Debug)]
 pub(crate) enum TargetKind<Id> {
     Speakers,
-    Input(AnyKey<Id>, usize),
-    Param(AnyKey<Id>, ParamOf),
+    Input(Id, usize),
+    Param(Id, ParamOf),
 }
 
 impl<Id> Target<Id> {
-    pub(crate) const fn input(key: AnyKey<Id>, index: usize) -> Self {
-        Self(TargetKind::Input(key, index))
+    pub(crate) const fn input(id: Id, index: usize) -> Self {
+        Self(TargetKind::Input(id, index))
     }
 
-    pub(crate) const fn param(key: AnyKey<Id>, param: ParamOf) -> Self {
-        Self(TargetKind::Param(key, param))
+    pub(crate) const fn param(id: Id, param: ParamOf) -> Self {
+        Self(TargetKind::Param(id, param))
     }
 }
 
@@ -205,19 +165,21 @@ impl<C: Any, Id: NodeId> From<Key<C, Id>> for Target<Id> {
 /// Finds the cell of one parameter in the controls of a node.
 pub(crate) struct ParamOf(Box<FindCell>);
 
-type FindCell = dyn Fn(&dyn Any) -> ParamCell + Send;
+/// Returns `None` for controls of another type.
+type FindCell = dyn Fn(&dyn Any) -> Option<ParamCell> + Send;
 
 impl ParamOf {
     pub(crate) fn new<C: Any, V: ParamValue>(
         param: impl Fn(&C) -> &Param<V> + Send + 'static,
     ) -> Self {
         Self(Box::new(move |controls| {
-            let controls = controls.downcast_ref();
-            param(controls.expect("the key has the type of the controls")).to_cell()
+            controls
+                .downcast_ref()
+                .map(|controls| param(controls).to_cell())
         }))
     }
 
-    pub(crate) fn cell(&self, controls: &dyn Any) -> ParamCell {
+    pub(crate) fn cell(&self, controls: &dyn Any) -> Option<ParamCell> {
         (self.0)(controls)
     }
 }
@@ -259,7 +221,7 @@ impl<Id> Default for Patch<Id> {
 
 impl<Id: fmt::Debug> fmt::Debug for Patch<Id> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let nodes: Vec<_> = self.nodes.iter().map(|node| &node.key).collect();
+        let nodes: Vec<_> = self.nodes.iter().map(|node| &node.id).collect();
         let wires: Vec<_> = self.wires.iter().map(|w| (&w.from, &w.to)).collect();
         f.debug_struct("Patch")
             .field("nodes", &nodes)
@@ -269,8 +231,8 @@ impl<Id: fmt::Debug> fmt::Debug for Patch<Id> {
     }
 }
 
-/// What can be made into a [`Patch`]: a patch, and a tuple, an array, a `Vec` or an `Option` of
-/// them.
+/// What can be made into a [`Patch`]: a patch, [`Values`], and a tuple, an array, a `Vec` or an
+/// `Option` of them.
 pub trait IntoPatch<Id> {
     /// Returns the patch.
     fn into_patch(self) -> Patch<Id>;
@@ -279,6 +241,15 @@ pub trait IntoPatch<Id> {
 impl<Id> IntoPatch<Id> for Patch<Id> {
     fn into_patch(self) -> Patch<Id> {
         self
+    }
+}
+
+impl<Id> IntoPatch<Id> for Values<Id> {
+    fn into_patch(self) -> Patch<Id> {
+        Patch {
+            values: vec![self],
+            ..Patch::new()
+        }
     }
 }
 

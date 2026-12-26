@@ -4,7 +4,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use crate::support::{Count, Level, NoControls, add, add_node, heard, level, level_node, session};
+use crate::support::{
+    AddControls, Count, Level, NoControls, Part, add, add_node, heard, level, level_node, session,
+};
 use tutti_param::Param;
 use tutti_session::tutti_graph::{
     ChannelMap, Declaration, EditError, Node, PrepareContext, PrepareError, Processor,
@@ -12,12 +14,12 @@ use tutti_session::tutti_graph::{
 use tutti_session::{IntoPatch, Key, PatchError, Session, Speakers, node, wire};
 use tutti_units::Gain;
 
-const COUNT: Key<NoControls, u32> = Key::new(99);
+const COUNT: Key<NoControls, Part> = Key::new(Part::Other(99));
 
 /// Plays a 2 through an adder of 10, tries `patch`, and checks that the 12 goes on, that the graph
 /// is as it was and that the next patch works. `patch` gets a node that must never run.
 #[track_caller]
-fn refuse(patch: impl IntoPatch<u32>) -> PatchError<u32> {
+fn refuse(patch: impl IntoPatch<Part>) -> PatchError<Part> {
     let good = |value| {
         (
             (level_node(1, value), add_node(1, 10.0)),
@@ -46,7 +48,7 @@ fn refuse(patch: impl IntoPatch<u32>) -> PatchError<u32> {
 #[test]
 fn a_key_used_twice() {
     let error = refuse((level_node(1, 5.0), level_node(1, 6.0)));
-    assert!(matches!(error, PatchError::DuplicateKey(key) if key == level(1).any()));
+    assert!(matches!(error, PatchError::DuplicateId(id) if id == *level(1).id()));
 }
 
 #[test]
@@ -55,7 +57,7 @@ fn a_wire_to_a_node_that_the_patch_leaves_out() {
     let error = refuse((level_node(1, 5.0), wire(level(1), add(1))));
     assert_eq!(
         error.to_string(),
-        "the patch names AddControls 1, but has no such node"
+        "a wire names Add(1), which is not in the patch"
     );
 }
 
@@ -65,8 +67,20 @@ fn a_parameter_that_no_input_moves() {
     let error = refuse((level_node(1, 5.0), level_node(2, 6.0), wire(level(2), trim)));
     assert_eq!(
         error.to_string(),
-        r#"no input of LevelControls 1 moves its parameter "trim""#
+        r#"no input of Level(1) moves its parameter "trim""#
     );
+}
+
+#[test]
+fn a_parameter_of_another_kind_of_node() {
+    let wrong: Key<AddControls, Part> = Key::new(Part::Level(1));
+    let amount = wrong.param(|node| &node.amount);
+    let error = refuse((
+        level_node(1, 5.0),
+        level_node(2, 6.0),
+        wire(level(2), amount),
+    ));
+    assert!(matches!(error, PatchError::WrongControls(Part::Level(1))));
 }
 
 #[test]
@@ -107,7 +121,7 @@ fn other_channels() {
     let Err(PatchError::Connect { from, source }) = error else {
         panic!("{error:?}");
     };
-    assert_eq!(from, level(1).any());
+    assert_eq!(from, *level(1).id());
     assert!(matches!(source, EditError::ChannelMismatch { .. }));
 }
 
@@ -124,15 +138,15 @@ impl Node<f32> for Broken {
 
 #[test]
 fn a_node_that_cannot_be_prepared() {
-    let broken = Key::new(9);
+    let broken = Key::new(Part::Other(9));
     let error = refuse((
         level_node(1, 5.0),
         node(broken, (), |()| (Broken, Level::new(0.0).1)),
     ));
-    let PatchError::Prepare { key, source } = error else {
+    let PatchError::Prepare { id, source } = error else {
         panic!("{error}");
     };
-    assert_eq!(key, broken.any());
+    assert_eq!(id, *broken.id());
     assert!(matches!(source, PrepareError::Failed(_)));
 }
 

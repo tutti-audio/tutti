@@ -1,17 +1,21 @@
 //! Saving the values of a node, and setting them with a patch.
 
-use crate::support::{Level, NoControls, add, add_node, heard, level, level_node, session};
+use crate::support::{Level, NoControls, Part, add, add_node, heard, level, level_node, session};
 use tutti_param::{Controls, Param, Stepped};
 use tutti_session::tutti_graph::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_session::{
-    Key, PatchError, SavedValue, SavedValues, SetValueError, Speakers, UnknownNode, node, values,
-    wire,
+    Key, NodeValues, PatchError, SavedValue, Session, SetValueError, Speakers, Values, node, wire,
 };
 use tutti_units::{Db, Gain, Hz, Pan};
 
-fn saved<const N: usize>(values: [(&str, SavedValue); N]) -> SavedValues {
+fn saved<const N: usize>(values: [(&str, SavedValue); N]) -> NodeValues {
     let named = values.map(|(name, value)| (name.to_owned(), value));
     named.into_iter().collect()
+}
+
+/// Values for one node.
+fn only<C>(key: Key<C, Part>, values: NodeValues) -> Values<Part> {
+    Values::from_iter([(*key.id(), values)])
 }
 
 fn number(number: f64) -> SavedValue {
@@ -22,27 +26,31 @@ fn step(name: &str) -> SavedValue {
     SavedValue::Step(name.to_owned())
 }
 
+/// The values of all nodes are saved and set at once.
 #[test]
 fn values_move_to_another_session() {
-    let patch = || (level_node(1, 2.0), wire(level(1), Speakers));
+    let patch = || {
+        (
+            (level_node(1, 2.0), add_node(1, 10.0)),
+            (wire(level(1), add(1)), wire(add(1), Speakers)),
+        )
+    };
     let (first, _offline) = session();
     first.patch(patch()).unwrap();
-    first
-        .controls(level(1))
-        .unwrap()
-        .level
-        .store(Gain::new(7.0));
-    let saved_values = first.values(level(1)).unwrap();
-    assert_eq!(
-        saved_values,
-        saved([("level", number(7.0)), ("trim", number(0.0))])
-    );
+    let controls = first.controls(level(1)).unwrap();
+    controls.level.store(Gain::new(7.0));
+    let controls = first.controls(add(1)).unwrap();
+    controls.amount.store(Gain::new(20.0));
+    let all = first.values();
+    let ids: Vec<_> = all.iter().map(|(id, _)| *id).collect();
+    assert_eq!(ids, [Part::Level(1), Part::Add(1)]);
+    let one = saved([("level", number(7.0)), ("trim", number(0.0))]);
+    assert_eq!(all.get(&Part::Level(1)), Some(&one));
 
     let (second, mut offline) = session();
-    second
-        .patch((patch(), values(level(1), saved_values)))
-        .unwrap();
-    assert_eq!(heard(&mut offline), 7.0);
+    second.patch((patch(), all.clone())).unwrap();
+    assert_eq!(heard(&mut offline), 27.0);
+    assert_eq!(second.check_values(&all), []);
 }
 
 #[test]
@@ -52,7 +60,7 @@ fn a_running_node_gets_the_values_and_keeps_the_others() {
     session.patch(patch()).unwrap();
     let controls = session.controls(level(1)).unwrap();
     controls.trim.store(Gain::new(0.5));
-    let undo = values(level(1), saved([("level", number(3.0))]));
+    let undo = only(level(1), saved([("level", number(3.0))]));
     session.patch((undo, patch())).unwrap();
     assert_eq!(
         controls.level.load().get(),
@@ -86,7 +94,7 @@ fn a_saved_value_wins_over_the_one_a_new_node_keeps() {
         .unwrap()
         .level
         .store(Gain::new(7.0));
-    let old = values(level(1), saved([("level", number(3.0))]));
+    let old = only(level(1), saved([("level", number(3.0))]));
     session.patch((patch('b'), old)).unwrap();
     assert_eq!(heard(&mut offline), 3.0);
 }
@@ -110,7 +118,7 @@ fn a_new_node_is_prepared_with_its_values() {
         let controls = Level::new(2.0).1;
         (Prepared(controls.level.clone()), controls)
     });
-    let error = session.patch((prepared, values(level(1), saved([("level", number(9.0))]))));
+    let error = session.patch((prepared, only(level(1), saved([("level", number(9.0))]))));
     let Err(PatchError::Prepare { source, .. }) = error else {
         panic!("{error:?}");
     };
@@ -121,19 +129,36 @@ fn a_new_node_is_prepared_with_its_values() {
 fn a_refused_patch_sets_no_value() {
     let (session, _offline) = session();
     session.patch(level_node(1, 2.0)).unwrap();
-    let nine = values(level(1), saved([("level", number(9.0))]));
+    let nine = only(level(1), saved([("level", number(9.0))]));
     let error = session.patch((level_node(1, 2.0), nine, wire(level(1).output(5), Speakers)));
     assert!(matches!(error, Err(PatchError::MissingOutput { .. })));
     assert_eq!(session.controls(level(1)).unwrap().level.load().get(), 2.0);
 }
 
+/// An app can undo with all values it has, also those of nodes it no longer has.
 #[test]
-fn values_for_a_node_that_is_not_there() {
+fn values_of_a_node_that_is_not_there_are_skipped() {
+    let (session, mut offline) = session();
+    let mut values = only(level(1), saved([("level", number(5.0))]));
+    values.insert(Part::Add(9), saved([("amount", number(1.0))]));
+    let patch = (level_node(1, 2.0), wire(level(1), Speakers));
+    session.patch((patch, values.clone())).unwrap();
+    assert_eq!(heard(&mut offline), 5.0);
+    let errors = session.check_values(&values);
+    assert_eq!(errors, [SetValueError::UnknownNode(Part::Add(9))]);
+}
+
+#[test]
+fn the_last_of_several_values_counts() {
     let (session, _offline) = session();
-    let error = session.patch((add_node(1, 1.0), values(level(1), SavedValues::new())));
-    assert!(matches!(error, Err(PatchError::MissingNode(key)) if key == level(1).any()));
-    let missing = session.values(add(1)).unwrap_err();
-    assert_eq!(missing, UnknownNode(add(1).any()));
+    let old = only(
+        level(1),
+        saved([("level", number(5.0)), ("trim", number(1.0))]),
+    );
+    let new = only(level(1), saved([("level", number(6.0))]));
+    session.patch((level_node(1, 2.0), old, new)).unwrap();
+    let both = saved([("level", number(6.0)), ("trim", number(1.0))]);
+    assert_eq!(session.values().get(&Part::Level(1)), Some(&both));
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Stepped)]
@@ -175,7 +200,7 @@ impl Processor<f32> for StripProcessor {
     fn process(&mut self, _: &mut tutti_session::tutti_graph::Io<'_, '_, f32>) {}
 }
 
-const STRIP: Key<StripControls, u32> = Key::new(1);
+const STRIP: Key<StripControls, Part> = Key::new(Part::Other(1));
 
 fn strip() -> StripControls {
     StripControls {
@@ -190,15 +215,13 @@ fn strip() -> StripControls {
     }
 }
 
-/// Patches a strip with `values` and returns its controls and what is saved of them.
-fn with(saved: SavedValues) -> (StripControls, SavedValues) {
+/// Patches a strip with `saved`. Returns the session, and what it saves of the strip.
+fn with(saved: NodeValues) -> (Session<Part>, NodeValues) {
     let (session, _offline) = session();
     let node = node(STRIP, (), |()| (Strip, strip()));
-    session.patch((node, values(STRIP, saved))).unwrap();
-    (
-        session.controls(STRIP).unwrap(),
-        session.values(STRIP).unwrap(),
-    )
+    session.patch((node, only(STRIP, saved))).unwrap();
+    let now = session.values().remove(STRIP.id()).unwrap();
+    (session, now)
 }
 
 #[test]
@@ -211,9 +234,10 @@ fn every_kind_of_value_is_set_and_saved_again() {
         ("shape", step("HighPass")),
         ("type", number(200.0)),
     ]);
-    let (controls, again) = with(all.clone());
+    let (session, again) = with(all.clone());
     assert_eq!(again, all);
-    assert_eq!(all.check(&controls), []);
+    assert_eq!(session.check_values(&only(STRIP, all)), []);
+    let controls = session.controls(STRIP).unwrap();
     assert_eq!(controls.shape.load(), Shape::HighPass);
     assert_eq!(controls.bands[0].level.load().get(), f64::NEG_INFINITY);
     assert!(controls.bands[0].solo.load());
@@ -233,19 +257,21 @@ fn a_value_that_does_not_fit_is_skipped_and_reported() {
     ];
     let mut old = saved(invalid.clone());
     old.insert("bands.1.level".to_owned(), number(-3.0));
-    let (controls, now) = with(old.clone());
-    assert_eq!(now, with(SavedValues::new()).1, "nothing is set");
+    let (session, now) = with(old.clone());
+    assert_eq!(now, with(NodeValues::new()).1, "nothing is set");
 
     let mut errors: Vec<_> = invalid
         .into_iter()
         .map(|(name, value)| SetValueError::InvalidValue {
+            node: *STRIP.id(),
             name: name.to_owned(),
             value,
         })
         .collect();
+    let node = *STRIP.id();
     let name = "bands.1.level".to_owned();
-    errors.insert(2, SetValueError::UnknownParameter { name });
-    assert_eq!(old.check(&controls), errors);
+    errors.insert(2, SetValueError::UnknownParameter { node, name });
+    assert_eq!(session.check_values(&only(STRIP, old)), errors);
 }
 
 #[test]
@@ -256,7 +282,8 @@ fn a_parameter_without_a_valid_value_is_not_saved() {
     let controls = session.controls(STRIP).unwrap();
     controls.cutoff.store(Hz::new(f64::NAN));
     controls.bands[0].level.store(Db::new(f64::INFINITY));
-    let values = session.values(STRIP).unwrap();
+    let all = session.values();
+    let values = all.get(STRIP.id()).unwrap();
     assert_eq!(values.get("cutoff"), None);
     assert_eq!(values.get("bands.0.level"), None);
     assert_eq!(values.get("shape"), Some(&step("LowPass")));
@@ -265,18 +292,18 @@ fn a_parameter_without_a_valid_value_is_not_saved() {
 #[test]
 fn a_node_without_parameters_has_no_values() {
     let (session, _offline) = session();
-    let key: Key<NoControls, u32> = Key::new(1);
+    let key: Key<NoControls, Part> = Key::new(Part::Other(1));
     session
         .patch(node(key, (), |()| (Strip, NoControls)))
         .unwrap();
-    assert!(session.values(key).unwrap().is_empty());
+    assert!(session.values().is_empty());
 }
 
 #[cfg(feature = "serde")]
 mod serde {
     use super::*;
 
-    fn values() -> SavedValues {
+    fn values() -> NodeValues {
         saved([
             ("level", number(f64::NEG_INFINITY)),
             ("cutoff", number(1_000.0)),
@@ -291,15 +318,38 @@ mod serde {
             json,
             r#"{"cutoff":1000.0,"level":"-inf","shape":"HighPass"}"#
         );
+        assert_eq!(serde_json::from_str::<NodeValues>(&json).unwrap(), values());
+    }
+
+    #[test]
+    fn all_values_are_a_list_of_nodes() {
+        let mut all = only(level(1), saved([("level", number(2.5))]));
+        all.insert(Part::Add(1), saved([("amount", number(1.0))]));
+        let json = serde_json::to_string(&all).unwrap();
         assert_eq!(
-            serde_json::from_str::<SavedValues>(&json).unwrap(),
-            values()
+            json,
+            r#"[{"node":{"Level":1},"values":{"level":2.5}},{"node":{"Add":1},"values":{"amount":1.0}}]"#
         );
+        assert_eq!(serde_json::from_str::<Values<Part>>(&json).unwrap(), all);
+        let bytes = postcard::to_allocvec(&all).unwrap();
+        assert_eq!(postcard::from_bytes::<Values<Part>>(&bytes).unwrap(), all);
+    }
+
+    /// `serde_json` gives this for the number 300.5 if any crate of the app turns on its feature
+    /// `arbitrary_precision`.
+    #[test]
+    fn a_number_of_arbitrary_precision_is_read() {
+        let read = |json| serde_json::from_str::<SavedValue>(json);
+        let value = read(r#"{"$serde_json::private::Number":"300.5"}"#).unwrap();
+        assert_eq!(value, number(300.5));
+        assert!(read(r#"{"$serde_json::private::Number":"inf"}"#).is_err());
+        assert!(read(r#"{"number":"300.5"}"#).is_err());
+        assert!(read("{}").is_err());
     }
 
     #[test]
     fn whole_numbers_in_json_are_read() {
-        let read: SavedValues = serde_json::from_str(r#"{"a":3,"b":-3}"#).unwrap();
+        let read: NodeValues = serde_json::from_str(r#"{"a":3,"b":-3}"#).unwrap();
         assert_eq!(read, saved([("a", number(3.0)), ("b", number(-3.0))]));
     }
 
@@ -307,7 +357,7 @@ mod serde {
     fn a_binary_format_reads_back_what_it_wrote() {
         let bytes = postcard::to_allocvec(&values()).unwrap();
         assert_eq!(
-            postcard::from_bytes::<SavedValues>(&bytes).unwrap(),
+            postcard::from_bytes::<NodeValues>(&bytes).unwrap(),
             values()
         );
     }
