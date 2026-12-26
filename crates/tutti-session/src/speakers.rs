@@ -1,6 +1,6 @@
 //! The part of the graph behind the [`Speakers`](crate::Speakers).
 
-use tutti_audio_device::Routing;
+use tutti_audio_device::{GraphOutput, Routing};
 use tutti_buffers::SoundSystem;
 use tutti_graph::port::AudioSink;
 use tutti_graph::{AudioInput, ChannelMap, Declaration, Graph, NodeKey, Port, Wire};
@@ -48,24 +48,14 @@ impl SpeakerInputs {
     }
 }
 
-/// An output of the graph that a device can play.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct SpeakerOutput {
-    pub(crate) key: NodeKey,
-    pub(crate) channels: ChannelMap,
-}
-
-/// Adds speakers with `channels` to the empty `graph`. If they are for a device, there are outputs for
-/// one without these speakers too. The best comes first.
+/// Adds speakers with `channels` to the empty `graph`. If they are for a device, there are outputs
+/// for one without these speakers too. The best comes first.
 pub(crate) fn add_speakers(
     graph: &mut Graph<f32>,
     channels: ChannelMap,
     for_device: bool,
-) -> (SpeakerInputs, Vec<SpeakerOutput>) {
-    let mut outputs = vec![SpeakerOutput {
-        key: STRAIGHT,
-        channels,
-    }];
+) -> (SpeakerInputs, Vec<GraphOutput>) {
+    let mut outputs = vec![GraphOutput::new(STRAIGHT, channels)];
     let straight = add_output(graph, STRAIGHT, channels);
     let mut speakers = straight.to_end();
     if for_device {
@@ -92,10 +82,7 @@ pub(crate) fn add_speakers(
                 connect(graph, split, fold.input);
                 let end = add_output(graph, output, other).to_end();
                 connect(graph, fold, end);
-                outputs.push(SpeakerOutput {
-                    key: output,
-                    channels: other,
-                });
+                outputs.push(GraphOutput::new(output, other));
             }
         }
     }

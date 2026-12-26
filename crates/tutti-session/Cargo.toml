@@ -19,12 +19,12 @@ workspace = true
 cpal = ["dep:tutti-cpal"]
 # `Serialize` and `Deserialize` for the saved values, and for the types of the crates that this one
 # re-exports.
-serde = ["dep:serde", "tutti-param/serde", "tutti-timeline/serde"]
+serde = ["dep:serde", "tutti-audio-device/serde", "tutti-param/serde", "tutti-timeline/serde"]
 
 [dependencies]
 # `Publisher`, which the nodes read the transport from.
 arc-lend = { workspace = true }
-# `Output`, which plays the graph, and `OutputDevice`, what it plays on.
+# `OutputConnection`, which plays the graph on whichever device there is.
 tutti-audio-device = { workspace = true }
 # The channels of speakers and devices.
 tutti-buffers = { workspace = true }
@@ -36,7 +36,7 @@ tutti-graph = { workspace = true }
 tutti-nodes-control = { workspace = true }
 # `Fold`, which converts between the channels of the speakers, of mono and of a device.
 tutti-nodes-spatial = { workspace = true }
-# Contains a panic of the app's function that chooses the output.
+# Contains a panic of the app's function that finds the devices.
 tutti-rt-panic = { workspace = true }
 # `Controls`, the list of a node's parameters, and `Param`.
 tutti-param = { workspace = true }
@@ -52,6 +52,8 @@ name = "play"
 required-features = ["cpal"]
 
 [dev-dependencies]
+# `TestDevice`, a sound card that the tests control.
+tutti-audio-device = { workspace = true, features = ["test-device"] }
 # A binary format that names what it holds.
 ciborium = { workspace = true }
 # A binary and a text format, to save the values in.

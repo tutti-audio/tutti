@@ -3,6 +3,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arc_lend::Publisher;
+use tutti_audio_device::OutputClock;
 use tutti_graph::{RenderConfig, Samples};
 use tutti_nodes_control::TransportSource;
 use tutti_timeline::tutti_music::MeterMap;
@@ -20,16 +21,16 @@ use crate::applied::{Applied, Change, ChangeResult};
 /// It is a handle: a clone controls the same transport. The transport starts stopped on beat 0, at
 /// 120 beats per minute in 4/4.
 ///
-/// Each command takes effect on an exact frame, which [`At`] chooses. The [`Applied`] of a command is
-/// ready when that frame is heard, and can be ignored. If a stop takes effect before an earlier
+/// Each command takes effect on an exact frame, which [`At`] chooses. The [`Applied`] of a command
+/// is ready when that frame is heard, and can be ignored. If a stop takes effect before an earlier
 /// play that still waits, the play never happens, and ends as [`ChangeResult::Replaced`]. A command
-/// for a beat that is never reached waits for ever. While no sound card plays, the song stands still:
-/// commands end as [`ChangeResult::NotHeard`], and take effect all the same. Until a card plays, those
-/// that wait for a frame still count as waiting.
+/// for a beat that is never reached waits for ever. While no sound card plays, the song stands
+/// still: commands end as [`ChangeResult::NotHeard`], and take effect all the same. Until a card
+/// plays, those that wait for a frame still count as waiting.
 ///
-/// [`At::NextBlock`] is the first frame that no node has rendered. Behind a node with latency, nodes
-/// render ahead of what is heard, so it is heard that much later. Patch first, and play then: if a
-/// later patch adds latency, the frames in between are never rendered, and the start is lost.
+/// [`At::NextBlock`] is the first frame that no node has rendered. Behind a node with latency,
+/// nodes render ahead of what is heard, so it is heard that much later. Patch first, and play then:
+/// if a later patch adds latency, the frames in between are never rendered, and the start is lost.
 ///
 /// # Errors
 ///
@@ -156,24 +157,24 @@ struct State {
     published: Publisher<Transport>,
     /// The first frame that is not rendered yet: the next one heard.
     rendered: Frame,
-    /// No frame from this one on is rendered before a command that is given now arrives.
-    rendered_soon: Frame,
+    /// The first frame at which a command that is given now can take effect.
+    earliest_frame: Frame,
     /// How far a node may be ahead of what is heard.
     latency: Samples,
     changes: BTreeMap<CommandId, Change>,
     /// The commands that took effect on a frame that may not be rendered yet.
     reached: Vec<(Frame, Change)>,
-    /// Reads what the sound card has rendered by now, while one plays. The driver knows it only from
-    /// time to time.
-    clock: Option<Clock>,
+    /// Tells what the device has rendered by now, if the session plays on one. The driver knows it
+    /// only from time to time.
+    clock: Option<OutputClock>,
     closed: bool,
 }
 
 impl State {
     /// Sets how far the sound is, and returns the commands that ended by then.
-    fn advance(&mut self, rendered: Frame, rendered_soon: Frame) -> Vec<(Change, ChangeResult)> {
+    fn advance(&mut self, rendered: Frame, earliest_frame: Frame) -> Vec<(Change, ChangeResult)> {
         self.rendered = rendered;
-        self.rendered_soon = rendered_soon;
+        self.earliest_frame = earliest_frame;
         if let Some(transport) = self.machine.advance(rendered) {
             self.published.publish(transport.clone());
         }
@@ -194,20 +195,12 @@ impl State {
 
     fn read_clock(&mut self) {
         if let Some(clock) = &self.clock {
-            let Rendered { done, soon } = clock();
-            self.rendered = done;
-            self.rendered_soon = soon;
+            self.rendered = clock.rendered();
+            // The latency of the graph is added where it is used.
+            self.earliest_frame = clock.earliest_frame(Samples::ZERO);
         }
     }
 }
-
-/// The frames before `done` are rendered, and those before `soon` can be before a command arrives.
-pub(crate) struct Rendered {
-    pub(crate) done: Frame,
-    pub(crate) soon: Frame,
-}
-
-pub(crate) type Clock = Box<dyn Fn() -> Rendered + Send>;
 
 impl SharedTransport {
     pub(crate) fn new(config: &RenderConfig) -> Self {
@@ -225,7 +218,7 @@ impl SharedTransport {
                 machine: Machine::new(start),
                 published,
                 rendered: Frame::ZERO,
-                rendered_soon: Frame::ZERO,
+                earliest_frame: Frame::ZERO,
                 latency: Samples::ZERO,
                 changes: BTreeMap::new(),
                 reached: Vec::new(),
@@ -251,7 +244,7 @@ impl SharedTransport {
         }
         state.read_clock();
         // The first frame that no node has rendered or is rendering.
-        let from = state.rendered_soon + state.latency;
+        let from = state.earliest_frame + state.latency;
         let State {
             machine, published, ..
         } = &mut *state;
@@ -264,13 +257,8 @@ impl SharedTransport {
         Ok(applied)
     }
 
-    pub(crate) fn set_clock(&self, clock: Option<Clock>) {
-        let mut state = self.lock();
-        // Closing a device takes a while, and a command can come in between.
-        state.read_clock();
-        let old = std::mem::replace(&mut state.clock, clock);
-        drop(state);
-        drop(old);
+    pub(crate) fn set_clock(&self, clock: OutputClock) {
+        self.lock().clock = Some(clock);
     }
 
     /// Returns how long it takes until the next command takes effect.
@@ -293,20 +281,31 @@ impl SharedTransport {
         state.latency = state.latency.max(latency);
     }
 
-    /// Says that the frames before `rendered` are heard, and those before `rendered_soon` are
-    /// about to be. Ends the commands that took effect.
-    pub(crate) fn advance(&self, rendered: Frame, rendered_soon: Frame) {
-        let ended = self.lock().advance(rendered, rendered_soon);
+    /// Completes the commands that took effect on what the device has rendered by now.
+    pub(crate) fn complete_applied(&self) {
+        let mut state = self.lock();
+        state.read_clock();
+        let (rendered, earliest_frame) = (state.rendered, state.earliest_frame);
+        drop(state);
+        self.advance(rendered, earliest_frame);
+    }
+
+    /// Says that the frames before `rendered` are heard, and that a command given now can take
+    /// effect from `earliest_frame` on. Completes the commands that took effect.
+    pub(crate) fn advance(&self, rendered: Frame, earliest_frame: Frame) {
+        let ended = self.lock().advance(rendered, earliest_frame);
         // A change that ends can run code of the app, which may call the session.
         for (change, result) in ended {
             change.finish(Ok(result));
         }
     }
 
-    /// Says that no sound card plays, and that the frames before `rendered` were heard. Ends every
-    /// command. Those for later frames take effect all the same when a card plays.
-    pub(crate) fn end_unheard(&self, rendered: Frame) {
+    /// Completes every command, because no device plays. Those for later frames take effect all the
+    /// same when one does.
+    pub(crate) fn complete_all_applied(&self) {
         let mut state = self.lock();
+        state.read_clock();
+        let rendered = state.rendered;
         let mut ended = state.advance(rendered, rendered);
         let reached = std::mem::take(&mut state.reached).into_iter();
         let waiting = std::mem::take(&mut state.changes).into_values();
@@ -316,13 +315,6 @@ impl SharedTransport {
         for (change, result) in ended {
             change.finish(Ok(result));
         }
-    }
-
-    /// Says that a device has rendered the frames before `rendered`, and stopped.
-    pub(crate) fn set_rendered(&self, rendered: Frame) {
-        let mut state = self.lock();
-        state.rendered = rendered;
-        state.rendered_soon = rendered;
     }
 
     /// Ends every command: nothing is rendered any more.

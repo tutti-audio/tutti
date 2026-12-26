@@ -5,7 +5,8 @@ use tutti_graph::{Frame, Planes, Renderer, Samples};
 
 use crate::session::Shared;
 
-/// The sound of a session that plays on no device, from [`SessionBuilder::offline`](crate::SessionBuilder::offline).
+/// The sound of a session that plays on no device, from
+/// [`SessionBuilder::offline`](crate::SessionBuilder::offline).
 ///
 /// When it is dropped, the session is closed.
 pub struct Offline<Id> {
@@ -22,24 +23,26 @@ impl<Id> Offline<Id> {
 
     /// Renders the next `frames` frames, and gives them to `output` in blocks, in order.
     ///
-    /// A patch made before the call is heard from the first frame. Only where it removes a node that
-    /// has to say goodbye, such as a plugin with notes that still sound, one block of the old sound
-    /// comes first. If that is the last block of the call, it delays the next patch by a block.
+    /// A patch made before the call is heard from the first frame. Only where it removes a node
+    /// that has to say goodbye, such as a plugin with notes that still sound, one block of the old
+    /// sound comes first. If that is the last block of the call, it delays the next patch by a
+    /// block.
     pub fn render(&mut self, frames: Samples, mut output: impl FnMut(Planes<'_, f32>)) {
         let largest = self.renderer.config().max_block().samples().get();
         let mut left = frames.get();
         while left > 0 {
             let block = left.min(largest);
             let frame = Frame::new(self.renderer.frames_rendered());
-            self.shared.end_changes(frame, frame + Samples::new(block));
+            self.shared
+                .complete_rendered(frame, frame + Samples::new(block));
             self.shared.send_change();
             self.renderer
                 .render(Samples::new(block), |_, _, planes| output(planes));
             left -= block;
         }
         let frame = Frame::new(self.renderer.frames_rendered());
-        self.shared.end_changes(frame, frame);
-        self.shared.reclaim();
+        self.shared.complete_rendered(frame, frame);
+        self.shared.free_unused();
     }
 }
 

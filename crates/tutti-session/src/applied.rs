@@ -17,10 +17,11 @@ type Ended = Result<ChangeResult, ApplyError>;
 pub struct Patched<Id: fmt::Debug> {
     /// Tells when the change is heard.
     pub applied: Applied,
-    /// The [`Values`](crate::Values) of the patch that could not be set, and why: for example because
-    /// a parameter has another name since the file was saved. All others are set.
+    /// The [`Values`](crate::Values) of the patch that could not be set, and why: for example
+    /// because a parameter has another name since the file was saved. All others are set.
     ///
-    /// It is empty if the patch has no values. An app that opens a file can tell the user about them.
+    /// It is empty if the patch has no values. An app that opens a file can tell the user about
+    /// them.
     pub skipped: Vec<SetValueError<Id>>,
 }
 
@@ -51,7 +52,7 @@ impl Applied {
     /// # Panics
     ///
     /// If the change has not ended, and this is called in the function that
-    /// [chooses the output](crate::SessionBuilder#method.output). The session waits for that one.
+    /// [finds the devices](crate::SessionBuilder::output_devices). The session waits for that one.
     ///
     /// # Errors
     ///
@@ -85,8 +86,8 @@ pub enum ChangeResult {
     /// A newer change took its place before it was heard. This is normal while a user drags
     /// something.
     Replaced,
-    /// No sound card plays, or it was lost before it played this. The change is made all the same, and is
-    /// heard when one plays, unless a newer one takes its place.
+    /// No sound card plays, or it was lost before it played this. The change is made all the same,
+    /// and is heard when one plays, unless a newer one takes its place.
     NotHeard,
 }
 

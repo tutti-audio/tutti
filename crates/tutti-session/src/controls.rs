@@ -11,12 +11,13 @@ use tutti_param::{Controls, NamedParam};
 
 use crate::key::NodeId;
 
-/// A handle to the controls of the node at a [`Key`](crate::Key): its parameters, to read and to set,
-/// and what it reports.
+/// A handle to the controls of the node at a [`Key`](crate::Key): its parameters, to read and to
+/// set, and what it reports.
 ///
-/// An app can keep it, for example in a knob. It follows the key: when a patch builds the node again, or
-/// puts one back that an earlier patch left out, [`now`](Self::now) returns the controls of the new node.
-/// While there is no node, it returns those of the last one, and setting them does nothing.
+/// An app can keep it, for example in a knob. It follows the key: when a patch builds the node
+/// again, or puts one back that an earlier patch left out, [`now`](Self::now) returns the controls
+/// of the new node. While there is no node, it returns those of the last one, and setting them does
+/// nothing.
 ///
 /// It does not keep the session alive.
 ///
@@ -50,9 +51,10 @@ pub struct NodeControls<C>(Arc<Slot<C>>);
 impl<C> NodeControls<C> {
     /// Returns the controls of the node that runs now.
     ///
-    /// Use them at once, and call this again the next time. They, and a [`Param`](tutti_param::Param)
-    /// that is cloned out of them, belong to this node, and do nothing once a patch replaces it. If
-    /// another thread makes such a patch at the same moment, the new node can miss a value.
+    /// Use them at once, and call this again the next time. They, and a
+    /// [`Param`](tutti_param::Param) that is cloned out of them, belong to this node, and do
+    /// nothing once a patch replaces it. If another thread makes such a patch at the same moment,
+    /// the new node can miss a value.
     #[must_use]
     pub fn now(&self) -> CurrentControls<'_, C> {
         CurrentControls {
@@ -165,10 +167,11 @@ impl<Id: NodeId> ControlsMap<Id> {
         })))
     }
 
-    /// Takes out the controls of the nodes `removed`, and puts in `added`, which the handles with their
-    /// keys return from now on.
+    /// Takes out the controls of the nodes `removed`, and puts in `added`, which the handles with
+    /// their keys return from now on.
     ///
-    /// Returns what the caller has to drop when nothing is locked, because it can run code of the app.
+    /// Returns what the caller has to drop when nothing is locked, because it can run code of the
+    /// app.
     #[must_use]
     pub(crate) fn replace<'a>(
         &mut self,
