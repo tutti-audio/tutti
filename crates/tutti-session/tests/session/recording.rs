@@ -438,6 +438,28 @@ fn a_node_with_latency_that_is_not_heard_is_recorded() {
     }
 }
 
+/// The queue keeps eight beats, and the session ends before any of them is read.
+#[test]
+fn sound_that_is_lost_before_the_session_ends_is_silence_too() {
+    for end in [Some(beat(14.0)), None] {
+        let (session, mut offline) = beat_session();
+        let mut recording = match end {
+            Some(end) => session.record(BEATS, beat(1.0)..end).unwrap(),
+            None => session.record(BEATS, beat(1.0)..).unwrap(),
+        };
+        session.transport().play(At::NextBlock).unwrap();
+        render(&mut offline, 12 * BEAT_FRAMES);
+        drop(offline);
+        drop(session);
+        let samples = read_all(&mut recording);
+        assert_eq!(samples.len(), 11 * BEAT_FRAMES);
+        let silent = samples.iter().filter(|sample| **sample == 0.0).count();
+        assert!(silent > 2 * BEAT_FRAMES, "{silent}");
+        assert_eq!(recording.losses().lost, silent as u64);
+        assert!(recording.is_finished());
+    }
+}
+
 /// Five seconds, of which the queue keeps four. What comes later is read in time.
 #[test]
 fn a_node_that_is_not_heard_loses_sound_only_once() {

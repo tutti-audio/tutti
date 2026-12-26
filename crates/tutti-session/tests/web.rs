@@ -1,5 +1,10 @@
 //! A session in a page that nobody has clicked on.
-#![cfg(all(target_arch = "wasm32", feature = "cpal", feature = "wasm-bindgen"))]
+#![cfg(all(
+    target_arch = "wasm32",
+    target_os = "unknown",
+    feature = "cpal",
+    feature = "wasm-bindgen"
+))]
 
 use std::future::poll_fn;
 use std::pin::Pin;
