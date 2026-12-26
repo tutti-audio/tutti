@@ -5,12 +5,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::Thread;
 
+use tutti_buffers::ChannelCount;
 use tutti_cpal::cpal::traits::{DeviceTrait, HostTrait};
 use tutti_cpal::cpal::{
     self, BufferSize, SampleFormat, StreamConfig, SupportedBufferSize, SupportedStreamConfig,
     SupportedStreamConfigRange,
 };
-use tutti_cpal::tutti_buffers::ChannelCount;
 use tutti_cpal::{OpenErrorKind, Output, Routing, is_supported};
 use tutti_graph::{Renderer, SampleRate, Samples};
 
@@ -111,9 +111,14 @@ impl OutputConfig {
         renderer: &mut Option<Renderer<f32>>,
         speakers: &[SpeakerOutput],
     ) -> Result<Output<f32>, OutputError> {
+        let Some(routing) = routing(speakers, config.channels) else {
+            return Err(OutputError::Channels {
+                device: ChannelCount::from_count(config.channels),
+                speakers: speakers[0].channels,
+            });
+        };
         let taken = renderer.take().expect("a renderer to play");
         let rate = taken.config().sample_rate();
-        let routing = routing(speakers, config.channels);
         let format = supported.sample_format();
         let opened = Output::open_resampled(&self.device, config, format, routing, taken);
         opened.map_err(|refused| {
@@ -182,22 +187,20 @@ fn sample_rate(hertz: u32) -> SampleRate {
 }
 
 /// Returns what plays on a device with `width` channels: the output with the most channels that fit,
-/// straight, or mono on both front ones.
-fn routing(outputs: &[SpeakerOutput], width: u16) -> Routing {
-    let channels = usize::from(width);
-    let fits = outputs.iter().filter(|output| output.channels <= channels);
-    // Those of numbered channels have no other output, so only the first ones play.
-    let output = fits.max_by_key(|output| output.channels);
-    let output = output.unwrap_or(&outputs[0]);
+/// straight, or mono on both front ones. Returns `None` if there is none.
+fn routing(outputs: &[SpeakerOutput], width: u16) -> Option<Routing> {
+    let fits = outputs.iter();
+    let fits = fits.filter(|output| output.channels.count() <= usize::from(width));
+    let output = fits.max_by_key(|output| output.channels)?;
     let routing = Routing::new();
-    if output.channels == 1 {
-        return (0..width.min(2)).fold(routing, |routing, to| routing.connect(output.key, 0, to));
+    if output.channels == ChannelCount::MONO {
+        let front = 0..width.min(2);
+        return Some(front.fold(routing, |routing, to| routing.connect(output.key, 0, to)));
     }
-    (0..width)
-        .take(output.channels)
-        .fold(routing, |routing, channel| {
-            routing.connect(output.key, channel, channel)
-        })
+    let channels = (0..width).take(output.channels.count());
+    Some(channels.fold(routing, |routing, channel| {
+        routing.connect(output.key, channel, channel)
+    }))
 }
 
 /// Why a session does not play on a sound card.
@@ -219,6 +222,15 @@ pub enum OutputError {
         device: SampleRate,
         /// The rate of the session.
         session: SampleRate,
+    },
+    /// The device has fewer channels than the speakers, and theirs are numbered or ambisonic: nothing
+    /// says how to mix them down. A node can, before the [`Speakers`](crate::Speakers).
+    #[error("the device has {} channels, and the speakers {}, which cannot be mixed down", .device.count(), .speakers.count())]
+    Channels {
+        /// The channels of the device.
+        device: ChannelCount,
+        /// The channels of the speakers.
+        speakers: ChannelCount,
     },
     /// The device has a sample format that is not supported.
     #[error("the sample format {0} of the device is not supported")]
@@ -279,7 +291,7 @@ pub enum OutputState {
         /// The sample rate of the device. If it is not the session's, the sound is converted.
         sample_rate: SampleRate,
         /// The channels of the device. If they are fewer than those of the speakers, the sound is mixed
-        /// down to stereo or mono.
+        /// down.
         channels: ChannelCount,
     },
     /// Nothing is heard. The session tries again every second, and goes on from where it was.
@@ -311,7 +323,7 @@ pub enum Event {
         /// The sample rate of the device. If it is not the session's, the sound is converted.
         sample_rate: SampleRate,
         /// The channels of the device. If they are fewer than those of the speakers, the sound is mixed
-        /// down to stereo or mono.
+        /// down.
         channels: ChannelCount,
     },
     /// Nothing is heard. The session tries again every second, and goes on from where it was. This is

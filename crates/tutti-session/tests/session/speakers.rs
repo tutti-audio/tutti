@@ -73,9 +73,10 @@ fn other_channels_are_refused() {
     );
     let numbered = ChannelMap::Discrete(ChannelCount::from_count(2));
     let same_count = refused(ChannelMap::STEREO, play(numbered));
-    assert!(
-        same_count.starts_with("Other(1) has the channels "),
-        "{same_count}"
+    let front = "the channels [FrontLeft, FrontRight]";
+    assert_eq!(
+        same_count,
+        format!("Other(1) has numbered channels, and the speakers have {front}")
     );
     let mono = (level_node(1, 5.0), wire(level(1), Speakers));
     assert_eq!(

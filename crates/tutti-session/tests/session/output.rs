@@ -821,15 +821,30 @@ fn a_device_with_fewer_channels_plays_all_of_the_sound() {
         );
     };
     close(&frame(surround, 2), &[left, right]);
-    close(&frame(surround, 4), &[left, right, 0.0, 0.0]);
     close(&frame(surround, 1), &[half * (left + right)]);
+    // The sides of 5.1 are the back of quad.
+    close(
+        &frame(surround, 4),
+        &[1.0 + half * 3.0, 2.0 + half * 3.0, 5.0, 6.0],
+    );
+    // From 7.1, the front stays as it is, and the back goes to the sides.
+    let surround = SoundSystem::Surround71.into();
+    let found = frame(surround, 6);
+    close(&found[..4], &[1.0, 2.0, 3.0, 4.0]);
+    assert!(found[4] > 5.0 && found[5] > 6.0, "{found:?}");
 }
 
-/// Nothing says where these belong.
+/// Nothing says where these belong, and playing only some of them would lose the others.
 #[test]
 fn numbered_channels_are_not_mixed() {
     let numbered = ChannelMap::Discrete(ChannelCount::from_count(4));
-    assert_eq!(frame(numbered, 2), [1.0, 2.0]);
+    assert_eq!(frame(numbered, 4), [1.0, 2.0, 3.0, 4.0]);
+    let narrow = Fake::with("narrow", vec![48_000], 2);
+    let builder = Session::builder().speakers(numbered);
+    let mut rig = Rig::with(Some(&narrow), builder, |config| config);
+    rig.poll();
+    let refused = "lost: the device has 2 channels, and the speakers 4, which cannot be mixed down";
+    assert_eq!(names(&rig.events()), [refused]);
 }
 
 /// The driver wakes up for a command that takes effect before it would look again.

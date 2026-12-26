@@ -24,6 +24,8 @@ serde = ["dep:serde", "tutti-param/serde", "tutti-timeline/serde"]
 [dependencies]
 # `Publisher`, which the nodes read the transport from.
 arc-lend = { workspace = true }
+# The channels of speakers and devices.
+tutti-buffers = { workspace = true }
 # The sound card.
 tutti-cpal = { workspace = true, optional = true }
 # The running graph: `Graph`, `Renderer`, and the nodes and wires a patch is made of.
@@ -58,8 +60,6 @@ serde_json = { workspace = true }
 # Real nodes for the tests: the source and the filter of the README.
 tutti-nodes-filter = { workspace = true }
 tutti-nodes-oscillator = { workspace = true }
-# `SoundSystem`, the channels of surround speakers.
-tutti-buffers = { workspace = true }
 # `Offset`, which a control input of a test node needs.
 tutti-dsp-interpolation = { workspace = true }
 tutti-units = { workspace = true }

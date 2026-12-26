@@ -46,7 +46,7 @@ offline.render(Samples::new(48_000), |block| {
   together is refused, and changes nothing.
 - **A `Key`** is the app's own id of one node, with the type of the node's controls. A parameter that the node does
   not have, or a value of the wrong unit, does not compile.
-- **The `Speakers`** take sound with their channels, stereo by default, and mono. Any other wire
+- **The `Speakers`** take sound with their channels, stereo by default, or mono. Any other wire
   between different channels is refused, with an error that names both sides.
 - **`session.values()`** returns the parameters of all nodes as one value to save, with serde
   (feature `serde`). As a part of a patch it sets them again.

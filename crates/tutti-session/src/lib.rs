@@ -35,6 +35,7 @@ pub use output::{Event, OutputConfig, OutputError, OutputState};
 pub use patch::{IntoPatch, Patch, Source, Speakers, Target, node, wire};
 pub use session::{Session, UnknownNode};
 pub use transport::TransportControls;
+pub use tutti_buffers;
 #[cfg(feature = "cpal")]
 pub use tutti_cpal::{cpal, web_time};
 pub use tutti_graph;

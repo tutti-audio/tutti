@@ -111,7 +111,7 @@ pub fn wire<Id>(from: impl Into<Source<Id>>, to: impl Into<Target<Id>>) -> Patch
 ///
 /// A wire to them has their channels ([`SessionBuilder::speakers`](crate::SessionBuilder::speakers),
 /// stereo by default), or is mono. Mono plays on the centre speaker, or at full level on both front
-/// ones if there is none.
+/// ones if there is none. It does not fit numbered or ambisonic channels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Speakers;
 

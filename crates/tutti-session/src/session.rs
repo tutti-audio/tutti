@@ -148,7 +148,8 @@ impl<Id: NodeId> Session<Id> {
 
 #[cfg(feature = "cpal")]
 impl<Id: NodeId> Session<Id> {
-    /// Creates a session that plays on the default sound card, until the last handle is dropped.
+    /// Creates a session that plays on the default sound card, until the last handle is dropped. So keep
+    /// it in a variable: after `Session::start()?.patch(song)?;` nothing is heard.
     ///
     /// It is [`Session::builder`] with nothing changed, and [`start`](crate::SessionBuilder::start).
     /// Having no sound card is not an error, because the user can plug one in later:

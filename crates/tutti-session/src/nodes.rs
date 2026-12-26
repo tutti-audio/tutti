@@ -99,10 +99,19 @@ fn channels_message<Id: fmt::Debug>(
     let (has, takes) = (output.channels().count(), input.channels().count());
     if has == takes {
         // Such as stereo into numbered channels.
-        return format!("{from:?} has the channels {output:?}, and {to} {input:?}");
+        let (has, takes) = (kind(output), kind(input));
+        return format!("{from:?} has {has}, and {to} {takes}");
     }
     let plural = if has == 1 { "" } else { "s" };
     format!("{from:?} has {has} channel{plural}, and {to} {takes}")
+}
+
+fn kind(channels: &ChannelMap) -> String {
+    match channels {
+        ChannelMap::Speakers(speakers) => format!("the channels {:?}", speakers.as_slice()),
+        ChannelMap::Ambisonic(_) => "ambisonic channels".to_owned(),
+        ChannelMap::Discrete(_) => "numbered channels".to_owned(),
+    }
 }
 
 /// Controls of any type.

@@ -281,5 +281,7 @@ pub(crate) const fn numbers(id: u32) -> Key<NoControls, Part> {
 }
 
 pub(crate) fn numbers_node(id: u32, channels: ChannelMap) -> Patch<Part> {
-    node(numbers(id), (), move |()| (Numbers(channels), NoControls))
+    node(numbers(id), channels, |channels| {
+        (Numbers(*channels), NoControls)
+    })
 }

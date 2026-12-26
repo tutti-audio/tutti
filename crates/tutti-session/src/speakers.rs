@@ -1,5 +1,6 @@
 //! The part of the graph behind the [`Speakers`](crate::Speakers).
 
+use tutti_buffers::{ChannelCount, SoundSystem};
 use tutti_graph::port::AudioSink;
 use tutti_graph::{AudioInput, ChannelMap, Declaration, Graph, NodeKey, Port, Wire};
 use tutti_nodes_spatial::Fold;
@@ -10,13 +11,17 @@ const STRAIGHT: NodeKey = NodeKey::new(0);
 const FROM_MONO: NodeKey = NodeKey::new(1);
 /// Gives what the speakers play to each of the outputs.
 const SPLIT: NodeKey = NodeKey::new(2);
-/// The conversions for devices with fewer channels, and the outputs with their sound.
-const TO_STEREO: NodeKey = NodeKey::new(3);
-const STEREO: NodeKey = NodeKey::new(4);
-const TO_MONO: NodeKey = NodeKey::new(5);
-const MONO: NodeKey = NodeKey::new(6);
+/// The channels of devices that the sound is mixed down to.
+const FEWER: [SoundSystem; 4] = [
+    SoundSystem::Surround51,
+    SoundSystem::Quad,
+    SoundSystem::Stereo,
+    SoundSystem::Mono,
+];
+/// The first key of the conversions to them. Each is followed by the output with its sound.
+const FIRST_FEWER: u64 = 3;
 /// The first key that is free for the nodes of a patch.
-pub(crate) const FIRST_FREE: u64 = 7;
+pub(crate) const FIRST_FREE: u64 = FIRST_FEWER + 2 * FEWER.len() as u64;
 
 /// Where the wires to the speakers end.
 #[derive(Clone, Copy)]
@@ -42,7 +47,7 @@ impl SpeakerInputs {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SpeakerOutput {
     pub(crate) key: NodeKey,
-    pub(crate) channels: usize,
+    pub(crate) channels: ChannelCount,
 }
 
 /// Adds speakers with `channels` to the empty `graph`. If they are for a device, there are outputs with
@@ -54,19 +59,17 @@ pub(crate) fn add_speakers(
 ) -> (SpeakerInputs, Vec<SpeakerOutput>) {
     let mut outputs = vec![SpeakerOutput {
         key: STRAIGHT,
-        channels: channels.channels().count(),
+        channels: channels.channels(),
     }];
     let straight = add_output(graph, STRAIGHT, channels);
     let mut speakers = straight.to_end();
     if for_device {
-        let fewer = [
-            (TO_STEREO, STEREO, ChannelMap::STEREO),
-            (TO_MONO, MONO, ChannelMap::MONO),
-        ];
-        let is_fewer = |other: &ChannelMap| other.channels() < channels.channels();
-        // Numbered channels have no place, so there is nothing to convert them by.
-        let folds = fewer.into_iter().filter(|(.., other)| is_fewer(other));
-        let folds = folds.filter_map(|(node, output, other)| {
+        let keys = (FIRST_FEWER..).step_by(2);
+        let keys = keys.map(|key| (NodeKey::new(key), NodeKey::new(key + 1)));
+        let fewer = keys.zip(FEWER.map(ChannelMap::from));
+        let fewer = fewer.filter(|(_, other)| other.channels() < channels.channels());
+        // Numbered and ambisonic channels are of no speaker, so there is nothing to mix them by.
+        let folds = fewer.filter_map(|((node, output), other)| {
             Some((node, output, other, Fold::new(&channels, &other).ok()?))
         });
         let folds: Vec<_> = folds.collect();
@@ -84,7 +87,7 @@ pub(crate) fn add_speakers(
                 connect(graph, fold, end);
                 outputs.push(SpeakerOutput {
                     key: output,
-                    channels: other.channels().count(),
+                    channels: other.channels(),
                 });
             }
         }
