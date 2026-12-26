@@ -27,7 +27,7 @@ pub(crate) struct NodePart<Id> {
     pub(crate) id: Id,
     pub(crate) settings: Box<dyn Settings>,
     /// Takes the settings above.
-    pub(crate) build: Box<dyn FnOnce(&dyn Settings) -> Built + Send>,
+    pub(crate) build: BuildNode,
 }
 
 pub(crate) struct WirePart<Id> {
@@ -40,6 +40,8 @@ pub(crate) struct Built {
     pub(crate) controls: Arc<dyn AnyControls>,
     pub(crate) add: AddNode,
 }
+
+type BuildNode = Box<dyn FnOnce(&dyn Settings) -> Built + Send>;
 
 pub(crate) type AddNode =
     Box<dyn FnOnce(&mut Graph<f32>, NodeKey) -> Result<Declaration, PrepareError>>;
@@ -117,7 +119,9 @@ where
     let build = Box::new(move |settings: &dyn Settings| {
         let settings: &dyn Any = settings;
         let settings = settings.downcast_ref::<(S, PhantomData<fn() -> (C, F)>)>();
-        let (settings, _) = settings.expect("the settings of this node");
+        let Some((settings, _)) = settings else {
+            unreachable!("the settings are those of this node")
+        };
         let (node, controls) = build(settings);
         Built {
             controls: Arc::new(controls),
