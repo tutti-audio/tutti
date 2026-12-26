@@ -30,7 +30,7 @@ tutti-session = { path = "crates/tutti-session", version = "0.0.1" }
 # Pinned by full revision until they are on crates.io. Every tutti-audio repository is taken at one
 # revision, the one its other users here take, or the types do not unify (`ci/check-revisions.sh`).
 tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "c7a169b9d93cc75959d4bd389025eefb3ce7f18a", version = "0.1.0" }
-tutti-cpal = { git = "https://github.com/tutti-audio/tutti-cpal", rev = "f0f178c23a0ccb0a86930e66faac5514136c7189", version = "0.1.0" }
+tutti-cpal = { git = "https://github.com/tutti-audio/tutti-cpal", rev = "23dbbc41d7b1550f15545641539053af8474e954", version = "0.1.0" }
 tutti-dsp-interpolation = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "619fb36814a7db73c835db5a59451022f4d164bc", version = "0.1.0" }
 tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "b5feee0967f840597a62ef34b561d3a23527499f", version = "0.1.0" }
 tutti-nodes-control = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "55d4a54fe232dd957f8c066c914187ef6888b04e", version = "0.1.0" }
