@@ -3,7 +3,7 @@ name = "tutti-session"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-description = "Wires the tutti crates together: an app says what should sound, and the session changes the running graph to match"
+description = "Plays sound for an app: it says what should be heard, and the session changes what is playing to match"
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
@@ -17,8 +17,8 @@ workspace = true
 [features]
 # The sound cards of the system: `Session::start`. On Linux it needs the ALSA headers (`libasound2-dev`).
 cpal = ["dep:tutti-cpal"]
-# `Serialize` and `Deserialize` for the saved values, and for the types of the crates that this one
-# re-exports.
+# `Serialize` and `Deserialize` for the saved values and `OutputConfig`, and for the types of these
+# crates.
 serde = ["dep:serde", "tutti-audio-device/serde", "tutti-param/serde", "tutti-timeline/serde"]
 
 [dependencies]

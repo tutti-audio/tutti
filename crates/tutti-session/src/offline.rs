@@ -27,6 +27,32 @@ impl<Id> Offline<Id> {
     /// that has to say goodbye, such as a plugin with notes that still sound, one block of the old
     /// sound comes first. If that is the last block of the call, it delays the next patch by a
     /// block.
+    ///
+    /// # Examples
+    ///
+    /// The loudest value of a second of a tone:
+    ///
+    /// ```
+    /// use tutti_session::tutti_graph::Samples;
+    /// use tutti_session::{Key, Session, Speakers, node, wire};
+    /// # use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
+    /// # use tutti_units::{Amplitude, Hz};
+    /// # const TONE: Key<OscillatorControls> = Key::new(1);
+    /// # let tone = || node(TONE, OscillatorWave::Sine, |wave| {
+    /// #     Oscillator::new(*wave, Hz::new(440.0), Amplitude::new(0.1).unwrap())
+    /// # });
+    ///
+    /// let (session, mut offline) = Session::builder().offline()?;
+    /// session.patch((tone(), wire(TONE, Speakers)))?;
+    ///
+    /// let mut peak = 0.0_f32;
+    /// offline.render(Samples::new(48_000), |block| {
+    ///     // Plane 0 is the left channel.
+    ///     peak = block.plane(0).iter().fold(peak, |peak, value| peak.max(value.abs()));
+    /// });
+    /// assert!((peak - 0.1).abs() < 0.001);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn render(&mut self, frames: Samples, mut output: impl FnMut(Planes<'_, f32>)) {
         let largest = self.renderer.config().max_block().samples().get();
         let mut left = frames.get();

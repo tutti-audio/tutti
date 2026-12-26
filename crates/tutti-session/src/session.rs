@@ -22,6 +22,8 @@ use crate::values::{NodeValues, Values};
 /// It is a handle: a clone is the same session, and it can be used on any thread. Do not call it in
 /// a node while it processes: the methods allocate, and wait for locks. `Id` is the app's own type
 /// of id.
+///
+/// The [crate page](crate) shows how to use one, with a sound card and without.
 #[must_use = "the sound stops when the last handle of a session is dropped"]
 pub struct Session<Id = u32>(Arc<Shared<Id>>);
 
@@ -60,6 +62,48 @@ impl<Id: NodeId> Session<Id> {
     ///
     /// [`PatchError`], if the patch does not fit together or a node cannot be prepared. Nothing
     /// changes then.
+    ///
+    /// # Examples
+    ///
+    /// A tone, and then nothing:
+    ///
+    /// ```
+    /// use tutti_session::{Key, Patch, Session, Speakers, node, wire};
+    /// # use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
+    /// # use tutti_units::{Amplitude, Hz};
+    /// # const TONE: Key<OscillatorControls> = Key::new(1);
+    /// # let tone = || node(TONE, OscillatorWave::Sine, |wave| {
+    /// #     Oscillator::new(*wave, Hz::new(440.0), Amplitude::new(0.1).unwrap())
+    /// # });
+    ///
+    /// let (session, _offline) = Session::builder().offline()?;
+    /// session.patch((tone(), wire(TONE, Speakers)))?;
+    /// assert!(session.controls(TONE).is_ok());
+    ///
+    /// // The tone is not in this patch, so it stops.
+    /// session.patch(Patch::new())?;
+    /// assert!(session.controls(TONE).is_err());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// A wire to a node that is not there:
+    ///
+    /// ```
+    /// use tutti_session::{Key, PatchError, Session, Speakers, node, wire};
+    /// # use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
+    /// # use tutti_units::{Amplitude, Hz};
+    /// # const TONE: Key<OscillatorControls> = Key::new(1);
+    /// # let tone = || node(TONE, OscillatorWave::Sine, |wave| {
+    /// #     Oscillator::new(*wave, Hz::new(440.0), Amplitude::new(0.1).unwrap())
+    /// # });
+    ///
+    /// const OTHER: Key<OscillatorControls> = Key::new(2);
+    ///
+    /// let (session, _offline) = Session::builder().offline()?;
+    /// let refused = session.patch((tone(), wire(OTHER, Speakers)));
+    /// assert!(matches!(refused, Err(PatchError::MissingNode(2))));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn patch(&self, patch: impl IntoPatch<Id>) -> Result<Patched<Id>, PatchError<Id>> {
         let mut patch = patch.into_patch();
         let (change, applied) = Applied::new();
@@ -118,6 +162,29 @@ impl<Id: NodeId> Session<Id> {
     ///
     /// They are a part of a patch, which sets them again: see [`Values`]. A parameter without a
     /// valid value, such as NaN, is left out.
+    ///
+    /// # Examples
+    ///
+    /// Saving the pitch, and setting it again:
+    ///
+    /// ```
+    /// use tutti_session::{Key, Session, node};
+    /// # use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
+    /// # use tutti_units::{Amplitude, Hz};
+    /// # const TONE: Key<OscillatorControls> = Key::new(1);
+    /// # let tone = || node(TONE, OscillatorWave::Sine, |wave| {
+    /// #     Oscillator::new(*wave, Hz::new(440.0), Amplitude::new(0.1).unwrap())
+    /// # });
+    ///
+    /// let (session, _offline) = Session::builder().offline()?;
+    /// session.patch(tone())?;
+    /// let saved = session.values();
+    ///
+    /// session.controls(TONE)?.now().frequency.store(Hz::new(220.0));
+    /// session.patch((tone(), saved))?;
+    /// assert_eq!(session.controls(TONE)?.now().frequency.load(), Hz::new(440.0));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn values(&self) -> Values<Id> {
         let controls = lock(&self.0.controls).current().clone();
         let values = controls.into_iter();
@@ -175,12 +242,45 @@ impl<Id> Session<Id> {
     /// Returns what happens to the session from now on, such as the loss of the sound card.
     ///
     /// Each call gives a list of its own.
+    ///
+    /// # Examples
+    ///
+    /// Showing the user when the sound card changes:
+    ///
+    /// ```no_run
+    /// use tutti_session::{Event, Session};
+    ///
+    /// fn show_device(session: &Session) {
+    ///     let mut events = session.events();
+    ///     std::thread::spawn(move || {
+    ///         // Ends when the session does.
+    ///         while let Some(event) = events.wait() {
+    ///             match event {
+    ///                 Event::OutputRunning { device, .. } => println!("playing on {}", device.name),
+    ///                 Event::OutputLost { error, .. } => println!("no sound: {error}"),
+    ///                 Event::OutputEnded { error, .. } => println!("no sound any more: {error}"),
+    ///                 _ => {}
+    ///             }
+    ///         }
+    ///     });
+    /// }
+    /// ```
     #[must_use]
     pub fn events(&self) -> Events<Event> {
         self.0.output.events.listen()
     }
 
     /// Returns which device the session plays on now, or why it plays on none.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_session::{OutputState, Session};
+    ///
+    /// let (session, _offline) = Session::builder().offline::<u32>()?;
+    /// assert_eq!(session.output_state(), OutputState::Offline);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn output_state(&self) -> OutputState {
         self.0.output.state()
@@ -208,7 +308,9 @@ impl<Id> Session<Id> {
     ///   instead of a chosen device that is there.
     /// - No device played before, and none opens now for the same reason.
     ///
-    /// So show the user the [`output_state`](Self::output_state), and do not wait for an event.
+    /// So show the user the [`output_state`](Self::output_state), and do not wait for an event. An
+    /// [offline](crate::SessionBuilder::offline) session plays on no device, and only keeps the
+    /// configuration.
     ///
     /// # Examples
     ///
@@ -229,7 +331,8 @@ impl<Id> Session<Id> {
     /// Closes the device and opens the best one again, also one that did not open before. Call it
     /// when the user asks to try again.
     ///
-    /// The sound fades out, and goes on from where it was. [`Event::OutputRunning`] tells when.
+    /// The sound fades out, and goes on from where it was. The events are those of
+    /// [`set_output`](Self::set_output).
     pub fn reopen_output(&self) {
         self.0.output.reopen();
     }

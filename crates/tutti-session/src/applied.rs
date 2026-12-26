@@ -29,6 +29,25 @@ pub struct Patched<Id: fmt::Debug> {
 ///
 /// Most code ignores it. Await it, or call [`wait`](Self::wait), to know when the change is heard.
 /// Dropping it cancels nothing: the change still happens.
+///
+/// # Examples
+///
+/// A patch that is heard, and one that another takes the place of before that:
+///
+/// ```
+/// use tutti_session::tutti_graph::Samples;
+/// use tutti_session::{ChangeResult, Patch, Session};
+///
+/// let (session, mut offline) = Session::builder().offline::<u32>()?;
+/// let first = session.patch(Patch::new())?.applied;
+/// let second = session.patch(Patch::new())?.applied;
+/// assert_eq!(first.wait()?, ChangeResult::Replaced);
+///
+/// assert!(!second.is_finished());
+/// offline.render(Samples::new(64), |_| {});
+/// assert_eq!(second.wait()?, ChangeResult::Applied);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub struct Applied(Arc<Answer<Ended>>);
 
 impl Applied {
@@ -45,18 +64,21 @@ impl Applied {
 
     /// Blocks until the change has ended.
     ///
-    /// Without a sound card it returns too, with [`ChangeResult::NotHeard`].
+    /// See the [type's example](Self#examples). In async code, use `applied.await` instead.
     ///
-    /// Do not call it on the thread that renders the session: nothing is heard while that waits.
+    /// If no sound card plays, it returns too, with [`ChangeResult::NotHeard`].
+    ///
+    /// Do not call it on the thread that polls the [`Driver`](crate::Driver) or renders
+    /// [`Offline`](crate::Offline): that one ends the change, and would wait for ever.
+    ///
+    /// # Errors
+    ///
+    /// [`ApplyError`], if the change is never heard.
     ///
     /// # Panics
     ///
     /// If the change has not ended, and this is called in the function that
     /// [finds the devices](crate::SessionBuilder::output_devices). The session waits for that one.
-    ///
-    /// # Errors
-    ///
-    /// [`ApplyError`], if the change is never heard.
     pub fn wait(self) -> Result<ChangeResult, ApplyError> {
         self.0.wait()
     }

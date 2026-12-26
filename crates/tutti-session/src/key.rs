@@ -13,10 +13,13 @@ pub trait NodeId: Clone + Ord + fmt::Debug + Send + Sync + 'static {}
 
 impl<Id: Clone + Ord + fmt::Debug + Send + Sync + 'static> NodeId for Id {}
 
-/// The key of a node: the app's own id, a `u32` unless it says otherwise, with the type `C` of the node's controls.
+/// The key of a node: the app's own id, a `u32` unless it says otherwise, with the type `C` of the
+/// node's controls.
 ///
 /// Because the key knows what it names, the compiler refuses a parameter that the node does not
 /// have, and a value of the wrong unit.
+///
+/// # Examples
 ///
 /// An id names one node. An app with several kinds of nodes can use an enum:
 ///
@@ -71,6 +74,8 @@ pub struct Key<C, Id = u32> {
 
 impl<C, Id> Key<C, Id> {
     /// Creates the key of the node with the app's id `id` and controls of the type `C`.
+    ///
+    /// See the [type's examples](Self#examples).
     pub const fn new(id: Id) -> Self {
         Self {
             id,
@@ -90,6 +95,21 @@ impl<C: Any, Id: NodeId> Key<C, Id> {
     /// The key itself stands for input 0. Ports that change the sound in place, and so are an input
     /// and an output, come first, then the other inputs in the order that the node documents. The
     /// inputs that move a parameter are not counted: see [`param`](Self::param).
+    ///
+    /// # Examples
+    ///
+    /// The second input of a compressor, which listens to another sound:
+    ///
+    /// ```
+    /// use tutti_session::{Key, NoControls, wire};
+    ///
+    /// const DRUMS: Key<NoControls> = Key::new(1);
+    /// // Here it is one without knobs. Otherwise the type of its controls comes first.
+    /// const COMPRESSOR: Key<NoControls> = Key::new(2);
+    ///
+    /// let ducked = wire(DRUMS, COMPRESSOR.input(1));
+    /// # let _: tutti_session::Patch = ducked;
+    /// ```
     pub fn input(&self, index: usize) -> Target<Id> {
         Target::input(self.id.clone(), index, TypeId::of::<C>())
     }
@@ -98,6 +118,17 @@ impl<C: Any, Id: NodeId> Key<C, Id> {
     ///
     /// The key itself stands for output 0. Ports that change the sound in place come first, as for
     /// [`input`](Self::input).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_session::{Key, NoControls, Speakers, wire};
+    ///
+    /// const SPLIT: Key<NoControls> = Key::new(1);
+    ///
+    /// let second = wire(SPLIT.output(1), Speakers);
+    /// # let _: tutti_session::Patch = second;
+    /// ```
     pub fn output(&self, index: usize) -> Source<Id> {
         Source::new(self.id.clone(), index, TypeId::of::<C>())
     }
@@ -105,6 +136,23 @@ impl<C: Any, Id: NodeId> Key<C, Id> {
     /// Returns the input that moves a parameter, to wire something to it.
     ///
     /// The sound on the wire is added to the parameter's value, in the way that the node documents.
+    /// A patch with a parameter that has no input is refused, with
+    /// [`PatchError::NotModulated`](crate::PatchError::NotModulated).
+    ///
+    /// # Examples
+    ///
+    /// A slow wave that moves the pitch of a tone:
+    ///
+    /// ```
+    /// use tutti_nodes_oscillator::OscillatorControls;
+    /// use tutti_session::{Key, wire};
+    ///
+    /// const VIBRATO: Key<OscillatorControls> = Key::new(1);
+    /// const TONE: Key<OscillatorControls> = Key::new(2);
+    ///
+    /// let vibrato = wire(VIBRATO, TONE.param(|tone| &tone.frequency));
+    /// # let _: tutti_session::Patch = vibrato;
+    /// ```
     pub fn param<V: ParamValue>(
         &self,
         param: impl Fn(&C) -> &Param<V> + Send + 'static,

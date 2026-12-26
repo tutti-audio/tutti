@@ -15,17 +15,17 @@ mod serde_impls;
 /// Only a parameter that a running node has too is set after the new node is prepared, so that a
 /// refused patch moves nothing.
 ///
-/// Leave them out of a patch that should not move what the user has set in the meantime. A parameter
-/// without a saved value is not changed, and a value without a node or parameter that it fits is
-/// skipped and [reported](crate::Patched::skipped). If a patch
-/// has several values for a parameter, the last one counts.
+/// Leave them out of a patch that should not move what the user has set in the meantime. A
+/// parameter without a saved value is not changed, and a value without a node or parameter that it
+/// fits is skipped and [reported](crate::Patched::skipped). If a patch has several values for a
+/// parameter, the last one counts.
 ///
 /// It holds parameters and nothing else. The settings of a node, and data such as a clip or a
 /// pattern, are the app's own.
 ///
 /// With the `serde` feature, a file has a list of nodes, each with a map from names to values. Then
-/// the ids have to be `Serialize` and `Deserialize`, and have to mean the same in the next version of
-/// the app. If a file has a node twice, the last one counts.
+/// the ids have to be `Serialize` and `Deserialize`, and have to mean the same in the next version
+/// of the app. If a file has a node twice, the last one counts.
 ///
 /// # Examples
 ///
@@ -94,12 +94,45 @@ impl<Id> Values<Id> {
 
 impl<Id: Ord> Values<Id> {
     /// Returns the values of the node `id`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_session::{NodeValues, SavedValue, Values};
+    ///
+    /// let mut tone = NodeValues::new();
+    /// tone.insert("frequency", SavedValue::Number(440.0));
+    /// let mut values = Values::new();
+    /// values.insert(1, tone.clone());
+    ///
+    /// assert_eq!(values.get(&1), Some(&tone));
+    /// assert_eq!(values.get(&2), None);
+    /// ```
     #[must_use]
     pub fn get(&self, id: &Id) -> Option<&NodeValues> {
         self.0.get(id)
     }
 
     /// Returns the values of the node `id`, to change them.
+    ///
+    /// # Examples
+    ///
+    /// A parameter called `pitch` in an old file is called `frequency` now:
+    ///
+    /// ```
+    /// use tutti_session::{NodeValues, SavedValue, Values};
+    ///
+    /// # let mut old = NodeValues::new();
+    /// # old.insert("pitch", SavedValue::Number(440.0));
+    /// # let mut values = Values::from_iter([(1, old)]);
+    /// if let Some(tone) = values.get_mut(&1)
+    ///     && let Some(pitch) = tone.remove("pitch")
+    /// {
+    ///     tone.insert("frequency", pitch);
+    /// }
+    /// # let number = SavedValue::Number(440.0);
+    /// assert_eq!(values.get(&1).unwrap().get("frequency"), Some(&number));
+    /// ```
     pub fn get_mut(&mut self, id: &Id) -> Option<&mut NodeValues> {
         self.0.get_mut(id)
     }
@@ -107,11 +140,38 @@ impl<Id: Ord> Values<Id> {
     /// Sets the values of the node `id`, and returns the old ones.
     ///
     /// Use it to set the knobs of one node to a preset, or of a copy to those of the original.
+    ///
+    /// # Examples
+    ///
+    /// A copy of a node starts with the values of the original:
+    ///
+    /// ```
+    /// use tutti_session::{NodeValues, SavedValue, Values};
+    ///
+    /// # let mut tone = NodeValues::new();
+    /// # tone.insert("frequency", SavedValue::Number(440.0));
+    /// # let mut values = Values::from_iter([(1, tone)]);
+    /// let original = values.get(&1).unwrap().clone();
+    /// values.insert(2, original);
+    /// assert_eq!(values.get(&2), values.get(&1));
+    /// ```
     pub fn insert(&mut self, id: Id, values: NodeValues) -> Option<NodeValues> {
         self.0.insert(id, values)
     }
 
     /// Removes and returns the values of the node `id`.
+    ///
+    /// # Examples
+    ///
+    /// Without its values, a node in the patch keeps what the user has set:
+    ///
+    /// ```
+    /// use tutti_session::{NodeValues, Values};
+    ///
+    /// let mut values = Values::from_iter([(1, NodeValues::new())]);
+    /// assert!(values.remove(&1).is_some());
+    /// assert!(values.remove(&1).is_none());
+    /// ```
     pub fn remove(&mut self, id: &Id) -> Option<NodeValues> {
         self.0.remove(id)
     }
@@ -133,9 +193,9 @@ impl<Id: Ord> FromIterator<(Id, NodeValues)> for Values<Id> {
 ///
 /// The names are those of the fields of the node's controls, such as `cutoff` or `bands.0.level`.
 ///
-/// With the `serde` feature it is a map from names to values. In a text format such as JSON, a value
-/// is a number or the name of a step. Silence, negative infinity in decibels, is the text `"-inf"`,
-/// because JSON has no such number.
+/// With the `serde` feature it is a map from names to values. In a text format such as JSON, a
+/// value is a number or the name of a step. Silence, negative infinity in decibels, is the text
+/// `"-inf"`, because JSON has no such number.
 ///
 /// # Examples
 ///
@@ -186,19 +246,43 @@ impl NodeValues {
     }
 
     /// Returns the value of the parameter called `name`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_session::{NodeValues, SavedValue};
+    ///
+    /// let mut filter = NodeValues::new();
+    /// filter.insert("cutoff", SavedValue::Number(300.0));
+    /// assert_eq!(filter.get("cutoff"), Some(&SavedValue::Number(300.0)));
+    /// assert_eq!(filter.get("frequency"), None);
+    /// ```
     #[must_use]
     pub fn get(&self, name: &str) -> Option<&SavedValue> {
         self.0.get(name)
     }
 
     /// Sets the value of the parameter called `name`, and returns the old one.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_session::{NodeValues, SavedValue};
+    ///
+    /// let mut filter = NodeValues::new();
+    /// assert_eq!(filter.insert("cutoff", SavedValue::Number(300.0)), None);
+    ///
+    /// let old = filter.insert("cutoff", SavedValue::Number(500.0));
+    /// assert_eq!(old, Some(SavedValue::Number(300.0)));
+    /// ```
     pub fn insert(&mut self, name: impl Into<String>, value: SavedValue) -> Option<SavedValue> {
         self.0.insert(name.into(), value)
     }
 
     /// Removes and returns the value of the parameter called `name`.
     ///
-    /// With [`insert`](Self::insert), it gives an old file the new name of a parameter.
+    /// With [`insert`](Self::insert), it gives an old file the new name of a parameter:
+    /// [`Values::get_mut`] has an example.
     pub fn remove(&mut self, name: &str) -> Option<SavedValue> {
         self.0.remove(name)
     }
@@ -220,7 +304,8 @@ impl NodeValues {
         self.0.is_empty()
     }
 
-    /// Adds to `errors` why each value that does not fit the parameters of the node `id` cannot be set.
+    /// Adds to `errors` why each value that does not fit the parameters of the node `id` cannot be
+    /// set.
     pub(crate) fn check<Id: Clone + fmt::Debug>(
         &self,
         id: &Id,
@@ -280,8 +365,8 @@ pub enum SetValueError<Id: fmt::Debug> {
         /// The name of the value.
         name: String,
     },
-    /// The parameter cannot have this value: it is out of the range of the unit, or a step that does
-    /// not exist.
+    /// The parameter cannot have this value: it is out of the range of the unit, or a step that
+    /// does not exist.
     #[error("`{name}` of {node:?} cannot be set to {value}")]
     InvalidValue {
         /// The node.

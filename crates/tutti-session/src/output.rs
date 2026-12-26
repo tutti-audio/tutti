@@ -25,6 +25,11 @@ use crate::events::Listeners;
 /// The default is the default output of the system. If another one becomes the default while the
 /// session plays, the sound moves there.
 ///
+/// A device plays at the session's sample rate if it can. If it cannot, it plays at its own rate
+/// and the sound is converted. That takes a little work, delays it by about 130 frames of the lower
+/// rate (3 ms at 44.1 kHz, 16 ms at 8 kHz), and removes what is above half of that rate or close to
+/// it. [`exact_sample_rate`](Self::exact_sample_rate) refuses such a device instead.
+///
 /// # Examples
 ///
 /// The device that the user chose, on its outputs 3 and 4:
@@ -38,6 +43,17 @@ use crate::events::Listeners;
 /// let config = OutputConfig::device(id)
 ///     .channels([2, 3])
 ///     .buffer_size(Samples::new(256));
+/// ```
+///
+/// Only this device, at the sample rate of the session, or else silence:
+///
+/// ```
+/// use tutti_session::{DeviceId, OutputConfig};
+///
+/// # let id = DeviceId::new("alsa:hw:CARD=Audio,DEV=0");
+/// let config = OutputConfig::device(id)
+///     .without_fallback()
+///     .exact_sample_rate();
 /// ```
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -105,6 +121,8 @@ impl OutputConfig {
     }
 
     /// Corrects the delay that the device states, by adding `offset` to it.
+    ///
+    /// The session takes one that is infinite or not a number as zero.
     #[must_use]
     pub const fn latency_offset(mut self, offset: Seconds) -> Self {
         self.latency_offset = offset;
