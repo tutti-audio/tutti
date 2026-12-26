@@ -9,11 +9,9 @@ use crate::builder::SessionBuilder;
 #[cfg(feature = "cpal")]
 use crate::builder::StartError;
 use crate::controls::{ControlsMap, NodeControls};
-#[cfg(feature = "cpal")]
 use crate::events::Events;
 use crate::key::{Key, NodeId};
 use crate::nodes::{Nodes, PatchError, Plan};
-#[cfg(feature = "cpal")]
 use crate::output::{Event, OutputState, SharedOutput};
 use crate::patch::IntoPatch;
 use crate::transport::{SharedTransport, TransportControls};
@@ -96,7 +94,6 @@ impl<Id: NodeId> Session<Id> {
         }
         drop(changed.removed);
         drop(old);
-        #[cfg(feature = "cpal")]
         self.0.output.wake();
         Ok(Patched { applied, skipped })
     }
@@ -173,7 +170,6 @@ impl<Id: NodeId> Session<Id> {
     }
 }
 
-#[cfg(feature = "cpal")]
 impl<Id> Session<Id> {
     /// Returns what happens to the session from now on, such as the loss of the sound card.
     ///
@@ -234,7 +230,6 @@ pub(crate) struct Shared<Id> {
     /// The controls of the nodes in the last patch. The lock is held only for moments, so reading
     /// them waits for no patch.
     controls: Mutex<ControlsMap<Id>>,
-    #[cfg(feature = "cpal")]
     pub(crate) output: SharedOutput,
 }
 
@@ -266,18 +261,15 @@ impl<Id> Shared<Id> {
                 closed: false,
             }),
             controls: Mutex::new(ControlsMap::new()),
-            #[cfg(feature = "cpal")]
             output: SharedOutput::new(OutputState::Offline),
         }
     }
 
-    #[cfg(feature = "cpal")]
     pub(crate) fn transport(&self) -> &SharedTransport {
         &self.transport
     }
 
     /// Returns whether a change is on its way to the audio thread.
-    #[cfg(feature = "cpal")]
     pub(crate) fn is_changing(&self) -> bool {
         let state = lock(&self.state);
         state.waiting.is_some() || state.sent.is_some()
@@ -318,7 +310,6 @@ impl<Id> Shared<Id> {
 
     /// Ends all changes, because no sound card plays. They are made all the same, and heard when one
     /// does. Those before `rendered` were heard.
-    #[cfg(feature = "cpal")]
     pub(crate) fn end_unheard(&self, rendered: Frame) {
         let running = self.take_running();
         let state = lock(&self.state);
@@ -347,7 +338,6 @@ impl<Id> Shared<Id> {
         drop(state);
         drop(changes);
         self.transport.close();
-        #[cfg(feature = "cpal")]
         self.output.events.close();
     }
 }

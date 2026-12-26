@@ -264,7 +264,6 @@ impl SharedTransport {
         Ok(applied)
     }
 
-    #[cfg(feature = "cpal")]
     pub(crate) fn set_clock(&self, clock: Option<Clock>) {
         let mut state = self.lock();
         // Closing a device takes a while, and a command can come in between.
@@ -275,7 +274,6 @@ impl SharedTransport {
     }
 
     /// Returns how long it takes until the next command takes effect.
-    #[cfg(feature = "cpal")]
     pub(crate) fn next_command(&self) -> Option<std::time::Duration> {
         let state = self.lock();
         let deadline = state.machine.deadline()?;
@@ -307,7 +305,6 @@ impl SharedTransport {
 
     /// Says that no sound card plays, and that the frames before `rendered` were heard. Ends every
     /// command. Those for later frames take effect all the same when a card plays.
-    #[cfg(feature = "cpal")]
     pub(crate) fn end_unheard(&self, rendered: Frame) {
         let mut state = self.lock();
         let mut ended = state.advance(rendered, rendered);
@@ -322,7 +319,6 @@ impl SharedTransport {
     }
 
     /// Says that a device has rendered the frames before `rendered`, and stopped.
-    #[cfg(feature = "cpal")]
     pub(crate) fn set_rendered(&self, rendered: Frame) {
         let mut state = self.lock();
         state.rendered = rendered;

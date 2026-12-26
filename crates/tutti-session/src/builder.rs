@@ -3,12 +3,10 @@ use std::sync::Arc;
 
 use tutti_graph::{ChannelMap, Graph, GraphBuildError, MaxBlock, RenderMode, Renderer, SampleRate};
 
-#[cfg(feature = "cpal")]
 use crate::driver::Driver;
 use crate::key::NodeId;
 use crate::nodes::Nodes;
 use crate::offline::Offline;
-#[cfg(feature = "cpal")]
 use crate::output::{FindOutput, OutputConfig, OutputState};
 use crate::session::{Session, Shared};
 use crate::speakers::{SpeakerOutput, add_speakers};
@@ -20,7 +18,6 @@ pub struct SessionBuilder {
     sample_rate: SampleRate,
     max_block: MaxBlock,
     speakers: ChannelMap,
-    #[cfg(feature = "cpal")]
     output: FindOutput,
 }
 
@@ -28,10 +25,6 @@ pub struct SessionBuilder {
 struct Parts<Id> {
     shared: Arc<Shared<Id>>,
     renderer: Renderer<f32>,
-    #[cfg_attr(
-        not(feature = "cpal"),
-        expect(dead_code, reason = "only a device needs them")
-    )]
     outputs: Vec<SpeakerOutput>,
 }
 
@@ -44,6 +37,8 @@ impl SessionBuilder {
             speakers: ChannelMap::STEREO,
             #[cfg(feature = "cpal")]
             output: Arc::new(OutputConfig::default_device),
+            #[cfg(not(feature = "cpal"))]
+            output: Arc::new(|| None),
         }
     }
 
@@ -61,11 +56,16 @@ impl SessionBuilder {
 
     /// Sets the channels of the [`Speakers`](crate::Speakers). The default is stereo.
     ///
-    /// They need not be those of the device. On one with fewer channels, the sound is mixed down by
-    /// ITU-R BS.775, to 5.1, quad, stereo or mono. That adds channels up without turning them down: 5.1
-    /// can be 2.4 times as loud on each side of a stereo device, and is clipped there above full scale.
-    /// The low-frequency channel is left out. Numbered and ambisonic channels, and unknown speakers, cannot be mixed down, and
-    /// such a device is refused with `OutputError::Channels`.
+    /// They need not be those of the device. On a wider one, each channel plays on the speaker of the
+    /// same name, by the usual order for 4, 6, 8 or 12 channels. Other widths have none, and play the
+    /// first channels in order.
+    ///
+    /// On one with fewer channels, or without one of the speakers, the sound is mixed down by
+    /// ITU-R BS.775, to 5.1, quad, stereo or mono. That adds channels up without turning them down:
+    /// 5.1 can be 2.4 times as loud on each side of a stereo device, and is clipped there above full
+    /// scale. The low-frequency channel is left out. Numbered and ambisonic channels, and unknown
+    /// speakers, cannot be mixed down, and a device with fewer is refused with
+    /// [`OutputError::Channels`](crate::OutputError::Channels).
     pub fn speakers(mut self, channels: ChannelMap) -> Self {
         self.speakers = channels;
         self
@@ -104,9 +104,9 @@ impl SessionBuilder {
     }
 }
 
-#[cfg(feature = "cpal")]
 impl SessionBuilder {
-    /// Sets where the session plays. The default is [`OutputConfig::default_device`].
+    /// Sets where the session plays. The default is the default output of the system, with the
+    /// feature `cpal`. Without it there is none, and the session plays on no device until this is set.
     ///
     /// The session calls `find` whenever it needs an output: at the start, when the device is lost, and
     /// after [`Session::reopen_output`]. So it decides, too, what happens when the user unplugs the
@@ -119,11 +119,13 @@ impl SessionBuilder {
     ///
     /// # Examples
     ///
-    /// ```no_run
+    #[cfg_attr(feature = "cpal", doc = "```no_run")]
+    #[cfg_attr(not(feature = "cpal"), doc = "```ignore")]
     /// use std::sync::{Arc, Mutex};
-    /// use tutti_session::cpal::traits::HostTrait;
+    /// use tutti_session::tutti_cpal::cpal::{self, traits::HostTrait};
+    /// use tutti_session::tutti_cpal::Device;
     /// use tutti_session::tutti_graph::Samples;
-    /// use tutti_session::{OutputConfig, Session, cpal};
+    /// use tutti_session::{OutputConfig, Session};
     ///
     /// // What the user chose in the settings of the app.
     /// let chosen: Arc<Mutex<Option<cpal::DeviceId>>> = Arc::default();
@@ -135,7 +137,7 @@ impl SessionBuilder {
     ///             Some(id) => cpal::default_host().device_by_id(id)?,
     ///             None => cpal::default_host().default_output_device()?,
     ///         };
-    ///         Some(OutputConfig::new(device).buffer_size(Samples::new(256)))
+    ///         Some(OutputConfig::new(Device::new(device)).buffer_size(Samples::new(256)))
     ///     })
     ///     .start()?;
     /// # session.patch(tutti_session::Patch::<u32>::new())?;
@@ -197,7 +199,6 @@ impl fmt::Debug for SessionBuilder {
 }
 
 /// Why a session could not be started.
-#[cfg(feature = "cpal")]
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum StartError {

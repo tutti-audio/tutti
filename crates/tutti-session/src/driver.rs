@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use tutti_cpal::web_time::Instant;
-use tutti_cpal::{Output, StallTimer, cpal};
+use tutti_audio_device::web_time::Instant;
+use tutti_audio_device::{self as audio_device, DeviceError, DeviceErrorKind, Output, StallTimer};
 use tutti_graph::{Frame, Renderer, Samples};
 use tutti_rt_panic::catch;
 
@@ -161,14 +161,14 @@ impl<Id> Driver<Id> {
         drop(output);
         let mut lost = is_stalled.then_some(OutputError::Stalled);
         if is_closed {
-            let error = cpal::Error::new(cpal::ErrorKind::StreamInvalidated);
-            lost = Some(OutputError::Stream(error));
+            let error = DeviceError::new(DeviceErrorKind::Invalidated);
+            lost = Some(OutputError::Device(error));
         }
         for event in events {
             match event {
-                tutti_cpal::Event::Lost(error) => lost = Some(OutputError::Stream(error)),
-                tutti_cpal::Event::Panicked => lost = Some(OutputError::Panicked),
-                tutti_cpal::Event::Notice(error) => {
+                audio_device::Event::Lost(error) => lost = Some(OutputError::Device(error)),
+                audio_device::Event::Panicked => lost = Some(OutputError::Panicked),
+                audio_device::Event::Notice(error) => {
                     self.shared.output.events.send(&Event::OutputNotice(error));
                 }
                 _ => {}
@@ -238,7 +238,7 @@ impl<Id> Driver<Id> {
         let config = catch(|| while_choosing_output(|| (self.find)()))
             .map_err(|_| OutputError::FindPanicked)?;
         let config = config.ok_or(OutputError::NoDevice)?;
-        let (output, supported) = config.open(renderer, &self.speakers)?;
+        let (output, stream) = config.open(renderer, &self.speakers)?;
         // The device counts the frames that it renders before the first change arrives, and the
         // renderer does not. So the change goes first.
         self.shared.send_change();
@@ -246,7 +246,7 @@ impl<Id> Driver<Id> {
             *renderer = Some(output.stop()?);
             return Err(error.into());
         }
-        Ok((config.playing(&supported), output))
+        Ok((config.playing(&stream), output))
     }
 
     fn play(&mut self, output: Output<f32>, now: Instant) {

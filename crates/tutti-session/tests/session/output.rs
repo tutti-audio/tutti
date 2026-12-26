@@ -7,8 +7,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 
-use cpal::{BufferSize, ErrorKind};
-use tutti_buffers::{ChannelCount, SoundSystem};
+use tutti_buffers::{ChannelCount, SoundSystem, Speaker, SpeakerArrangement};
+use tutti_session::tutti_audio_device::DeviceErrorKind;
 use tutti_session::tutti_graph::{ChannelMap, Frame, SampleRate, Samples};
 use tutti_session::tutti_timeline::tutti_music::MeterMap;
 use tutti_session::tutti_timeline::{At, PlayState, StopMode, tutti_units::Beat};
@@ -50,7 +50,7 @@ impl Rig {
         let plugged = Arc::new(Mutex::new(device.cloned()));
         let find = Arc::clone(&plugged);
         let builder = builder.output(move || {
-            let device = find.lock().unwrap().as_ref()?.device();
+            let device = find.lock().unwrap().clone()?;
             Some(config(OutputConfig::new(device)))
         });
         let (session, driver) = builder.build().unwrap();
@@ -188,7 +188,7 @@ fn a_lost_device_is_replaced_and_the_song_goes_on() {
     let before = transport.position();
 
     rig.plug(Some(&speakers));
-    headphones.report(ErrorKind::DeviceNotAvailable);
+    headphones.report(DeviceErrorKind::NotAvailable);
     rig.poll();
     let lost = "lost: the output device failed";
     assert_eq!(
@@ -264,7 +264,7 @@ fn changes_that_a_lost_device_played_were_heard() {
     speakers.ask(4_800);
     assert!(!applied.is_finished() && !playing.is_finished());
     rig.plug(None);
-    speakers.report(ErrorKind::DeviceNotAvailable);
+    speakers.report(DeviceErrorKind::NotAvailable);
     rig.poll();
     assert_eq!(end(applied).unwrap(), ChangeResult::Applied);
     assert_eq!(end(playing).unwrap(), ChangeResult::Applied);
@@ -308,7 +308,7 @@ fn a_function_that_waits_for_the_session_loses_the_output_instead() {
     let builder = Session::builder().output(move || {
         let wait = find.lock().unwrap_or_else(PoisonError::into_inner).take();
         wait.into_iter().for_each(|wait| wait());
-        Some(OutputConfig::new(device.device()))
+        Some(OutputConfig::new(device.clone()))
     });
     let (session, mut driver) = builder.build::<Part>().unwrap();
     let mut now = Instant::now();
@@ -426,11 +426,11 @@ fn a_notice_does_not_stop_the_sound() {
     let mut rig = Rig::new(Some(&speakers));
     rig.poll();
     rig.events();
-    speakers.report(ErrorKind::DeviceChanged);
+    speakers.report(DeviceErrorKind::Moved);
     rig.poll();
     let events = rig.events();
     assert!(
-        matches!(&events[..], [Event::OutputNotice(error)] if error.kind() == ErrorKind::DeviceChanged)
+        matches!(&events[..], [Event::OutputNotice(error)] if error.kind() == DeviceErrorKind::Moved)
     );
     assert_eq!(speakers.opens(), 1);
 }
@@ -477,20 +477,19 @@ fn sample_rate(session: &Session<Part>) -> f64 {
 
 #[test]
 fn the_device_plays_at_the_rate_of_the_session() {
-    let both = Fake::with("both", vec![44_100, 48_000], 2);
+    let both = Fake::with("both", &[44_100.0, 48_000.0], 2);
     let mut rig = Rig::new(Some(&both));
     rig.poll();
-    let config = both.opened().unwrap();
-    assert_eq!((config.sample_rate, config.channels), (48_000, 2));
-
     let opened = both.opened().unwrap();
-    assert_eq!(opened.buffer_size, BufferSize::Fixed(512));
+    assert_eq!(opened.sample_rate, SampleRate::HZ_48000);
+    assert_eq!(opened.channels, ChannelCount::STEREO);
+    assert_eq!(opened.buffer_size, Some(Samples::new(512)));
     assert_eq!(sample_rate(rig.session()), 48_000.0);
 }
 
 #[test]
 fn a_device_without_the_rate_of_the_session_plays_the_same() {
-    let other = Fake::with("other", vec![44_100], 2);
+    let other = Fake::with("other", &[44_100.0], 2);
     let mut rig = Rig::new(Some(&other));
     rig.play(2.0);
     rig.poll();
@@ -502,7 +501,7 @@ fn a_device_without_the_rate_of_the_session_plays_the_same() {
     assert_eq!(sample_rate.get(), 44_100.0);
     let opened = other.opened().unwrap();
     // As long as 512 frames of the session.
-    assert_eq!(opened.buffer_size, BufferSize::Fixed(470));
+    assert_eq!(opened.buffer_size, Some(Samples::new(470)));
 
     let transport = rig.session().transport();
     transport.play(At::NextBlock).unwrap();
@@ -519,12 +518,6 @@ fn a_device_without_the_rate_of_the_session_plays_the_same() {
     let beats = transport.position().beat.get() - start.get();
     assert!((beats - 1.0).abs() < 1e-9, "{beats}");
 
-    // The device's own rate comes before its highest one.
-    let slow = Fake::with("slow", vec![32_000, 96_000], 2);
-    let mut rig = Rig::new(Some(&slow));
-    rig.poll();
-    assert_eq!(slow.opened().unwrap().sample_rate, 32_000);
-
     // A session with the rate of the device needs no conversion.
     let rate = SampleRate::new(44_100.0).unwrap();
     let builder = Session::builder().sample_rate(rate);
@@ -535,62 +528,53 @@ fn a_device_without_the_rate_of_the_session_plays_the_same() {
 
 #[test]
 fn a_device_that_cannot_play_at_the_exact_rate_is_refused() {
-    use cpal::SampleFormat::{DsdU8, F32};
-    let refused = |rate, formats: &[_], config| {
-        let other = Fake::with_formats("other", formats.to_vec(), 2);
+    let refused = |rate, config| {
+        let other = Fake::with("other", &[44_100.0], 2);
         let builder = Session::builder().sample_rate(SampleRate::new(rate).unwrap());
         let mut rig = Rig::with(Some(&other), builder, config);
         rig.poll();
         assert_eq!(other.opened(), None);
         names(&rig.events()).join(", ")
     };
-    let exact = OutputConfig::exact_sample_rate;
-    let lost = "lost: the device plays at 44100 Hz, and the session at 48000 Hz";
-    assert_eq!(refused(48_000.0, &[(44_100, F32)], exact), lost);
     assert_eq!(
-        refused(48_000.0, &[(44_100, DsdU8), (96_000, F32)], exact),
-        lost
+        refused(48_000.0, OutputConfig::exact_sample_rate),
+        "lost: the device plays at 44100 Hz, and the session at 48000 Hz"
     );
-    // Here the rate is right.
-    let format = refused(48_000.0, &[(48_000, DsdU8), (44_100, F32)], exact);
+    // There is no conversion from this rate.
     assert_eq!(
-        format,
-        "lost: the sample format dsdu8 of the device is not supported"
+        refused(44_100.5, |config| config),
+        "lost: the device plays at 44100 Hz, and the session at 44100.5 Hz"
     );
-    // There is no conversion from this rate. The error has the default rate of the device.
-    let half = refused(44_100.5, &[(48_000, F32), (44_100, F32)], |config| config);
-    let lost = "lost: the device plays at 48000 Hz, and the session at 44100.5 Hz";
-    assert_eq!(half, lost);
 }
 
 #[test]
-fn the_buffer_is_as_close_as_the_device_allows() {
-    let open = |device: &Fake, config| {
-        let mut rig = Rig::with(Some(device), Session::builder(), config);
+fn the_app_can_choose_the_buffer_size() {
+    let open = |rate, config| {
+        let device = Fake::with("device", &[rate], 2);
+        let mut rig = Rig::with(Some(&device), Session::builder(), config);
         rig.poll();
-        device.opened().unwrap().buffer_size
+        device.opened().unwrap().buffer_size.unwrap().get()
     };
-    let speakers = Fake::new("speakers");
-    assert_eq!(open(&speakers, |config| config), BufferSize::Fixed(512));
-    let small = open(&speakers, |config| config.buffer_size(Samples::new(1)));
-    assert_eq!(small, BufferSize::Fixed(64));
-    let large = open(&speakers, |config| config.buffer_size(Samples::new(9_999)));
-    assert_eq!(large, BufferSize::Fixed(1024));
+    assert_eq!(
+        open(48_000.0, |config| config.buffer_size(Samples::new(64))),
+        64
+    );
+    assert_eq!(
+        open(48_000.0, |config| config.buffer_size(Samples::new(0))),
+        1
+    );
     // 940.8 frames are 512 of the session. One of 941 could take 513.
-    let fast = Fake::with("fast", vec![88_200], 2);
-    assert_eq!(open(&fast, |config| config), BufferSize::Fixed(940));
-    speakers.refuse_fixed_buffer();
-    assert_eq!(open(&speakers, |config| config), BufferSize::Default);
+    assert_eq!(open(88_200.0, |config| config), 940);
 }
 
 #[test]
 fn more_channels_than_the_speakers_stay_silent() {
-    let wide = Fake::with("wide", vec![48_000], 4);
+    let wide = Fake::with("wide", &[48_000.0], 4);
     let mut rig = Rig::new(Some(&wide));
     rig.play(2.0);
     rig.poll();
     assert_eq!(wide.ask(2), [2.0, 2.0, 0.0, 0.0, 2.0, 2.0, 0.0, 0.0]);
-    let narrow = Fake::with("narrow", vec![48_000], 1);
+    let narrow = Fake::with("narrow", &[48_000.0], 1);
     rig.plug(Some(&narrow));
     rig.session().reopen_output();
     rig.poll();
@@ -631,7 +615,7 @@ fn a_session_whose_driver_is_dropped_is_closed() {
     assert_eq!(session.transport().position().beat, Beat::new(0.0));
 }
 
-/// `tutti-cpal` waits five seconds for the callbacks, and so does this test.
+/// `tutti-audio-device` waits five seconds for the callbacks, and so does this test.
 #[test]
 fn a_device_that_is_never_closed_ends_the_session() {
     let speakers = Fake::new("speakers");
@@ -681,7 +665,7 @@ fn a_started_session_runs_by_itself() {
     let speakers = Fake::new("speakers");
     let device = speakers.clone();
     let builder = Session::builder().speakers(ChannelMap::MONO);
-    let builder = builder.output(move || Some(OutputConfig::new(device.device())));
+    let builder = builder.output(move || Some(OutputConfig::new(device.clone())));
     let session = builder.start::<Part>().unwrap();
     let mut events = session.events();
     if !matches!(session.output_state(), OutputState::Playing { .. }) {
@@ -732,7 +716,7 @@ fn code_of_the_app_in_a_wake_can_use_the_session() {
             .poll(&mut Context::from_waker(&waker))
             .is_pending()
     );
-    speakers.report(ErrorKind::DeviceChanged);
+    speakers.report(DeviceErrorKind::Moved);
     // On a thread, so that a deadlock fails.
     let mut driver = rig.driver;
     let thread = std::thread::spawn(move || {
@@ -779,7 +763,7 @@ fn a_command_during_a_change_of_the_device_starts_at_the_next_frame() {
         if let Some(transport) = taken.lock().unwrap().take() {
             transport.play(At::NextBlock).unwrap();
         }
-        Some(OutputConfig::new(device.device()))
+        Some(OutputConfig::new(device.clone()))
     });
     let (session, mut driver) = builder.build::<Part>().unwrap();
     let now = Instant::now();
@@ -799,13 +783,13 @@ fn a_device_that_is_lost_again_and_again_is_not_opened_all_the_time() {
     let mut rig = Rig::new(Some(&speakers));
     let end = rig.now + 3 * SECOND;
     while rig.now < end {
-        speakers.report(ErrorKind::DeviceNotAvailable);
+        speakers.report(DeviceErrorKind::NotAvailable);
         let sleep = rig.poll().unwrap();
         rig.now += sleep;
     }
     assert_eq!(speakers.opens(), 3);
     rig.poll();
-    speakers.report(ErrorKind::DeviceNotAvailable);
+    speakers.report(DeviceErrorKind::NotAvailable);
     rig.poll();
     let opens = speakers.opens();
     rig.session().reopen_output();
@@ -820,7 +804,7 @@ fn a_function_that_panics_does_not_end_the_session() {
     let (find, device) = (Arc::clone(&panics), speakers.clone());
     let builder = Session::builder().output(move || {
         assert!(!find.load(Ordering::Relaxed), "in the function of the app");
-        Some(OutputConfig::new(device.device()))
+        Some(OutputConfig::new(device.clone()))
     });
     let (session, mut driver) = builder.build::<Part>().unwrap();
     let now = Instant::now();
@@ -863,65 +847,10 @@ fn frames_that_a_device_asks_for_at_once_count() {
     assert_eq!(transport.position().beat, Beat::new(1.0));
 }
 
-#[test]
-fn the_best_format_at_the_rate_is_opened() {
-    use cpal::SampleFormat::{DsdU8, F32, I16, I32, U8};
-    let open = |formats: &[(u32, cpal::SampleFormat)]| {
-        let device = Fake::with_formats("device", formats.to_vec(), 2);
-        let mut rig = Rig::new(Some(&device));
-        rig.poll();
-        (device.opened_format(), names(&rig.events()))
-    };
-    let (rate, other) = (48_000, 44_100);
-    let (format, _) = open(&[
-        (other, F32),
-        (rate, I32),
-        (rate, I16),
-        (rate, U8),
-        (rate, DsdU8),
-    ]);
-    assert_eq!(format, Some(I32));
-    let (format, _) = open(&[(other, I16), (rate, I32), (rate, I16)]);
-    assert_eq!(
-        format,
-        Some(I16),
-        "that of the default is not converted twice"
-    );
-    let (format, _) = open(&[(rate, DsdU8), (rate, I16)]);
-    assert_eq!(format, Some(I16));
-    // The rate matters more than the format of the default, and one that plays more than both.
-    let (format, _) = open(&[(other, F32), (rate, U8)]);
-    assert_eq!(format, Some(U8));
-    let (format, _) = open(&[(other, DsdU8), (other, U8), (other, I16)]);
-    assert_eq!(format, Some(I16));
-    let device = Fake::with_formats(
-        "device",
-        vec![(192_000, DsdU8), (96_000, I16), (32_000, F32)],
-        2,
-    );
-    let mut rig = Rig::new(Some(&device));
-    rig.poll();
-    assert_eq!(
-        sample_rate(rig.session()),
-        32_000.0,
-        "the best format, at its rate"
-    );
-    let device = Fake::with_formats("device", vec![(192_000, DsdU8), (192_000, F32)], 2);
-    device.play_from(8_000);
-    let builder = Session::builder().sample_rate(SampleRate::new(4_000.0).unwrap());
-    let mut rig = Rig::with(Some(&device), builder, |config| config);
-    rig.poll();
-    assert_eq!(sample_rate(rig.session()), 48_000.0, "a usual rate");
-    let (format, events) = open(&[(rate, DsdU8)]);
-    assert_eq!(format, None);
-    assert_eq!(events.len(), 1);
-    assert!(events[0].contains("is not supported"), "{events:?}");
-}
-
 /// Opens a device with `width` channels for speakers with `channels`, which have the values 1, 2 and so
 /// on, and returns one frame of it.
 fn frame(channels: ChannelMap, width: u16) -> Vec<f32> {
-    let device = Fake::with("device", vec![48_000], width);
+    let device = Fake::with("device", &[48_000.0], width);
     let builder = Session::builder().speakers(channels);
     let mut rig = Rig::with(Some(&device), builder, |config| config);
     let patch = (numbers_node(1, channels), wire(numbers(1), Speakers));
@@ -948,6 +877,34 @@ fn a_device_with_enough_channels_plays_them_straight() {
     let all = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
     assert_eq!(frame(surround, 6), all);
     assert_eq!(frame(surround, 8)[..6], all);
+}
+
+/// Not by their numbers: the third channel of 5.1 is the centre, and of quad the back left.
+#[test]
+fn each_channel_finds_its_speaker_on_a_wider_device() {
+    let quad = SoundSystem::Quad.into();
+    assert_eq!(frame(quad, 6), [1.0, 2.0, 0.0, 0.0, 3.0, 4.0]);
+    let quad_on_eight = frame(quad, 8);
+    assert_eq!(quad_on_eight[..4], [1.0, 2.0, 0.0, 0.0]);
+    assert_eq!(quad_on_eight.iter().sum::<f32>(), 10.0);
+    let without_low = SoundSystem::Surround50.into();
+    assert_eq!(frame(without_low, 6), [1.0, 2.0, 3.0, 0.0, 4.0, 5.0]);
+    // Quad has no centre, so that one goes to both sides.
+    let front = [
+        Speaker::FrontLeft,
+        Speaker::FrontRight,
+        Speaker::FrontCenter,
+    ];
+    let front = ChannelMap::from(SpeakerArrangement::new(front).unwrap());
+    let found = frame(front, 4);
+    let centre = 3.0 * std::f32::consts::FRAC_1_SQRT_2;
+    assert!((found[0] - 1.0 - centre).abs() < 1e-5, "{found:?}");
+    assert!((found[1] - 2.0 - centre).abs() < 1e-5, "{found:?}");
+    assert_eq!(found[2..], [0.0, 0.0]);
+    // Of numbered channels, and of a device with ten, there is nothing to know.
+    assert_eq!(frame(quad, 10)[..5], [1.0, 2.0, 3.0, 4.0, 0.0]);
+    let numbered = ChannelMap::Discrete(ChannelCount::from_count(3));
+    assert_eq!(frame(numbered, 6), [1.0, 2.0, 3.0, 0.0, 0.0, 0.0]);
 }
 
 #[test]
@@ -984,7 +941,7 @@ fn a_device_with_fewer_channels_plays_all_of_the_sound() {
 fn numbered_channels_are_not_mixed() {
     let numbered = ChannelMap::Discrete(ChannelCount::from_count(4));
     assert_eq!(frame(numbered, 4), [1.0, 2.0, 3.0, 4.0]);
-    let narrow = Fake::with("narrow", vec![48_000], 2);
+    let narrow = Fake::with("narrow", &[48_000.0], 2);
     let builder = Session::builder().speakers(numbered);
     let mut rig = Rig::with(Some(&narrow), builder, |config| config);
     rig.poll();

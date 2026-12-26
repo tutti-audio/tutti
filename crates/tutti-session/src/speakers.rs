@@ -1,6 +1,6 @@
 //! The part of the graph behind the [`Speakers`](crate::Speakers).
 
-use tutti_buffers::{ChannelCount, SoundSystem};
+use tutti_buffers::SoundSystem;
 use tutti_graph::port::AudioSink;
 use tutti_graph::{AudioInput, ChannelMap, Declaration, Graph, NodeKey, Port, Wire};
 use tutti_nodes_spatial::Fold;
@@ -40,14 +40,10 @@ impl SpeakerInputs {
 }
 
 /// An output of the graph that a device can play.
-#[cfg_attr(
-    not(feature = "cpal"),
-    expect(dead_code, reason = "only a device chooses")
-)]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SpeakerOutput {
     pub(crate) key: NodeKey,
-    pub(crate) channels: ChannelCount,
+    pub(crate) channels: ChannelMap,
 }
 
 /// Adds speakers with `channels` to the empty `graph`. If they are for a device, there are outputs with
@@ -59,7 +55,7 @@ pub(crate) fn add_speakers(
 ) -> (SpeakerInputs, Vec<SpeakerOutput>) {
     let mut outputs = vec![SpeakerOutput {
         key: STRAIGHT,
-        channels: channels.channels(),
+        channels,
     }];
     let straight = add_output(graph, STRAIGHT, channels);
     let mut speakers = straight.to_end();
@@ -87,7 +83,7 @@ pub(crate) fn add_speakers(
                 connect(graph, fold, end);
                 outputs.push(SpeakerOutput {
                     key: output,
-                    channels: other.channels(),
+                    channels: other,
                 });
             }
         }

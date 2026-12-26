@@ -109,7 +109,6 @@ pub(crate) struct Change(Arc<Answer<Ended>>);
 
 impl Change {
     /// Returns another end of the same change. The first one that finishes counts.
-    #[cfg(feature = "cpal")]
     pub(crate) fn share(&self) -> Self {
         Self(Arc::clone(&self.0))
     }
