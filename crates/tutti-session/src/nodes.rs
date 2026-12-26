@@ -145,8 +145,6 @@ pub(crate) struct Plan<Id> {
     /// The parameters of the nodes that run now. A new node can share one with them, and it must not
     /// move before the patch is accepted.
     running: BTreeSet<PortLabel>,
-    /// The settings of the nodes that stay, to be dropped with the plan.
-    unused: Vec<Box<dyn Settings>>,
 }
 
 struct PlannedWire<Id> {
@@ -169,7 +167,6 @@ impl<Id: NodeId> Plan<Id> {
             wires: Vec::new(),
             values: Vec::new(),
             running: BTreeSet::new(),
-            unused: Vec::new(),
         }
     }
 
@@ -217,7 +214,8 @@ impl<Id: NodeId> Nodes<Id> {
     /// Checks `patch`, and builds each node that is new or has other settings. The result goes into
     /// the empty `plan`.
     ///
-    /// The app's settings and controls stay in the two, whether it is refused or not.
+    /// What the app gave stays in the two, whether the patch is accepted, refused, or code of the app
+    /// panics here. The nodes are locked, and a drop can run code that calls the session.
     pub(crate) fn plan(
         &mut self,
         patch: &mut Patch<Id>,
@@ -244,48 +242,49 @@ impl<Id: NodeId> Nodes<Id> {
             id,
             settings,
             build,
-        } in patch.nodes.drain(..)
+        } in &mut patch.nodes
         {
-            let old = self.placed.get(&id);
-            if old.is_some_and(|old| old.settings.is_equal(&*settings)) {
-                plan.unused.push(settings);
+            let new = settings.as_deref().expect("a patch is planned once");
+            let old = self.placed.get(id);
+            if old.is_some_and(|old| old.settings.is_equal(new)) {
                 continue;
             }
-            let built = build(&*settings);
+            let built = build(new);
             let placed = Placed {
                 node: NodeKey::new(self.next),
-                settings,
-                params: built.controls.list().into_iter().map(first).collect(),
+                settings: settings.take().expect("they are there"),
                 controls: built.controls,
+                params: Vec::new(),
                 declaration: Declaration::new(),
             };
-            if let Some(old) = old {
-                keep_values(old, &placed, &plan.running);
-            }
             self.next += 1;
-            plan.placed.insert(id.clone(), placed);
-            plan.new.push((id, built.add));
+            let placed = plan.placed.entry(id.clone()).or_insert(placed);
+            placed.params = placed.controls.list().into_iter().map(first).collect();
+            if let Some(old) = old {
+                keep_values(old, placed, &plan.running);
+            }
+            plan.new.push((id.clone(), built.add));
         }
         // A new node is prepared with its values. A running one, and a parameter shared with it, gets
         // them with the patch.
         plan.set_values(&plan.placed, |param| !is_in(&plan.running, param));
-        for part in patch.wires.drain(..) {
+        for part in &patch.wires {
             self.check_controls(plan, &part.from.id, part.from.controls)?;
-            let to = match part.to.0 {
+            let to = match &part.to.0 {
                 TargetKind::Speakers => PlannedTarget::Speakers,
                 TargetKind::Input(id, index, controls) => {
-                    self.check_controls(plan, &id, controls)?;
-                    PlannedTarget::Input(id, index)
+                    self.check_controls(plan, id, *controls)?;
+                    PlannedTarget::Input(id.clone(), *index)
                 }
                 TargetKind::Param(id, param) => {
-                    let Some(cell) = param.cell(&*self.find(plan, &id).controls) else {
-                        return Err(PatchError::WrongControls(id));
+                    let Some(cell) = param.cell(&*self.find(plan, id).controls) else {
+                        return Err(PatchError::WrongControls(id.clone()));
                     };
-                    PlannedTarget::Param(id, cell)
+                    PlannedTarget::Param(id.clone(), cell)
                 }
             };
             plan.wires.push(PlannedWire {
-                from: part.from,
+                from: part.from.clone(),
                 to,
             });
         }

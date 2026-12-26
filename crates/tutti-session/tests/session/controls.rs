@@ -153,6 +153,92 @@ fn what_a_patch_leaves_may_use_the_session_when_it_is_dropped() {
     assert!(dropped.expect("a deadlock") > 0);
 }
 
+/// Runs `code` on a thread, and ends the test if it waits for ever.
+#[track_caller]
+fn without_deadlock(code: impl FnOnce() + Send + 'static) {
+    let (sent, done) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        code();
+        sent.send(()).unwrap();
+    });
+    let done = done.recv_timeout(std::time::Duration::from_secs(20));
+    done.expect("a deadlock, or a panic");
+}
+
+/// The panic goes on to the caller of the patch, which can catch it.
+#[test]
+fn what_a_panic_leaves_may_use_the_session_when_it_is_dropped() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    struct PanicsInList(#[expect(dead_code, reason = "it is dropped")] PatchesOnDrop);
+    impl Controls for PanicsInList {
+        fn list(&self, _: &mut ParamList) {
+            panic!("in `list`");
+        }
+    }
+    struct PanicsInEq(PatchesOnDrop);
+    impl PartialEq for PanicsInEq {
+        fn eq(&self, _: &Self) -> bool {
+            panic!("in `eq`");
+        }
+    }
+    const KEY: Key<PatchesOnDrop, Part> = Key::new(Part::Other(1));
+    const LATER: Key<PatchesOnDrop, Part> = Key::new(Part::Other(2));
+    const LISTED: Key<PanicsInList, Part> = Key::new(Part::Other(3));
+    const COMPARED: Key<PatchesOnDrop, Part> = Key::new(Part::Other(4));
+
+    without_deadlock(|| {
+        let (session, mut offline) = session();
+        let (sent, done) = std::sync::mpsc::channel();
+        let uses = || Uncompared(PatchesOnDrop(session.clone(), sent.clone()));
+        let later = || node(LATER, uses(), |uses| (Level::new(1.0).0, uses.0.clone()));
+        let panics = |patch: Patch<Part>| {
+            let patched = catch_unwind(AssertUnwindSafe(|| session.patch(patch).is_ok()));
+            assert!(patched.is_err(), "no panic");
+            assert!(done.try_iter().count() > 0, "nothing is dropped");
+        };
+        let build = node(KEY, uses(), |_| -> (Level, PatchesOnDrop) {
+            panic!("in `build`")
+        });
+        panics((build, later()).into_patch());
+        let list = node(LISTED, uses(), |uses| {
+            (Level::new(1.0).0, PanicsInList(uses.0.clone()))
+        });
+        panics((list, later()).into_patch());
+        let compared = || {
+            let settings = PanicsInEq(uses().0);
+            node(COMPARED, settings, |uses| {
+                (Level::new(1.0).0, uses.0.clone())
+            })
+        };
+        session.patch(compared()).unwrap();
+        panics((compared(), later()).into_patch());
+        session.patch(play(2.0)).unwrap();
+        assert_eq!(heard(&mut offline), 2.0, "the session goes on");
+    });
+}
+
+#[test]
+fn what_a_function_of_a_wire_holds_may_use_the_session_when_it_is_dropped() {
+    without_deadlock(|| {
+        let (session, _offline) = session();
+        let (sent, done) = std::sync::mpsc::channel();
+        let modulated = |from| {
+            let held = PatchesOnDrop(session.clone(), sent.clone());
+            let level = level(1).param(move |level| {
+                let _ = &held;
+                &level.level
+            });
+            (level_node(1, 1.0), level_node(2, 1.0), wire(from, level))
+        };
+        session.patch(modulated(level(2))).unwrap();
+        assert!(session.patch(modulated(level(9))).is_err());
+        // A circle, which is found last.
+        assert!(session.patch(modulated(level(1))).is_err());
+        assert_eq!(done.try_iter().count(), 3);
+    });
+}
+
 /// Dropped inside a patch, it must find nothing locked.
 #[test]
 fn old_controls_may_use_the_session_when_they_are_dropped() {

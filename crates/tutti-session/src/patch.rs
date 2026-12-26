@@ -25,7 +25,8 @@ pub struct Patch<Id = u32> {
 
 pub(crate) struct NodePart<Id> {
     pub(crate) id: Id,
-    pub(crate) settings: Box<dyn Settings>,
+    /// Leaves with the node that is built from them.
+    pub(crate) settings: Option<Box<dyn Settings>>,
     /// Takes the settings above.
     pub(crate) build: BuildNode,
 }
@@ -41,7 +42,7 @@ pub(crate) struct Built {
     pub(crate) add: AddNode,
 }
 
-type BuildNode = Box<dyn FnOnce(&dyn Settings) -> Built + Send>;
+type BuildNode = Box<dyn Fn(&dyn Settings) -> Built + Send>;
 
 pub(crate) type AddNode =
     Box<dyn FnOnce(&mut Graph<f32>, NodeKey) -> Result<Declaration, PrepareError>>;
@@ -98,7 +99,7 @@ pub(crate) type AddNode =
 /// The session calls `build`, and compares the settings, while it makes the patch. They may read the
 /// session, but must not call [`patch`](crate::Session::patch), which would wait for itself. The same
 /// is true of the node's `prepare`, and of what runs when the node is dropped. What runs when its controls
-/// or its settings are dropped may do both.
+/// or its settings are dropped may do both. If `build` panics, so does `patch`, and nothing changes.
 pub fn node<C, Id, S, N, F>(key: Key<C, Id>, settings: S, build: F) -> Patch<Id>
 where
     C: Controls + Any + Send + Sync,
@@ -136,7 +137,7 @@ where
     Patch {
         nodes: vec![NodePart {
             id: key.id().clone(),
-            settings: Box::new(settings),
+            settings: Some(Box::new(settings)),
             build,
         }],
         ..Patch::new()
