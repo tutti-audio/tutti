@@ -112,7 +112,7 @@
 //!
 //! * [`Applied`] tells when a change is heard. It is a future, and it can also be waited for.
 //! * [`Session::output_state`] says whether a sound card plays, and [`Session::events`] reports
-//!   when one starts to play or is lost, one by one or as a stream for async code.
+//!   when one starts to play or is lost. Async code can read them as a stream.
 //!
 //! To choose where it plays:
 //!

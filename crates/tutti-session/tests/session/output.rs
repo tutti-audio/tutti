@@ -917,10 +917,15 @@ fn the_events_are_a_stream_that_ends_with_the_session() {
     test.poll();
     assert_eq!(wakes.load(Ordering::Relaxed), 1);
     assert_eq!(events.size_hint(), (1, None));
+    let event = events.poll_next(&mut context);
+    assert!(matches!(event, Poll::Ready(Some(Event::OutputNotice(_)))));
+    assert!(events.poll_next(&mut context).is_pending());
+
     drop(test);
-    assert_eq!(events.size_hint(), (1, Some(1)));
-    let rest: Vec<Event> = futures_lite::future::block_on(events.collect());
-    assert!(matches!(rest[..], [Event::OutputNotice(_)]), "{rest:?}");
+    assert_eq!(wakes.load(Ordering::Relaxed), 2);
+    assert_eq!(events.size_hint(), (0, Some(0)));
+    assert_eq!(events.poll_next(&mut context), Poll::Ready(None));
+    assert_eq!(events.poll_next(&mut context), Poll::Ready(None));
 }
 
 /// The thread of the session does what the other tests do by hand.

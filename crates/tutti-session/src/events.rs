@@ -20,7 +20,8 @@ use crate::completion::assert_can_wait;
 ///   draws.
 /// * [`wait`](Self::wait) blocks a thread until there is an event.
 /// * In async code, this is a [`Stream`]. The crate `futures-lite`, `futures-util` or
-///   `tokio-stream` has the methods for it, in a trait `StreamExt`.
+///   `tokio-stream` has the methods for it, in a trait `StreamExt`. No event is lost when the
+///   future of its `next` is dropped.
 ///
 /// ```
 /// use futures_lite::StreamExt;
