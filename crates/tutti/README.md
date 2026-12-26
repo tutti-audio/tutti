@@ -3,7 +3,7 @@
 A real-time audio engine for building DAWs in Rust.
 
 This crate is the one an app will depend on. It is being built again: it re-exports the crates below
-and `session`, which wires them together and so far renders offline.
+and `session`, which wires them together and plays them on a sound card.
 
 ```rust
 use tutti::timeline::tutti_music::MeterMap;

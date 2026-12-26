@@ -15,6 +15,8 @@ publish = false
 workspace = true
 
 [features]
+# Playing on a sound card. On Linux it needs the ALSA headers (`libasound2-dev`).
+cpal = ["dep:tutti-cpal"]
 # `Serialize` and `Deserialize` for the saved values, and for the types of the crates that this one
 # re-exports.
 serde = ["dep:serde", "tutti-param/serde", "tutti-timeline/serde"]
@@ -22,6 +24,8 @@ serde = ["dep:serde", "tutti-param/serde", "tutti-timeline/serde"]
 [dependencies]
 # `Publisher`, which the nodes read the transport from.
 arc-lend = { workspace = true }
+# The sound card.
+tutti-cpal = { workspace = true, optional = true }
 # The running graph: `Graph`, `Renderer`, and the nodes and wires a patch is made of.
 tutti-graph = { workspace = true }
 # `control_label`, which finds the input that moves a parameter.
@@ -35,9 +39,15 @@ tutti-timeline = { workspace = true }
 # The `Error` derive of the crate's errors.
 thiserror = { workspace = true }
 
+[[example]]
+name = "play"
+required-features = ["cpal"]
+
 [dev-dependencies]
 # A binary format that names what it holds.
 ciborium = { workspace = true }
+# The sound card of the tests is a `cpal::Device` over cpal's `custom` host.
+cpal = { version = "0.18.2", default-features = false, features = ["custom"] }
 # A binary and a text format, to save the values in.
 postcard = { workspace = true }
 serde_json = { workspace = true }

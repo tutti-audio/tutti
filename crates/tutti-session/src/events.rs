@@ -1,0 +1,177 @@
+use std::collections::VecDeque;
+use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
+use std::task::{Context, Poll, Waker};
+
+/// What a session reports, oldest first, from [`Session::events`](crate::Session::events).
+///
+/// Every call of `events` gives a list of its own, which starts empty. It keeps the last
+/// [`CAPACITY`](Self::CAPACITY) events: if the app reads too slowly, the oldest are
+/// [lost](Self::lost).
+pub struct Events<E>(Arc<Queue<E>>);
+
+struct Queue<E> {
+    state: Mutex<State<E>>,
+    arrived: Condvar,
+}
+
+struct State<E> {
+    events: VecDeque<E>,
+    lost: u64,
+    closed: bool,
+    waker: Option<Waker>,
+}
+
+impl<E> Queue<E> {
+    fn new(closed: bool) -> Self {
+        Self {
+            state: Mutex::new(State {
+                events: VecDeque::new(),
+                lost: 0,
+                closed,
+                waker: None,
+            }),
+            arrived: Condvar::new(),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State<E>> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn change(&self, change: impl FnOnce(&mut State<E>)) {
+        let mut state = self.lock();
+        change(&mut state);
+        let waker = state.waker.take();
+        // An executor may run the task inside `wake`, so the lock is released first.
+        drop(state);
+        self.arrived.notify_all();
+        if let Some(waker) = waker {
+            waker.wake();
+        }
+    }
+}
+
+impl<E> Events<E> {
+    /// The most events that wait to be read.
+    pub const CAPACITY: usize = 64;
+
+    /// Returns a future of the next event, or of `None` once the session is closed and all events are
+    /// read.
+    pub const fn next(&mut self) -> Next<'_, E> {
+        Next(self)
+    }
+
+    /// Blocks until there is an event and returns it, or `None` once the session is closed and all
+    /// events are read.
+    pub fn wait(&mut self) -> Option<E> {
+        let state = self.0.lock();
+        let is_waiting = |state: &mut State<E>| state.events.is_empty() && !state.closed;
+        let state = self.0.arrived.wait_while(state, is_waiting);
+        let mut state = state.unwrap_or_else(PoisonError::into_inner);
+        state.events.pop_front()
+    }
+
+    /// Returns the next event if there is one now, for example once for every frame of a user
+    /// interface.
+    pub fn try_next(&mut self) -> Option<E> {
+        self.0.lock().events.pop_front()
+    }
+
+    /// Returns whether no more events will come. Those that came before can still be read.
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        self.0.lock().closed
+    }
+
+    /// Returns how many events were lost because they were not read in time.
+    #[must_use]
+    pub fn lost(&self) -> u64 {
+        self.0.lock().lost
+    }
+}
+
+impl<E> fmt::Debug for Events<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let state = self.0.lock();
+        f.debug_struct("Events")
+            .field("len", &state.events.len())
+            .field("lost", &state.lost)
+            .field("is_closed", &state.closed)
+            .finish()
+    }
+}
+
+/// The future of [`Events::next`]. No event is lost when it is dropped.
+#[must_use = "a future does nothing until it is awaited"]
+pub struct Next<'a, E>(&'a mut Events<E>);
+
+impl<E> Future for Next<'_, E> {
+    type Output = Option<E>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<E>> {
+        let mut state = self.0.0.lock();
+        if let Some(event) = state.events.pop_front() {
+            return Poll::Ready(Some(event));
+        }
+        if state.closed {
+            return Poll::Ready(None);
+        }
+        state.waker = Some(cx.waker().clone());
+        Poll::Pending
+    }
+}
+
+impl<E> fmt::Debug for Next<'_, E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Next").field(&self.0).finish()
+    }
+}
+
+/// The session's end: one queue for each [`Events`]. `None` once it is closed.
+pub(crate) struct Listeners<E>(Mutex<Option<Vec<Weak<Queue<E>>>>>);
+
+impl<E: Clone> Listeners<E> {
+    pub(crate) const fn new() -> Self {
+        Self(Mutex::new(Some(Vec::new())))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<Vec<Weak<Queue<E>>>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn listen(&self) -> Events<E> {
+        let mut queues = self.lock();
+        let queue = Arc::new(Queue::new(queues.is_none()));
+        if let Some(queues) = &mut *queues {
+            queues.push(Arc::downgrade(&queue));
+        }
+        Events(queue)
+    }
+
+    pub(crate) fn send(&self, event: &E) {
+        let mut queues = self.lock();
+        let Some(all) = &mut *queues else { return };
+        all.retain(|queue| queue.strong_count() > 0);
+        let all: Vec<_> = all.iter().filter_map(Weak::upgrade).collect();
+        drop(queues);
+        for queue in all {
+            queue.change(|state| {
+                if state.events.len() == Events::<E>::CAPACITY {
+                    state.events.pop_front();
+                    state.lost += 1;
+                }
+                state.events.push_back(event.clone());
+            });
+        }
+    }
+
+    pub(crate) fn close(&self) {
+        let queues = self.lock().take();
+        for queue in queues.iter().flatten().filter_map(Weak::upgrade) {
+            queue.change(|state| state.closed = true);
+        }
+    }
+}

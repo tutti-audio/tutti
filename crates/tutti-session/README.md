@@ -51,6 +51,9 @@ offline.render(Samples::new(48_000), |block| {
   (feature `serde`). As a part of a patch it sets them again.
 - **`transport`** plays, stops and seeks on exact frames. Nodes that follow the song take its
   `source()`.
+- **`start()`** in place of `offline()` plays on a sound card (feature `cpal`), as in
+  `examples/play.rs`. When the device is lost, the session goes on with the next one. The app can say
+  which one with `Builder::output`, and `events()` tells what happens.
 - **Nothing waits for the audio thread.** `patch` returns an `Applied`, a future that needs no
   runtime. It tells when the change is heard, and can be ignored.
 
