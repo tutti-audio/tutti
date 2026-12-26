@@ -20,6 +20,8 @@ cpal = ["dep:tutti-cpal"]
 # `Serialize` and `Deserialize` for the saved values and `OutputConfig`, and for the types of these
 # crates.
 serde = ["dep:serde", "tutti-audio-device/serde", "tutti-param/serde", "tutti-timeline/serde"]
+# Playing in a web page, with `cpal`.
+wasm-bindgen = ["tutti-cpal?/wasm-bindgen", "dep:js-sys", "dep:wasm-bindgen-futures"]
 
 [dependencies]
 # `Stream`, which async code reads the events with. The standard library has no stable one.
@@ -51,9 +53,19 @@ tutti-timeline = { workspace = true }
 # The `Error` derive of the crate's errors.
 thiserror = { workspace = true }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# The timer of a web page.
+js-sys = { workspace = true, optional = true }
+# Runs a future in a web page.
+wasm-bindgen-futures = { workspace = true, optional = true }
+
 [[example]]
 name = "play"
 required-features = ["cpal"]
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+# The tests in a browser.
+wasm-bindgen-test = { workspace = true }
 
 [dev-dependencies]
 # `StreamExt`, to read the events as an app does.

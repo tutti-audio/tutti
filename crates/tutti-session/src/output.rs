@@ -274,10 +274,6 @@ pub(crate) fn sort_devices<D>(
 /// What a session plays on now, from [`Session::output_state`](crate::Session::output_state).
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "there is one for each session, and a box would be in the way of matching"
-)]
 pub enum OutputState {
     /// The session renders [offline](crate::SessionBuilder::offline), and plays on no device.
     Offline,
@@ -286,6 +282,18 @@ pub enum OutputState {
     /// The next device can begin with an older patch for one block, before the last one. That
     /// happens if the older one was on its way to the audio thread when the last one was made.
     Opening,
+    /// A web page may not play before the user has clicked on it or pressed a key. The first frame
+    /// is heard then.
+    ///
+    /// It is also so for a moment whenever a page opens a device. The other systems never wait.
+    #[non_exhaustive]
+    WaitingForUser {
+        /// The device that will play. If its sample rate is not the session's, the sound is
+        /// converted.
+        device: OpenDevice,
+        /// Whether it plays in place of the one that [`OutputConfig::device`] chose.
+        is_fallback: bool,
+    },
     /// The session plays.
     #[non_exhaustive]
     Running {
@@ -317,6 +325,18 @@ pub enum OutputState {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Event<Id = u32> {
+    /// The browser holds the sound back until the user clicks on the page or presses a key. Show
+    /// something to click on. [`OutputRunning`](Self::OutputRunning) follows.
+    ///
+    /// It also comes for a moment whenever a page opens a device. The other systems never wait.
+    #[non_exhaustive]
+    OutputWaitingForUser {
+        /// The device that will play. If its sample rate is not the session's, the sound is
+        /// converted.
+        device: OpenDevice,
+        /// Whether it plays in place of the one that [`OutputConfig::device`] chose.
+        is_fallback: bool,
+    },
     /// The session plays on a device from now on: the first one, the next after a loss, or a better
     /// one.
     #[non_exhaustive]

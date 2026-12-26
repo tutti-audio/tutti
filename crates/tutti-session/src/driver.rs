@@ -27,7 +27,8 @@ const IDLE_INTERVAL: Duration = Duration::from_millis(50);
 ///
 /// When it is dropped, the sound stops and the session is closed.
 ///
-/// A driver does not work on the web yet, where a device never gives back what it plays.
+/// In a web page, [`poll`](Self::poll) it from a timer and also from the function that handles a
+/// click: some browsers let a page play only then. `start` does the first by itself.
 ///
 /// # Examples
 ///
@@ -86,6 +87,8 @@ impl<Id: NodeId> Driver<Id> {
     /// Runs until the last [`Session`](crate::Session) is dropped, or the sound can never come
     /// back.
     ///
+    /// It needs a thread that can wait, which a web page does not have.
+    ///
     /// See the [type's example](Self#examples).
     pub fn run(mut self) {
         self.session_state
@@ -133,6 +136,7 @@ impl<Id: NodeId> Driver<Id> {
         while let Some(event) = self.connection.next_event() {
             self.handle_event(event);
         }
+        self.update_waiting();
         let state = self.session_state.output.state();
         if matches!(state, OutputState::Ended { .. }) {
             return None;
@@ -187,15 +191,7 @@ impl<Id: NodeId> Driver<Id> {
 
     fn handle_event(&self, event: ConnectionEvent) {
         match event {
-            ConnectionEvent::Running => {
-                if let Some(device) = self.connection.device().cloned() {
-                    let is_fallback = lock(&self.config).is_fallback(&device);
-                    self.send_event(Event::OutputRunning {
-                        device,
-                        is_fallback,
-                    });
-                }
-            }
+            ConnectionEvent::Running => self.report_running(),
             ConnectionEvent::NotOpened { name, id, error } => {
                 self.send_event(Event::OutputNotOpened { name, id, error });
             }
@@ -211,6 +207,35 @@ impl<Id: NodeId> Driver<Id> {
         }
     }
 
+    /// Tells the app that the device plays, or that the browser waits for the user.
+    fn report_running(&self) {
+        let Some(device) = self.connection.device().cloned() else {
+            return;
+        };
+        let is_fallback = lock(&self.config).is_fallback(&device);
+        self.send_event(if self.connection.is_waiting_for_user() {
+            Event::OutputWaitingForUser {
+                device,
+                is_fallback,
+            }
+        } else {
+            Event::OutputRunning {
+                device,
+                is_fallback,
+            }
+        });
+    }
+
+    /// Tells the app when the browser no longer waits for the user.
+    fn update_waiting(&self) {
+        let state = self.session_state.output.state();
+        if matches!(state, OutputState::WaitingForUser { .. })
+            && !self.connection.is_waiting_for_user()
+        {
+            self.report_running();
+        }
+    }
+
     /// Tells the app what happened, and changes the state with it.
     fn send_event(&self, event: Event<Id>) {
         let state = match event.clone() {
@@ -218,6 +243,13 @@ impl<Id: NodeId> Driver<Id> {
                 device,
                 is_fallback,
             } => Some(OutputState::Running {
+                device,
+                is_fallback,
+            }),
+            Event::OutputWaitingForUser {
+                device,
+                is_fallback,
+            } => Some(OutputState::WaitingForUser {
                 device,
                 is_fallback,
             }),

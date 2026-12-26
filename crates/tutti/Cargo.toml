@@ -37,6 +37,8 @@ nodes = [
     "dep:tutti-nodes-spectral",
     "dep:tutti-nodes-synthesis",
 ]
+# Playing in a web page, with `cpal`.
+wasm-bindgen = ["tutti-session/wasm-bindgen"]
 # Saving and loading with serde, for the types of all crates here.
 serde = [
     "tutti-buffers/serde",

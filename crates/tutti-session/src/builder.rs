@@ -247,6 +247,10 @@ impl SessionBuilder {
     /// It does not wait for the sound card. If there is none, the session goes on looking for one:
     /// see [`Session::output_state`] and [`Session::events`].
     ///
+    /// In a web page, which has no threads, the session is kept running by a timer of the page.
+    /// This needs the feature `wasm-bindgen`. [In a web page](crate#in-a-web-page) says when to
+    /// call it.
+    ///
     /// [`output`](Self::output) has an example.
     ///
     /// # Errors
@@ -254,6 +258,9 @@ impl SessionBuilder {
     /// [`StartError`], if a thread cannot be started.
     pub fn start<Id: NodeId>(self) -> Result<Session<Id>, StartError> {
         let (session, driver) = self.build()?;
+        #[cfg(all(target_arch = "wasm32", feature = "wasm-bindgen"))]
+        crate::web::run_in_page(driver);
+        #[cfg(not(all(target_arch = "wasm32", feature = "wasm-bindgen")))]
         std::thread::Builder::new()
             .name("tutti-session".to_owned())
             .spawn(|| driver.run())
