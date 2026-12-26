@@ -21,8 +21,9 @@ that chaos with Rust's expressive type system.
 
 ## Status
 
-tutti is being put together again from smaller crates, and **this repository is not usable as an
-engine yet**. Each part has a repository of its own:
+tutti is being put together again from smaller crates, and **is not finished**: it plays oscillators,
+filters and effects on a sound card, but no clips, notes or plugins yet. [`tutti`](crates/tutti) has
+a first example. Each part has a repository of its own:
 
 | Part | Repositories |
 |---|---|
