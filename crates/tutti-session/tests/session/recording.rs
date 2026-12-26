@@ -410,6 +410,97 @@ fn sound_that_is_lost_at_the_end_is_silence_too() {
     }
 }
 
+/// The graph does not wait for a node that is not heard, so its sound comes after the beat was
+/// followed.
+#[test]
+fn a_node_with_latency_that_is_not_heard_is_recorded() {
+    for latency in [100, 1_000, 10_000] {
+        let (session, mut offline) = session();
+        let source = session.transport().source();
+        let patch = (beats(source), delay_node(latency), wire(BEATS, DELAY));
+        session.patch(patch).unwrap();
+        // The sound of the node is as far behind, and there is nothing before frame 0.
+        render(&mut offline, latency);
+        let mut one_beat = session.record(DELAY, beat(1.0)..beat(2.0)).unwrap();
+        let mut open = session.record(DELAY, ..).unwrap();
+        session.transport().play(At::NextBlock).unwrap();
+        let (mut one_beat_samples, mut open_samples) = (Vec::new(), Vec::new());
+        for _ in 0..200 {
+            render(&mut offline, 512);
+            one_beat_samples.append(&mut read_all(&mut one_beat));
+            open_samples.append(&mut read_all(&mut open));
+        }
+        assert_eq!(one_beat_samples.len(), BEAT_FRAMES);
+        assert_beats(&one_beat_samples, 1.0);
+        assert_eq!(open_samples.len(), 200 * 512 - latency);
+        assert_beats(&open_samples, 0.0);
+        assert_eq!((one_beat.losses().lost, open.losses().lost), (0, 0));
+    }
+}
+
+/// Five seconds, of which the queue keeps four. What comes later is read in time.
+#[test]
+fn a_node_that_is_not_heard_loses_sound_only_once() {
+    let (session, mut offline) = session();
+    let source = session.transport().source();
+    let patch = (beats(source), delay_node(1_000), wire(BEATS, DELAY));
+    session.patch(patch).unwrap();
+    let mut recording = session.record(DELAY, beat(1.0)..beat(14.0)).unwrap();
+    session.transport().play(At::NextBlock).unwrap();
+    render(&mut offline, 11 * BEAT_FRAMES);
+    let mut samples = read_all(&mut recording);
+    for _ in 0..200 {
+        render(&mut offline, 512);
+        samples.append(&mut read_all(&mut recording));
+    }
+    assert_eq!(samples.len(), 13 * BEAT_FRAMES);
+    let silent = samples.iter().filter(|sample| **sample == 0.0).count();
+    assert_eq!(recording.losses().lost, silent as u64);
+    assert!((1..=2 * BEAT_FRAMES).contains(&silent), "{silent}");
+    assert_beats(&samples[11 * BEAT_FRAMES..], 12.0);
+}
+
+/// The session connects the recording at the next poll, when the song has moved on already.
+#[test]
+fn an_open_recording_starts_after_a_jump_that_came_too_soon() {
+    let device = TestDevice::new("speakers");
+    let plugged_in = device.clone();
+    let builder = Session::builder().speakers(ChannelMap::MONO);
+    let builder = builder.output_devices(move || [plugged_in.clone()]);
+    let (session, mut driver) = builder.build::<TestId>().unwrap();
+    let source = session.transport().source();
+    session
+        .patch((beats(source), wire(BEATS, Speakers)))
+        .unwrap();
+    let mut now = Instant::now();
+    let mut play = |polls| {
+        for _ in 0..polls {
+            driver.poll(now).unwrap();
+            now += Duration::from_millis(1);
+        }
+        device.render(512).unwrap();
+    };
+    play(3);
+    play(3);
+    let mut recording = session.record(BEATS, ..).unwrap();
+    session.transport().play(At::NextBlock).unwrap();
+    play(0);
+    session.transport().seek(beat(5.0), At::NextBlock).unwrap();
+    for _ in 0..3 {
+        play(0);
+    }
+    for _ in 0..8 {
+        play(3);
+    }
+    play(3);
+    let samples = read_all(&mut recording);
+    assert!(!recording.is_finished());
+    assert!(samples.len() > 512, "{}", samples.len());
+    assert!(samples[0] > 5.0);
+    assert_beats(&samples, f64::from(samples[0]));
+    assert_eq!(recording.losses().lost, 0);
+}
+
 /// The nodes go on 1,000 frames ahead of what they had rendered.
 #[test]
 fn what_a_patch_adds_to_the_latency_is_silence() {

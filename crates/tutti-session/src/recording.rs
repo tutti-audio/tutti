@@ -46,7 +46,8 @@ const QUEUE_SECONDS: usize = 4;
 /// * The start, if the song reaches it before the session has connected the recording. That takes
 ///   until the next poll of the [`Driver`](crate::Driver), and as long as the latency of the graph.
 ///   With `..` the recording starts that much later instead.
-/// * As many frames as a patch adds to the latency of the graph while the song plays.
+/// * As many frames as a patch adds to the latency between the node and the speakers while the song
+///   plays.
 ///
 /// # When it ends
 ///
@@ -131,7 +132,10 @@ impl Stream for Recording {
             ReadResult::Ended => Poll::Ready(None),
             ReadResult::Waiting => {
                 assert_can_wait();
-                state.waker = Some(cx.waker().clone());
+                let old_waker = state.waker.replace(cx.waker().clone());
+                // As in `drop`.
+                drop(state);
+                drop(old_waker);
                 Poll::Pending
             }
         }
@@ -226,6 +230,7 @@ impl ActiveRecording {
             end: None,
             followed: Frame::ZERO,
             tap: reader,
+            dropped_before: 0,
             pulled: PulledSound::new(spec.channels.channels()),
             next: None,
             lost: 0,
@@ -287,6 +292,8 @@ struct RecordingState {
     /// What was played before this frame is known.
     followed: Frame,
     tap: AudioTapReader<f32>,
+    /// How many of the frames that the tap has dropped are before the pulled sound.
+    dropped_before: u64,
     pulled: PulledSound,
     /// The frame that the app gets next, once it is known where to start.
     next: Option<Frame>,
@@ -387,7 +394,7 @@ impl RecordingState {
                 Some(beat) => start_after_span
                     .filter(|frame| *frame == frames.start && !has_jumped)
                     .or_else(|| find_beat(beat, frames.start)),
-                None => self.find_first_sound(transport, since.max(frames.start), frames.end),
+                None => self.find_open_start(transport, since.max(frames.start), frames.end),
             };
             if found == Some(frames.end) {
                 self.start_after_span = found;
@@ -416,22 +423,11 @@ impl RecordingState {
         };
     }
 
-    /// Returns the first of `from..end` that the tap has and that is before the end beat. If the
-    /// song plays already, the tap comes a little later than the recording.
-    fn find_first_sound(
-        &mut self,
-        transport: &Transport,
-        from: Frame,
-        end: Frame,
-    ) -> Option<Frame> {
-        self.skip_to(from);
-        if self.pulled.unread.is_empty() {
-            return None;
-        }
-        let first = self.pulled.start();
+    /// Returns the first of `from..end` that is before the end beat.
+    fn find_open_start(&self, transport: &Transport, from: Frame, end: Frame) -> Option<Frame> {
         // Past the end beat, only a jump leads to a place before it.
-        let jumped = transport.jumps_between(first + Samples::new(1), end);
-        let mut candidates = std::iter::once(first).chain(jumped.frames().iter().copied());
+        let jumped = transport.jumps_between(from + Samples::new(1), end);
+        let mut candidates = std::iter::once(from).chain(jumped.frames().iter().copied());
         candidates.find(|frame| {
             let beat = transport.position_at(*frame).beat;
             *frame < end && self.beats.end.is_none_or(|end| beat < end)
@@ -443,9 +439,15 @@ impl RecordingState {
         if self.is_finished {
             return NextSound::Ended;
         }
-        self.next = self.next.or(self.start);
         // Nothing before a frame that is followed can become the start any more.
-        self.skip_to(self.next.unwrap_or(self.followed));
+        let first_needed = self.next.or(self.start);
+        self.skip_to(first_needed.unwrap_or(self.followed));
+        if self.next.is_none() {
+            self.next = match self.beats.start {
+                Some(_) => self.start,
+                None => self.find_first_sound(),
+            };
+        }
         let nothing = if self.is_closed {
             NextSound::Ended
         } else {
@@ -464,18 +466,40 @@ impl RecordingState {
             .get()
             .saturating_sub(next.get());
         let readable = usize::try_from(readable).unwrap_or(usize::MAX);
-        let missing = if self.pulled.unread.is_empty() {
-            // All that was played is in the tap by now, so it does not come any more.
-            usize::MAX
+        let next_sound = if self.pulled.unread.is_empty() {
+            // The tap has dropped so much since the last sound. If it has dropped nothing, the
+            // sound is still to come.
+            let dropped = self.tap.losses().lost.saturating_sub(self.dropped_before);
+            self.pulled.start() + Samples::new(usize::try_from(dropped).unwrap_or(usize::MAX))
         } else {
-            let missing = self.pulled.start().get().saturating_sub(next.get());
-            usize::try_from(missing).unwrap_or(usize::MAX)
+            self.pulled.start()
         };
+        let missing = next_sound.get().saturating_sub(next.get());
+        let missing = usize::try_from(missing).unwrap_or(usize::MAX);
+        if missing == 0 && self.pulled.unread.is_empty() {
+            return nothing;
+        }
         match (readable, missing) {
             (0, _) => nothing,
             (_, 0) => NextSound::Pulled(readable.min(self.pulled.unread.len())),
             _ => NextSound::Lost(readable.min(missing).min(BLOCK_LENGTH.get())),
         }
+    }
+
+    /// Returns the first frame that the tap has, for a recording that starts with the song. If the
+    /// song plays already, the tap comes a little later than the recording.
+    fn find_first_sound(&mut self) -> Option<Frame> {
+        self.start?;
+        if self.pulled.unread.is_empty() {
+            return None;
+        }
+        let first = self.pulled.start();
+        if self.end.is_some_and(|end| end <= first) {
+            // The song stopped or jumped before there was a tap, so it starts with what comes then.
+            (self.start, self.end) = (None, None);
+            return None;
+        }
+        Some(first)
     }
 
     /// Drops the sound before `frame`, and pulls what comes then.
@@ -488,6 +512,9 @@ impl RecordingState {
             let Pull::Ready(span) = self.tap.pull(self.pulled.buffer.as_planes_mut()) else {
                 return;
             };
+            let gap = span.gap.get() as u64;
+            let dropped = self.tap.losses().lost.saturating_sub(self.dropped_before);
+            self.dropped_before += gap.min(dropped);
             self.pulled.buffer_start = span.start;
             self.pulled.unread = 0..span.frames.get();
         }
