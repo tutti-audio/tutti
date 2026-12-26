@@ -62,7 +62,7 @@ mod serde_impls;
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Clone, Debug, PartialEq)]
-pub struct Values<Id>(BTreeMap<Id, NodeValues>);
+pub struct Values<Id = u32>(BTreeMap<Id, NodeValues>);
 
 impl<Id> Values<Id> {
     /// Creates an empty map.

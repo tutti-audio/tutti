@@ -5,7 +5,7 @@ use tutti_graph::{Frame, Planes, Renderer, Samples};
 
 use crate::session::Shared;
 
-/// The sound of a session that plays on no device, from [`Builder::offline`](crate::Builder::offline).
+/// The sound of a session that plays on no device, from [`SessionBuilder::offline`](crate::SessionBuilder::offline).
 ///
 /// When it is dropped, the session is closed.
 pub struct Offline<Id> {

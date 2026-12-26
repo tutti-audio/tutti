@@ -36,6 +36,7 @@ tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "b5fee
 tutti-nodes-control = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "55d4a54fe232dd957f8c066c914187ef6888b04e", version = "0.1.0" }
 tutti-nodes-filter = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "55d4a54fe232dd957f8c066c914187ef6888b04e", version = "0.1.0" }
 tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "55d4a54fe232dd957f8c066c914187ef6888b04e", version = "0.1.0" }
+tutti-nodes-spatial = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "55d4a54fe232dd957f8c066c914187ef6888b04e", version = "0.1.0" }
 tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39", version = "0.1.0" }
 tutti-rt-panic = { git = "https://github.com/tutti-audio/tutti-rt", rev = "ce1b7eaa24a8c130eb4c9379bbd4d802224ac524", version = "0.1.0" }
 tutti-timeline = { git = "https://github.com/tutti-audio/tutti-timeline", rev = "9027dad5e31b24e0115b7cdd856f9aad2238b9a4", version = "0.1.0" }

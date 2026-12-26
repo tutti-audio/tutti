@@ -10,12 +10,14 @@ use tutti_cpal::cpal::{
     self, BufferSize, SampleFormat, StreamConfig, SupportedBufferSize, SupportedStreamConfig,
     SupportedStreamConfigRange,
 };
+use tutti_cpal::tutti_buffers::ChannelCount;
 use tutti_cpal::{OpenErrorKind, Output, Routing, is_supported};
-use tutti_graph::{NodeKey, Renderer, SampleRate, Samples};
+use tutti_graph::{Renderer, SampleRate, Samples};
 
 use crate::events::Listeners;
+use crate::speakers::SpeakerOutput;
 
-/// The sound card that a session plays on, and how, for [`Builder::output`](crate::Builder::output).
+/// The sound card that a session plays on, and how, for [`SessionBuilder::output`](crate::SessionBuilder::output).
 ///
 /// The device plays at the session's sample rate if it can. If it cannot, it plays at its own rate and
 /// the sound is converted. That takes a little work, delays it by about 130 frames of the lower rate
@@ -26,7 +28,7 @@ use crate::events::Listeners;
 #[derive(Clone, Debug)]
 pub struct OutputConfig {
     device: cpal::Device,
-    buffer: Option<Samples>,
+    buffer_size: Option<Samples>,
     /// Whether the device has to play at the session's sample rate.
     is_exact: bool,
 }
@@ -37,7 +39,7 @@ impl OutputConfig {
     pub const fn new(device: cpal::Device) -> Self {
         Self {
             device,
-            buffer: None,
+            buffer_size: None,
             is_exact: false,
         }
     }
@@ -57,8 +59,8 @@ impl OutputConfig {
     ///
     /// The device gets the closest size it says it supports, and its own if it refuses that.
     #[must_use]
-    pub const fn buffer(mut self, frames: Samples) -> Self {
-        self.buffer = Some(frames);
+    pub const fn buffer_size(mut self, frames: Samples) -> Self {
+        self.buffer_size = Some(frames);
         self
     }
 
@@ -72,16 +74,15 @@ impl OutputConfig {
         self
     }
 
-    /// Opens the device for `renderer`, without playing yet, and returns the rate at which it plays
-    /// too. An error leaves the renderer there.
+    /// Opens the device for `renderer`, without playing yet, and returns how it plays too. An error leaves the renderer there.
     pub(crate) fn open(
         &self,
         renderer: &mut Option<Renderer<f32>>,
-        speakers: &SpeakerChannels,
-    ) -> Result<(Output<f32>, SampleRate), OutputError> {
+        speakers: &[SpeakerOutput],
+    ) -> Result<(Output<f32>, SupportedStreamConfig), OutputError> {
         let graph = renderer.as_ref().expect("a renderer to play").config();
         let rate = graph.sample_rate();
-        let frames = self.buffer.unwrap_or(graph.max_block().samples());
+        let frames = self.buffer_size.unwrap_or(graph.max_block().samples());
         let supported = self.stream_config(rate)?;
         let sample_rate = sample_rate(supported.sample_rate());
         // At most as long as those of the session. A float too large for `u32` becomes its maximum.
@@ -100,7 +101,7 @@ impl OutputConfig {
             }
             opened => opened,
         };
-        opened.map(|output| (output, sample_rate))
+        opened.map(|output| (output, supported))
     }
 
     fn open_stream(
@@ -108,11 +109,11 @@ impl OutputConfig {
         supported: &SupportedStreamConfig,
         config: StreamConfig,
         renderer: &mut Option<Renderer<f32>>,
-        speakers: &SpeakerChannels,
+        speakers: &[SpeakerOutput],
     ) -> Result<Output<f32>, OutputError> {
         let taken = renderer.take().expect("a renderer to play");
         let rate = taken.config().sample_rate();
-        let routing = speakers.routing(config.channels);
+        let routing = routing(speakers, config.channels);
         let format = supported.sample_format();
         let opened = Output::open_resampled(&self.device, config, format, routing, taken);
         opened.map_err(|refused| {
@@ -165,8 +166,13 @@ impl OutputConfig {
         }
     }
 
-    pub(crate) fn device_name(&self) -> String {
-        self.device.to_string()
+    /// Returns the state of a session that plays on this device as `config` says.
+    pub(crate) fn playing(&self, config: &SupportedStreamConfig) -> OutputState {
+        OutputState::Playing {
+            device: self.device.to_string(),
+            sample_rate: sample_rate(config.sample_rate()),
+            channels: ChannelCount::from_count(config.channels()),
+        }
     }
 }
 
@@ -175,25 +181,23 @@ fn sample_rate(hertz: u32) -> SampleRate {
     SampleRate::new(f64::from(hertz.max(1))).expect("a rate above zero")
 }
 
-/// The output of the graph that plays on the device.
-pub(crate) struct SpeakerChannels {
-    pub(crate) key: NodeKey,
-    pub(crate) count: u16,
-}
-
-impl SpeakerChannels {
-    /// Returns which channel plays where on a device with `width` channels: mono on both front ones,
-    /// and everything else straight.
-    fn routing(&self, width: u16) -> Routing {
-        let routing = Routing::new();
-        if self.count == 1 {
-            return (0..width.min(2)).fold(routing, |routing, to| routing.connect(self.key, 0, to));
-        }
-        let channels = 0..width.min(self.count);
-        channels.fold(routing, |routing, channel| {
-            routing.connect(self.key, channel, channel)
-        })
+/// Returns what plays on a device with `width` channels: the output with the most channels that fit,
+/// straight, or mono on both front ones.
+fn routing(outputs: &[SpeakerOutput], width: u16) -> Routing {
+    let channels = usize::from(width);
+    let fits = outputs.iter().filter(|output| output.channels <= channels);
+    // Those of numbered channels have no other output, so only the first ones play.
+    let output = fits.max_by_key(|output| output.channels);
+    let output = output.unwrap_or(&outputs[0]);
+    let routing = Routing::new();
+    if output.channels == 1 {
+        return (0..width.min(2)).fold(routing, |routing, to| routing.connect(output.key, 0, to));
     }
+    (0..width)
+        .take(output.channels)
+        .fold(routing, |routing, channel| {
+            routing.connect(output.key, channel, channel)
+        })
 }
 
 /// Why a session does not play on a sound card.
@@ -203,7 +207,7 @@ pub enum OutputError {
     /// There is no output device, or the app gave none.
     #[error("there is no output device")]
     NoDevice,
-    /// The function given to [`Builder::output`](crate::Builder::output) panicked.
+    /// The function given to [`SessionBuilder::output`](crate::SessionBuilder::output) panicked.
     #[error("the function that chooses the output device panicked")]
     FindPanicked,
     /// The device cannot play at the sample rate of the session, and
@@ -263,7 +267,7 @@ impl From<tutti_cpal::StopError> for OutputError {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum OutputState {
-    /// The session renders [offline](crate::Builder::offline), and plays on no device.
+    /// The session renders [offline](crate::SessionBuilder::offline), and plays on no device.
     Offline,
     /// A device is being opened: the first one, or another one that the app asked for.
     Opening,
@@ -274,6 +278,9 @@ pub enum OutputState {
         device: String,
         /// The sample rate of the device. If it is not the session's, the sound is converted.
         sample_rate: SampleRate,
+        /// The channels of the device. If they are fewer than those of the speakers, the sound is mixed
+        /// down to stereo or mono.
+        channels: ChannelCount,
     },
     /// Nothing is heard. The session tries again every second, and goes on from where it was.
     /// A patch that was on its way to the lost device is heard first, for one block.
@@ -303,6 +310,9 @@ pub enum Event {
         device: String,
         /// The sample rate of the device. If it is not the session's, the sound is converted.
         sample_rate: SampleRate,
+        /// The channels of the device. If they are fewer than those of the speakers, the sound is mixed
+        /// down to stereo or mono.
+        channels: ChannelCount,
     },
     /// Nothing is heard. The session tries again every second, and goes on from where it was. This is
     /// reported again when the reason changes.
@@ -359,9 +369,11 @@ impl SharedOutput {
             OutputState::Playing {
                 device,
                 sample_rate,
+                channels,
             } => Some(Event::OutputOpened {
                 device,
                 sample_rate,
+                channels,
             }),
             OutputState::Lost { error } => Some(Event::OutputLost { error }),
             OutputState::Ended { error } => Some(Event::OutputEnded { error }),

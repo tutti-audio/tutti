@@ -13,7 +13,7 @@ pub trait NodeId: Clone + Ord + fmt::Debug + Send + Sync + 'static {}
 
 impl<Id: Clone + Ord + fmt::Debug + Send + Sync + 'static> NodeId for Id {}
 
-/// The key of a node: the app's own id, with the type `C` of the node's controls.
+/// The key of a node: the app's own id, a `u32` unless it says otherwise, with the type `C` of the node's controls.
 ///
 /// Because the key knows what it names, the compiler refuses a parameter that the node does not
 /// have, and a value of the wrong unit.
@@ -49,7 +49,7 @@ impl<Id: Clone + Ord + fmt::Debug + Send + Sync + 'static> NodeId for Id {}
 /// use tutti_nodes_oscillator::OscillatorControls;
 /// use tutti_session::Key;
 ///
-/// const TONE: Key<OscillatorControls, u32> = Key::new(1);
+/// const TONE: Key<OscillatorControls> = Key::new(1);
 /// let cutoff = TONE.param(|tone| &tone.cutoff);
 /// ```
 ///
@@ -61,10 +61,10 @@ impl<Id: Clone + Ord + fmt::Debug + Send + Sync + 'static> NodeId for Id {}
 /// use tutti_session::Key;
 /// use tutti_units::Db;
 ///
-/// const FILTER: Key<SvfControls, u32> = Key::new(1);
+/// const FILTER: Key<SvfControls> = Key::new(1);
 /// session.controls(FILTER).unwrap().cutoff.store(Db::new(3.0));
 /// ```
-pub struct Key<C, Id> {
+pub struct Key<C, Id = u32> {
     id: Id,
     controls: PhantomData<fn() -> C>,
 }

@@ -1,9 +1,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use tutti_graph::{
-    ChannelMap, Graph, GraphBuildError, MaxBlock, NodeKey, RenderMode, Renderer, SampleRate,
-};
+use tutti_graph::{ChannelMap, Graph, GraphBuildError, MaxBlock, RenderMode, Renderer, SampleRate};
 
 #[cfg(feature = "cpal")]
 use crate::driver::Driver;
@@ -11,16 +9,14 @@ use crate::key::NodeId;
 use crate::nodes::Nodes;
 use crate::offline::Offline;
 #[cfg(feature = "cpal")]
-use crate::output::{FindOutput, OutputConfig, OutputState, SpeakerChannels};
+use crate::output::{FindOutput, OutputConfig, OutputState};
 use crate::session::{Session, Shared};
-
-/// The output of the graph that the speakers play.
-const SPEAKERS: NodeKey = NodeKey::new(0);
+use crate::speakers::{SpeakerOutput, add_speakers};
 
 /// The settings of a [`Session`], from [`Session::builder`].
 #[derive(Clone)]
 #[must_use = "a builder does nothing until it makes a session"]
-pub struct Builder {
+pub struct SessionBuilder {
     sample_rate: SampleRate,
     max_block: MaxBlock,
     speakers: ChannelMap,
@@ -28,7 +24,18 @@ pub struct Builder {
     output: FindOutput,
 }
 
-impl Builder {
+/// What a session is made of.
+struct Parts<Id> {
+    shared: Arc<Shared<Id>>,
+    renderer: Renderer<f32>,
+    #[cfg_attr(
+        not(feature = "cpal"),
+        expect(dead_code, reason = "only a device needs them")
+    )]
+    outputs: Vec<SpeakerOutput>,
+}
+
+impl SessionBuilder {
     pub(crate) fn new() -> Self {
         let default = tutti_graph::RenderConfig::default();
         Self {
@@ -53,6 +60,8 @@ impl Builder {
     }
 
     /// Sets the channels of the [`Speakers`](crate::Speakers). The default is stereo.
+    ///
+    /// They need not be those of the device: on one with fewer channels, the sound is mixed down.
     pub fn speakers(mut self, channels: ChannelMap) -> Self {
         self.speakers = channels;
         self
@@ -65,32 +74,34 @@ impl Builder {
     ///
     /// [`GraphBuildError`], if the threads that render cannot be started.
     pub fn offline<Id: NodeId>(self) -> Result<(Session<Id>, Offline<Id>), GraphBuildError> {
-        let (shared, renderer) = self.shared(RenderMode::Offline)?;
+        let Parts {
+            shared, renderer, ..
+        } = self.shared(RenderMode::Offline)?;
         let offline = Offline::new(renderer, Arc::clone(&shared));
         Ok((Session::new(shared), offline))
     }
 
-    /// Creates the graph with its output, and what renders it.
-    fn shared<Id>(
-        &self,
-        mode: RenderMode,
-    ) -> Result<(Arc<Shared<Id>>, Renderer<f32>), GraphBuildError> {
+    /// Creates the graph with its outputs, and what renders it.
+    fn shared<Id>(&self, mode: RenderMode) -> Result<Parts<Id>, GraphBuildError> {
         let parts = Graph::builder()
             .sample_rate(self.sample_rate)
             .max_block(self.max_block)
             .mode(mode)
             .build()?;
         let mut graph = parts.graph;
-        let speakers = graph
-            .add_output(SPEAKERS, self.speakers)
-            .unwrap_or_else(|error| unreachable!("an empty graph has no key: {error}"));
-        let shared = Shared::new(graph, Nodes::new(speakers));
-        Ok((Arc::new(shared), parts.renderer))
+        let for_device = mode == RenderMode::Realtime;
+        let (inputs, outputs) = add_speakers(&mut graph, self.speakers, for_device);
+        let shared = Shared::new(graph, Nodes::new(inputs));
+        Ok(Parts {
+            shared: Arc::new(shared),
+            renderer: parts.renderer,
+            outputs,
+        })
     }
 }
 
 #[cfg(feature = "cpal")]
-impl Builder {
+impl SessionBuilder {
     /// Sets where the session plays. The default is [`OutputConfig::default_device`].
     ///
     /// The session calls `find` whenever it needs an output: at the start, when the device is lost, and
@@ -119,9 +130,10 @@ impl Builder {
     ///             Some(id) => cpal::default_host().device_by_id(id)?,
     ///             None => cpal::default_host().default_output_device()?,
     ///         };
-    ///         Some(OutputConfig::new(device).buffer(Samples::new(256)))
+    ///         Some(OutputConfig::new(device).buffer_size(Samples::new(256)))
     ///     })
-    ///     .start::<u32>()?;
+    ///     .start()?;
+    /// # session.patch(tutti_session::Patch::<u32>::new())?;
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn output(
@@ -158,20 +170,20 @@ impl Builder {
     ///
     /// [`GraphBuildError`], if the threads that render cannot be started.
     pub fn build<Id: NodeId>(self) -> Result<(Session<Id>, Driver<Id>), GraphBuildError> {
-        let (shared, renderer) = self.shared(RenderMode::Realtime)?;
+        let Parts {
+            shared,
+            renderer,
+            outputs,
+        } = self.shared(RenderMode::Realtime)?;
         shared.output.set_state(OutputState::Opening);
-        let speakers = SpeakerChannels {
-            key: SPEAKERS,
-            count: u16::try_from(self.speakers.channels().count()).unwrap_or(u16::MAX),
-        };
-        let driver = Driver::new(renderer, speakers, self.output, Arc::clone(&shared));
+        let driver = Driver::new(renderer, outputs, self.output, Arc::clone(&shared));
         Ok((Session::new(shared), driver))
     }
 }
 
-impl fmt::Debug for Builder {
+impl fmt::Debug for SessionBuilder {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Builder")
+        f.debug_struct("SessionBuilder")
             .field("sample_rate", &self.sample_rate)
             .field("max_block", &self.max_block)
             .field("speakers", &self.speakers)

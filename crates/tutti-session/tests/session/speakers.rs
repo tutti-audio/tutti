@@ -1,0 +1,100 @@
+//! What fits the speakers, and what does not.
+
+use tutti_buffers::{ChannelCount, SoundSystem};
+use tutti_nodes_filter::{Response, Svf, SvfControls};
+use tutti_session::tutti_graph::{ChannelMap, Samples};
+use tutti_session::{IntoPatch, Key, PatchError, Session, Speakers, node, wire};
+use tutti_units::{Hz, Q};
+
+use crate::support::{Part, level, level_node, numbers, numbers_node};
+
+const FILTER: Key<SvfControls, Part> = Key::new(Part::Other(20));
+
+/// Returns the last frame of a block on speakers with `channels`, or why `patch` is refused.
+fn frame(channels: ChannelMap, patch: impl IntoPatch<Part>) -> Result<Vec<f32>, PatchError<Part>> {
+    let builder = Session::builder().speakers(channels);
+    let (session, mut offline) = builder.offline().unwrap();
+    session.patch(patch)?;
+    let mut frame = Vec::new();
+    offline.render(Samples::new(64), |block| {
+        let channels = 0..block.channels().count();
+        frame.extend(channels.map(|channel| block.plane(channel)[63]));
+    });
+    Ok(frame)
+}
+
+fn refused(channels: ChannelMap, patch: impl IntoPatch<Part>) -> String {
+    let error = frame(channels, patch).unwrap_err();
+    assert!(matches!(error, PatchError::Channels { .. }));
+    error.to_string()
+}
+
+#[test]
+fn mono_plays_on_both_sides() {
+    let mono = || (level_node(1, 5.0), wire(level(1), Speakers));
+    assert_eq!(frame(ChannelMap::MONO, mono()).unwrap(), [5.0]);
+    assert_eq!(frame(ChannelMap::STEREO, mono()).unwrap(), [5.0, 5.0]);
+    let surround = SoundSystem::Surround51.into();
+    assert_eq!(
+        frame(surround, mono()).unwrap(),
+        [0.0, 0.0, 5.0, 0.0, 0.0, 0.0]
+    );
+}
+
+#[test]
+fn mono_and_stereo_are_summed() {
+    let both = (
+        (level_node(1, 5.0), level_node(2, 10.0)),
+        numbers_node(1, ChannelMap::STEREO),
+        (wire(level(1), Speakers), wire(level(2), Speakers)),
+        wire(numbers(1), Speakers),
+    );
+    assert_eq!(frame(ChannelMap::STEREO, both).unwrap(), [16.0, 17.0]);
+}
+
+/// Only mono is converted, and only to the speakers. Everything else could be a mistake.
+#[test]
+fn other_channels_are_refused() {
+    let play = |channels| (numbers_node(1, channels), wire(numbers(1), Speakers));
+    let surround = SoundSystem::Surround51.into();
+    assert_eq!(
+        refused(ChannelMap::STEREO, play(surround)),
+        "Other(1) has 6 channels, and the speakers have 2"
+    );
+    assert_eq!(
+        refused(ChannelMap::MONO, play(ChannelMap::STEREO)),
+        "Other(1) has 2 channels, and the speakers have 1"
+    );
+    // One channel that nothing says is mono.
+    let one = ChannelMap::Discrete(ChannelCount::MONO);
+    assert_eq!(
+        refused(ChannelMap::STEREO, play(one)),
+        "Other(1) has 1 channel, and the speakers have 2"
+    );
+    let numbered = ChannelMap::Discrete(ChannelCount::from_count(2));
+    let same_count = refused(ChannelMap::STEREO, play(numbered));
+    assert!(
+        same_count.starts_with("Other(1) has the channels "),
+        "{same_count}"
+    );
+    let mono = (level_node(1, 5.0), wire(level(1), Speakers));
+    assert_eq!(
+        refused(numbered, mono),
+        "Level(1) has 1 channel, and the speakers have 2"
+    );
+    let filter = node(FILTER, Response::LowPass, |response| {
+        Svf::new(
+            ChannelMap::STEREO,
+            *response,
+            Hz::new(300.0),
+            Q::BUTTERWORTH,
+        )
+    });
+    assert_eq!(
+        refused(
+            ChannelMap::STEREO,
+            (level_node(1, 5.0), filter, wire(level(1), FILTER))
+        ),
+        "Level(1) has 1 channel, and Other(20) takes 2"
+    );
+}

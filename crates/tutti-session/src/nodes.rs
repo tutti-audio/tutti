@@ -7,12 +7,13 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use tutti_graph::port::{AudioSink, AudioSource, PortLabel};
-use tutti_graph::{AudioInput, Declaration, EditError, Graph, NodeKey, Port, PrepareError, Wire};
+use tutti_graph::{ChannelMap, Declaration, EditError, Graph, NodeKey, Port, PrepareError, Wire};
 use tutti_nodes_control::control_label;
 use tutti_param::{Controls, NamedParam, ParamCell};
 
 use crate::key::NodeId;
 use crate::patch::{AddNode, NodePart, Patch, Settings, Source, TargetKind};
+use crate::speakers::{FIRST_FREE, SpeakerInputs};
 use crate::values::Values;
 
 /// Why a patch was refused. What sounded before goes on unchanged.
@@ -60,14 +61,48 @@ pub enum PatchError<Id: fmt::Debug> {
         /// The name of the parameter.
         param: String,
     },
-    /// The graph refused a wire: its ends have different channels, or it closes a circle.
-    #[error("the wire from {from:?} cannot be connected")]
-    Connect {
+    /// The ends of a wire have different channels. A node such as a pan, or the fold of
+    /// `tutti-nodes-spatial`, converts them.
+    ///
+    /// Only mono into the [`Speakers`](crate::Speakers) is converted without one.
+    #[error("{}", channels_message(from, output, to.as_ref(), input))]
+    Channels {
         /// The node where the wire starts.
         from: Id,
-        /// Why.
-        source: EditError,
+        /// The channels it has there.
+        output: Box<ChannelMap>,
+        /// The node where the wire ends, or `None` for the speakers.
+        to: Option<Id>,
+        /// The channels that the wire has to have there.
+        input: Box<ChannelMap>,
     },
+    /// A wire closes a circle. Sound can go in a circle only through a node with a delay for it.
+    #[error("the wire from {from:?} to {to:?} closes a circle")]
+    Circle {
+        /// The node where the wire starts.
+        from: Id,
+        /// The node where the wire ends.
+        to: Id,
+    },
+}
+
+fn channels_message<Id: fmt::Debug>(
+    from: &Id,
+    output: &ChannelMap,
+    to: Option<&Id>,
+    input: &ChannelMap,
+) -> String {
+    let to = to.map_or_else(
+        || "the speakers have".to_owned(),
+        |to| format!("{to:?} takes"),
+    );
+    let (has, takes) = (output.channels().count(), input.channels().count());
+    if has == takes {
+        // Such as stereo into numbered channels.
+        return format!("{from:?} has the channels {output:?}, and {to} {input:?}");
+    }
+    let plural = if has == 1 { "" } else { "s" };
+    format!("{from:?} has {has} channel{plural}, and {to} {takes}")
 }
 
 /// Controls of any type.
@@ -137,6 +172,9 @@ impl<Id: NodeId> Plan<Id> {
     }
 }
 
+/// The nodes where a wire starts and ends, or `None` for the speakers.
+type Ends<Id> = (Id, Option<Id>);
+
 /// The nodes that a patch took out of the graph, and the controls of those it put in.
 pub(crate) struct Changed<Id> {
     pub(crate) removed: BTreeMap<Id, Placed>,
@@ -147,17 +185,17 @@ pub(crate) struct Changed<Id> {
 pub(crate) struct Nodes<Id> {
     placed: BTreeMap<Id, Placed>,
     wires: BTreeSet<Wire>,
-    speakers: Port<AudioInput>,
+    speakers: SpeakerInputs,
     next: u64,
 }
 
 impl<Id> Nodes<Id> {
-    pub(crate) const fn new(speakers: Port<AudioInput>) -> Self {
+    pub(crate) const fn new(speakers: SpeakerInputs) -> Self {
         Self {
             placed: BTreeMap::new(),
             wires: BTreeSet::new(),
             speakers,
-            next: speakers.node.get() + 1,
+            next: FIRST_FREE,
         }
     }
 }
@@ -312,17 +350,22 @@ impl<Id: NodeId> Nodes<Id> {
         plan.placed.get(id).unwrap_or_else(|| &self.placed[id])
     }
 
-    /// Returns each wire between the ports of the graph, with the node it starts at.
-    fn find_ports(&self, plan: &Plan<Id>) -> Result<BTreeMap<Wire, Id>, PatchError<Id>> {
+    /// Returns each wire between the ports of the graph, with the nodes at its ends.
+    fn find_ports(&self, plan: &Plan<Id>) -> Result<BTreeMap<Wire, Ends<Id>>, PatchError<Id>> {
         let mut wires = BTreeMap::new();
         for PlannedWire { from, to } in &plan.wires {
-            let to = match to {
-                PlannedTarget::Speakers => self.speakers.to_end(),
-                PlannedTarget::Input(id, index) => input(id, *index, self.find(plan, id))?,
-                PlannedTarget::Param(id, cell) => param_input(id, cell, self.find(plan, id))?,
+            let (port, channels) = output(from, self.find(plan, &from.id))?;
+            let (to, id) = match to {
+                PlannedTarget::Speakers => (self.speakers.find(&channels), None),
+                PlannedTarget::Input(id, index) => {
+                    (input(id, *index, self.find(plan, id))?, Some(id))
+                }
+                PlannedTarget::Param(id, cell) => {
+                    (param_input(id, cell, self.find(plan, id))?, Some(id))
+                }
             };
-            let port = output(from, self.find(plan, &from.id))?;
-            wires.insert(Wire::audio(port, to), from.id.clone());
+            let ends = (from.id.clone(), id.cloned());
+            wires.insert(Wire::audio(port, to), ends);
         }
         Ok(wires)
     }
@@ -390,19 +433,19 @@ fn remove(graph: &mut Graph<f32>, placed: &Placed) {
 fn output<Id: NodeId>(
     from: &Source<Id>,
     placed: &Placed,
-) -> Result<Port<AudioSource>, PatchError<Id>> {
+) -> Result<(Port<AudioSource>, ChannelMap), PatchError<Id>> {
     let declaration = &placed.declaration;
     let both = declaration.audio_in_places().iter();
-    let both = both.map(|(port, _)| AudioSource::from(port));
+    let both = both.map(|(port, channels)| (AudioSource::from(port), *channels));
     let outputs = declaration.audio_outputs().iter();
-    let port = both
-        .chain(outputs.map(|(port, _)| port.into()))
+    let (port, channels) = both
+        .chain(outputs.map(|(port, channels)| (port.into(), *channels)))
         .nth(from.index)
         .ok_or_else(|| PatchError::MissingOutput {
             id: from.id.clone(),
             index: from.index,
         })?;
-    Ok(Port::new(placed.node, port))
+    Ok((Port::new(placed.node, port), channels))
 }
 
 /// Returns the audio input at `index`. An input with a label moves a parameter and is not counted.
@@ -450,7 +493,7 @@ fn param_input<Id: NodeId>(
 fn rewire<Id: NodeId>(
     graph: &mut Graph<f32>,
     old: &BTreeSet<Wire>,
-    new: &BTreeMap<Wire, Id>,
+    new: &BTreeMap<Wire, Ends<Id>>,
 ) -> Result<(), PatchError<Id>> {
     let disconnect = |graph: &mut Graph<f32>, wire| {
         graph.disconnect(wire).expect("both ends are in the graph");
@@ -461,17 +504,30 @@ fn rewire<Id: NodeId>(
     for wire in gone() {
         disconnect(graph, *wire);
     }
-    for (count, (wire, from)) in added().enumerate() {
-        if let Err(source) = graph.connect(*wire) {
+    for (count, (wire, (from, to))) in added().enumerate() {
+        if let Err(refused) = graph.connect(*wire) {
             for (wire, _) in added().take(count) {
                 disconnect(graph, *wire);
             }
             for wire in gone() {
                 graph.connect(*wire).expect("it was connected before");
             }
-            return Err(PatchError::Connect {
-                from: from.clone(),
-                source,
+            let from = from.clone();
+            return Err(match (refused, to.clone()) {
+                (
+                    EditError::ChannelMismatch {
+                        from: output,
+                        to: input,
+                    },
+                    to,
+                ) => PatchError::Channels {
+                    from,
+                    output,
+                    to,
+                    input,
+                },
+                (EditError::Cycle(_), Some(to)) => PatchError::Circle { from, to },
+                (error, _) => unreachable!("both ends are in the graph: {error}"),
             });
         }
     }

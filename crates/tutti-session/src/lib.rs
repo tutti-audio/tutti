@@ -15,17 +15,18 @@ mod offline;
 mod output;
 mod patch;
 mod session;
+mod speakers;
 mod transport;
 mod values;
 
 pub use applied::{Applied, ApplyError, ChangeResult};
-pub use builder::Builder;
+pub use builder::SessionBuilder;
 #[cfg(feature = "cpal")]
 pub use builder::StartError;
 #[cfg(feature = "cpal")]
 pub use driver::Driver;
 #[cfg(feature = "cpal")]
-pub use events::{Events, Next};
+pub use events::{Events, NextEvent};
 pub use key::{Key, NodeId};
 pub use nodes::PatchError;
 pub use offline::Offline;

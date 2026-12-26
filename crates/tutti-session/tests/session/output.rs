@@ -8,20 +8,18 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 
 use cpal::{BufferSize, ErrorKind};
-use tutti_session::tutti_graph::{
-    AudioOutput, ChannelMap, Declaration, Frame, Io, Node, PrepareContext, PrepareError, Processor,
-    SampleRate, Samples,
-};
+use tutti_buffers::{ChannelCount, SoundSystem};
+use tutti_session::tutti_graph::{ChannelMap, Frame, SampleRate, Samples};
 use tutti_session::tutti_timeline::{At, tutti_units::Beat};
 use tutti_session::web_time::Instant;
 use tutti_session::{
-    Applied, ApplyError, Builder, ChangeResult, Driver, Event, Events, Key, OutputConfig,
-    OutputError, OutputState, Session, Speakers, TransportControls, node, wire,
+    Applied, ApplyError, ChangeResult, Driver, Event, Events, OutputConfig, OutputError,
+    OutputState, Session, SessionBuilder, Speakers, TransportControls, node, wire,
 };
 use tutti_units::Gain;
 
 use crate::fake::Fake;
-use crate::support::{Level, NoControls, Part, level, level_node};
+use crate::support::{Level, Part, level, level_node, numbers, numbers_node};
 
 const SECOND: Duration = Duration::from_secs(1);
 
@@ -45,7 +43,7 @@ impl Rig {
 
     fn with(
         device: Option<&Fake>,
-        builder: Builder,
+        builder: SessionBuilder,
         config: fn(OutputConfig) -> OutputConfig,
     ) -> Self {
         let plugged = Arc::new(Mutex::new(device.cloned()));
@@ -430,9 +428,9 @@ fn the_buffer_is_as_close_as_the_device_allows() {
     };
     let speakers = Fake::new("speakers");
     assert_eq!(open(&speakers, |config| config), BufferSize::Fixed(512));
-    let small = open(&speakers, |config| config.buffer(Samples::new(1)));
+    let small = open(&speakers, |config| config.buffer_size(Samples::new(1)));
     assert_eq!(small, BufferSize::Fixed(64));
-    let large = open(&speakers, |config| config.buffer(Samples::new(9_999)));
+    let large = open(&speakers, |config| config.buffer_size(Samples::new(9_999)));
     assert_eq!(large, BufferSize::Fixed(1024));
     // 940.8 frames are 512 of the session. One of 941 could take 513.
     let fast = Fake::with("fast", vec![88_200], 2);
@@ -775,35 +773,63 @@ fn the_best_format_at_the_rate_is_opened() {
     assert!(events[0].contains("is not supported"), "{events:?}");
 }
 
+/// Opens a device with `width` channels for speakers with `channels`, which have the values 1, 2 and so
+/// on, and returns one frame of it.
+fn frame(channels: ChannelMap, width: u16) -> Vec<f32> {
+    let device = Fake::with("device", vec![48_000], width);
+    let builder = Session::builder().speakers(channels);
+    let mut rig = Rig::with(Some(&device), builder, |config| config);
+    let patch = (numbers_node(1, channels), wire(numbers(1), Speakers));
+    rig.session().patch(patch).unwrap();
+    rig.poll();
+    let state = rig.session().output_state();
+    let is_width = |found: ChannelCount| found.count() == usize::from(width);
+    assert!(matches!(state, OutputState::Playing { channels, .. } if is_width(channels)));
+    assert!(matches!(
+        rig.events()[..],
+        [Event::OutputOpened { channels, .. }] if is_width(channels)
+    ));
+    // Any block is the same.
+    device.ask(64);
+    device.ask(1)
+}
+
 /// Each channel of the speakers is one of the device.
 #[test]
-fn stereo_stays_stereo() {
-    struct Sides;
-    struct SidesProcessor(AudioOutput);
-    impl Node<f32> for Sides {
-        fn prepare(
-            &mut self,
-            _: &mut PrepareContext<'_>,
-        ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
-            let mut declaration = Declaration::new();
-            let output = declaration.audio_output(ChannelMap::STEREO);
-            Ok((declaration, Box::new(SidesProcessor(output))))
-        }
-    }
-    impl Processor<f32> for SidesProcessor {
-        fn process(&mut self, io: &mut Io<'_, '_, f32>) {
-            let mut output = io.audio_output(self.0);
-            output.plane_mut(0).fill(1.0);
-            output.plane_mut(1).fill(2.0);
-        }
-    }
-    let speakers = Fake::new("speakers");
-    let mut rig = Rig::with(Some(&speakers), Session::builder(), |config| config);
-    let key: Key<NoControls, Part> = Key::new(Part::Other(1));
-    let sides = node(key, (), |()| (Sides, NoControls));
-    rig.session().patch((sides, wire(key, Speakers))).unwrap();
-    rig.poll();
-    assert_eq!(speakers.ask(2), [1.0, 2.0, 1.0, 2.0]);
+fn a_device_with_enough_channels_plays_them_straight() {
+    assert_eq!(frame(ChannelMap::STEREO, 2), [1.0, 2.0]);
+    assert_eq!(frame(ChannelMap::STEREO, 3), [1.0, 2.0, 0.0]);
+    let surround = SoundSystem::Surround51.into();
+    let all = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    assert_eq!(frame(surround, 6), all);
+    assert_eq!(frame(surround, 8)[..6], all);
+}
+
+#[test]
+fn a_device_with_fewer_channels_plays_all_of_the_sound() {
+    assert_eq!(frame(ChannelMap::STEREO, 1), [1.5]);
+    // Left, right, centre, low frequencies, and the sides, by ITU-R BS.775.
+    let surround = SoundSystem::Surround51.into();
+    let half = std::f32::consts::FRAC_1_SQRT_2;
+    let (left, right) = (1.0 + half * (3.0 + 5.0), 2.0 + half * (3.0 + 6.0));
+    let close = |frame: &[f32], expected: &[f32]| {
+        let pairs = frame.iter().zip(expected);
+        assert_eq!(frame.len(), expected.len());
+        assert!(
+            pairs.clone().all(|(a, b)| (a - b).abs() < 1e-5),
+            "{frame:?} {expected:?}"
+        );
+    };
+    close(&frame(surround, 2), &[left, right]);
+    close(&frame(surround, 4), &[left, right, 0.0, 0.0]);
+    close(&frame(surround, 1), &[half * (left + right)]);
+}
+
+/// Nothing says where these belong.
+#[test]
+fn numbered_channels_are_not_mixed() {
+    let numbered = ChannelMap::Discrete(ChannelCount::from_count(4));
+    assert_eq!(frame(numbered, 2), [1.0, 2.0]);
 }
 
 /// The driver wakes up for a command that takes effect before it would look again.

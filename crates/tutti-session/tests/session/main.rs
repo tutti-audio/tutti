@@ -7,6 +7,7 @@ mod fake;
 mod output;
 mod patch;
 mod refused;
+mod speakers;
 mod support;
 mod transport;
 mod values;
