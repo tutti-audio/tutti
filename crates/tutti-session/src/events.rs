@@ -1,9 +1,10 @@
 use std::collections::VecDeque;
 use std::fmt;
-use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::task::{Context, Poll, Waker};
+
+use futures_core::Stream;
 
 use crate::completion::assert_can_wait;
 
@@ -12,6 +13,30 @@ use crate::completion::assert_can_wait;
 /// Every call of `events` gives a list of its own, which starts empty. It keeps the last
 /// [`CAPACITY`](Self::CAPACITY) events: if the app reads too slowly, the oldest are
 /// [lost](Self::lost).
+///
+/// # Reading the events
+///
+/// * [`try_next`](Self::try_next) does not wait. A user interface calls it for every frame it
+///   draws.
+/// * [`wait`](Self::wait) blocks a thread until there is an event.
+/// * In async code, this is a [`Stream`]. The crate `futures-lite`, `futures-util` or
+///   `tokio-stream` has the methods for it, in a trait `StreamExt`.
+///
+/// ```
+/// use futures_lite::StreamExt;
+/// use tutti_session::{Event, Events};
+///
+/// async fn show_device(mut events: Events<Event>) {
+///     // Ends when the session does.
+///     while let Some(event) = events.next().await {
+///         match event {
+///             Event::OutputRunning { device, .. } => println!("playing on {}", device.name),
+///             Event::OutputLost { error, .. } => println!("no sound: {error}"),
+///             _ => {}
+///         }
+///     }
+/// }
+/// ```
 pub struct Events<E>(Arc<EventQueue<E>>);
 
 struct EventQueue<E> {
@@ -59,12 +84,6 @@ impl<E> EventQueue<E> {
 impl<E> Events<E> {
     /// The most events that wait to be read.
     pub const CAPACITY: usize = 64;
-
-    /// Returns a future of the next event, or of `None` once the session is closed and all events
-    /// are read.
-    pub const fn next(&mut self) -> NextEvent<'_, E> {
-        NextEvent(self)
-    }
 
     /// Blocks until there is an event and returns it, or `None` once the session is closed and all
     /// events are read.
@@ -115,15 +134,16 @@ impl<E> fmt::Debug for Events<E> {
     }
 }
 
-/// The future of [`Events::next`]. No event is lost when it is dropped.
-#[must_use = "a future does nothing until it is awaited"]
-pub struct NextEvent<'a, E>(&'a mut Events<E>);
+/// Gives each event, and ends once the session is closed and all events are read.
+///
+/// # Panics
+///
+/// As [`Events::wait`] does.
+impl<E> Stream for Events<E> {
+    type Item = E;
 
-impl<E> Future for NextEvent<'_, E> {
-    type Output = Option<E>;
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<E>> {
-        let mut state = self.0.0.lock();
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<E>> {
+        let mut state = self.0.lock();
         if let Some(event) = state.events.pop_front() {
             return Poll::Ready(Some(event));
         }
@@ -134,11 +154,11 @@ impl<E> Future for NextEvent<'_, E> {
         state.waker = Some(cx.waker().clone());
         Poll::Pending
     }
-}
 
-impl<E> fmt::Debug for NextEvent<'_, E> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("NextEvent").field(&self.0).finish()
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let state = self.0.lock();
+        let len = state.events.len();
+        (len, state.is_closed.then_some(len))
     }
 }
 
