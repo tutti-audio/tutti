@@ -4,6 +4,7 @@ mod applied;
 mod controls;
 mod output;
 mod patch;
+mod recording;
 mod refused;
 mod speakers;
 mod support;

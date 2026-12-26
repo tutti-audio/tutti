@@ -2281,6 +2281,7 @@ dependencies = [
  "tutti-nodes-metronome",
  "tutti-nodes-oscillator",
  "tutti-nodes-spatial",
+ "tutti-nodes-tap",
  "tutti-param",
  "tutti-rt-panic",
  "tutti-timeline",

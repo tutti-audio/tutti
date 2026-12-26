@@ -15,6 +15,7 @@ use tutti_timeline::{
 };
 
 use crate::applied::{Applied, ChangeResult, PendingChange};
+use crate::recording::ActiveRecording;
 
 /// Plays, stops and moves through the song, from [`Session::transport`](crate::Session::transport).
 ///
@@ -279,16 +280,31 @@ struct TransportState {
     /// Tells what the device has rendered by now, if the session plays on one. The driver knows it
     /// only from time to time.
     output_clock: Option<OutputClock>,
+    recordings: Vec<Arc<ActiveRecording>>,
+    /// The recordings know the beats of the frames before this one.
+    followed: Frame,
     is_closed: bool,
 }
 
 impl TransportState {
+    /// Tells the recordings which beats play up to frame `end`. Commands take effect from there on
+    /// only, so what is before it does not change any more.
+    fn follow_recordings(&mut self, end: Frame) {
+        let frames = self.followed..end;
+        self.followed = end.max(self.followed);
+        self.recordings.retain(|recording| !recording.is_finished());
+        for recording in &self.recordings {
+            recording.follow(self.transport.transport(), frames.clone());
+        }
+    }
+
     /// Sets how far the sound is, and returns the commands that ended by then.
     fn advance(
         &mut self,
         rendered: Frame,
         earliest_frame: Frame,
     ) -> Vec<(PendingChange, ChangeResult)> {
+        self.follow_recordings(rendered);
         self.rendered = rendered;
         self.earliest_frame = earliest_frame;
         self.transport.advance(rendered);
@@ -337,6 +353,8 @@ impl SessionTransport {
                 waiting_commands: BTreeMap::new(),
                 reached_commands: Vec::new(),
                 output_clock: None,
+                recordings: Vec::new(),
+                followed: Frame::ZERO,
                 is_closed: false,
             }),
         }
@@ -400,7 +418,13 @@ impl SessionTransport {
     /// Says that the frames before `rendered` are heard, and that a command given now can take
     /// effect from `earliest_frame` on. Completes the commands that took effect.
     pub(crate) fn advance(&self, rendered: Frame, earliest_frame: Frame) {
-        let finished = self.lock().advance(rendered, earliest_frame);
+        let mut state = self.lock();
+        let finished = state.advance(rendered, earliest_frame);
+        let recordings = state.recordings.clone();
+        drop(state);
+        for recording in recordings {
+            recording.wake_if_ready();
+        }
         // A change that ends can run code of the app, which may call the session.
         for (change, result) in finished {
             change.finish(Ok(result));
@@ -418,7 +442,11 @@ impl SessionTransport {
         let waiting = std::mem::take(&mut state.waiting_commands).into_values();
         let unheard = reached.map(|(_, change)| change).chain(waiting);
         finished.extend(unheard.map(|change| (change, ChangeResult::NotHeard)));
+        let recordings = state.recordings.clone();
         drop(state);
+        for recording in recordings {
+            recording.wake_if_ready();
+        }
         for (change, result) in finished {
             change.finish(Ok(result));
         }
@@ -428,11 +456,32 @@ impl SessionTransport {
     pub(crate) fn close(&self) {
         let mut state = self.lock();
         state.is_closed = true;
+        state.update_from_clock();
+        let rendered = state.rendered;
+        state.follow_recordings(rendered);
+        let recordings = std::mem::take(&mut state.recordings);
         let changes = (
             std::mem::take(&mut state.waiting_commands),
             std::mem::take(&mut state.reached_commands),
         );
         drop(state);
         drop(changes);
+        for recording in recordings {
+            recording.close();
+        }
+    }
+
+    pub(crate) fn add_recording(&self, recording: Arc<ActiveRecording>) {
+        let mut state = self.lock();
+        if state.is_closed {
+            drop(state);
+            recording.close();
+        } else {
+            // It must not start on a beat that was played before.
+            state.update_from_clock();
+            let rendered = state.rendered;
+            state.follow_recordings(rendered);
+            state.recordings.push(recording);
+        }
     }
 }

@@ -15,7 +15,7 @@ use tutti_session::{
 use tutti_units::{Beat, Bpm, Frame};
 
 /// One beat at 120 beats per minute and 48 kHz.
-const BEAT: u64 = 24_000;
+pub(crate) const BEAT: u64 = 24_000;
 
 /// Puts out the beat it is at, and 0 while the transport is stopped.
 struct BeatNumber(TransportSource);
@@ -62,9 +62,9 @@ impl Processor<f32> for BeatNumberProcessor {
     }
 }
 
-const BEATS: Key<NoControls, TestId> = Key::new(TestId::Other(1));
+pub(crate) const BEATS: Key<NoControls, TestId> = Key::new(TestId::Other(1));
 
-fn beats(source: TransportSource) -> Patch<TestId> {
+pub(crate) fn beats(source: TransportSource) -> Patch<TestId> {
     node(BEATS, Uncompared(source), |source| {
         (BeatNumber(source.0.clone()), NoControls)
     })

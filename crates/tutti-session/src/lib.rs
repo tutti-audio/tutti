@@ -107,6 +107,7 @@
 //! * [`Session::values`] reads all of them, to save them. As a part of a patch, [`Values`] sets
 //!   them again.
 //! * [`Session::transport`] plays, stops, loops and seeks.
+//! * [`Session::record`] gives the sound of a node between two beats, for a file.
 //!
 //! To know what happens:
 //!
@@ -150,6 +151,7 @@ mod nodes;
 mod offline;
 mod output;
 mod patch;
+mod recording;
 mod session;
 mod speakers;
 mod transport;
@@ -171,6 +173,7 @@ pub use nodes::PatchError;
 pub use offline::Offline;
 pub use output::{Event, OutputConfig, OutputState};
 pub use patch::{IntoPatch, NoControls, Patch, Source, Speakers, Target, Uncompared, node, wire};
+pub use recording::{RecordError, Recording};
 pub use session::{Session, UnknownNode};
 pub use transport::TransportControls;
 pub use tutti_audio_device::{self, ConnectionError, DeviceId, OpenDevice, web_time};

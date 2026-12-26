@@ -9,11 +9,13 @@ use std::sync::atomic::Ordering;
 use tutti_graph::port::{AudioSink, AudioSource, PortLabel};
 use tutti_graph::{ChannelMap, Declaration, EditError, Graph, NodeKey, Port, PrepareError, Wire};
 use tutti_nodes_control::control_label;
+use tutti_nodes_tap::AudioTap;
 use tutti_param::{NamedParam, ParamCell};
 
 use crate::controls::AnyControls;
 use crate::key::NodeId;
 use crate::patch::{AddToGraph, AnySettings, Patch, PatchNode, Source, TargetKind};
+use crate::recording::{ActiveRecording, RecordError};
 use crate::speakers::{FIRST_NODE_KEY, SpeakerInputs};
 use crate::values::{SetValueError, Values};
 
@@ -200,7 +202,16 @@ pub(crate) struct Nodes<Id> {
     nodes: BTreeMap<Id, GraphNode>,
     wires: BTreeSet<Wire>,
     speaker_inputs: SpeakerInputs,
+    recorded_outputs: Vec<RecordedOutput<Id>>,
     next_key: u64,
+}
+
+/// An output of a node with a tap at it, which belongs to no patch.
+struct RecordedOutput<Id> {
+    source: Source<Id>,
+    channels: ChannelMap,
+    tap_input: Port<AudioSink>,
+    recording: Arc<ActiveRecording>,
 }
 
 impl<Id> Nodes<Id> {
@@ -209,8 +220,26 @@ impl<Id> Nodes<Id> {
             nodes: BTreeMap::new(),
             wires: BTreeSet::new(),
             speaker_inputs,
+            recorded_outputs: Vec::new(),
             next_key: FIRST_NODE_KEY,
         }
+    }
+
+    /// Takes the taps of the finished recordings out of `graph`. Returns whether there were any.
+    pub(crate) fn remove_finished_recordings(&mut self, graph: &mut Graph<f32>) -> bool {
+        let is_finished = |output: &mut RecordedOutput<Id>| output.recording.is_finished();
+        let finished: Vec<_> = self.recorded_outputs.extract_if(.., is_finished).collect();
+        for output in &finished {
+            let is_tap_wire =
+                |wire: &Wire| matches!(wire, Wire::Audio { to, .. } if *to == output.tap_input);
+            for wire in self.wires.extract_if(.., is_tap_wire) {
+                let disconnected = graph.disconnect(wire);
+                disconnected.expect("both ends are in the graph");
+            }
+            let removed = graph.remove(output.tap_input.node);
+            removed.expect("the tap is in the graph");
+        }
+        !finished.is_empty()
     }
 }
 
@@ -337,6 +366,56 @@ impl<Id: NodeId> Nodes<Id> {
         Ok(NodeChanges { removed, added })
     }
 
+    /// Returns the channels at `source`.
+    pub(crate) fn find_channels(&self, source: &Source<Id>) -> Result<ChannelMap, RecordError<Id>> {
+        self.find_recorded_port(source)
+            .map(|(_, channels)| channels)
+    }
+
+    fn find_recorded_port(
+        &self,
+        source: &Source<Id>,
+    ) -> Result<(Port<AudioSource>, ChannelMap), RecordError<Id>> {
+        let id = &source.id;
+        let node = self.nodes.get(id);
+        let node = node.ok_or_else(|| RecordError::UnknownNode(id.clone()))?;
+        if node.controls_type() != source.controls {
+            return Err(RecordError::WrongControls(id.clone()));
+        }
+        find_output(source, node).map_err(|_| RecordError::MissingOutput {
+            id: id.clone(),
+            index: source.index,
+        })
+    }
+
+    /// Adds `tap` to `graph` and connects it to `source`.
+    pub(crate) fn add_recording(
+        &mut self,
+        graph: &mut Graph<f32>,
+        source: Source<Id>,
+        tap: AudioTap<f32>,
+        recording: Arc<ActiveRecording>,
+    ) -> Result<(), RecordError<Id>> {
+        let (port, channels) = self.find_recorded_port(&source)?;
+        let tap_key = NodeKey::new(self.next_key);
+        self.next_key += 1;
+        let added = graph.add(tap_key, tap).map_err(|error| error.to_string());
+        let declaration = added.expect("the key is new, and a new tap can be prepared");
+        let [input] = declaration.audio_inputs().indices().expect("one input");
+        let tap_input = Port::new(tap_key, AudioSink::from(input));
+        let wire = Wire::audio(port, tap_input);
+        let connected = graph.connect(wire);
+        connected.expect("both ends have the same channels");
+        self.wires.insert(wire);
+        self.recorded_outputs.push(RecordedOutput {
+            source,
+            channels,
+            tap_input,
+            recording,
+        });
+        Ok(())
+    }
+
     /// Sets the values that `plan` has, and copies the others of the nodes that were built again
     /// once more.
     pub(crate) fn set_and_keep_values(
@@ -409,6 +488,19 @@ impl<Id: NodeId> Nodes<Id> {
             };
             let ends = (from.id.clone(), id.cloned());
             wires.insert(Wire::audio(port, to), ends);
+        }
+        for output in &self.recorded_outputs {
+            let source = &output.source;
+            if !plan.ids.contains(&source.id) {
+                continue;
+            }
+            // A node that is another one by now, and has no such output, is recorded as silence.
+            if let Ok((port, channels)) = find_output(source, self.find_node(plan, &source.id))
+                && channels == output.channels
+            {
+                let ends = (source.id.clone(), None);
+                wires.insert(Wire::audio(port, output.tap_input), ends);
+            }
         }
         Ok(wires)
     }

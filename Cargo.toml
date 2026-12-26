@@ -49,6 +49,7 @@ tutti-nodes-resonator = { git = "https://github.com/tutti-audio/tutti-nodes", re
 tutti-nodes-reverb = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "651e74cdfb2dd62e0da726134508501f6a83ffb6", version = "0.1.0" }
 tutti-nodes-spatial = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "651e74cdfb2dd62e0da726134508501f6a83ffb6", version = "0.1.0" }
 tutti-nodes-spectral = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "651e74cdfb2dd62e0da726134508501f6a83ffb6", version = "0.1.0" }
+tutti-nodes-tap = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "651e74cdfb2dd62e0da726134508501f6a83ffb6", version = "0.1.0" }
 tutti-nodes-synthesis = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "651e74cdfb2dd62e0da726134508501f6a83ffb6", version = "0.1.0" }
 tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "c0a9542c92841c351a762ac4931d39a9cc3d3a05", version = "0.1.0" }
 tutti-rt-panic = { git = "https://github.com/tutti-audio/tutti-rt", rev = "5b010a9393c2a2ab08aeb6a7004058f0e3c5358f", version = "0.1.0" }

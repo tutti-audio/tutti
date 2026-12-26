@@ -36,6 +36,8 @@ tutti-graph = { workspace = true }
 tutti-nodes-control = { workspace = true }
 # `Fold`, which converts between the channels of the speakers, of mono and of a device.
 tutti-nodes-spatial = { workspace = true }
+# `AudioTap`, which copies the sound of a node for a recording.
+tutti-nodes-tap = { workspace = true }
 # Contains a panic of the app's function that finds the devices.
 tutti-rt-panic = { workspace = true }
 # `Controls`, the list of a node's parameters, and `Param`.
