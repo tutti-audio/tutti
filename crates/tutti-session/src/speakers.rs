@@ -7,14 +7,14 @@ use tutti_graph::{AudioInput, ChannelMap, Declaration, Graph, NodeKey, Port, Wir
 use tutti_nodes_spatial::Fold;
 
 /// The output of the graph with the channels of the speakers.
-const STRAIGHT: NodeKey = NodeKey::new(0);
+const SPEAKERS_OUTPUT: NodeKey = NodeKey::new(0);
 /// Gives a mono signal the channels of the speakers.
-const FROM_MONO: NodeKey = NodeKey::new(1);
-/// Gives what the speakers play to each of the outputs.
-const SPLIT: NodeKey = NodeKey::new(2);
-/// The channels that the sound is mixed to for a device without the speakers of the session. The
+const MONO_MIXER: NodeKey = NodeKey::new(1);
+/// Passes what the speakers play on to each of the outputs.
+const OUTPUT_SPLITTER: NodeKey = NodeKey::new(2);
+/// The layouts that the sound is mixed to for a device without the speakers of the session. The
 /// first one that the device has is used, so each comes before those it contains.
-const OTHERS: [SoundSystem; 11] = [
+const MIXED_LAYOUTS: [SoundSystem; 11] = [
     SoundSystem::Surround714,
     SoundSystem::Surround712,
     SoundSystem::Surround514,
@@ -27,24 +27,24 @@ const OTHERS: [SoundSystem; 11] = [
     SoundSystem::Stereo,
     SoundSystem::Mono,
 ];
-/// The first key of the conversions to them. Each is followed by the output with its sound.
-const FIRST_OTHER: u64 = 3;
+/// The key of the first mixer to one of them. The key after each is that of its output.
+const FIRST_MIXER_KEY: u64 = 3;
 /// The first key that is free for the nodes of a patch.
-pub(crate) const FIRST_FREE: u64 = FIRST_OTHER + 2 * OTHERS.len() as u64;
+pub(crate) const FIRST_NODE_KEY: u64 = FIRST_MIXER_KEY + 2 * MIXED_LAYOUTS.len() as u64;
 
 /// Where the wires to the speakers end.
 #[derive(Clone, Copy)]
 pub(crate) struct SpeakerInputs {
-    speakers: Port<AudioSink>,
+    speakers_input: Port<AudioSink>,
     /// For a mono signal, if the speakers have other channels and a place for it.
-    mono: Option<Port<AudioSink>>,
+    mono_input: Option<Port<AudioSink>>,
 }
 
 impl SpeakerInputs {
     /// Returns the input for a signal of `channels`.
-    pub(crate) fn find(&self, channels: &ChannelMap) -> Port<AudioSink> {
-        let mono = self.mono.filter(|_| *channels == ChannelMap::MONO);
-        mono.unwrap_or(self.speakers)
+    pub(crate) fn find_input(&self, channels: &ChannelMap) -> Port<AudioSink> {
+        let mono_input = self.mono_input.filter(|_| *channels == ChannelMap::MONO);
+        mono_input.unwrap_or(self.speakers_input)
     }
 }
 
@@ -53,62 +53,69 @@ impl SpeakerInputs {
 pub(crate) fn add_speakers(
     graph: &mut Graph<f32>,
     channels: ChannelMap,
-    for_device: bool,
+    is_for_device: bool,
 ) -> (SpeakerInputs, Vec<GraphOutput>) {
-    let mut outputs = vec![GraphOutput::new(STRAIGHT, channels)];
-    let straight = add_output(graph, STRAIGHT, channels);
-    let mut speakers = straight.to_end();
-    if for_device {
-        let keys = (FIRST_OTHER..).step_by(2);
+    let mut graph_outputs = vec![GraphOutput::new(SPEAKERS_OUTPUT, channels)];
+    let mut speakers_input = add_output(graph, SPEAKERS_OUTPUT, channels).to_end();
+    if is_for_device {
+        let keys = (FIRST_MIXER_KEY..).step_by(2);
         let keys = keys.map(|key| (NodeKey::new(key), NodeKey::new(key + 1)));
-        let others = keys.zip(OTHERS.map(ChannelMap::from));
+        let layouts = keys.zip(MIXED_LAYOUTS.map(ChannelMap::from));
         // Where the speakers have their places, they play as they are.
-        let others =
-            others.filter(|(_, other)| Routing::by_speaker(STRAIGHT, channels, *other).is_none());
-        // Numbered and ambisonic channels are of no speaker, so there is nothing to mix them by.
-        let folds = others.filter_map(|((node, output), other)| {
-            Some((node, output, other, Fold::new(&channels, &other).ok()?))
+        let layouts = layouts.filter(|(_, layout)| {
+            Routing::by_speaker(SPEAKERS_OUTPUT, channels, *layout).is_none()
         });
-        let folds: Vec<_> = folds.collect();
-        if let Some(split) = Fold::new(&channels, &channels)
+        // Numbered and ambisonic channels are of no speaker, so there is nothing to mix them by.
+        let mixers = layouts.filter_map(|((mixer_key, output_key), layout)| {
+            let mixer = Fold::new(&channels, &layout).ok()?;
+            Some((mixer_key, output_key, layout, mixer))
+        });
+        let mixers: Vec<_> = mixers.collect();
+        if let Some(splitter) = Fold::new(&channels, &channels)
             .ok()
-            .filter(|_| !folds.is_empty())
+            .filter(|_| !mixers.is_empty())
         {
-            let split = add_fold(graph, SPLIT, split);
-            connect(graph, split, speakers);
-            speakers = split.input;
-            for (node, output, other, fold) in folds {
-                let fold = add_fold(graph, node, fold);
-                connect(graph, split, fold.input);
-                let end = add_output(graph, output, other).to_end();
-                connect(graph, fold, end);
-                outputs.push(GraphOutput::new(output, other));
+            let splitter = add_mixer(graph, OUTPUT_SPLITTER, splitter);
+            connect(graph, splitter, speakers_input);
+            speakers_input = splitter.input;
+            for (mixer_key, output_key, layout, mixer) in mixers {
+                let mixer = add_mixer(graph, mixer_key, mixer);
+                connect(graph, splitter, mixer.input);
+                let output = add_output(graph, output_key, layout).to_end();
+                connect(graph, mixer, output);
+                graph_outputs.push(GraphOutput::new(output_key, layout));
             }
         }
     }
-    let mono = Fold::new(&ChannelMap::MONO, &channels).ok();
-    let mono = mono.filter(|_| channels != ChannelMap::MONO).map(|fold| {
-        let fold = add_fold(graph, FROM_MONO, fold);
-        connect(graph, fold, speakers);
-        fold.input
+    let mono_mixer = Fold::new(&ChannelMap::MONO, &channels).ok();
+    let mono_mixer = mono_mixer.filter(|_| channels != ChannelMap::MONO);
+    let mono_input = mono_mixer.map(|mixer| {
+        let mixer = add_mixer(graph, MONO_MIXER, mixer);
+        connect(graph, mixer, speakers_input);
+        mixer.input
     });
-    let inputs = SpeakerInputs { speakers, mono };
-    (inputs, outputs)
+    (
+        SpeakerInputs {
+            speakers_input,
+            mono_input,
+        },
+        graph_outputs,
+    )
 }
 
-/// A fold in the graph.
+/// The ports of a mixer in the graph.
 #[derive(Clone, Copy)]
-struct Placed {
+struct MixerPorts {
     input: Port<AudioSink>,
     output: Port<tutti_graph::AudioOutput>,
 }
 
-fn add_fold(graph: &mut Graph<f32>, key: NodeKey, fold: Fold<f32>) -> Placed {
-    let added = graph.add(key, fold).map_err(|error| error.to_string());
-    let declaration: Declaration = added.expect("the key is free, and a fold can be prepared");
+fn add_mixer(graph: &mut Graph<f32>, key: NodeKey, mixer: Fold<f32>) -> MixerPorts {
+    let added = graph.add(key, mixer).map_err(|error| error.to_string());
+    let declaration: Declaration = added.expect("the key is free, and a mixer can be prepared");
     let [input] = declaration.audio_inputs().indices().expect("one input");
     let [output] = declaration.audio_outputs().indices().expect("one output");
-    Placed {
+    MixerPorts {
         input: Port::new(key, AudioSink::from(input)),
         output: Port::new(key, output),
     }
@@ -119,7 +126,7 @@ fn add_output(graph: &mut Graph<f32>, key: NodeKey, channels: ChannelMap) -> Por
     output.expect("the key is free")
 }
 
-fn connect(graph: &mut Graph<f32>, from: Placed, to: Port<AudioSink>) {
+fn connect(graph: &mut Graph<f32>, from: MixerPorts, to: Port<AudioSink>) {
     let wire = Wire::audio(from.output, to);
     graph
         .connect(wire)

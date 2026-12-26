@@ -108,14 +108,14 @@ impl Processor<f32> for AddProcessor {
 }
 
 /// Delays the signal, and says so.
-pub(crate) struct Late(usize);
+pub(crate) struct Delay(usize);
 
-struct LateProcessor {
+struct DelayProcessor {
     port: (AudioInput, AudioOutput),
-    line: VecDeque<f32>,
+    delay_line: VecDeque<f32>,
 }
 
-impl Node<f32> for Late {
+impl Node<f32> for Delay {
     fn prepare(
         &mut self,
         _: &mut PrepareContext<'_>,
@@ -124,48 +124,51 @@ impl Node<f32> for Late {
         let input = declaration.audio_input(SPEAKERS);
         let output = declaration.audio_output(SPEAKERS);
         declaration.set_latency(Latency::new(Samples::new(self.0)).unwrap());
-        let mut line = VecDeque::with_capacity(self.0 + 1);
-        line.extend(std::iter::repeat_n(0.0, self.0));
+        let mut delay_line = VecDeque::with_capacity(self.0 + 1);
+        delay_line.extend(std::iter::repeat_n(0.0, self.0));
         let port = (input, output);
-        Ok((declaration, Box::new(LateProcessor { port, line })))
+        Ok((declaration, Box::new(DelayProcessor { port, delay_line })))
     }
 }
 
-impl Processor<f32> for LateProcessor {
+impl Processor<f32> for DelayProcessor {
     fn process(&mut self, io: &mut Io<'_, '_, f32>) {
         let (inputs, mut outputs) = io.audio();
         let input = inputs.get(self.port.0);
         let mut output = outputs.get_mut(self.port.1);
         for (from, to) in input.plane(0).iter().zip(output.plane_mut(0)) {
-            self.line.push_back(*from);
-            *to = self.line.pop_front().expect("one was put in");
+            self.delay_line.push_back(*from);
+            *to = self.delay_line.pop_front().expect("one was put in");
         }
     }
 }
 
-pub(crate) const LATE: Key<NoControls, Part> = Key::new(Part::Other(2));
+pub(crate) const DELAY: Key<NoControls, TestId> = Key::new(TestId::Other(2));
 
-pub(crate) fn late(latency: usize) -> Patch<Part> {
-    node(LATE, latency, |latency| (Late(*latency), NoControls))
+pub(crate) fn delay_node(latency: usize) -> Patch<TestId> {
+    node(DELAY, latency, |latency| (Delay(*latency), NoControls))
 }
 
 /// Puts out silence, and counts the blocks it runs in.
-pub(crate) struct Count(pub(crate) Arc<AtomicU32>);
+pub(crate) struct BlockCounter(pub(crate) Arc<AtomicU32>);
 
-struct CountProcessor(Arc<AtomicU32>, AudioOutput);
+struct BlockCounterProcessor(Arc<AtomicU32>, AudioOutput);
 
-impl Node<f32> for Count {
+impl Node<f32> for BlockCounter {
     fn prepare(
         &mut self,
         _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
         let mut declaration = Declaration::new();
         let out = declaration.audio_output(SPEAKERS);
-        Ok((declaration, Box::new(CountProcessor(self.0.clone(), out))))
+        Ok((
+            declaration,
+            Box::new(BlockCounterProcessor(self.0.clone(), out)),
+        ))
     }
 }
 
-impl Processor<f32> for CountProcessor {
+impl Processor<f32> for BlockCounterProcessor {
     fn process(&mut self, io: &mut Io<'_, '_, f32>) {
         self.0.fetch_add(1, Ordering::Relaxed);
         io.audio_output(self.1).plane_mut(0).fill(0.0);
@@ -173,11 +176,11 @@ impl Processor<f32> for CountProcessor {
 }
 
 /// Adds its second input to its port in place, and puts ten times the second input out.
-pub(crate) struct Mixed;
+pub(crate) struct AllPorts;
 
-struct MixedProcessor(AudioInput, AudioInPlace, AudioOutput);
+struct AllPortsProcessor(AudioInput, AudioInPlace, AudioOutput);
 
-impl Node<f32> for Mixed {
+impl Node<f32> for AllPorts {
     fn prepare(
         &mut self,
         _: &mut PrepareContext<'_>,
@@ -185,13 +188,13 @@ impl Node<f32> for Mixed {
         let mut declaration = Declaration::new();
         let input = declaration.audio_input(SPEAKERS);
         let output = declaration.audio_output(SPEAKERS);
-        let both = declaration.audio_in_place(SPEAKERS);
-        let processor = MixedProcessor(input, both, output);
+        let in_place_port = declaration.audio_in_place(SPEAKERS);
+        let processor = AllPortsProcessor(input, in_place_port, output);
         Ok((declaration, Box::new(processor)))
     }
 }
 
-impl Processor<f32> for MixedProcessor {
+impl Processor<f32> for AllPortsProcessor {
     fn process(&mut self, io: &mut Io<'_, '_, f32>) {
         let input = io.audio_input(self.0).plane(0)[0];
         for sample in io.audio_in_place(self.1).plane_mut(0) {
@@ -204,37 +207,37 @@ impl Processor<f32> for MixedProcessor {
 /// The ids of the nodes in the tests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub(crate) enum Part {
+pub(crate) enum TestId {
     Level(u32),
     Add(u32),
     Other(u32),
 }
 
-pub(crate) const fn level(id: u32) -> Key<LevelControls, Part> {
-    Key::new(Part::Level(id))
+pub(crate) const fn level(id: u32) -> Key<LevelControls, TestId> {
+    Key::new(TestId::Level(id))
 }
 
-pub(crate) const fn add(id: u32) -> Key<AddControls, Part> {
-    Key::new(Part::Add(id))
+pub(crate) const fn add(id: u32) -> Key<AddControls, TestId> {
+    Key::new(TestId::Add(id))
 }
 
 /// A [`Level`] at `level(id)` that starts at `value`.
-pub(crate) fn level_node(id: u32, value: f64) -> Patch<Part> {
+pub(crate) fn level_node(id: u32, value: f64) -> Patch<TestId> {
     node(level(id), value, |value| Level::new(*value))
 }
 
 /// An [`Add`] at `add(id)` of `amount`.
-pub(crate) fn add_node(id: u32, amount: f64) -> Patch<Part> {
+pub(crate) fn add_node(id: u32, amount: f64) -> Patch<TestId> {
     node(add(id), amount, |amount| Add::new(*amount))
 }
 
-pub(crate) fn session() -> (Session<Part>, Offline<Part>) {
+pub(crate) fn session() -> (Session<TestId>, Offline<TestId>) {
     let builder = Session::builder().speakers(SPEAKERS);
     builder.offline().unwrap()
 }
 
 /// Renders one block and returns the value of its frames, which are all the same.
-pub(crate) fn heard(offline: &mut Offline<Part>) -> f32 {
+pub(crate) fn render_value(offline: &mut Offline<TestId>) -> f32 {
     let mut frames = Vec::new();
     offline.render(Samples::new(64), |block| {
         frames.extend_from_slice(block.plane(0));
@@ -245,22 +248,22 @@ pub(crate) fn heard(offline: &mut Offline<Part>) -> f32 {
 }
 
 /// Plays 1 on its first channel, 2 on the second, and so on.
-struct Numbers(ChannelMap);
+struct ChannelNumbers(ChannelMap);
 
-struct NumbersProcessor(AudioOutput);
+struct ChannelNumbersProcessor(AudioOutput);
 
-impl Node<f32> for Numbers {
+impl Node<f32> for ChannelNumbers {
     fn prepare(
         &mut self,
         _: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
         let mut declaration = Declaration::new();
         let output = declaration.audio_output(self.0);
-        Ok((declaration, Box::new(NumbersProcessor(output))))
+        Ok((declaration, Box::new(ChannelNumbersProcessor(output))))
     }
 }
 
-impl Processor<f32> for NumbersProcessor {
+impl Processor<f32> for ChannelNumbersProcessor {
     fn process(&mut self, io: &mut Io<'_, '_, f32>) {
         let mut output = io.audio_output(self.0);
         for channel in 0..output.channels().count() {
@@ -269,12 +272,12 @@ impl Processor<f32> for NumbersProcessor {
     }
 }
 
-pub(crate) const fn numbers(id: u32) -> Key<NoControls, Part> {
-    Key::new(Part::Other(id))
+pub(crate) const fn numbers(id: u32) -> Key<NoControls, TestId> {
+    Key::new(TestId::Other(id))
 }
 
-pub(crate) fn numbers_node(id: u32, channels: ChannelMap) -> Patch<Part> {
+pub(crate) fn numbers_node(id: u32, channels: ChannelMap) -> Patch<TestId> {
     node(numbers(id), channels, |channels| {
-        (Numbers(*channels), NoControls)
+        (ChannelNumbers(*channels), NoControls)
     })
 }

@@ -12,8 +12,8 @@ use tutti_audio_device::{
 use tutti_graph::{Renderer, Samples, Seconds};
 use tutti_rt_panic::catch;
 
-use crate::answer::while_finding_devices;
-use crate::events::Listeners;
+use crate::completion::while_finding_devices;
+use crate::events::EventSender;
 
 /// Which device a session plays on, and how, for
 /// [`SessionBuilder::output`](crate::SessionBuilder::output) and
@@ -171,11 +171,12 @@ impl OutputConfig {
             return devices;
         };
         let is_chosen = |device: &D| device.output_id().as_ref() == Some(chosen);
-        let (mut sorted, others): (Vec<_>, Vec<_>) = devices.into_iter().partition(is_chosen);
+        let (mut sorted_devices, other_devices): (Vec<_>, Vec<_>) =
+            devices.into_iter().partition(is_chosen);
         if self.has_fallback {
-            sorted.extend(others);
+            sorted_devices.extend(other_devices);
         }
-        sorted
+        sorted_devices
     }
 }
 
@@ -193,32 +194,38 @@ impl Default for OutputConfig {
 }
 
 /// Connects a graph to the devices there are.
-type ConnectFn = dyn Fn(Renderer<f32>, Vec<GraphOutput>, &Arc<Mutex<OutputConfig>>) -> OutputConnection<f32>
+type ConnectOutput = dyn Fn(Renderer<f32>, Vec<GraphOutput>, &Arc<Mutex<OutputConfig>>) -> OutputConnection<f32>
     + Send
     + Sync;
 
 /// The devices that a session can play on.
 #[derive(Clone)]
-pub(crate) struct OutputDevices(Arc<ConnectFn>);
+pub(crate) struct OutputDevices(Arc<ConnectOutput>);
 
 impl OutputDevices {
-    /// `find` returns the devices there are now, the default one first. It gets the id of the
-    /// chosen one, which it may know without listing it.
+    /// `find_devices` returns the devices there are now, the default one first. It gets the id of
+    /// the chosen one, which it may know without listing it.
     pub(crate) fn new<D: OutputDevice + 'static>(
-        find: impl Fn(Option<&DeviceId>) -> Vec<D> + Send + Sync + 'static,
+        find_devices: impl Fn(Option<&DeviceId>) -> Vec<D> + Send + Sync + 'static,
     ) -> Self {
-        let find = Arc::new(find);
+        let find_devices = Arc::new(find_devices);
         Self(Arc::new(move |renderer, graph_outputs, config| {
             let max_block = renderer.config().max_block().samples();
             let connection_config = lock(config).to_connection_config(max_block);
-            let (find, config) = (Arc::clone(&find), Arc::clone(config));
-            let find_devices = move || {
+            let (find_devices, config) = (Arc::clone(&find_devices), Arc::clone(config));
+            let find_sorted_devices = move || {
                 let config = lock(&config).clone();
                 // A panic is reported by its message, and the search goes on.
-                let found = catch(|| while_finding_devices(|| find(config.device.as_ref())));
+                let found =
+                    catch(|| while_finding_devices(|| find_devices(config.device.as_ref())));
                 config.sort_devices(found.unwrap_or_default())
             };
-            OutputConnection::new(renderer, graph_outputs, connection_config, find_devices)
+            OutputConnection::new(
+                renderer,
+                graph_outputs,
+                connection_config,
+                find_sorted_devices,
+            )
         }))
     }
 
@@ -228,10 +235,14 @@ impl OutputDevices {
         return Self::new(|chosen| {
             // The chosen one comes from the list if it is there, and not from the default one: on some
             // systems that moves the sound along when the default changes.
-            let chosen = chosen.and_then(tutti_cpal::Device::output);
-            let default = tutti_cpal::Device::default_output();
-            let all = tutti_cpal::Device::outputs().unwrap_or_default();
-            chosen.into_iter().chain(default).chain(all).collect()
+            let chosen_device = chosen.and_then(tutti_cpal::Device::output);
+            let default_device = tutti_cpal::Device::default_output();
+            let all_devices = tutti_cpal::Device::outputs().unwrap_or_default();
+            chosen_device
+                .into_iter()
+                .chain(default_device)
+                .chain(all_devices)
+                .collect()
         });
         #[cfg(not(feature = "cpal"))]
         Self::new(|_| Vec::<tutti_audio_device::SilentDevice>::new())
@@ -335,29 +346,31 @@ pub enum Event {
 }
 
 /// What a session and its driver share about the output.
-pub(crate) struct SharedOutput {
-    pub(crate) events: Listeners<Event>,
+pub(crate) struct SessionOutput {
+    pub(crate) event_sender: EventSender<Event>,
     state: Mutex<OutputState>,
     /// What the app wants. The driver takes it over at its next poll.
     config: Mutex<OutputConfig>,
     /// Whether the app asked to open the device again.
     must_reopen: AtomicBool,
     /// The thread that runs the driver, if one does.
-    driver: OnceLock<Thread>,
+    driver_thread: OnceLock<Thread>,
 }
 
+/// Locks `mutex`. Nothing is half changed when a panic of the app unwinds, so a poisoned lock is
+/// fine.
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-impl SharedOutput {
+impl SessionOutput {
     pub(crate) fn new(state: OutputState, config: OutputConfig) -> Self {
         Self {
-            events: Listeners::new(),
+            event_sender: EventSender::new(),
             state: Mutex::new(state),
             config: Mutex::new(config.without_invalid_offset()),
             must_reopen: AtomicBool::new(false),
-            driver: OnceLock::new(),
+            driver_thread: OnceLock::new(),
         }
     }
 
@@ -375,33 +388,33 @@ impl SharedOutput {
 
     pub(crate) fn set_config(&self, config: OutputConfig) {
         *lock(&self.config) = config.without_invalid_offset();
-        self.wake();
+        self.wake_driver();
     }
 
     pub(crate) fn reopen(&self) {
         self.must_reopen.store(true, Ordering::Release);
-        self.wake();
+        self.wake_driver();
     }
 
     /// Returns whether the app asked to open the device again since the last call.
-    pub(crate) fn take_reopen(&self) -> bool {
+    pub(crate) fn take_reopen_request(&self) -> bool {
         self.must_reopen.swap(false, Ordering::AcqRel)
     }
 
     /// Makes the thread that runs the driver look at the session now.
-    pub(crate) fn wake(&self) {
-        if let Some(thread) = self.driver.get() {
+    pub(crate) fn wake_driver(&self) {
+        if let Some(thread) = self.driver_thread.get() {
             thread.unpark();
         }
     }
 
-    pub(crate) fn set_driver(&self, thread: Thread) {
+    pub(crate) fn set_driver_thread(&self, thread: Thread) {
         // A driver runs once, so there is no other thread.
-        let _ = self.driver.set(thread);
+        let _ = self.driver_thread.set(thread);
     }
 }
 
-impl fmt::Debug for SharedOutput {
+impl fmt::Debug for SessionOutput {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.state().fmt(f)
     }

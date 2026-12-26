@@ -19,33 +19,33 @@ use crate::values::Values;
 /// difference.
 #[must_use = "a patch does nothing until a session gets it"]
 pub struct Patch<Id = u32> {
-    pub(crate) nodes: Vec<NodePart<Id>>,
-    pub(crate) wires: Vec<WirePart<Id>>,
+    pub(crate) nodes: Vec<PatchNode<Id>>,
+    pub(crate) wires: Vec<PatchWire<Id>>,
     pub(crate) values: Vec<Values<Id>>,
 }
 
-pub(crate) struct NodePart<Id> {
+pub(crate) struct PatchNode<Id> {
     pub(crate) id: Id,
     /// Leaves with the node that is built from them.
-    pub(crate) settings: Option<Box<dyn Settings>>,
+    pub(crate) settings: Option<Box<dyn AnySettings>>,
     /// Takes the settings above.
     pub(crate) build: BuildNode,
 }
 
-pub(crate) struct WirePart<Id> {
+pub(crate) struct PatchWire<Id> {
     pub(crate) from: Source<Id>,
     pub(crate) to: Target<Id>,
 }
 
 /// A node that is built and not yet in the graph.
-pub(crate) struct Built {
+pub(crate) struct BuiltNode {
     pub(crate) controls: Arc<dyn AnyControls>,
-    pub(crate) add: AddNode,
+    pub(crate) add_to_graph: AddToGraph,
 }
 
-type BuildNode = Box<dyn Fn(&dyn Settings) -> Built + Send>;
+type BuildNode = Box<dyn Fn(&dyn AnySettings) -> BuiltNode + Send>;
 
-pub(crate) type AddNode =
+pub(crate) type AddToGraph =
     Box<dyn FnOnce(&mut Graph<f32>, NodeKey) -> Result<Declaration, PrepareError>>;
 
 /// Describes a node: `build` makes it, and its controls, from `settings`.
@@ -119,16 +119,16 @@ where
     // With the types of the controls and of `build`, so that another node with equal settings is not
     // taken for this one.
     let settings = (settings, PhantomData::<fn() -> (C, F)>);
-    let build = Box::new(move |settings: &dyn Settings| {
+    let build = Box::new(move |settings: &dyn AnySettings| {
         let settings: &dyn Any = settings;
         let settings = settings.downcast_ref::<(S, PhantomData<fn() -> (C, F)>)>();
         let Some((settings, _)) = settings else {
             unreachable!("the settings are those of this node")
         };
         let (node, controls) = build(settings);
-        Built {
+        BuiltNode {
             controls: Arc::new(controls),
-            add: Box::new(move |graph, key| {
+            add_to_graph: Box::new(move |graph, key| {
                 graph.add(key, node).map_err(|error| match error {
                     AddError::Prepare(error, _) => error,
                     error => unreachable!("the key is new: {error}"),
@@ -137,7 +137,7 @@ where
         }
     });
     Patch {
-        nodes: vec![NodePart {
+        nodes: vec![PatchNode {
             id: key.id().clone(),
             settings: Some(Box::new(settings)),
             build,
@@ -242,7 +242,7 @@ impl Controls for NoControls {
 /// ```
 pub fn wire<Id>(from: impl Into<Source<Id>>, to: impl Into<Target<Id>>) -> Patch<Id> {
     Patch {
-        wires: vec![WirePart {
+        wires: vec![PatchWire {
             from: from.into(),
             to: to.into(),
         }],
@@ -293,7 +293,7 @@ pub(crate) enum TargetKind<Id> {
     Speakers,
     /// With the type of the controls that the key has.
     Input(Id, usize, TypeId),
-    Param(Id, ParamOf),
+    Param(Id, ParamFinder),
 }
 
 impl<Id> Target<Id> {
@@ -301,7 +301,7 @@ impl<Id> Target<Id> {
         Self(TargetKind::Input(id, index, controls))
     }
 
-    pub(crate) const fn param(id: Id, param: ParamOf) -> Self {
+    pub(crate) const fn param(id: Id, param: ParamFinder) -> Self {
         Self(TargetKind::Param(id, param))
     }
 }
@@ -319,12 +319,12 @@ impl<C: Any, Id: NodeId> From<Key<C, Id>> for Target<Id> {
 }
 
 /// Finds the cell of one parameter in the controls of a node.
-pub(crate) struct ParamOf(Box<FindCell>);
+pub(crate) struct ParamFinder(Box<FindParamCell>);
 
 /// Returns `None` for controls of another type.
-type FindCell = dyn Fn(&dyn Any) -> Option<ParamCell> + Send;
+type FindParamCell = dyn Fn(&dyn Any) -> Option<ParamCell> + Send;
 
-impl ParamOf {
+impl ParamFinder {
     pub(crate) fn new<C: Any, V: ParamValue>(
         param: impl Fn(&C) -> &Param<V> + Send + 'static,
     ) -> Self {
@@ -335,24 +335,24 @@ impl ParamOf {
         }))
     }
 
-    pub(crate) fn cell(&self, controls: &dyn Any) -> Option<ParamCell> {
+    pub(crate) fn find_cell(&self, controls: &dyn Any) -> Option<ParamCell> {
         (self.0)(controls)
     }
 }
 
-impl fmt::Debug for ParamOf {
+impl fmt::Debug for ParamFinder {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("ParamOf(..)")
+        f.write_str("ParamFinder(..)")
     }
 }
 
 /// Settings of any type, which can only be compared.
-pub(crate) trait Settings: Any + Send {
-    fn is_equal(&self, other: &dyn Settings) -> bool;
+pub(crate) trait AnySettings: Any + Send {
+    fn is_equal(&self, other: &dyn AnySettings) -> bool;
 }
 
-impl<S: PartialEq + Send + 'static> Settings for S {
-    fn is_equal(&self, other: &dyn Settings) -> bool {
+impl<S: PartialEq + Send + 'static> AnySettings for S {
+    fn is_equal(&self, other: &dyn AnySettings) -> bool {
         let other: &dyn Any = other;
         other.downcast_ref::<S>() == Some(self)
     }
@@ -378,7 +378,11 @@ impl<Id> Default for Patch<Id> {
 impl<Id: fmt::Debug> fmt::Debug for Patch<Id> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let nodes: Vec<_> = self.nodes.iter().map(|node| &node.id).collect();
-        let wires: Vec<_> = self.wires.iter().map(|w| (&w.from, &w.to)).collect();
+        let wires: Vec<_> = self
+            .wires
+            .iter()
+            .map(|wire| (&wire.from, &wire.to))
+            .collect();
         f.debug_struct("Patch")
             .field("nodes", &nodes)
             .field("wires", &wires)
@@ -429,9 +433,9 @@ impl<Id, P: IntoPatch<Id>> IntoPatch<Id> for Option<P> {
 
 impl<Id, P: IntoPatch<Id>> FromIterator<P> for Patch<Id> {
     fn from_iter<I: IntoIterator<Item = P>>(parts: I) -> Self {
-        let mut all = Self::new();
-        all.extend(parts);
-        all
+        let mut patch = Self::new();
+        patch.extend(parts);
+        patch
     }
 }
 
@@ -446,7 +450,7 @@ impl<Id, P: IntoPatch<Id>> Extend<P> for Patch<Id> {
     }
 }
 
-macro_rules! tuples {
+macro_rules! impl_into_patch {
     ($($name:ident)*) => {
         impl<Id, $($name: IntoPatch<Id>),*> IntoPatch<Id> for ($($name,)*) {
             fn into_patch(self) -> Patch<Id> {
@@ -458,11 +462,11 @@ macro_rules! tuples {
     };
 }
 
-tuples!(A);
-tuples!(A B);
-tuples!(A B C);
-tuples!(A B C D);
-tuples!(A B C D E);
-tuples!(A B C D E F);
-tuples!(A B C D E F G);
-tuples!(A B C D E F G H);
+impl_into_patch!(A);
+impl_into_patch!(A B);
+impl_into_patch!(A B C);
+impl_into_patch!(A B C D);
+impl_into_patch!(A B C D E);
+impl_into_patch!(A B C D E F);
+impl_into_patch!(A B C D E F G);
+impl_into_patch!(A B C D E F G H);

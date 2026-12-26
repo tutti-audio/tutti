@@ -139,9 +139,9 @@
 //! It needs `std`.
 #![forbid(unsafe_code)]
 
-mod answer;
 mod applied;
 mod builder;
+mod completion;
 mod controls;
 mod driver;
 mod events;

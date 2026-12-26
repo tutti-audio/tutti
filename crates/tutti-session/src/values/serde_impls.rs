@@ -12,9 +12,9 @@ use super::{NodeValues, SavedValue, Values};
 
 /// Negative infinity, which JSON has no number for.
 const SILENCE: &str = "-inf";
-const INVALID: &str = "a saved number is neither NaN nor positive infinity";
+const INVALID_NUMBER: &str = "a saved number is neither NaN nor positive infinity";
 
-fn is_valid(number: f64) -> bool {
+fn is_valid_number(number: f64) -> bool {
     number < f64::INFINITY
 }
 
@@ -47,20 +47,20 @@ impl<'de, Id: Deserialize<'de> + Ord> Deserialize<'de> for Values<Id> {
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename = "SavedValue")]
-enum Binary {
+enum BinaryValue {
     Number(f64),
     Step(String),
 }
 
 impl Serialize for SavedValue {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if matches!(self, Self::Number(number) if !is_valid(*number)) {
-            return Err(S::Error::custom(INVALID));
+        if matches!(self, Self::Number(number) if !is_valid_number(*number)) {
+            return Err(S::Error::custom(INVALID_NUMBER));
         }
         if !serializer.is_human_readable() {
             let binary = match self {
-                Self::Number(number) => Binary::Number(*number),
-                Self::Step(name) => Binary::Step(name.clone()),
+                Self::Number(number) => BinaryValue::Number(*number),
+                Self::Step(name) => BinaryValue::Step(name.clone()),
             };
             return binary.serialize(serializer);
         }
@@ -75,23 +75,25 @@ impl Serialize for SavedValue {
 impl<'de> Deserialize<'de> for SavedValue {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = if deserializer.is_human_readable() {
-            deserializer.deserialize_any(TextVisitor)?
+            deserializer.deserialize_any(SavedValueVisitor)?
         } else {
-            match Binary::deserialize(deserializer)? {
-                Binary::Number(number) => Self::Number(number),
-                Binary::Step(name) => Self::Step(name),
+            match BinaryValue::deserialize(deserializer)? {
+                BinaryValue::Number(number) => Self::Number(number),
+                BinaryValue::Step(name) => Self::Step(name),
             }
         };
         match value {
-            Self::Number(number) if !is_valid(number) => Err(D::Error::custom(INVALID)),
+            Self::Number(number) if !is_valid_number(number) => {
+                Err(D::Error::custom(INVALID_NUMBER))
+            }
             value => Ok(value),
         }
     }
 }
 
-struct TextVisitor;
+struct SavedValueVisitor;
 
-impl<'de> Visitor<'de> for TextVisitor {
+impl<'de> Visitor<'de> for SavedValueVisitor {
     type Value = SavedValue;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

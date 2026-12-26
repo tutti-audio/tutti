@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use tutti_audio_device::OutputClock;
 use tutti_graph::{RenderConfig, Samples};
@@ -13,7 +14,7 @@ use tutti_timeline::{
     Transport,
 };
 
-use crate::applied::{Applied, Change, ChangeResult};
+use crate::applied::{Applied, ChangeResult, PendingChange};
 
 /// Plays, stops and moves through the song, from [`Session::transport`](crate::Session::transport).
 ///
@@ -60,11 +61,11 @@ use crate::applied::{Applied, Change, ChangeResult};
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Clone)]
-pub struct TransportControls(Arc<SharedTransport>);
+pub struct TransportControls(Arc<SessionTransport>);
 
 impl TransportControls {
-    pub(crate) const fn new(shared: Arc<SharedTransport>) -> Self {
-        Self(shared)
+    pub(crate) const fn new(transport: Arc<SessionTransport>) -> Self {
+        Self(transport)
     }
 
     /// Starts to play from the position, if stopped.
@@ -239,7 +240,7 @@ impl TransportControls {
     #[must_use]
     pub fn position(&self) -> Position {
         let mut state = self.0.lock();
-        state.read_clock();
+        state.update_from_clock();
         state.transport.position_at(state.rendered)
     }
 
@@ -261,49 +262,55 @@ impl fmt::Debug for TransportControls {
 }
 
 /// The transport of a session. Its lock is held only for moments, never while a patch is made.
-pub(crate) struct SharedTransport {
-    state: Mutex<State>,
+pub(crate) struct SessionTransport {
+    state: Mutex<TransportState>,
     source: TransportSource,
 }
 
-struct State {
+struct TransportState {
     transport: TransportPublisher,
     /// The first frame that is not rendered yet: the next one heard.
     rendered: Frame,
     /// The first frame at which a command that is given now can take effect.
     earliest_frame: Frame,
-    changes: BTreeMap<CommandId, Change>,
+    waiting_commands: BTreeMap<CommandId, PendingChange>,
     /// The commands that took effect on a frame that may not be rendered yet.
-    reached: Vec<(Frame, Change)>,
+    reached_commands: Vec<(Frame, PendingChange)>,
     /// Tells what the device has rendered by now, if the session plays on one. The driver knows it
     /// only from time to time.
-    clock: Option<OutputClock>,
-    closed: bool,
+    output_clock: Option<OutputClock>,
+    is_closed: bool,
 }
 
-impl State {
+impl TransportState {
     /// Sets how far the sound is, and returns the commands that ended by then.
-    fn advance(&mut self, rendered: Frame, earliest_frame: Frame) -> Vec<(Change, ChangeResult)> {
+    fn advance(
+        &mut self,
+        rendered: Frame,
+        earliest_frame: Frame,
+    ) -> Vec<(PendingChange, ChangeResult)> {
         self.rendered = rendered;
         self.earliest_frame = earliest_frame;
         self.transport.advance(rendered);
-        let mut ended = Vec::new();
+        let mut finished = Vec::new();
         for command in self.transport.finished() {
-            let Some(change) = self.changes.remove(&command.id) else {
+            let Some(change) = self.waiting_commands.remove(&command.id) else {
                 continue;
             };
             match command.result {
-                CommandResult::Applied { frame } => self.reached.push((frame, change)),
-                CommandResult::Cancelled => ended.push((change, ChangeResult::Replaced)),
+                CommandResult::Applied { frame } => self.reached_commands.push((frame, change)),
+                CommandResult::Cancelled => finished.push((change, ChangeResult::Replaced)),
             }
         }
-        let heard = self.reached.extract_if(.., |(frame, _)| *frame < rendered);
-        ended.extend(heard.map(|(_, change)| (change, ChangeResult::Applied)));
-        ended
+        let heard = self
+            .reached_commands
+            .extract_if(.., |(frame, _)| *frame < rendered);
+        finished.extend(heard.map(|(_, change)| (change, ChangeResult::Applied)));
+        finished
     }
 
-    fn read_clock(&mut self) {
-        if let Some(clock) = &self.clock {
+    fn update_from_clock(&mut self) {
+        if let Some(clock) = &self.output_clock {
             self.rendered = clock.rendered();
             // `transport` adds the latency of the graph.
             self.earliest_frame = clock.earliest_frame(Samples::ZERO);
@@ -311,62 +318,62 @@ impl State {
     }
 }
 
-impl SharedTransport {
+impl SessionTransport {
     pub(crate) fn new(config: &RenderConfig) -> Self {
         let tempo = TempoMap::constant(Bpm::new(120.0).expect("120 is a tempo"));
-        let start = Transport::new(
+        let initial_transport = Transport::new(
             tempo,
             MeterMap::default(),
             config.sample_rate(),
             config.max_block().samples(),
         );
-        let transport = TransportPublisher::new(start);
+        let transport = TransportPublisher::new(initial_transport);
         Self {
             source: transport.source(),
-            state: Mutex::new(State {
+            state: Mutex::new(TransportState {
                 transport,
                 rendered: Frame::ZERO,
                 earliest_frame: Frame::ZERO,
-                changes: BTreeMap::new(),
-                reached: Vec::new(),
-                clock: None,
-                closed: false,
+                waiting_commands: BTreeMap::new(),
+                reached_commands: Vec::new(),
+                output_clock: None,
+                is_closed: false,
             }),
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, State> {
+    fn lock(&self) -> MutexGuard<'_, TransportState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn command(&self, command: Command) -> Result<Applied, CommandError> {
         let (change, applied) = Applied::new();
         let mut state = self.lock();
-        if state.closed {
+        if state.is_closed {
             // A wrong command is refused all the same. The queue of the machine is not used, as it
             // would only fill up. The change is dropped, which ends it as closed.
             let transport = state.transport.transport().clone();
             Machine::new(transport).command(command, state.rendered)?;
             return Ok(applied);
         }
-        state.read_clock();
+        state.update_from_clock();
         let earliest_frame = state.earliest_frame;
         let id = state.transport.command(command, earliest_frame)?;
-        state.changes.insert(id, change);
+        state.waiting_commands.insert(id, change);
         Ok(applied)
     }
 
-    pub(crate) fn set_clock(&self, clock: OutputClock) {
-        self.lock().clock = Some(clock);
+    pub(crate) fn set_output_clock(&self, clock: OutputClock) {
+        self.lock().output_clock = Some(clock);
     }
 
     /// Returns how long it takes until the next command takes effect.
-    pub(crate) fn next_command(&self) -> Option<std::time::Duration> {
+    pub(crate) fn time_to_next_command(&self) -> Option<Duration> {
         let state = self.lock();
         let deadline = state.transport.deadline()?;
         let frames = deadline.get().saturating_sub(state.rendered.get());
         let rate = state.transport.transport().sample_rate().get();
-        std::time::Duration::try_from_secs_f64(frames as f64 / rate).ok()
+        Duration::try_from_secs_f64(frames as f64 / rate).ok()
     }
 
     /// Sets how far a node may be ahead of what is heard.
@@ -384,7 +391,7 @@ impl SharedTransport {
     /// Completes the commands that took effect on what the device has rendered by now.
     pub(crate) fn complete_applied(&self) {
         let mut state = self.lock();
-        state.read_clock();
+        state.update_from_clock();
         let (rendered, earliest_frame) = (state.rendered, state.earliest_frame);
         drop(state);
         self.advance(rendered, earliest_frame);
@@ -393,26 +400,26 @@ impl SharedTransport {
     /// Says that the frames before `rendered` are heard, and that a command given now can take
     /// effect from `earliest_frame` on. Completes the commands that took effect.
     pub(crate) fn advance(&self, rendered: Frame, earliest_frame: Frame) {
-        let ended = self.lock().advance(rendered, earliest_frame);
+        let finished = self.lock().advance(rendered, earliest_frame);
         // A change that ends can run code of the app, which may call the session.
-        for (change, result) in ended {
+        for (change, result) in finished {
             change.finish(Ok(result));
         }
     }
 
     /// Completes every command, because no device plays. Those for later frames take effect all the
     /// same when one does.
-    pub(crate) fn complete_all_applied(&self) {
+    pub(crate) fn complete_all_as_not_heard(&self) {
         let mut state = self.lock();
-        state.read_clock();
+        state.update_from_clock();
         let rendered = state.rendered;
-        let mut ended = state.advance(rendered, rendered);
-        let reached = std::mem::take(&mut state.reached).into_iter();
-        let waiting = std::mem::take(&mut state.changes).into_values();
+        let mut finished = state.advance(rendered, rendered);
+        let reached = std::mem::take(&mut state.reached_commands).into_iter();
+        let waiting = std::mem::take(&mut state.waiting_commands).into_values();
         let unheard = reached.map(|(_, change)| change).chain(waiting);
-        ended.extend(unheard.map(|change| (change, ChangeResult::NotHeard)));
+        finished.extend(unheard.map(|change| (change, ChangeResult::NotHeard)));
         drop(state);
-        for (change, result) in ended {
+        for (change, result) in finished {
             change.finish(Ok(result));
         }
     }
@@ -420,10 +427,10 @@ impl SharedTransport {
     /// Ends every command: nothing is rendered any more.
     pub(crate) fn close(&self) {
         let mut state = self.lock();
-        state.closed = true;
+        state.is_closed = true;
         let changes = (
-            std::mem::take(&mut state.changes),
-            std::mem::take(&mut state.reached),
+            std::mem::take(&mut state.waiting_commands),
+            std::mem::take(&mut state.reached_commands),
         );
         drop(state);
         drop(changes);

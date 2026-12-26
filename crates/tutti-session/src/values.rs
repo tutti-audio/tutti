@@ -306,16 +306,16 @@ impl NodeValues {
 
     /// Adds to `errors` why each value that does not fit the parameters of the node `id` cannot be
     /// set.
-    pub(crate) fn check<Id: Clone + fmt::Debug>(
+    pub(crate) fn check_values<Id: Clone + fmt::Debug>(
         &self,
         id: &Id,
         params: &[(NamedParam, f64)],
         errors: &mut Vec<SetValueError<Id>>,
     ) {
         for (name, value) in self.iter() {
-            let names = |(param, _): &&(NamedParam, f64)| param.name() == name;
-            match params.iter().find(names) {
-                Some((param, _)) if number(param, value).is_some() => {}
+            let has_name = |(param, _): &&(NamedParam, f64)| param.name() == name;
+            match params.iter().find(has_name) {
+                Some((param, _)) if to_number(param, value).is_some() => {}
                 Some(_) => errors.push(SetValueError::InvalidValue {
                     node: id.clone(),
                     name: name.to_owned(),
@@ -330,15 +330,16 @@ impl NodeValues {
     }
 
     /// Reads the parameters. One without a valid value, such as NaN, is left out.
-    pub(crate) fn read(params: &[NamedParam]) -> Self {
-        let value = |param: &NamedParam| Some((param.name().to_owned(), saved(param)?));
-        Self(params.iter().filter_map(value).collect())
+    pub(crate) fn from_params(params: &[NamedParam]) -> Self {
+        let to_saved =
+            |param: &NamedParam| Some((param.name().to_owned(), read_saved_value(param)?));
+        Self(params.iter().filter_map(to_saved).collect())
     }
 
     /// Sets `param` if its value is here and fits.
-    pub(crate) fn set(&self, param: &NamedParam) {
+    pub(crate) fn apply_to(&self, param: &NamedParam) {
         let value = self.get(param.name());
-        if let Some(number) = value.and_then(|value| number(param, value)) {
+        if let Some(number) = value.and_then(|value| to_number(param, value)) {
             param.cell().store(number, Ordering::Release);
         }
     }
@@ -379,9 +380,9 @@ pub enum SetValueError<Id: fmt::Debug> {
 }
 
 /// Returns the value of `param`, or `None` if it is not a valid one.
-fn saved(param: &NamedParam) -> Option<SavedValue> {
+fn read_saved_value(param: &NamedParam) -> Option<SavedValue> {
     let number = param.cell().load(Ordering::Acquire);
-    if !is_valid(param, number) {
+    if !is_accepted(param, number) {
         return None;
     }
     // A step is a whole number below the number of names.
@@ -394,17 +395,17 @@ fn saved(param: &NamedParam) -> Option<SavedValue> {
 
 /// Returns the number that `value` is for `param`, or `None` if it does not fit. A step that has a
 /// name is only known by it, since its index can change between versions.
-fn number(param: &NamedParam, value: &SavedValue) -> Option<f64> {
+fn to_number(param: &NamedParam, value: &SavedValue) -> Option<f64> {
     let names = param.unit().step_names();
     let number = match value {
         SavedValue::Number(number) => names.is_empty().then_some(*number)?,
         SavedValue::Step(step) => names.iter().position(|name| name == step)? as f64,
     };
-    is_valid(param, number).then_some(number)
+    is_accepted(param, number).then_some(number)
 }
 
 /// Returns whether `number` is a valid value of the unit, or silence in decibels.
-fn is_valid(param: &NamedParam, number: f64) -> bool {
+fn is_accepted(param: &NamedParam, number: f64) -> bool {
     let is_silence = number == f64::NEG_INFINITY && param.unit() == DeclaredUnit::new::<Db>();
     is_silence || param.unit().accepts(number)
 }

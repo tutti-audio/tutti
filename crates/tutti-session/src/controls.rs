@@ -46,7 +46,7 @@ use crate::key::NodeId;
 /// assert_eq!(session.controls(TONE)?.now().frequency.load(), Hz::new(220.0));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub struct NodeControls<C>(Arc<Slot<C>>);
+pub struct NodeControls<C>(Arc<ControlsCell<C>>);
 
 impl<C> NodeControls<C> {
     /// Returns the controls of the node that runs now.
@@ -59,7 +59,7 @@ impl<C> NodeControls<C> {
     pub fn now(&self) -> CurrentControls<'_, C> {
         CurrentControls {
             controls: Arc::clone(&self.0.lock()),
-            handle: PhantomData,
+            borrowed: PhantomData,
         }
     }
 }
@@ -81,7 +81,7 @@ impl<C: fmt::Debug> fmt::Debug for NodeControls<C> {
 pub struct CurrentControls<'a, C> {
     controls: Arc<C>,
     /// It could do without, but then an app could keep it by mistake.
-    handle: PhantomData<&'a NodeControls<C>>,
+    borrowed: PhantomData<&'a NodeControls<C>>,
 }
 
 impl<C> Deref for CurrentControls<'_, C> {
@@ -94,76 +94,79 @@ impl<C> Deref for CurrentControls<'_, C> {
 
 /// Controls of any type.
 pub(crate) trait AnyControls: Any + Send + Sync {
-    fn list(&self) -> Vec<NamedParam>;
+    fn named_params(&self) -> Vec<NamedParam>;
 }
 
 impl<C: Controls + Any + Send + Sync> AnyControls for C {
-    fn list(&self) -> Vec<NamedParam> {
+    fn named_params(&self) -> Vec<NamedParam> {
         self.params()
     }
 }
 
 /// Where the handles with one key find the controls.
-struct Slot<C>(Mutex<Arc<C>>);
+struct ControlsCell<C>(Mutex<Arc<C>>);
 
-impl<C> Slot<C> {
+impl<C> ControlsCell<C> {
     fn lock(&self) -> MutexGuard<'_, Arc<C>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-type Shared = Arc<dyn Any + Send + Sync>;
+type AnyArc = Arc<dyn Any + Send + Sync>;
 
-/// A [`Slot`] for controls of any type.
-trait AnySlot: Any + Send + Sync {
-    /// Puts in `controls`, which have the type of the slot, and returns the old ones.
-    fn replace(&self, controls: Shared) -> Shared;
+/// A [`ControlsCell`] for controls of any type.
+trait AnyControlsCell: Any + Send + Sync {
+    /// Puts in `controls`, which have the type of the cell, and returns the old ones.
+    fn replace(&self, controls: AnyArc) -> AnyArc;
 }
 
-impl<C: Any + Send + Sync> AnySlot for Slot<C> {
-    fn replace(&self, controls: Shared) -> Shared {
+impl<C: Any + Send + Sync> AnyControlsCell for ControlsCell<C> {
+    fn replace(&self, controls: AnyArc) -> AnyArc {
         let controls = controls.downcast().expect("controls of the same type");
-        let old: Arc<C> = std::mem::replace(&mut *self.lock(), controls);
-        old
+        let old_controls: Arc<C> = std::mem::replace(&mut *self.lock(), controls);
+        old_controls
     }
 }
 
 /// The controls of each node of the last patch.
 pub(crate) struct ControlsMap<Id> {
-    current: BTreeMap<Id, Arc<dyn AnyControls>>,
-    /// The slot of each key that the app has a handle for.
-    slots: BTreeMap<(Id, TypeId), Weak<dyn AnySlot>>,
+    current_controls: BTreeMap<Id, Arc<dyn AnyControls>>,
+    /// The cell of each key that the app has a handle for.
+    cells: BTreeMap<(Id, TypeId), Weak<dyn AnyControlsCell>>,
 }
 
 impl<Id> ControlsMap<Id> {
     pub(crate) const fn new() -> Self {
         Self {
-            current: BTreeMap::new(),
-            slots: BTreeMap::new(),
+            current_controls: BTreeMap::new(),
+            cells: BTreeMap::new(),
         }
     }
 }
 
 impl<Id: NodeId> ControlsMap<Id> {
-    pub(crate) const fn current(&self) -> &BTreeMap<Id, Arc<dyn AnyControls>> {
-        &self.current
+    pub(crate) const fn current_controls(&self) -> &BTreeMap<Id, Arc<dyn AnyControls>> {
+        &self.current_controls
     }
 
-    pub(crate) fn handle<C: Any + Send + Sync>(&mut self, id: &Id) -> Option<NodeControls<C>> {
-        let controls: Shared = Arc::clone(self.current.get(id)?) as _;
+    pub(crate) fn find_controls<C: Any + Send + Sync>(
+        &mut self,
+        id: &Id,
+    ) -> Option<NodeControls<C>> {
+        let controls: AnyArc = Arc::clone(self.current_controls.get(id)?) as _;
         let controls = controls.downcast().ok()?;
         let key = (id.clone(), TypeId::of::<C>());
-        let slot: Option<Shared> = self
-            .slots
+        let cell: Option<AnyArc> = self
+            .cells
             .get(&key)
             .and_then(Weak::upgrade)
-            .map(|slot| slot as _);
-        let slot = slot.map(|slot| slot.downcast().expect("a slot of the same type"));
-        Some(NodeControls(slot.unwrap_or_else(|| {
-            let slot = Arc::new(Slot(Mutex::new(controls)));
-            let weak: Weak<Slot<C>> = Arc::downgrade(&slot);
-            self.slots.insert(key, weak);
-            slot
+            .map(|cell| cell as _);
+        let cell = cell.map(|cell| cell.downcast().expect("a cell of the same type"));
+        Some(NodeControls(cell.unwrap_or_else(|| {
+            let cell = Arc::new(ControlsCell(Mutex::new(controls)));
+            let weak: Weak<ControlsCell<C>> = Arc::downgrade(&cell);
+            self.cells.insert(key, weak);
+            cell
         })))
     }
 
@@ -177,22 +180,22 @@ impl<Id: NodeId> ControlsMap<Id> {
         &mut self,
         removed: impl Iterator<Item = &'a Id>,
         added: Vec<(Id, Arc<dyn AnyControls>)>,
-    ) -> Vec<Shared> {
-        let mut old: Vec<Shared> = Vec::new();
+    ) -> Vec<AnyArc> {
+        let mut to_drop: Vec<AnyArc> = Vec::new();
         for id in removed {
             // The caller has the node, and with it the same controls.
-            self.current.remove(id);
+            self.current_controls.remove(id);
         }
         for (id, controls) in added {
             let key = (id.clone(), (*controls).type_id());
-            if let Some(slot) = self.slots.get(&key).and_then(Weak::upgrade) {
-                old.push(slot.replace(Arc::clone(&controls) as _));
+            if let Some(cell) = self.cells.get(&key).and_then(Weak::upgrade) {
+                to_drop.push(cell.replace(Arc::clone(&controls) as _));
                 // The app can have dropped its last handle by now.
-                old.push(slot);
+                to_drop.push(cell);
             }
-            self.current.insert(id, controls);
+            self.current_controls.insert(id, controls);
         }
-        self.slots.retain(|_, slot| slot.strong_count() > 0);
-        old
+        self.cells.retain(|_, cell| cell.strong_count() > 0);
+        to_drop
     }
 }
