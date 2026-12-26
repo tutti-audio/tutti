@@ -7,7 +7,7 @@
   </picture>
 </h1>
 
-A type-driven, real-time audio engine for building DAWs in Rust.
+A real-time audio engine for building DAWs in Rust.
 
 [![CI](https://img.shields.io/github/actions/workflow/status/tutti-audio/tutti/ci.yml?branch=main&style=flat&label=CI)](https://github.com/tutti-audio/tutti/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT%20or%20Apache--2.0-blue?style=flat)](#license)
@@ -19,18 +19,29 @@ rules, specs with their own corners, vendor quirks no document mentions, and
 systems code and DSP math in the same program. tutti is our attempt to tame
 that chaos with Rust's expressive type system.
 
-## Getting started
+## Status
 
-tutti is not on crates.io yet. Add it from git:
+tutti is being put together again from smaller crates, and **this repository is not usable as an
+engine yet**. Each part has a repository of its own:
 
-```toml
-[dependencies]
-tutti = { git = "https://github.com/tutti-audio/tutti" }
-```
+| Part | Repositories |
+|---|---|
+| Units, tempo, meter, parameters | [tutti-units](https://github.com/tutti-audio/tutti-units) |
+| Audio buffers | [tutti-buffers](https://github.com/tutti-audio/tutti-buffers) |
+| The graph and its renderer | [tutti-graph](https://github.com/tutti-audio/tutti-graph), [tutti-rt](https://github.com/tutti-audio/tutti-rt) |
+| Transport | [tutti-timeline](https://github.com/tutti-audio/tutti-timeline), [tutti-sync](https://github.com/tutti-audio/tutti-sync) |
+| DSP and nodes | [tutti-dsp](https://github.com/tutti-audio/tutti-dsp), [tutti-nodes](https://github.com/tutti-audio/tutti-nodes) |
+| Sound cards | [tutti-cpal](https://github.com/tutti-audio/tutti-cpal) |
+| Audio files, export | [tutti-audio-formats](https://github.com/tutti-audio/tutti-audio-formats), [tutti-export](https://github.com/tutti-audio/tutti-export) |
+| SFZ and SoundFont | [tutti-sfz](https://github.com/tutti-audio/tutti-sfz), [tutti-soundfont](https://github.com/tutti-audio/tutti-soundfont) |
+| MIDI | [tutti-midi-spec](https://github.com/tutti-audio/tutti-midi-spec), [tutti-midi](https://github.com/tutti-audio/tutti-midi), [tutti-midi-platform](https://github.com/tutti-audio/tutti-midi-platform) |
+| Plugins: CLAP, VST 3, Audio Units, ARA | [tutti-plugin](https://github.com/tutti-audio/tutti-plugin), [tutti-plugin-formats](https://github.com/tutti-audio/tutti-plugin-formats) |
 
-`cargo doc -p tutti --open` builds the API docs, and
-[`crates/tutti/examples`](crates/tutti/examples) has whole programs. A Bevy
-adapter lives at [bevy-tutti](https://github.com/tutti-audio/bevy-tutti).
+What belongs here is `tutti-session`, which will wire them together and keep them running, and
+[`tutti`](crates/tutti), the one crate an app depends on. The session is not written yet.
+
+The engine as it was before the split is under the tag
+[`before-split-cleanup`](https://github.com/tutti-audio/tutti/tree/before-split-cleanup).
 
 ## Getting help
 

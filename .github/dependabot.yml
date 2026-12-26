@@ -3,14 +3,15 @@
 # since below 1.0 a minor release may break the API. At most five cargo pull
 # requests are open at once: each merge moves Cargo.lock, and Dependabot
 # rebases every open one, which reruns its CI. The Rust toolchain
-# (rust-toolchain.toml) and the VST3 SDK submodules are bumped by hand, each in
-# a pull request of its own.
+# (rust-toolchain.toml) and the revisions of the tutti-audio repositories are bumped by hand.
 version: 2
 updates:
   - package-ecosystem: cargo
     directory: /
     schedule:
       interval: monthly
+    ignore:
+      - dependency-name: "tutti-*"
     groups:
       cargo:
         patterns: ["*"]
