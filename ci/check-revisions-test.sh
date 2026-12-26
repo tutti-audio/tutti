@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # usage: ci/check-revisions-test.sh
 #
-# The test of check-revisions.sh: each case is a lockfile written here, and pins what the check
-# says of it.
+# The test of check-revisions.sh: each case is a lockfile, and for some a README, written here,
+# and pins what the check says of them.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 failed=0
+git -C "$scratch" init -q
 
 registry='registry+https://github.com/rust-lang/crates.io-index'
 
@@ -27,6 +28,12 @@ package() {
 # lock: writes the lockfile of the next case from the tables on standard input.
 lock() {
   { printf 'version = 4\n\n'; cat; } >"$scratch/Cargo.lock"
+}
+
+# readme: writes the tracked README of the next cases from standard input.
+readme() {
+  cat >"$scratch/README.md"
+  git -C "$scratch" add README.md
 }
 
 # expect <pass|fail> <case> [text the output holds]
@@ -82,6 +89,43 @@ expect fail "a crate from git and from a path" "tutti-units is in Cargo.lock 2 t
 
 lock < <(package syn "$registry")
 expect fail "no tutti-audio package" "Cargo.lock has no package of a tutti-audio repository"
+
+commit=0123456789abcdef0123456789abcdef01234567
+organization='https://github.com/tutti-audio'
+lock < <(package tutti-units "$(git_source tutti-units "$commit")")
+
+# dependency <repository> <rev>: a line of a manifest in a README.
+dependency() {
+  printf 'a-crate = { git = "%s/%s", rev = "%s" }\n' "$organization" "$1" "$2"
+}
+
+readme < <(dependency tutti-units "$commit")
+expect pass "a README at the revision of the lockfile" "1 rev(s) in *.md compared, 0 skipped"
+
+readme < <(dependency tutti-units 0123456)
+expect pass "a short revision" "1 rev(s) in *.md compared, 0 skipped"
+
+readme < <(printf 'text\n\n'; dependency tutti-units 0123457)
+expect fail "a README at another revision" \
+  "README.md:3: tutti-units at rev \"0123457\", Cargo.lock has $commit"
+
+readme < <(dependency tutti-units "")
+expect fail "an empty revision" "README.md:1: tutti-units at rev"
+
+readme < <(printf '[dependencies.a-crate]\ngit = "%s/tutti-units.git"\nrev = "fff"\n' "$organization")
+expect fail "a table of its own" "README.md:3: tutti-units at rev \"fff\""
+
+readme < <(dependency tutti-graph fff)
+expect pass "a repository the lockfile has not" "0 rev(s) in *.md compared, 1 skipped"
+
+printf 'repository = "%s/tutti-units"\n' "$organization" >"$scratch/Cargo.toml"
+readme < <(dependency tutti-units fff)
+expect pass "the repository itself" "0 rev(s) in *.md compared, 1 skipped"
+rm "$scratch/Cargo.toml"
+
+readme < <(printf 'a-crate = { git = "%s/tutti-units" }\n' "$organization")
+dependency tutti-units fff >"$scratch/untracked.md"
+expect pass "no rev, and an untracked file" "0 rev(s) in *.md compared, 0 skipped"
 
 rm "$scratch/Cargo.lock"
 expect fail "no lockfile" "Cargo.lock"
