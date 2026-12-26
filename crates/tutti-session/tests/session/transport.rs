@@ -265,6 +265,8 @@ fn a_closed_session_never_has_too_many_commands() {
         let play = transport.play(At::NextBlock).unwrap();
         assert!(matches!(play.wait(), Err(ApplyError::Closed)));
     }
+    let wrong = transport.play(At::Beat(Beat::new(4.0)));
+    assert!(matches!(wrong, Err(CommandError::PlayAtBeat(_))));
 }
 
 /// The patch without latency waits, while the one with latency has just begun to run.

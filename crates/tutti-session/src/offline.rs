@@ -24,7 +24,7 @@ impl<Id> Offline<Id> {
     ///
     /// A patch made before the call is heard from the first frame. Only where it removes a node that
     /// has to say goodbye, such as a plugin with notes that still sound, one block of the old sound
-    /// comes first.
+    /// comes first. If that is the last block of the call, it delays the next patch by a block.
     pub fn render(&mut self, frames: Samples, mut output: impl FnMut(Planes<'_, f32>)) {
         let largest = self.renderer.config().max_block().samples().get();
         let mut left = frames.get();

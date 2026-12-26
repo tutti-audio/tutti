@@ -51,7 +51,8 @@ pub(crate) type AddNode =
 /// Settings with a NaN in them equal nothing, so the node is built again by every patch.
 ///
 /// The session calls `build`, and compares the settings, while it makes the patch. They may read the
-/// session, but must not call [`patch`](crate::Session::patch), which would wait for itself.
+/// session, but must not call [`patch`](crate::Session::patch), which would wait for itself. The same
+/// is true of the node's `prepare`, and of what runs when it is dropped.
 pub fn node<C, Id, S, N>(
     key: Key<C, Id>,
     settings: S,

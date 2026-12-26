@@ -88,8 +88,8 @@ pub(crate) struct Placed {
     declaration: Declaration,
 }
 
-/// What a patch changes. All code of the app has run by the time it exists, except
-/// `Node::prepare`, whose panics the graph catches.
+/// What a patch changes. The functions of the app have run by the time it exists. What is left are
+/// `Node::prepare`, whose panics the graph catches, and the drops of nodes.
 pub(crate) struct Plan<Id> {
     keys: BTreeSet<AnyKey<Id>>,
     /// In the order of the patch, which is the order of their sums in the graph.
@@ -236,6 +236,15 @@ impl<Id: NodeId> Nodes<Id> {
             .collect();
         self.placed.append(&mut plan.placed);
         Ok(Changed { removed, added })
+    }
+
+    /// Copies the values of the nodes that were built again once more.
+    pub(crate) fn keep_latest_values(&self, changed: &Changed<Id>) {
+        for (key, old) in &changed.removed {
+            if let Some(new) = self.placed.get(key) {
+                keep_values(&old.params, &new.params);
+            }
+        }
     }
 
     /// Returns the node that `key` names once `plan` is applied. The plan has every key of its wires.

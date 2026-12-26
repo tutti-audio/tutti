@@ -193,7 +193,10 @@ impl SharedTransport {
         let (change, applied) = Applied::new();
         let mut state = self.lock();
         if state.closed {
-            // The change is dropped, which ends it as closed.
+            // A wrong command is refused all the same. The queue of the machine is not used, as it
+            // would only fill up. The change is dropped, which ends it as closed.
+            let transport = state.machine.transport().clone();
+            Machine::new(transport).command(command, state.rendered)?;
             return Ok(applied);
         }
         // The first frame that no node has rendered or is rendering.

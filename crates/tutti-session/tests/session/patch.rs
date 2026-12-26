@@ -186,3 +186,29 @@ fn what_a_patch_calls_may_read_the_session() {
     session.patch(patch()).unwrap();
     assert_eq!(heard(&mut offline), 2.0);
 }
+
+#[test]
+fn a_value_set_while_a_patch_is_made_is_kept() {
+    let (session, mut offline) = session();
+    session
+        .patch((
+            node(level(1), 'a', |_| Level::new(2.0)),
+            wire(level(1), Speakers),
+        ))
+        .unwrap();
+    let handle = session.clone();
+    // The second node is built after the first, which has taken over its value by then.
+    let sets = move |(): &()| {
+        let controls = handle.controls(level(1)).unwrap();
+        controls.level.store(Gain::new(7.0));
+        Level::new(0.0)
+    };
+    session
+        .patch((
+            node(level(1), 'b', |_| Level::new(2.0)),
+            node(level(2), (), sets),
+            wire(level(1), Speakers),
+        ))
+        .unwrap();
+    assert_eq!(heard(&mut offline), 7.0);
+}

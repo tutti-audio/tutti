@@ -65,13 +65,16 @@ impl<Id: NodeId> Session<Id> {
             let older = state.waiting.replace(change);
             older.map(|older| (older, Ok(ChangeResult::Replaced)))
         };
-        drop(state);
         let mut controls = lock(&self.0.controls);
+        // The app can have set a value since the new nodes were built. From here on it finds the new
+        // controls, and the renderer gets no new node before the state is unlocked.
+        nodes.keep_latest_values(&changed);
         for key in changed.removed.keys() {
             controls.remove(key);
         }
         controls.extend(changed.added);
         drop(controls);
+        drop(state);
         drop(nodes);
         // The end of a change, and a drop of what the app gave, can run code that calls the session.
         if let Some((change, end)) = replaced {
