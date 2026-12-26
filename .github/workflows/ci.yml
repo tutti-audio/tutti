@@ -52,6 +52,20 @@ jobs:
         env:
           CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
 
+  # The example with a window, which is a workspace of its own. It has no lock file.
+  egui:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: examples/egui
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show
+      - run: sudo apt-get update && sudo apt-get install --yes libasound2-dev
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+
   deny:
     runs-on: ubuntu-latest
     steps:
@@ -74,7 +88,7 @@ jobs:
   result:
     name: CI result
     if: always()
-    needs: [check, web, deny, book]
+    needs: [check, web, egui, deny, book]
     runs-on: ubuntu-latest
     steps:
-      - run: test "${{ needs.check.result }} ${{ needs.web.result }} ${{ needs.deny.result }} ${{ needs.book.result }}" = "success success success success"
+      - run: test "${{ needs.check.result }} ${{ needs.web.result }} ${{ needs.egui.result }} ${{ needs.deny.result }} ${{ needs.book.result }}" = "success success success success success"
