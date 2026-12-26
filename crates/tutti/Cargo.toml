@@ -18,5 +18,6 @@ workspace = true
 [dependencies]
 tutti-buffers = { workspace = true }
 tutti-graph = { workspace = true }
+tutti-session = { workspace = true }
 tutti-timeline = { workspace = true }
 tutti-units = { workspace = true }

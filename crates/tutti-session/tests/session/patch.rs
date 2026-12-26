@@ -1,0 +1,214 @@
+//! What a patch keeps, builds, removes and wires.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use crate::support::{Level, Mixed, NoControls, add, add_node, heard, level, level_node, session};
+use tutti_session::{IntoPatch, Key, Patch, Session, Speakers, UnknownNode, node, wire};
+use tutti_units::Gain;
+
+#[test]
+fn an_empty_session_is_silent() {
+    let (_session, mut offline) = session();
+    assert_eq!(heard(&mut offline), 0.0);
+}
+
+#[test]
+fn wires_carry_sound_through_nodes_and_sum() {
+    let (session, mut offline) = session();
+    let patch = (
+        level_node(1, 2.0),
+        level_node(2, 3.0),
+        add_node(1, 10.0),
+        [wire(level(1), add(1)), wire(level(2), add(1))],
+        wire(add(1), Speakers),
+    );
+    session.patch(patch).unwrap();
+    assert_eq!(heard(&mut offline), 15.0);
+}
+
+#[test]
+fn a_wire_to_a_parameter_moves_it() {
+    let (session, mut offline) = session();
+    let patch = (
+        level_node(1, 2.0),
+        level_node(2, 3.0),
+        wire(level(2), level(1).param(|node| &node.level)),
+        wire(level(1), Speakers),
+    );
+    session.patch(patch).unwrap();
+    assert_eq!(heard(&mut offline), 5.0);
+}
+
+#[test]
+fn a_wire_given_twice_is_one_wire() {
+    let (session, mut offline) = session();
+    let out = || wire(level(1), Speakers);
+    session.patch((level_node(1, 2.0), out(), out())).unwrap();
+    assert_eq!(heard(&mut offline), 2.0);
+}
+
+#[test]
+fn only_a_node_with_other_settings_is_built_again() {
+    let (session, mut offline) = session();
+    let builds = Arc::new(AtomicU32::new(0));
+    let patch = |settings: &'static str| {
+        let builds = Arc::clone(&builds);
+        let build = move |_: &&str| {
+            builds.fetch_add(1, Ordering::Relaxed);
+            Level::new(2.0)
+        };
+        (node(level(1), settings, build), wire(level(1), Speakers))
+    };
+    session.patch(patch("a")).unwrap();
+    session.patch(patch("a")).unwrap();
+    assert_eq!(builds.load(Ordering::Relaxed), 1);
+    session
+        .controls(level(1))
+        .unwrap()
+        .level
+        .store(Gain::new(7.0));
+
+    session.patch(patch("b")).unwrap();
+    assert_eq!(builds.load(Ordering::Relaxed), 2);
+    assert_eq!(heard(&mut offline), 7.0, "the value set by hand stays");
+}
+
+#[test]
+fn a_first_value_that_follows_the_settings_is_taken_from_them() {
+    let (session, mut offline) = session();
+    let patch = |value| (level_node(1, value), wire(level(1), Speakers));
+    session.patch(patch(2.0)).unwrap();
+    let controls = session.controls(level(1)).unwrap();
+    controls.level.store(Gain::new(7.0));
+    controls.trim.store(Gain::new(0.5));
+
+    session.patch(patch(3.0)).unwrap();
+    assert_eq!(
+        heard(&mut offline),
+        3.5,
+        "a new level, and the trim as it was"
+    );
+}
+
+#[test]
+fn a_node_left_out_is_removed() {
+    let (session, mut offline) = session();
+    let one = |id, value| (level_node(id, value), wire(level(id), Speakers));
+    session.patch((one(1, 2.0), one(2, 3.0))).unwrap();
+    assert_eq!(heard(&mut offline), 5.0);
+
+    session.patch(one(2, 3.0)).unwrap();
+    assert_eq!(heard(&mut offline), 3.0);
+    let missing = session.controls(level(1)).err();
+    assert_eq!(missing, Some(UnknownNode(level(1).any())));
+}
+
+#[test]
+fn nodes_with_the_same_id_and_other_controls_are_two_nodes() {
+    let (session, _offline) = session();
+    session
+        .patch((level_node(1, 2.0), add_node(1, 3.0)))
+        .unwrap();
+    assert_eq!(session.controls(level(1)).unwrap().level.load().get(), 2.0);
+    assert_eq!(session.controls(add(1)).unwrap().amount.load().get(), 3.0);
+}
+
+#[test]
+fn the_direction_of_a_wire_can_be_turned_around() {
+    let (session, mut offline) = session();
+    let chain = |first: u32, last: u32| {
+        (
+            (level_node(1, 1.0), wire(level(1), add(first))),
+            (add_node(1, 10.0), add_node(2, 20.0)),
+            wire(add(first), add(last)),
+            wire(add(last), Speakers),
+        )
+    };
+    session.patch(chain(1, 2)).unwrap();
+    assert_eq!(heard(&mut offline), 31.0);
+    session.patch(chain(2, 1)).unwrap();
+    assert_eq!(heard(&mut offline), 31.0);
+}
+
+#[test]
+fn parts_can_be_collected_and_left_out() {
+    let (session, mut offline) = session();
+    let tracks = (1..=3).map(|id| (level_node(id, 1.0), wire(level(id), Speakers)));
+    let metronome: Option<Patch<u32>> = None;
+    session
+        .patch((tracks.collect::<Patch<_>>(), metronome.into_patch()))
+        .unwrap();
+    assert_eq!(heard(&mut offline), 3.0);
+}
+
+#[test]
+fn ports_in_place_are_counted_first() {
+    const MIXED: Key<NoControls, u32> = Key::new(9);
+    let listen = |output: usize| {
+        let (session, mut offline) = session();
+        let patch = (
+            (level_node(1, 2.0), level_node(2, 3.0)),
+            node(MIXED, (), |()| (Mixed, NoControls)),
+            [wire(level(1), MIXED), wire(level(2), MIXED.input(1))],
+            wire(MIXED.output(output), Speakers),
+        );
+        session.patch(patch).unwrap();
+        heard(&mut offline)
+    };
+    assert_eq!(listen(0), 5.0);
+    assert_eq!(listen(1), 30.0);
+}
+
+#[test]
+fn what_a_patch_calls_may_read_the_session() {
+    #[derive(Clone)]
+    struct Reads(Session<u32>);
+
+    impl PartialEq for Reads {
+        fn eq(&self, _: &Self) -> bool {
+            self.0.controls(level(1)).is_ok()
+        }
+    }
+
+    let (session, mut offline) = session();
+    let patch = || {
+        let build = |reads: &Reads| {
+            let _ = reads.0.controls(level(1));
+            Level::new(2.0)
+        };
+        (
+            node(level(1), Reads(session.clone()), build),
+            wire(level(1), Speakers),
+        )
+    };
+    session.patch(patch()).unwrap();
+    session.patch(patch()).unwrap();
+    assert_eq!(heard(&mut offline), 2.0);
+}
+
+#[test]
+fn a_value_set_while_a_patch_is_made_is_kept() {
+    let (session, mut offline) = session();
+    session
+        .patch((
+            node(level(1), 'a', |_| Level::new(2.0)),
+            wire(level(1), Speakers),
+        ))
+        .unwrap();
+    let handle = session.clone();
+    // The second node is built after the first, which has taken over its value by then.
+    let sets = move |(): &()| {
+        let controls = handle.controls(level(1)).unwrap();
+        controls.level.store(Gain::new(7.0));
+        Level::new(0.0)
+    };
+    session
+        .patch((
+            node(level(1), 'b', |_| Level::new(2.0)),
+            node(level(2), (), sets),
+            wire(level(1), Speakers),
+        ))
+        .unwrap();
+    assert_eq!(heard(&mut offline), 7.0);
+}

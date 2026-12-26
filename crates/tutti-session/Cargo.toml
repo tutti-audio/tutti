@@ -1,0 +1,37 @@
+[package]
+name = "tutti-session"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Wires the tutti crates together: an app says what should sound, and the session changes the running graph to match"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["audio", "real-time", "daw", "graph"]
+categories = ["multimedia::audio"]
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# `Publisher`, which the nodes read the transport from.
+arc-lend = { workspace = true }
+# The running graph: `Graph`, `Renderer`, and the nodes and wires a patch is made of.
+tutti-graph = { workspace = true }
+# `control_label`, which finds the input that moves a parameter.
+tutti-nodes-control = { workspace = true }
+# `Controls`, the list of a node's parameters, and `Param`.
+tutti-param = { workspace = true }
+# The transport.
+tutti-timeline = { workspace = true }
+# The `Error` derive of the crate's errors.
+thiserror = { workspace = true }
+
+[dev-dependencies]
+# Real nodes for the tests: the source and the filter of the README.
+tutti-nodes-filter = { workspace = true }
+tutti-nodes-oscillator = { workspace = true }
+# `Offset`, which a control input of a test node needs.
+tutti-dsp-interpolation = { workspace = true }
+tutti-units = { workspace = true }

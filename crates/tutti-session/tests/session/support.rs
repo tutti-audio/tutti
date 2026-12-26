@@ -1,0 +1,243 @@
+//! A node that puts out a number, one that adds a number, and a session to render them.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use tutti_dsp_interpolation::Offset;
+use tutti_nodes_control::{Control, Ports};
+use tutti_param::{Controls, Param, ParamList};
+use tutti_session::tutti_graph::{
+    AudioInPlace, AudioInput, AudioOutput, ChannelMap, Declaration, Io, Latency, Node,
+    PrepareContext, PrepareError, Processor, Samples,
+};
+use tutti_session::{Key, Offline, Patch, Session, node};
+use tutti_units::Gain;
+
+pub(crate) const SPEAKERS: ChannelMap = ChannelMap::MONO;
+
+/// Puts out its level. An input moves the level, and none moves the trim.
+#[derive(Clone, Controls)]
+pub(crate) struct LevelControls {
+    pub(crate) level: Param<Gain>,
+    pub(crate) trim: Param<Gain>,
+}
+
+pub(crate) struct Level(LevelControls);
+
+impl Level {
+    pub(crate) fn new(level: f64) -> (Self, LevelControls) {
+        let controls = LevelControls {
+            level: Param::new(Gain::new(level)),
+            trim: Param::new(Gain::new(0.0)),
+        };
+        (Self(controls.clone()), controls)
+    }
+}
+
+struct LevelProcessor {
+    level: Control<Gain>,
+    trim: Param<Gain>,
+    out: AudioOutput,
+}
+
+impl Node<f32> for Level {
+    fn prepare(
+        &mut self,
+        _: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+        let mut ports = Ports::new();
+        let range = Gain::new(-1_000.0)..=Gain::new(1_000.0);
+        let level = Control::declare(&mut ports, self.0.level.clone(), Offset::Linear, range);
+        let out = ports.audio_output(SPEAKERS);
+        let trim = self.0.trim.clone();
+        Ok(ports.finish(LevelProcessor { level, trim, out }))
+    }
+}
+
+impl Processor<f32> for LevelProcessor {
+    fn process(&mut self, io: &mut Io<'_, '_, f32>) {
+        let (inputs, mut outputs) = io.audio();
+        let mut out = outputs.get_mut(self.out);
+        for (frame, sample) in out.plane_mut(0).iter_mut().enumerate() {
+            *sample = (self.level.value_at(&inputs, frame) + self.trim.load().get()) as f32;
+        }
+    }
+}
+
+/// Adds a number to the signal, in the same buffer.
+#[derive(Clone, Controls)]
+pub(crate) struct AddControls {
+    pub(crate) amount: Param<Gain>,
+}
+
+pub(crate) struct Add(AddControls);
+
+impl Add {
+    pub(crate) fn new(amount: f64) -> (Self, AddControls) {
+        let controls = AddControls {
+            amount: Param::new(Gain::new(amount)),
+        };
+        (Self(controls.clone()), controls)
+    }
+}
+
+struct AddProcessor(AudioInPlace, Param<Gain>);
+
+impl Node<f32> for Add {
+    fn prepare(
+        &mut self,
+        _: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+        let mut declaration = Declaration::new();
+        let port = declaration.audio_in_place(SPEAKERS);
+        Ok((
+            declaration,
+            Box::new(AddProcessor(port, self.0.amount.clone())),
+        ))
+    }
+}
+
+impl Processor<f32> for AddProcessor {
+    fn process(&mut self, io: &mut Io<'_, '_, f32>) {
+        let amount = self.1.load().get() as f32;
+        for sample in io.audio_in_place(self.0).plane_mut(0) {
+            *sample += amount;
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct NoControls;
+
+impl Controls for NoControls {
+    fn list(&self, _: &mut ParamList) {}
+}
+
+/// Delays the signal, and says so.
+pub(crate) struct Late(usize);
+
+struct LateProcessor {
+    port: (AudioInput, AudioOutput),
+    line: VecDeque<f32>,
+}
+
+impl Node<f32> for Late {
+    fn prepare(
+        &mut self,
+        _: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+        let mut declaration = Declaration::new();
+        let input = declaration.audio_input(SPEAKERS);
+        let output = declaration.audio_output(SPEAKERS);
+        declaration.set_latency(Latency::new(Samples::new(self.0)).unwrap());
+        let mut line = VecDeque::with_capacity(self.0 + 1);
+        line.extend(std::iter::repeat_n(0.0, self.0));
+        let port = (input, output);
+        Ok((declaration, Box::new(LateProcessor { port, line })))
+    }
+}
+
+impl Processor<f32> for LateProcessor {
+    fn process(&mut self, io: &mut Io<'_, '_, f32>) {
+        let (inputs, mut outputs) = io.audio();
+        let input = inputs.get(self.port.0);
+        let mut output = outputs.get_mut(self.port.1);
+        for (from, to) in input.plane(0).iter().zip(output.plane_mut(0)) {
+            self.line.push_back(*from);
+            *to = self.line.pop_front().expect("one was put in");
+        }
+    }
+}
+
+pub(crate) const LATE: Key<NoControls, u32> = Key::new(2);
+
+pub(crate) fn late(latency: usize) -> Patch<u32> {
+    node(LATE, latency, |latency| (Late(*latency), NoControls))
+}
+
+/// Puts out silence, and counts the blocks it runs in.
+pub(crate) struct Count(pub(crate) Arc<AtomicU32>);
+
+struct CountProcessor(Arc<AtomicU32>, AudioOutput);
+
+impl Node<f32> for Count {
+    fn prepare(
+        &mut self,
+        _: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+        let mut declaration = Declaration::new();
+        let out = declaration.audio_output(SPEAKERS);
+        Ok((declaration, Box::new(CountProcessor(self.0.clone(), out))))
+    }
+}
+
+impl Processor<f32> for CountProcessor {
+    fn process(&mut self, io: &mut Io<'_, '_, f32>) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        io.audio_output(self.1).plane_mut(0).fill(0.0);
+    }
+}
+
+/// Adds its second input to its port in place, and puts ten times the second input out.
+pub(crate) struct Mixed;
+
+struct MixedProcessor(AudioInput, AudioInPlace, AudioOutput);
+
+impl Node<f32> for Mixed {
+    fn prepare(
+        &mut self,
+        _: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+        let mut declaration = Declaration::new();
+        let input = declaration.audio_input(SPEAKERS);
+        let output = declaration.audio_output(SPEAKERS);
+        let both = declaration.audio_in_place(SPEAKERS);
+        let processor = MixedProcessor(input, both, output);
+        Ok((declaration, Box::new(processor)))
+    }
+}
+
+impl Processor<f32> for MixedProcessor {
+    fn process(&mut self, io: &mut Io<'_, '_, f32>) {
+        let input = io.audio_input(self.0).plane(0)[0];
+        for sample in io.audio_in_place(self.1).plane_mut(0) {
+            *sample += input;
+        }
+        io.audio_output(self.2).plane_mut(0).fill(10.0 * input);
+    }
+}
+
+pub(crate) const fn level(id: u32) -> Key<LevelControls, u32> {
+    Key::new(id)
+}
+
+pub(crate) const fn add(id: u32) -> Key<AddControls, u32> {
+    Key::new(id)
+}
+
+/// A [`Level`] at `level(id)` that starts at `value`.
+pub(crate) fn level_node(id: u32, value: f64) -> Patch<u32> {
+    node(level(id), value, |value| Level::new(*value))
+}
+
+/// An [`Add`] at `add(id)` of `amount`.
+pub(crate) fn add_node(id: u32, amount: f64) -> Patch<u32> {
+    node(add(id), amount, |amount| Add::new(*amount))
+}
+
+pub(crate) fn session() -> (Session<u32>, Offline<u32>) {
+    let builder = Session::builder().speakers(SPEAKERS);
+    builder.offline().unwrap()
+}
+
+/// Renders one block and returns the value of its frames, which are all the same.
+pub(crate) fn heard(offline: &mut Offline<u32>) -> f32 {
+    let mut frames = Vec::new();
+    offline.render(Samples::new(64), |block| {
+        frames.extend_from_slice(block.plane(0));
+    });
+    assert_eq!(frames.len(), 64);
+    assert!(frames.iter().all(|frame| *frame == frames[0]), "{frames:?}");
+    frames[0]
+}

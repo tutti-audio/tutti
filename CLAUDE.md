@@ -13,7 +13,7 @@ or a builder for configuration.
 
 - `crates/tutti`: the umbrella, only re-exports. A piece with one owner goes to that
   piece's repository; a piece that composes several goes to the session.
-- `crates/tutti-session` (not written yet): wires the crates below together and keeps them
+- `crates/tutti-session`: wires the crates below together and keeps them
   running, so that an app only says what it wants to hear.
 
 Everything else has its own repository under the `tutti-audio` organization; the README

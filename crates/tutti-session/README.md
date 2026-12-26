@@ -1,0 +1,59 @@
+# tutti-session
+
+Wires the tutti crates together. An app describes what should sound, and the session changes the
+running graph to match.
+
+```rust
+use tutti_nodes_filter::{Response, Svf, SvfControls};
+use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
+use tutti_session::tutti_graph::{ChannelMap, Samples};
+use tutti_session::{IntoPatch, Key, Session, Speakers, node, wire};
+use tutti_units::{Amplitude, Hz, Q};
+
+const TONE: Key<OscillatorControls, u32> = Key::new(1);
+const FILTER: Key<SvfControls, u32> = Key::new(1);
+
+fn song(response: Response) -> impl IntoPatch<u32> {
+    (
+        node(TONE, OscillatorWave::Saw, |wave| {
+            Oscillator::new(*wave, Hz::new(220.0), Amplitude::new(0.5).unwrap())
+        }),
+        node(FILTER, response, |response| {
+            Svf::new(ChannelMap::MONO, *response, Hz::new(1_000.0), Q::BUTTERWORTH)
+        }),
+        wire(TONE, FILTER),
+        wire(FILTER, Speakers),
+    )
+}
+
+let builder = Session::builder().speakers(ChannelMap::MONO);
+let (session, mut offline) = builder.offline()?;
+session.patch(song(Response::LowPass))?;
+
+// A parameter is set at once, without a patch.
+session.controls(FILTER)?.cutoff.store(Hz::new(300.0));
+
+// The oscillator goes on. Only the filter is built again, and its cutoff is still 300 Hz.
+session.patch(song(Response::HighPass))?;
+
+offline.render(Samples::new(48_000), |block| {
+    let _samples: &[f32] = block.plane(0);
+});
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+- **`patch`** is the only way to change what sounds. It takes the whole description each time, so
+  undo, opening a project and rendering to a file are all the same call. A patch that does not fit
+  together is refused, and changes nothing.
+- **A `Key`** is the app's own id with the type of the node's controls. A parameter that the node does
+  not have, or a value of the wrong unit, does not compile.
+- **`transport`** plays, stops and seeks on exact frames. Nodes that follow the song take its
+  `source()`.
+- **Nothing waits for the audio thread.** `patch` returns an `Applied`, a future that needs no
+  runtime. It tells when the change is heard, and can be ignored.
+
+Undo, project files, tracks and paths belong to the app.
+
+## License
+
+MIT or Apache-2.0, at your option.
