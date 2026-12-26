@@ -2,10 +2,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use arc_lend::Publisher;
 use tutti_audio_device::OutputClock;
 use tutti_graph::{RenderConfig, Samples};
-use tutti_nodes_control::TransportSource;
+use tutti_nodes_control::{TransportPublisher, TransportSource};
 use tutti_timeline::tutti_music::MeterMap;
 use tutti_timeline::tutti_tempo::TempoMap;
 use tutti_timeline::tutti_units::{Beat, Bpm, Frame};
@@ -241,8 +240,7 @@ impl TransportControls {
     pub fn position(&self) -> Position {
         let mut state = self.0.lock();
         state.read_clock();
-        let transport = state.machine.transport().at(state.rendered);
-        transport.position_at(state.rendered)
+        state.transport.position_at(state.rendered)
     }
 
     /// Returns what a node takes that follows the transport, such as a metronome or a clip.
@@ -269,15 +267,11 @@ pub(crate) struct SharedTransport {
 }
 
 struct State {
-    machine: Machine,
-    /// What the nodes read.
-    published: Publisher<Transport>,
+    transport: TransportPublisher,
     /// The first frame that is not rendered yet: the next one heard.
     rendered: Frame,
     /// The first frame at which a command that is given now can take effect.
     earliest_frame: Frame,
-    /// How far a node may be ahead of what is heard.
-    latency: Samples,
     changes: BTreeMap<CommandId, Change>,
     /// The commands that took effect on a frame that may not be rendered yet.
     reached: Vec<(Frame, Change)>,
@@ -292,11 +286,9 @@ impl State {
     fn advance(&mut self, rendered: Frame, earliest_frame: Frame) -> Vec<(Change, ChangeResult)> {
         self.rendered = rendered;
         self.earliest_frame = earliest_frame;
-        if let Some(transport) = self.machine.advance(rendered) {
-            self.published.publish(transport.clone());
-        }
+        self.transport.advance(rendered);
         let mut ended = Vec::new();
-        for command in self.machine.finished() {
+        for command in self.transport.finished() {
             let Some(change) = self.changes.remove(&command.id) else {
                 continue;
             };
@@ -313,7 +305,7 @@ impl State {
     fn read_clock(&mut self) {
         if let Some(clock) = &self.clock {
             self.rendered = clock.rendered();
-            // The latency of the graph is added where it is used.
+            // `transport` adds the latency of the graph.
             self.earliest_frame = clock.earliest_frame(Samples::ZERO);
         }
     }
@@ -328,15 +320,13 @@ impl SharedTransport {
             config.sample_rate(),
             config.max_block().samples(),
         );
-        let published = Publisher::new(start.clone());
+        let transport = TransportPublisher::new(start);
         Self {
-            source: TransportSource::from(&published),
+            source: transport.source(),
             state: Mutex::new(State {
-                machine: Machine::new(start),
-                published,
+                transport,
                 rendered: Frame::ZERO,
                 earliest_frame: Frame::ZERO,
-                latency: Samples::ZERO,
                 changes: BTreeMap::new(),
                 reached: Vec::new(),
                 clock: None,
@@ -355,21 +345,13 @@ impl SharedTransport {
         if state.closed {
             // A wrong command is refused all the same. The queue of the machine is not used, as it
             // would only fill up. The change is dropped, which ends it as closed.
-            let transport = state.machine.transport().clone();
+            let transport = state.transport.transport().clone();
             Machine::new(transport).command(command, state.rendered)?;
             return Ok(applied);
         }
         state.read_clock();
-        // The first frame that no node has rendered or is rendering.
-        let from = state.earliest_frame + state.latency;
-        let State {
-            machine, published, ..
-        } = &mut *state;
-        let queued = machine.command(command, from)?;
-        if let Some(transport) = queued.transport {
-            published.publish(transport.clone());
-        }
-        let id = queued.id;
+        let earliest_frame = state.earliest_frame;
+        let id = state.transport.command(command, earliest_frame)?;
         state.changes.insert(id, change);
         Ok(applied)
     }
@@ -381,21 +363,22 @@ impl SharedTransport {
     /// Returns how long it takes until the next command takes effect.
     pub(crate) fn next_command(&self) -> Option<std::time::Duration> {
         let state = self.lock();
-        let deadline = state.machine.deadline()?;
+        let deadline = state.transport.deadline()?;
         let frames = deadline.get().saturating_sub(state.rendered.get());
-        let rate = state.machine.transport().sample_rate().get();
+        let rate = state.transport.transport().sample_rate().get();
         std::time::Duration::try_from_secs_f64(frames as f64 / rate).ok()
     }
 
     /// Sets how far a node may be ahead of what is heard.
     pub(crate) fn set_latency(&self, latency: Samples) {
-        self.lock().latency = latency;
+        self.lock().transport.set_latency(latency);
     }
 
     /// Says that a graph with `latency` may run soon, beside the one that runs now.
     pub(crate) fn raise_latency(&self, latency: Samples) {
         let mut state = self.lock();
-        state.latency = state.latency.max(latency);
+        let latency = state.transport.latency().max(latency);
+        state.transport.set_latency(latency);
     }
 
     /// Completes the commands that took effect on what the device has rendered by now.
