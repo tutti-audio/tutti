@@ -6,6 +6,7 @@ use std::time::Duration;
 use tutti_cpal::web_time::Instant;
 use tutti_cpal::{Output, StallTimer, cpal};
 use tutti_graph::{Frame, Renderer, Samples};
+use tutti_rt_panic::catch;
 
 use crate::output::{Event, FindOutput, OutputError, OutputState, SpeakerChannels};
 use crate::session::Shared;
@@ -28,6 +29,8 @@ const STALLED: Duration = Duration::from_secs(2);
 /// of the app, or to call [`poll`](Self::poll) from a loop that the app has already.
 ///
 /// When it is dropped, the sound stops and the session is closed.
+///
+/// It does not work on the web yet, where a device never gives back what it plays.
 pub struct Driver<Id> {
     // The renderer goes before `shared`, which holds the graph: the graph waits for its threads when
     // it is dropped, and they end when the renderer is gone.
@@ -41,6 +44,7 @@ enum Device {
     Open {
         output: Arc<Mutex<Output<f32>>>,
         stall: StallTimer,
+        since: Instant,
     },
     Closed {
         renderer: Renderer<f32>,
@@ -90,11 +94,17 @@ impl<Id> Driver<Id> {
         }
         let reopen = self.shared.output.take_reopen();
         let lost = self.find_loss(now);
-        if reopen || lost.is_some() {
-            if let Some(error) = lost {
-                self.shared.output.set_state(OutputState::Lost { error });
-            }
-            self.close_device();
+        if reopen {
+            self.shared.output.set_state(OutputState::Opening);
+            self.close_device(None);
+        } else if let Some(error) = lost {
+            self.shared.output.set_state(OutputState::Lost { error });
+            // One that is lost again and again is not opened more often than one that is not there.
+            let retry = match &self.device {
+                Device::Open { since, .. } => Some(*since + RETRY),
+                _ => None,
+            };
+            self.close_device(retry);
         }
         self.open_device(now);
         let rendered = match &self.device {
@@ -133,32 +143,36 @@ impl<Id> Driver<Id> {
 
     /// Passes on what the device reported, and returns why it is gone, if it is.
     fn find_loss(&mut self, now: Instant) -> Option<OutputError> {
-        let Device::Open { output, stall } = &mut self.device else {
+        let Device::Open { output, stall, .. } = &mut self.device else {
             return None;
         };
         let output = output.lock().unwrap_or_else(PoisonError::into_inner);
         // What it reported before it closed is still there to read.
         let is_closed = output.is_closed();
-        while let Some(event) = output.next_event() {
+        let events: Vec<_> = std::iter::from_fn(|| output.next_event()).collect();
+        let is_stalled = stall.poll(output.status().callbacks, now);
+        // An event can run code of the app, which may ask the transport for its position.
+        drop(output);
+        let mut lost = is_stalled.then_some(OutputError::Stalled);
+        if is_closed {
+            let error = cpal::Error::new(cpal::ErrorKind::StreamInvalidated);
+            lost = Some(OutputError::Stream(error));
+        }
+        for event in events {
             match event {
-                tutti_cpal::Event::Lost(error) => return Some(OutputError::Stream(error)),
-                tutti_cpal::Event::Panicked => return Some(OutputError::Panicked),
+                tutti_cpal::Event::Lost(error) => lost = Some(OutputError::Stream(error)),
+                tutti_cpal::Event::Panicked => lost = Some(OutputError::Panicked),
                 tutti_cpal::Event::Notice(error) => {
                     self.shared.output.events.send(&Event::OutputNotice(error));
                 }
                 _ => {}
             }
         }
-        if is_closed {
-            let error = cpal::Error::new(cpal::ErrorKind::StreamInvalidated);
-            return Some(OutputError::Stream(error));
-        }
-        let is_stalled = stall.poll(output.status().callbacks, now);
-        is_stalled.then_some(OutputError::Stalled)
+        lost
     }
 
-    /// Stops the device and takes the renderer back.
-    fn close_device(&mut self) {
+    /// Stops the device and takes the renderer back, to open one at `retry`, or now.
+    fn close_device(&mut self, retry: Option<Instant>) {
         match std::mem::replace(&mut self.device, Device::Ended) {
             Device::Open { output, .. } => {
                 // The transport reads the output only while it holds its lock, so this is the last one.
@@ -167,19 +181,16 @@ impl<Id> Driver<Id> {
                 let output = output.into_inner().unwrap_or_else(PoisonError::into_inner);
                 match output.stop() {
                     Ok(renderer) => {
-                        self.device = Device::Closed {
-                            renderer,
-                            retry: None,
-                        }
+                        // It rendered until now. A command that comes next has to know how far.
+                        let frame = Frame::new(renderer.frames_rendered());
+                        self.shared.end_changes(frame, frame);
+                        self.device = Device::Closed { renderer, retry };
                     }
                     Err(error) => self.end(error.into()),
                 }
             }
             Device::Closed { renderer, .. } => {
-                self.device = Device::Closed {
-                    renderer,
-                    retry: None,
-                }
+                self.device = Device::Closed { renderer, retry };
             }
             Device::Ended => {}
         }
@@ -196,14 +207,10 @@ impl<Id> Driver<Id> {
                 return;
             }
         };
-        let config = (self.find)().ok_or(OutputError::NoDevice);
-        let opened = config.and_then(|config| {
-            let output = config.open(&mut renderer, &self.speakers)?;
-            Ok((config.device_name(), output))
-        });
+        let opened = self.open(&mut renderer);
         match (opened, renderer) {
             (Ok((device, output)), _) => {
-                self.play(output);
+                self.play(output, now);
                 let playing = OutputState::Playing { device };
                 self.shared.output.set_state(playing);
             }
@@ -218,7 +225,25 @@ impl<Id> Driver<Id> {
         }
     }
 
-    fn play(&mut self, output: Output<f32>) {
+    /// Opens the device that the app chooses. An error leaves the renderer there, unless it is lost.
+    fn open(
+        &self,
+        renderer: &mut Option<Renderer<f32>>,
+    ) -> Result<(String, Output<f32>), OutputError> {
+        let config = catch(|| (self.find)()).map_err(|_| OutputError::FindPanicked)?;
+        let config = config.ok_or(OutputError::NoDevice)?;
+        let output = config.open(renderer, &self.speakers)?;
+        // The device counts the frames that it renders before the first change arrives, and the
+        // renderer does not. So the change goes first.
+        self.shared.send_change();
+        if let Err(error) = output.play() {
+            *renderer = Some(output.stop()?);
+            return Err(error.into());
+        }
+        Ok((config.device_name(), output))
+    }
+
+    fn play(&mut self, output: Output<f32>, now: Instant) {
         let output = Arc::new(Mutex::new(output));
         let clock = Arc::clone(&output);
         self.shared
@@ -227,6 +252,7 @@ impl<Id> Driver<Id> {
         self.device = Device::Open {
             output,
             stall: StallTimer::new(STALLED),
+            since: now,
         };
     }
 

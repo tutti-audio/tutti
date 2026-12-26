@@ -154,7 +154,7 @@ struct State {
     published: Publisher<Transport>,
     /// The first frame that is not rendered yet: the next one heard.
     rendered: Frame,
-    /// The end of the block that is being rendered, or `rendered` between two blocks.
+    /// No frame from this one on is rendered before a command that is given now arrives.
     rendered_soon: Frame,
     /// How far a node may be ahead of what is heard.
     latency: Samples,

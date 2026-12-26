@@ -8,6 +8,7 @@ use std::thread::Thread;
 use tutti_cpal::cpal::traits::{DeviceTrait, HostTrait};
 use tutti_cpal::cpal::{
     self, BufferSize, SampleFormat, StreamConfig, SupportedBufferSize, SupportedStreamConfig,
+    SupportedStreamConfigRange,
 };
 use tutti_cpal::{OpenErrorKind, Output, Routing};
 use tutti_graph::{NodeKey, Renderer, SampleRate, Samples};
@@ -51,8 +52,7 @@ impl OutputConfig {
         self
     }
 
-    /// Opens the device and starts to play `renderer` on it. An error leaves the renderer there, unless
-    /// it is lost.
+    /// Opens the device for `renderer`, without playing yet. An error leaves the renderer there.
     pub(crate) fn open(
         &self,
         renderer: &mut Option<Renderer<f32>>,
@@ -69,18 +69,13 @@ impl OutputConfig {
         };
         let mut config = supported.config();
         config.buffer_size = BufferSize::Fixed(frames);
-        let output = match self.open_stream(&supported, config, renderer, speakers) {
+        match self.open_stream(&supported, config, renderer, speakers) {
             Err(OutputError::Stream(_)) => {
                 config.buffer_size = BufferSize::Default;
-                self.open_stream(&supported, config, renderer, speakers)?
+                self.open_stream(&supported, config, renderer, speakers)
             }
-            opened => opened?,
-        };
-        if let Err(error) = output.play() {
-            *renderer = Some(output.stop()?);
-            return Err(error.into());
+            opened => opened,
         }
-        Ok(output)
     }
 
     fn open_stream(
@@ -105,7 +100,7 @@ impl OutputConfig {
     fn stream_config(&self, rate: SampleRate) -> Result<SupportedStreamConfig, OutputError> {
         let is_rate = |other: u32| f64::from(other) == rate.get();
         let default = self.device.default_output_config()?;
-        if is_rate(default.sample_rate()) {
+        if is_rate(default.sample_rate()) && is_playable(default.sample_format()) {
             return Ok(default);
         }
         let refused = OutputError::SampleRate {
@@ -118,18 +113,34 @@ impl OutputConfig {
             return Err(refused);
         }
         let configs = self.device.supported_output_configs()?;
+        let is_default = |range: &SupportedStreamConfigRange| {
+            let channels = range.channels() == default.channels();
+            (channels, range.sample_format() == default.sample_format())
+        };
         let closest = configs
-            .filter_map(|range| range.try_with_sample_rate(whole))
-            .max_by_key(|config| {
-                let channels = config.channels() == default.channels();
-                (channels, config.sample_format() == default.sample_format())
+            .filter(|range| range.contains_rate(whole) && is_playable(range.sample_format()))
+            .max_by(|a, b| {
+                let order = is_default(a).cmp(&is_default(b));
+                order.then_with(|| a.cmp_default_heuristics(b))
             });
-        closest.ok_or(refused)
+        closest
+            .and_then(|range| range.try_with_sample_rate(whole))
+            .ok_or(if is_rate(default.sample_rate()) {
+                OutputError::SampleFormat(default.sample_format())
+            } else {
+                refused
+            })
     }
 
     pub(crate) fn device_name(&self) -> String {
         self.device.to_string()
     }
+}
+
+/// Returns whether `tutti-cpal` has a conversion to `format`.
+const fn is_playable(format: SampleFormat) -> bool {
+    use SampleFormat::{F32, F64, I8, I16, I24, I32, U8, U16, U32};
+    matches!(format, F32 | F64 | I8 | I16 | I24 | I32 | U8 | U16 | U32)
 }
 
 /// The output of the graph that plays on the device.
@@ -160,6 +171,9 @@ pub enum OutputError {
     /// There is no output device, or the app gave none.
     #[error("there is no output device")]
     NoDevice,
+    /// The function given to [`Builder::output`](crate::Builder::output) panicked.
+    #[error("the function that chooses the output device panicked")]
+    FindPanicked,
     /// The device cannot play at the sample rate of the session.
     #[error("the device plays at {device} Hz, and the session at {} Hz", .session.get())]
     SampleRate {
@@ -217,7 +231,7 @@ impl From<tutti_cpal::StopError> for OutputError {
 pub enum OutputState {
     /// The session renders [offline](crate::Builder::offline), and plays on no device.
     Offline,
-    /// The device is being opened for the first time.
+    /// A device is being opened: the first one, or another one that the app asked for.
     Opening,
     /// The session plays.
     #[non_exhaustive]
@@ -226,6 +240,7 @@ pub enum OutputState {
         device: String,
     },
     /// Nothing is heard. The session tries again every second, and goes on from where it was.
+    /// A patch that was on its way to the lost device is heard first, for one block.
     #[non_exhaustive]
     Lost {
         /// Why.

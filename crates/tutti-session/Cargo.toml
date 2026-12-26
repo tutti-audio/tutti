@@ -16,7 +16,7 @@ workspace = true
 
 [features]
 # Playing on a sound card. On Linux it needs the ALSA headers (`libasound2-dev`).
-cpal = ["dep:tutti-cpal"]
+cpal = ["dep:tutti-cpal", "dep:tutti-rt-panic"]
 # `Serialize` and `Deserialize` for the saved values, and for the types of the crates that this one
 # re-exports.
 serde = ["dep:serde", "tutti-param/serde", "tutti-timeline/serde"]
@@ -30,6 +30,8 @@ tutti-cpal = { workspace = true, optional = true }
 tutti-graph = { workspace = true }
 # `control_label`, which finds the input that moves a parameter.
 tutti-nodes-control = { workspace = true }
+# Contains a panic of the app's function that chooses the output.
+tutti-rt-panic = { workspace = true, optional = true }
 # `Controls`, the list of a node's parameters, and `Param`.
 tutti-param = { workspace = true }
 # Saving, with the `serde` feature.

@@ -97,7 +97,9 @@ impl Builder {
     /// after [`Session::reopen_output`]. So it decides, too, what happens when the user unplugs the
     /// headphones. While it returns `None`, nothing is heard, and it is called again every second.
     ///
-    /// It runs on the thread of the [`Driver`], and may take its time to look for a device.
+    /// It runs on the thread of the [`Driver`], and may take its time to look for a device. But it must
+    /// not wait for the session, such as for an [`Applied`](crate::Applied), which would never end.
+    /// And it must not hold a [`Session`], which would then never be the last one.
     ///
     /// # Examples
     ///

@@ -1823,6 +1823,7 @@ dependencies = [
  "tutti-nodes-filter",
  "tutti-nodes-oscillator",
  "tutti-param",
+ "tutti-rt-panic",
  "tutti-timeline",
  "tutti-units",
 ]

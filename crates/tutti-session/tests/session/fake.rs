@@ -21,7 +21,7 @@ pub(crate) struct Fake(Arc<Shared>);
 struct Shared {
     name: &'static str,
     /// The first is the default.
-    rates: Vec<u32>,
+    formats: Vec<(u32, SampleFormat)>,
     channels: u16,
     state: Mutex<State>,
     data: Mutex<Option<DataCallback>>,
@@ -30,9 +30,12 @@ struct Shared {
 
 #[derive(Default)]
 struct State {
-    opened: Option<StreamConfig>,
+    opened: Option<(StreamConfig, SampleFormat)>,
     opens: usize,
     refuses_fixed: bool,
+    refuses_to_play: bool,
+    /// The frames it asks for while it starts to play.
+    asks_early: usize,
     keeps_callbacks: bool,
 }
 
@@ -47,9 +50,18 @@ impl Fake {
     }
 
     pub(crate) fn with(name: &'static str, rates: Vec<u32>, channels: u16) -> Self {
+        let formats = rates.into_iter().map(|rate| (rate, SampleFormat::F32));
+        Self::with_formats(name, formats.collect(), channels)
+    }
+
+    pub(crate) fn with_formats(
+        name: &'static str,
+        formats: Vec<(u32, SampleFormat)>,
+        channels: u16,
+    ) -> Self {
         Self(Arc::new(Shared {
             name,
-            rates,
+            formats,
             channels,
             state: Mutex::default(),
             data: Mutex::default(),
@@ -63,7 +75,11 @@ impl Fake {
 
     /// The configuration of the stream that is open.
     pub(crate) fn opened(&self) -> Option<StreamConfig> {
-        lock(&self.0.state).opened
+        lock(&self.0.state).opened.map(|(config, _)| config)
+    }
+
+    pub(crate) fn opened_format(&self) -> Option<SampleFormat> {
+        lock(&self.0.state).opened.map(|(_, format)| format)
     }
 
     /// How many streams were opened.
@@ -74,6 +90,16 @@ impl Fake {
     /// Refuses every buffer size but its own.
     pub(crate) fn refuse_fixed_buffer(&self) {
         lock(&self.0.state).refuses_fixed = true;
+    }
+
+    /// Refuses to play from now on, or no longer.
+    pub(crate) fn refuse_to_play(&self, refuses: bool) {
+        lock(&self.0.state).refuses_to_play = refuses;
+    }
+
+    /// Asks for `frames` frames already while it starts to play.
+    pub(crate) fn ask_early(&self, frames: usize) {
+        lock(&self.0.state).asks_early = frames;
     }
 
     /// Does not let go of the callbacks when the stream is closed.
@@ -136,13 +162,13 @@ impl DeviceTrait for Fake {
     }
 
     fn supported_output_configs(&self) -> Result<Self::SupportedOutputConfigs, Error> {
-        let range = |channels, rate: &u32| {
+        let range = |channels, (rate, format): &(u32, SampleFormat)| {
             let buffer = SupportedBufferSize::Range { min: 64, max: 1024 };
-            SupportedStreamConfigRange::new(channels, *rate, *rate, buffer, SampleFormat::F32)
+            SupportedStreamConfigRange::new(channels, *rate, *rate, buffer, *format)
         };
         // Also with more channels than it has by default.
-        let rates = self.0.rates.iter();
-        let all = rates.flat_map(|rate| [self.0.channels, 8].map(|channels| range(channels, rate)));
+        let formats = self.0.formats.iter();
+        let all = formats.flat_map(|one| [self.0.channels, 8].map(|channels| range(channels, one)));
         Ok(all.collect::<Vec<_>>().into_iter())
     }
 
@@ -174,7 +200,7 @@ impl DeviceTrait for Fake {
     fn build_output_stream_raw<D, E>(
         &self,
         config: StreamConfig,
-        _: SampleFormat,
+        format: SampleFormat,
         data: D,
         error: E,
         _: Option<Duration>,
@@ -187,7 +213,7 @@ impl DeviceTrait for Fake {
         if state.refuses_fixed && config.buffer_size != BufferSize::Default {
             return Err(Error::new(ErrorKind::UnsupportedConfig));
         }
-        state.opened = Some(config);
+        state.opened = Some((config, format));
         state.opens += 1;
         *lock(&self.0.data) = Some(Box::new(data));
         *lock(&self.0.error) = Some(Box::new(error));
@@ -199,6 +225,15 @@ pub(crate) struct Stream(Fake);
 
 impl StreamTrait for Stream {
     fn play(&self) -> Result<(), Error> {
+        let state = lock(&self.0.0.state);
+        let (refuses, early) = (state.refuses_to_play, state.asks_early);
+        drop(state);
+        if refuses {
+            return Err(Error::new(ErrorKind::DeviceBusy));
+        }
+        if early > 0 {
+            self.0.ask(early);
+        }
         Ok(())
     }
 

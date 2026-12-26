@@ -2,22 +2,26 @@
 
 use std::future::Future;
 use std::pin::pin;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::task::{Context, Poll, Waker};
+use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 
 use cpal::{BufferSize, ErrorKind};
-use tutti_session::tutti_graph::{ChannelMap, SampleRate, Samples};
+use tutti_session::tutti_graph::{
+    AudioOutput, ChannelMap, Declaration, Frame, Io, Node, PrepareContext, PrepareError, Processor,
+    SampleRate, Samples,
+};
 use tutti_session::tutti_timeline::{At, tutti_units::Beat};
 use tutti_session::web_time::Instant;
 use tutti_session::{
-    ApplyError, Builder, ChangeResult, Driver, Event, Events, OutputConfig, OutputError,
-    OutputState, Session, Speakers, node, wire,
+    Applied, ApplyError, Builder, ChangeResult, Driver, Event, Events, Key, OutputConfig,
+    OutputError, OutputState, Session, Speakers, TransportControls, node, wire,
 };
 use tutti_units::Gain;
 
 use crate::fake::Fake;
-use crate::support::{Level, Part, level, level_node};
+use crate::support::{Level, NoControls, Part, level, level_node};
 
 const SECOND: Duration = Duration::from_secs(1);
 
@@ -84,10 +88,33 @@ impl Rig {
         std::iter::from_fn(|| self.events.try_next()).collect()
     }
 
-    fn play(&self, value: f64) -> tutti_session::Applied {
+    fn play(&self, value: f64) -> Applied {
         let patch = (level_node(1, value), wire(level(1), Speakers));
         self.session().patch(patch).unwrap()
     }
+}
+
+/// Ends the test if `applied` would wait for ever.
+#[track_caller]
+fn end(applied: Applied) -> Result<ChangeResult, ApplyError> {
+    assert!(applied.is_finished());
+    applied.wait()
+}
+
+/// Ends the test if there would be no event for ever.
+#[track_caller]
+fn wait(events: &mut Events<Event>) -> Option<Event> {
+    let end = std::time::Instant::now() + 20 * SECOND;
+    while std::time::Instant::now() < end {
+        if events.is_closed() {
+            return events.wait();
+        }
+        if let Some(event) = events.try_next() {
+            return Some(event);
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    panic!("no event");
 }
 
 /// The names of what happened, with the device or the reason.
@@ -117,7 +144,7 @@ fn a_patch_is_heard_on_the_device() {
     assert_eq!(speakers.ask(100), [2.0; 200]);
     assert!(!applied.is_finished());
     let next = rig.poll().unwrap();
-    assert_eq!(applied.wait().unwrap(), ChangeResult::Applied);
+    assert_eq!(end(applied).unwrap(), ChangeResult::Applied);
     assert!(next > Duration::from_millis(10), "nothing is on its way");
     let controls = rig.session().controls(level(1)).unwrap();
     controls.level.store(Gain::new(3.0));
@@ -143,7 +170,7 @@ fn the_transport_follows_the_device_between_two_polls() {
     assert_eq!(transport.position().beat, Beat::new(1.0));
     assert!(!playing.is_finished());
     rig.poll();
-    assert_eq!(playing.wait().unwrap(), ChangeResult::Applied);
+    assert_eq!(end(playing).unwrap(), ChangeResult::Applied);
 }
 
 #[test]
@@ -154,7 +181,7 @@ fn a_lost_device_is_replaced_and_the_song_goes_on() {
     rig.play(2.0);
     rig.poll();
     headphones.ask(480);
-    rig.poll();
+    rig.wait(SECOND);
     let transport = rig.session().transport();
     transport.play(At::NextBlock).unwrap();
     headphones.ask(480);
@@ -199,7 +226,7 @@ fn without_a_device_the_session_tries_again_every_second() {
     assert_eq!(names(&rig.events()), ["opened speakers"]);
     assert_eq!(speakers.ask(1), [2.0; 2]);
     rig.poll();
-    assert_eq!(applied.wait().unwrap(), ChangeResult::Applied);
+    assert_eq!(end(applied).unwrap(), ChangeResult::Applied);
 }
 
 #[test]
@@ -227,7 +254,7 @@ fn a_device_that_closes_by_itself_is_opened_again() {
     let mut rig = Rig::new(Some(&speakers));
     rig.poll();
     speakers.close();
-    rig.poll();
+    rig.wait(SECOND);
     let lost = "lost: the output device failed";
     assert_eq!(
         names(&rig.events()),
@@ -243,9 +270,7 @@ fn the_first_sound_of_a_new_device_is_the_last_patch() {
     rig.poll();
     let last = rig.play(3.0);
     rig.poll();
-    // Or `wait` would never return.
-    assert!(first.is_finished());
-    assert_eq!(first.wait().unwrap(), ChangeResult::Replaced);
+    assert_eq!(end(first).unwrap(), ChangeResult::Replaced);
     assert!(!last.is_finished());
     let speakers = Fake::new("speakers");
     rig.plug(Some(&speakers));
@@ -376,11 +401,12 @@ fn a_session_whose_driver_is_dropped_is_closed() {
     let applied = rig.play(2.0);
     let session = rig.session.take().unwrap();
     drop(rig.driver);
-    assert!(matches!(applied.wait(), Err(ApplyError::Closed)));
+    assert_eq!(speakers.opened(), None);
+    assert!(matches!(end(applied), Err(ApplyError::Closed)));
     assert_eq!(session.output_state(), OutputState::Closed);
     assert!(session.events().is_closed());
     let late = session.patch(level_node(1, 1.0)).unwrap();
-    assert!(matches!(late.wait(), Err(ApplyError::Closed)));
+    assert!(matches!(end(late), Err(ApplyError::Closed)));
     assert_eq!(session.transport().position().beat, Beat::new(0.0));
 }
 
@@ -399,7 +425,7 @@ fn a_device_that_is_never_closed_ends_the_session() {
     let state = rig.session().output_state();
     assert!(matches!(state, OutputState::Ended { .. }));
     let late = rig.play(2.0);
-    assert!(matches!(late.wait(), Err(ApplyError::Closed)));
+    assert!(matches!(end(late), Err(ApplyError::Closed)));
 }
 
 #[test]
@@ -436,18 +462,235 @@ fn a_started_session_runs_by_itself() {
     let session = builder.start::<Part>().unwrap();
     let mut events = session.events();
     if !matches!(session.output_state(), OutputState::Playing { .. }) {
-        assert!(matches!(events.wait(), Some(Event::OutputOpened { .. })));
+        assert!(matches!(
+            wait(&mut events),
+            Some(Event::OutputOpened { .. })
+        ));
     }
     let build = |(): &()| Level::new(2.0);
     let patch = (node(level(1), (), build), wire(level(1), Speakers));
     let applied = session.patch(patch).unwrap();
-    while !applied.is_finished() {
+    let start = std::time::Instant::now();
+    while !applied.is_finished() && start.elapsed() < 20 * SECOND {
         speakers.ask(64);
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert_eq!(applied.wait().unwrap(), ChangeResult::Applied);
+    assert_eq!(end(applied).unwrap(), ChangeResult::Applied);
     assert_eq!(speakers.ask(1), [2.0; 2]);
     let mut events = session.events();
     drop(session);
-    assert_eq!(events.wait(), None);
+    assert_eq!(wait(&mut events), None);
+}
+
+struct RunInWake<F>(F);
+
+impl<F: Fn() + Send + Sync> Wake for RunInWake<F> {
+    fn wake(self: Arc<Self>) {
+        (self.0)();
+    }
+}
+
+/// An executor may run the task inside `wake`, and the task may use the session.
+#[test]
+fn code_of_the_app_in_a_wake_can_use_the_session() {
+    let speakers = Fake::new("speakers");
+    let mut rig = Rig::new(Some(&speakers));
+    rig.poll();
+    let mut events = rig.session().events();
+    let transport = rig.session().transport();
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&wakes);
+    let waker = Waker::from(Arc::new(RunInWake(move || {
+        let _ = transport.position();
+        count.fetch_add(1, Ordering::Relaxed);
+    })));
+    assert!(
+        pin!(events.next())
+            .poll(&mut Context::from_waker(&waker))
+            .is_pending()
+    );
+    speakers.report(ErrorKind::DeviceChanged);
+    // On a thread, so that a deadlock fails.
+    let mut driver = rig.driver;
+    let thread = std::thread::spawn(move || {
+        driver.poll(rig.now);
+        driver
+    });
+    let start = std::time::Instant::now();
+    while !thread.is_finished() && start.elapsed() < 20 * SECOND {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(thread.is_finished(), "a deadlock");
+    assert_eq!(wakes.load(Ordering::Relaxed), 1);
+    drop(thread.join().unwrap());
+}
+
+/// The device renders until it is closed, however long ago the driver looked at it.
+#[test]
+fn a_command_during_a_change_of_the_device_starts_at_the_next_frame() {
+    let speakers = Fake::new("speakers");
+    let command = Arc::new(Mutex::new(None::<TransportControls>));
+    let (device, taken) = (speakers.clone(), Arc::clone(&command));
+    let builder = Session::builder().output(move || {
+        if let Some(transport) = taken.lock().unwrap().take() {
+            transport.play(At::NextBlock).unwrap();
+        }
+        Some(OutputConfig::new(device.device()))
+    });
+    let (session, mut driver) = builder.build::<Part>().unwrap();
+    let now = Instant::now();
+    driver.poll(now);
+    speakers.ask(48_000);
+    *command.lock().unwrap() = Some(session.transport());
+    session.reopen_output();
+    driver.poll(now);
+    assert_eq!(session.transport().position().beat, Beat::new(0.0));
+    speakers.ask(24_000);
+    assert_eq!(session.transport().position().beat, Beat::new(1.0));
+}
+
+#[test]
+fn a_device_that_is_lost_again_and_again_is_not_opened_all_the_time() {
+    let speakers = Fake::new("speakers");
+    let mut rig = Rig::new(Some(&speakers));
+    let end = rig.now + 3 * SECOND;
+    while rig.now < end {
+        speakers.report(ErrorKind::DeviceNotAvailable);
+        let sleep = rig.poll().unwrap();
+        rig.now += sleep;
+    }
+    assert_eq!(speakers.opens(), 3);
+    rig.poll();
+    speakers.report(ErrorKind::DeviceNotAvailable);
+    rig.poll();
+    let opens = speakers.opens();
+    rig.session().reopen_output();
+    rig.poll();
+    assert_eq!(speakers.opens(), opens + 1, "the app does not have to wait");
+}
+
+#[test]
+fn a_function_that_panics_does_not_end_the_session() {
+    let panics = Arc::new(AtomicBool::new(true));
+    let speakers = Fake::new("speakers");
+    let (find, device) = (Arc::clone(&panics), speakers.clone());
+    let builder = Session::builder().output(move || {
+        assert!(!find.load(Ordering::Relaxed), "in the function of the app");
+        Some(OutputConfig::new(device.device()))
+    });
+    let (session, mut driver) = builder.build::<Part>().unwrap();
+    let now = Instant::now();
+    driver.poll(now);
+    let state = session.output_state();
+    let error = OutputError::FindPanicked;
+    assert!(matches!(state, OutputState::Lost { error: found, .. } if found == error));
+    panics.store(false, Ordering::Relaxed);
+    driver.poll(now + SECOND);
+    assert!(speakers.opened().is_some());
+}
+
+#[test]
+fn a_device_that_does_not_play_is_tried_again() {
+    let speakers = Fake::new("speakers");
+    speakers.refuse_to_play(true);
+    let mut rig = Rig::new(Some(&speakers));
+    rig.play(2.0);
+    rig.poll();
+    assert_eq!(names(&rig.events()), ["lost: the output device failed"]);
+    assert_eq!(speakers.opened(), None);
+    speakers.refuse_to_play(false);
+    rig.wait(SECOND);
+    assert_eq!(names(&rig.events()), ["opened speakers"]);
+    assert_eq!(speakers.ask(1), [2.0; 2]);
+}
+
+#[test]
+fn frames_that_a_device_asks_for_at_once_count() {
+    let speakers = Fake::new("speakers");
+    speakers.ask_early(4_800);
+    let mut rig = Rig::new(Some(&speakers));
+    rig.poll();
+    let transport = rig.session().transport();
+    transport.play(At::Frame(Frame::new(9_600))).unwrap();
+    speakers.ask(4_800);
+    assert_eq!(transport.position().beat, Beat::new(0.0));
+    speakers.ask(24_000);
+    assert_eq!(transport.position().beat, Beat::new(1.0));
+}
+
+#[test]
+fn the_best_format_at_the_rate_is_opened() {
+    use cpal::SampleFormat::{DsdU8, F32, I16, I32, U8};
+    let open = |formats: &[(u32, cpal::SampleFormat)]| {
+        let device = Fake::with_formats("device", formats.to_vec(), 2);
+        let mut rig = Rig::new(Some(&device));
+        rig.poll();
+        (device.opened_format(), names(&rig.events()))
+    };
+    let (rate, other) = (48_000, 44_100);
+    let (format, _) = open(&[
+        (other, F32),
+        (rate, I32),
+        (rate, I16),
+        (rate, U8),
+        (rate, DsdU8),
+    ]);
+    assert_eq!(format, Some(I32));
+    let (format, _) = open(&[(other, I16), (rate, I32), (rate, I16)]);
+    assert_eq!(
+        format,
+        Some(I16),
+        "that of the default is not converted twice"
+    );
+    let (format, _) = open(&[(rate, DsdU8), (rate, I16)]);
+    assert_eq!(format, Some(I16));
+    let (format, events) = open(&[(rate, DsdU8)]);
+    assert_eq!(format, None);
+    assert_eq!(events.len(), 1);
+    assert!(events[0].contains("is not supported"), "{events:?}");
+}
+
+/// Each channel of the speakers is one of the device.
+#[test]
+fn stereo_stays_stereo() {
+    struct Sides;
+    struct SidesProcessor(AudioOutput);
+    impl Node<f32> for Sides {
+        fn prepare(
+            &mut self,
+            _: &mut PrepareContext<'_>,
+        ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+            let mut declaration = Declaration::new();
+            let output = declaration.audio_output(ChannelMap::STEREO);
+            Ok((declaration, Box::new(SidesProcessor(output))))
+        }
+    }
+    impl Processor<f32> for SidesProcessor {
+        fn process(&mut self, io: &mut Io<'_, '_, f32>) {
+            let mut output = io.audio_output(self.0);
+            output.plane_mut(0).fill(1.0);
+            output.plane_mut(1).fill(2.0);
+        }
+    }
+    let speakers = Fake::new("speakers");
+    let mut rig = Rig::with(Some(&speakers), Session::builder(), |config| config);
+    let key: Key<NoControls, Part> = Key::new(Part::Other(1));
+    let sides = node(key, (), |()| (Sides, NoControls));
+    rig.session().patch((sides, wire(key, Speakers))).unwrap();
+    rig.poll();
+    assert_eq!(speakers.ask(2), [1.0, 2.0, 1.0, 2.0]);
+}
+
+/// The driver wakes up for a command that takes effect before it would look again.
+#[test]
+fn the_driver_wakes_up_for_the_next_command() {
+    let speakers = Fake::new("speakers");
+    let mut rig = Rig::new(Some(&speakers));
+    rig.poll();
+    speakers.ask(64);
+    rig.poll();
+    assert_eq!(rig.poll().unwrap(), Duration::from_millis(50));
+    let transport = rig.session().transport();
+    transport.play(At::Frame(Frame::new(1_024))).unwrap();
+    assert_eq!(rig.poll().unwrap(), Duration::from_millis(20));
 }
