@@ -43,12 +43,30 @@ impl SessionBuilder {
     }
 
     /// Sets the sample rate. The default is 48 kHz.
+    ///
+    /// # Examples
+    ///
+    /// A session for a CD, which has 44,100 frames per second:
+    ///
+    /// ```
+    /// use tutti_session::Session;
+    /// use tutti_session::tutti_graph::SampleRate;
+    ///
+    /// let rate = SampleRate::new(44_100.0).unwrap();
+    /// let (session, _offline) = Session::builder().sample_rate(rate).offline::<u32>()?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn sample_rate(mut self, sample_rate: SampleRate) -> Self {
         self.sample_rate = sample_rate;
         self
     }
 
     /// Sets the most frames that are rendered at once. The default is 512.
+    ///
+    /// A device asks for as many, unless [`OutputConfig::buffer_size`] says otherwise. Fewer mean
+    /// less delay between a change and hearing it, and more work.
+    ///
+    /// It is used like [`sample_rate`](Self::sample_rate), which has an example.
     pub fn max_block(mut self, max_block: MaxBlock) -> Self {
         self.max_block = max_block;
         self
@@ -68,6 +86,19 @@ impl SessionBuilder {
     ///
     /// Numbered and ambisonic channels, and unknown speakers, cannot be mixed down. A device with
     /// fewer is refused with [`ConnectionError::Channels`](crate::ConnectionError::Channels).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_session::Session;
+    /// use tutti_session::tutti_buffers::SoundSystem;
+    /// use tutti_session::tutti_graph::{ChannelMap, Samples};
+    ///
+    /// let surround = ChannelMap::from(SoundSystem::Surround51);
+    /// let (_session, mut offline) = Session::builder().speakers(surround).offline::<u32>()?;
+    /// offline.render(Samples::new(64), |block| assert_eq!(block.channels().count(), 6));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn speakers(mut self, channels: ChannelMap) -> Self {
         self.speakers = channels;
         self
@@ -79,6 +110,20 @@ impl SessionBuilder {
     /// # Errors
     ///
     /// [`GraphBuildError`], if the threads that render cannot be started.
+    ///
+    /// # Examples
+    ///
+    /// See [`Offline::render`] for one with sound in it.
+    ///
+    /// ```
+    /// use tutti_session::Session;
+    /// use tutti_session::tutti_graph::Samples;
+    ///
+    /// let (_session, mut offline) = Session::builder().offline::<u32>()?;
+    /// // Nothing is patched, so this is silence.
+    /// offline.render(Samples::new(64), |block| assert!(block.plane(0).iter().all(|v| *v == 0.0)));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn offline<Id: NodeId>(self) -> Result<(Session<Id>, Offline<Id>), GraphBuildError> {
         let Parts {
             shared, renderer, ..
@@ -177,6 +222,8 @@ impl SessionBuilder {
     /// It does not wait for the sound card. If there is none, the session goes on looking for one:
     /// see [`Session::output_state`] and [`Session::events`].
     ///
+    /// [`output`](Self::output) has an example.
+    ///
     /// # Errors
     ///
     /// [`StartError`], if a thread cannot be started.
@@ -190,7 +237,7 @@ impl SessionBuilder {
     }
 
     /// Creates a session that plays on a sound card, and the [`Driver`] that keeps it running, for
-    /// an app that has a thread or a loop of its own for it.
+    /// an app that has a thread or a loop of its own for it. [`Driver`] has an example.
     ///
     /// # Errors
     ///

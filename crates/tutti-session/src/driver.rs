@@ -25,7 +25,27 @@ const IDLE_INTERVAL: Duration = Duration::from_millis(50);
 ///
 /// When it is dropped, the sound stops and the session is closed.
 ///
-/// It does not work on the web yet, where a device never gives back what it plays.
+/// A driver does not work on the web yet, where a device never gives back what it plays.
+///
+/// # Examples
+///
+/// Running it on a thread that the app starts, with a name of its choice:
+///
+/// ```
+/// use std::thread;
+/// use tutti_session::Session;
+/// use tutti_session::tutti_audio_device::SilentDevice;
+///
+/// let builder = Session::builder().output_devices(|| [SilentDevice]);
+/// let (session, driver) = builder.build::<u32>()?;
+/// let thread = thread::Builder::new().name("sound".to_owned());
+/// let thread = thread.spawn(move || driver.run())?;
+///
+/// // It ends with the last session.
+/// drop(session);
+/// thread.join().unwrap();
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub struct Driver<Id> {
     // The connection holds the renderer and goes before `shared`, which holds the graph: the graph
     // waits for its threads when it is dropped, and they end when the renderer is gone.
@@ -58,6 +78,8 @@ impl<Id> Driver<Id> {
 
     /// Runs until the last [`Session`](crate::Session) is dropped, or the sound can never come
     /// back.
+    ///
+    /// See the [type's example](Self#examples).
     pub fn run(mut self) {
         self.shared.output.set_driver(thread::current());
         while let Some(next) = self.poll(Instant::now()) {
@@ -71,6 +93,28 @@ impl<Id> Driver<Id> {
     ///
     /// It can be called earlier, and a patch made in the meantime is then heard earlier. Opening
     /// and closing a device blocks, on some systems for seconds. Nothing is heard then in any case.
+    ///
+    /// # Examples
+    ///
+    /// In a loop that the app has already, which does something else until the next call:
+    ///
+    /// ```
+    /// use std::thread;
+    /// use tutti_session::Session;
+    /// use tutti_session::tutti_audio_device::SilentDevice;
+    /// use tutti_session::web_time::Instant;
+    ///
+    /// let builder = Session::builder().output_devices(|| [SilentDevice]);
+    /// let (session, mut driver) = builder.build::<u32>()?;
+    /// let mut session = Some(session);
+    ///
+    /// while let Some(next_poll) = driver.poll(Instant::now()) {
+    ///     // The app does its own work, and at some time ends the session.
+    ///     drop(session.take());
+    ///     thread::sleep(next_poll.saturating_duration_since(Instant::now()));
+    /// }
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn poll(&mut self, now: Instant) -> Option<Instant> {
         if self.all_sessions_dropped() {
             return None;

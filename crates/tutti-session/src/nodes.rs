@@ -142,8 +142,8 @@ pub(crate) struct Plan<Id> {
     placed: BTreeMap<Id, Placed>,
     wires: Vec<PlannedWire<Id>>,
     values: Vec<Values<Id>>,
-    /// The parameters of the nodes that run now. A new node can share one with them, and it must not
-    /// move before the patch is accepted.
+    /// The parameters of the nodes that run now. A new node can share one with them, and it must
+    /// not move before the patch is accepted.
     running: BTreeSet<PortLabel>,
 }
 
@@ -214,8 +214,8 @@ impl<Id: NodeId> Nodes<Id> {
     /// Checks `patch`, and builds each node that is new or has other settings. The result goes into
     /// the empty `plan`.
     ///
-    /// What the app gave stays in the two, whether the patch is accepted, refused, or code of the app
-    /// panics here. The nodes are locked, and a drop can run code that calls the session.
+    /// What the app gave stays in the two, whether the patch is accepted, refused, or code of the
+    /// app panics here. The nodes are locked, and a drop can run code that calls the session.
     pub(crate) fn plan(
         &mut self,
         patch: &mut Patch<Id>,
@@ -426,8 +426,8 @@ fn is_in(labels: &BTreeSet<PortLabel>, param: &NamedParam) -> bool {
     labels.contains(&control_label(param.cell()))
 }
 
-/// Gives each parameter of `new` the value it has in `old`, unless the settings changed the value it
-/// is built with, it is one of `running`, or `new` is another kind of node.
+/// Gives each parameter of `new` the value it has in `old`, unless the settings changed the value
+/// it is built with, it is one of `running`, or `new` is another kind of node.
 fn keep_values(old: &Placed, new: &Placed, running: &BTreeSet<PortLabel>) {
     if old.controls_type() != new.controls_type() {
         return;

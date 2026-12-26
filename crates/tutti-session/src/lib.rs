@@ -1,4 +1,142 @@
-#![doc = include_str!("../README.md")]
+//! Plays what an app describes, and changes the running sound when the description changes.
+//!
+//! An app hands a [`Session`] a *patch*: the nodes that make or change sound, and the wires between
+//! them. To add, remove or connect something, it hands over the whole patch again. The session
+//! finds what is different and changes only that, so what stays the same goes on without a break.
+//!
+//! # Quick start
+//!
+//! A sawtooth wave through a filter, on the default sound card, and then without the filter:
+//!
+//! ```no_run
+//! # #[cfg(feature = "cpal")] {
+//! use std::{thread, time::Duration};
+//! use tutti_nodes_filter::{Response, Svf, SvfControls};
+//! use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
+//! use tutti_session::tutti_graph::ChannelMap;
+//! use tutti_session::{IntoPatch, Key, Patch, Session, Speakers, node, wire};
+//! use tutti_units::{Amplitude, Hz, Q};
+//!
+//! // The app's own numbers for its nodes, with the type of each node's controls.
+//! const TONE: Key<OscillatorControls> = Key::new(1);
+//! const FILTER: Key<SvfControls> = Key::new(2);
+//!
+//! // What should be heard, for one state of the app.
+//! fn song(is_filtered: bool) -> Patch {
+//!     let tone = node(TONE, OscillatorWave::Saw, |wave| {
+//!         Oscillator::new(*wave, Hz::new(220.0), Amplitude::new(0.1).unwrap())
+//!     });
+//!     if !is_filtered {
+//!         return (tone, wire(TONE, Speakers)).into_patch();
+//!     }
+//!     let filter = node(FILTER, ChannelMap::MONO, |channels| {
+//!         Svf::new(*channels, Response::LowPass, Hz::new(1_000.0), Q::BUTTERWORTH)
+//!     });
+//!     (tone, filter, wire(TONE, FILTER), wire(FILTER, Speakers)).into_patch()
+//! }
+//!
+//! fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     let session = Session::start()?;
+//!     session.patch(song(true))?;
+//!     thread::sleep(Duration::from_secs(1));
+//!
+//!     // The oscillator goes on. Only the filter is taken out.
+//!     session.patch(song(false))?;
+//!     thread::sleep(Duration::from_secs(1));
+//!     Ok(())
+//! }
+//! # }
+//! ```
+//!
+//! # Turning a knob
+//!
+//! A parameter, such as the pitch of a tone, is set through the node's controls. It needs no patch,
+//! and is heard at once:
+//!
+//! ```
+//! # use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
+//! # use tutti_session::{Key, Session, node};
+//! # use tutti_units::{Amplitude, Hz};
+//! # const TONE: Key<OscillatorControls> = Key::new(1);
+//! # let (session, _offline) = Session::builder().offline()?;
+//! # session.patch(node(TONE, OscillatorWave::Sine, |wave| {
+//! #     Oscillator::new(*wave, Hz::new(440.0), Amplitude::new(0.1).unwrap())
+//! # }))?;
+//! let tone = session.controls(TONE)?;
+//! tone.now().frequency.store(Hz::new(220.0));
+//! assert_eq!(tone.now().frequency.load(), Hz::new(220.0));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! # Rendering without a sound card
+//!
+//! For a file or a test, an [`Offline`] session renders when it is told to:
+//!
+//! ```
+//! # use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
+//! # use tutti_session::{Key, Session, Speakers, node, wire};
+//! # use tutti_units::{Amplitude, Hz};
+//! use tutti_session::tutti_graph::Samples;
+//! # const TONE: Key<OscillatorControls> = Key::new(1);
+//!
+//! let (session, mut offline) = Session::builder().offline()?;
+//! session.patch((
+//!     node(TONE, OscillatorWave::Sine, |wave| {
+//!         Oscillator::new(*wave, Hz::new(440.0), Amplitude::new(0.1).unwrap())
+//!     }),
+//!     wire(TONE, Speakers),
+//! ))?;
+//! // One second at 48,000 frames per second, in blocks.
+//! let mut left = Vec::new();
+//! offline.render(Samples::new(48_000), |block| left.extend_from_slice(block.plane(0)));
+//! assert_eq!(left.len(), 48_000);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! # What to use for what
+//!
+//! To say what is heard:
+//!
+//! * [`Session::patch`] takes the whole description, and refuses one that does not fit together.
+//! * [`node`] and [`wire`] are its parts. [`Key`] names a node, and [`Speakers`] is where it ends.
+//! * [`Uncompared`] is for a setting that cannot be compared.
+//!
+//! To change and save it:
+//!
+//! * [`Session::controls`] gives the knobs of one node.
+//! * [`Session::values`] reads all of them, to save them. As a part of a patch, [`Values`] sets
+//!   them again.
+//! * [`Session::transport`] plays, stops, loops and seeks.
+//!
+//! To know what happens:
+//!
+//! * [`Applied`] tells when a change is heard. It is a future, and it can also be waited for.
+//! * [`Session::output_state`] says whether a sound card plays, and [`Session::events`] reports
+//!   when one starts to play or is lost.
+//!
+//! To choose where it plays:
+//!
+//! * [`Session::builder`] has the sample rate, the speakers and the device.
+//! * [`OutputConfig`] is the user's choice of a device, to keep in the settings of the app.
+//!   [`Session::set_output`] changes it while the session plays.
+//! * [`SessionBuilder::output_devices`] is for devices of the app's own.
+//! * [`Driver`] is for an app that runs the session on a thread of its own.
+//!
+//! # What belongs to the app
+//!
+//! Undo, project files, tracks and paths. Because a patch is the whole description, undo is the
+//! description from before the change, handed over again. The knobs go back too if it has the
+//! [`Values`] from then.
+//!
+//! # Crate features
+//!
+//! * `cpal`: the sound cards of the system, for `Session::start`. On Linux it needs the ALSA
+//!   headers. Without it, a session plays only on the devices that
+//!   [`SessionBuilder::output_devices`] gives.
+//! * `serde`: saving and loading of [`Values`] and [`OutputConfig`], and of the types of
+//!   `tutti-audio-device`, `tutti-param` and `tutti-timeline`.
+//!
+//! It needs `std`.
 #![forbid(unsafe_code)]
 
 mod answer;
@@ -16,6 +154,11 @@ mod session;
 mod speakers;
 mod transport;
 mod values;
+
+/// Runs the example of the README as a documentation test.
+#[cfg(all(doctest, feature = "cpal"))]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
 
 pub use applied::{Applied, ApplyError, ChangeResult, Patched};
 pub use builder::SessionBuilder;

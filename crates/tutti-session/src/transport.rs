@@ -24,9 +24,12 @@ use crate::applied::{Applied, Change, ChangeResult};
 /// Each command takes effect on an exact frame, which [`At`] chooses. The [`Applied`] of a command
 /// is ready when that frame is heard, and can be ignored. If a stop takes effect before an earlier
 /// play that still waits, the play never happens, and ends as [`ChangeResult::Replaced`]. A command
-/// for a beat that is never reached waits for ever. While no sound card plays, the song stands
-/// still: commands end as [`ChangeResult::NotHeard`], and take effect all the same. Until a card
-/// plays, those that wait for a frame still count as waiting.
+/// for a beat that is never reached waits for ever.
+///
+/// While no sound card plays, the song stands still: commands end as [`ChangeResult::NotHeard`],
+/// and take effect all the same. Until a card plays, those that wait for a frame still count as
+/// waiting. An [offline](crate::Offline) session stands still between two calls that render, and
+/// its commands wait for the next one.
 ///
 /// [`At::NextBlock`] is the first frame that no node has rendered. Behind a node with latency,
 /// nodes render ahead of what is heard, so it is heard that much later. Patch first, and play then:
@@ -35,8 +38,9 @@ use crate::applied::{Applied, Change, ChangeResult};
 /// # Errors
 ///
 /// A command gives [`CommandError`] if it can never take effect: a play at a beat, which a stopped
-/// transport does not reach, a beat that is not a number, or a loop shorter than a block. It gives
-/// it, too, when [`Machine::CAPACITY`] commands wait.
+/// transport does not reach, a beat that is infinite or not a number, or a loop that is shorter
+/// than a block at the tempo of the song. It gives it, too, when [`Machine::CAPACITY`] commands
+/// wait.
 ///
 /// # Examples
 ///
@@ -69,6 +73,21 @@ impl TransportControls {
     /// # Errors
     ///
     /// [`CommandError`], if the command can never take effect or too many wait.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_session::tutti_timeline::{At, PlayState};
+    /// # use tutti_session::{Session, tutti_timeline::tutti_units::Beat};
+    /// # use tutti_session::tutti_graph::Samples;
+    /// # let (session, mut offline) = Session::builder().offline::<u32>()?;
+    /// # let transport = session.transport();
+    ///
+    /// transport.play(At::NextBlock)?;
+    /// offline.render(Samples::new(64), |_| {});
+    /// assert_eq!(transport.position().state, PlayState::Playing);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn play(&self, at: At) -> Result<Applied, CommandError> {
         self.0.command(Command::Play { at })
     }
@@ -78,6 +97,27 @@ impl TransportControls {
     /// # Errors
     ///
     /// [`CommandError`], if the command can never take effect or too many wait.
+    ///
+    /// # Examples
+    ///
+    /// A stop button that goes back to where the song was started from:
+    ///
+    /// ```
+    /// use tutti_session::tutti_timeline::{At, StopMode};
+    /// # use tutti_session::{Session, tutti_timeline::tutti_units::Beat};
+    /// # use tutti_session::tutti_graph::Samples;
+    /// # let (session, mut offline) = Session::builder().offline::<u32>()?;
+    /// # let transport = session.transport();
+    ///
+    /// transport.seek(Beat::new(8.0), At::NextBlock)?;
+    /// transport.play(At::NextBlock)?;
+    /// offline.render(Samples::new(48_000), |_| {});
+    ///
+    /// transport.stop(StopMode::ReturnToStart, At::NextBlock)?;
+    /// offline.render(Samples::new(64), |_| {});
+    /// assert_eq!(transport.position().beat, Beat::new(8.0));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn stop(&self, mode: StopMode, at: At) -> Result<Applied, CommandError> {
         self.0.command(Command::Stop { at, mode })
     }
@@ -87,6 +127,21 @@ impl TransportControls {
     /// # Errors
     ///
     /// [`CommandError`], if the command can never take effect or too many wait.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_session::tutti_timeline::At;
+    /// # use tutti_session::{Session, tutti_timeline::tutti_units::Beat};
+    /// # use tutti_session::tutti_graph::Samples;
+    /// # let (session, mut offline) = Session::builder().offline::<u32>()?;
+    /// # let transport = session.transport();
+    ///
+    /// transport.seek(Beat::new(16.0), At::NextBlock)?;
+    /// offline.render(Samples::new(64), |_| {});
+    /// assert_eq!(transport.position().beat, Beat::new(16.0));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn seek(&self, to: Beat, at: At) -> Result<Applied, CommandError> {
         self.0.command(Command::Seek { to, at })
     }
@@ -96,6 +151,25 @@ impl TransportControls {
     /// # Errors
     ///
     /// [`CommandError`], if the command can never take effect or too many wait.
+    ///
+    /// # Examples
+    ///
+    /// The first bar of a song in 4/4, over and over. Two and a half seconds are five beats:
+    ///
+    /// ```
+    /// use tutti_session::tutti_timeline::{At, LoopRegion};
+    /// # use tutti_session::{Session, tutti_timeline::tutti_units::Beat};
+    /// # use tutti_session::tutti_graph::Samples;
+    /// # let (session, mut offline) = Session::builder().offline::<u32>()?;
+    /// # let transport = session.transport();
+    ///
+    /// let bar = LoopRegion::new(Beat::ZERO, Beat::new(4.0));
+    /// transport.set_loop(bar, At::NextBlock)?;
+    /// transport.play(At::NextBlock)?;
+    /// offline.render(Samples::new(120_000), |_| {});
+    /// assert_eq!(transport.position().beat, Beat::new(1.0));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn set_loop(&self, region: Option<LoopRegion>, at: At) -> Result<Applied, CommandError> {
         self.0.command(Command::Loop { region, at })
     }
@@ -105,11 +179,34 @@ impl TransportControls {
     /// # Errors
     ///
     /// [`CommandError`], if the command can never take effect or too many wait.
+    ///
+    /// # Examples
+    ///
+    /// At 60 beats per minute, a beat lasts a second:
+    ///
+    /// ```
+    /// use tutti_session::tutti_timeline::At;
+    /// use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
+    /// use tutti_session::tutti_timeline::tutti_units::Bpm;
+    /// # use tutti_session::{Session, tutti_timeline::tutti_units::Beat};
+    /// # use tutti_session::tutti_graph::Samples;
+    /// # let (session, mut offline) = Session::builder().offline::<u32>()?;
+    /// # let transport = session.transport();
+    ///
+    /// let slow = TempoMap::constant(Bpm::new(60.0).unwrap());
+    /// transport.set_tempo(slow, At::NextBlock)?;
+    /// transport.play(At::NextBlock)?;
+    /// offline.render(Samples::new(48_000), |_| {});
+    /// assert_eq!(transport.position().beat, Beat::new(1.0));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn set_tempo(&self, map: TempoMap, at: At) -> Result<Applied, CommandError> {
         self.0.command(Command::Tempo { map, at })
     }
 
     /// Sets the time signatures of the whole song. The position does not move.
+    ///
+    /// It is used like [`set_tempo`](Self::set_tempo), which has an example.
     ///
     /// # Errors
     ///
@@ -122,6 +219,24 @@ impl TransportControls {
     /// tempo, and whether it plays.
     ///
     /// It is cheap enough to read for every frame of a user interface.
+    ///
+    /// # Examples
+    ///
+    /// A song starts stopped on beat 0, at 120 beats per minute:
+    ///
+    /// ```
+    /// use tutti_session::tutti_timeline::PlayState;
+    /// # use tutti_session::{Session, tutti_timeline::tutti_units::Beat};
+    /// # use tutti_session::tutti_graph::Samples;
+    /// # let (session, mut offline) = Session::builder().offline::<u32>()?;
+    /// # let transport = session.transport();
+    ///
+    /// let position = transport.position();
+    /// assert_eq!(position.beat, Beat::ZERO);
+    /// assert_eq!(position.tempo.get(), 120.0);
+    /// assert_eq!(position.state, PlayState::Stopped);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn position(&self) -> Position {
         let mut state = self.0.lock();
@@ -131,6 +246,8 @@ impl TransportControls {
     }
 
     /// Returns what a node takes that follows the transport, such as a metronome or a clip.
+    ///
+    /// [`Uncompared`](crate::Uncompared) has an example.
     #[must_use]
     pub fn source(&self) -> TransportSource {
         self.0.source.clone()

@@ -1,5 +1,5 @@
-//! A quiet tone on the default sound card. Unplug the headphones to see the session go on with another
-//! device.
+//! A quiet tone on the default sound card. Unplug the headphones to see the session go on with
+//! another device.
 //!
 //! `cargo run -p tutti-session --features cpal --example play`
 

@@ -1,6 +1,6 @@
-//! All values are a list, because an id is often no text, and a map in JSON has only text for keys. A
-//! single value is a number or a text in a format for people, and an enum in a binary one, which cannot tell the
-//! two apart when it reads.
+//! All values are a list, because an id is often no text, and a map in JSON has only text for keys.
+//! A single value is a number or a text in a format for people, and an enum in a binary one, which
+//! cannot tell the two apart when it reads.
 
 use std::fmt;
 
@@ -110,9 +110,9 @@ impl<'de> Visitor<'de> for TextVisitor {
         Ok(SavedValue::Number(number as f64))
     }
 
-    /// A binary format looks like one for people inside of `#[serde(flatten)]` and of an enum with a
-    /// tag, so the enum of a binary value ends up here. And with its feature `arbitrary_precision`,
-    /// `serde_json` gives a number as a map with its text.
+    /// A binary format looks like one for people inside of `#[serde(flatten)]` and of an enum with
+    /// a tag, so the enum of a binary value ends up here. And with its feature
+    /// `arbitrary_precision`, `serde_json` gives a number as a map with its text.
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<SavedValue, A::Error> {
         match map.next_key::<String>()?.as_deref() {
             Some("Number") => map.next_value().map(SavedValue::Number),

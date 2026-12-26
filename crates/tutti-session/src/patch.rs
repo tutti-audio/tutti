@@ -13,9 +13,10 @@ use crate::values::Values;
 /// A description of what should sound: nodes, the wires between them, and the values of their
 /// parameters.
 ///
-/// Make one with [`node`] and [`wire`], add [`Values`] to set the parameters, and join several in
-/// a tuple, a `Vec` or an `Option` ([`IntoPatch`]) or with `collect`. [`Session::patch`](crate::Session::patch) compares it with
-/// what sounds now, and changes only the difference.
+/// Make one with [`node`] and [`wire`], add [`Values`] to set the parameters, and join several in a
+/// tuple, a `Vec` or an `Option` ([`IntoPatch`]) or with `collect`.
+/// [`Session::patch`](crate::Session::patch) compares it with what sounds now, and changes only the
+/// difference.
 #[must_use = "a patch does nothing until a session gets it"]
 pub struct Patch<Id = u32> {
     pub(crate) nodes: Vec<NodePart<Id>>,
@@ -49,11 +50,11 @@ pub(crate) type AddNode =
 
 /// Describes a node: `build` makes it, and its controls, from `settings`.
 ///
-/// While the settings under a key stay equal, and `build` is the same function or closure, the running
-/// node is kept and `build` is not called.
-/// When they change, a new node takes the place of the old one, and its parameters start with the
-/// values that the old ones have now. The same happens when the key has another type of controls, but
-/// then the parameters start with their own values.
+/// While the settings under a key stay equal, and `build` is the same function or closure, the
+/// running node is kept and `build` is not called. When they change, a new node takes the place of
+/// the old one, and its parameters start with the values that the old ones have now, except where
+/// the new settings give one another first value. The node is also built again when the key has
+/// another type of controls, and then the parameters start with their own values.
 ///
 /// So put into the settings what a node has to be built again for. Change everything else through
 /// its [controls](crate::Session::controls). `build` cannot use variables from around it, because a
@@ -87,19 +88,20 @@ pub(crate) type AddNode =
 /// # let _: Patch = tone;
 /// ```
 ///
-/// What cannot be compared goes into [`Uncompared`]. A change to a `static` that `build` reads, or behind
-/// an `Arc` in the settings, is not noticed either.
+/// What cannot be compared goes into [`Uncompared`]. A change to a `static` that `build` reads, or
+/// behind an `Arc` in the settings, is not noticed either.
 ///
 /// Write `build` as a plain function if it is in a generic function, or in one with an `impl Trait`
-/// argument. There a closure is another one for each type that the function is called with, so the node
-/// can be built again although nothing changed.
+/// argument. There a closure is another one for each type that the function is called with, so the
+/// node can be built again although nothing changed.
 ///
 /// Settings with a NaN in them equal nothing, so the node is built again by every patch.
 ///
-/// The session calls `build`, and compares the settings, while it makes the patch. They may read the
-/// session, but must not call [`patch`](crate::Session::patch), which would wait for itself. The same
-/// is true of the node's `prepare`, and of what runs when the node is dropped. What runs when its controls
-/// or its settings are dropped may do both. If `build` panics, so does `patch`, and nothing changes.
+/// The session calls `build`, and compares the settings, while it makes the patch. They may read
+/// the session, but must not call [`patch`](crate::Session::patch), which would wait for itself.
+/// The same is true of the node's `prepare`, and of what runs when the node is dropped. What runs
+/// when its controls or its settings are dropped may do both. If `build` panics, so does `patch`,
+/// and nothing changes.
 pub fn node<C, Id, S, N, F>(key: Key<C, Id>, settings: S, build: F) -> Patch<Id>
 where
     C: Controls + Any + Send + Sync,
@@ -146,8 +148,8 @@ where
 
 /// A part of the settings of a [`node`] that is not compared: every value of it equals every other.
 ///
-/// A change to it alone is not noticed, and the running node keeps the value it was built with. So use
-/// it for what cannot be compared, or stays the same as long as the session does.
+/// A change to it alone is not noticed, and the running node keeps the value it was built with. So
+/// use it for what cannot be compared, or stays the same as long as the session does.
 ///
 /// # Examples
 ///
@@ -220,6 +222,24 @@ impl Controls for NoControls {
 /// [`Key`] of a node, or one of its parameters ([`Key::param`]).
 ///
 /// Wires into one input are summed. The same wire twice is one wire.
+///
+/// # Examples
+///
+/// A slow wave that moves the pitch of a tone, which goes to the speakers:
+///
+/// ```
+/// use tutti_nodes_oscillator::OscillatorControls;
+/// use tutti_session::{Key, Speakers, wire};
+///
+/// const SLOW: Key<OscillatorControls> = Key::new(1);
+/// const TONE: Key<OscillatorControls> = Key::new(2);
+///
+/// let wires = (
+///     wire(SLOW, TONE.param(|tone| &tone.frequency)),
+///     wire(TONE, Speakers),
+/// );
+/// # let _: tutti_session::Patch = tutti_session::IntoPatch::into_patch(wires);
+/// ```
 pub fn wire<Id>(from: impl Into<Source<Id>>, to: impl Into<Target<Id>>) -> Patch<Id> {
     Patch {
         wires: vec![WirePart {
@@ -232,9 +252,10 @@ pub fn wire<Id>(from: impl Into<Source<Id>>, to: impl Into<Target<Id>>) -> Patch
 
 /// What the session plays: its audio output.
 ///
-/// A wire to them has their channels ([`SessionBuilder::speakers`](crate::SessionBuilder::speakers),
-/// stereo by default), or is mono. Mono plays on the centre speaker, or at full level on both front
-/// ones if there is none. It does not fit numbered or ambisonic channels.
+/// A wire to them has their channels
+/// ([`SessionBuilder::speakers`](crate::SessionBuilder::speakers), stereo by default), or is mono.
+/// Mono plays on the centre speaker, or at full level on both front ones if there is none. It does
+/// not fit numbered or ambisonic channels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Speakers;
 
@@ -367,7 +388,7 @@ impl<Id: fmt::Debug> fmt::Debug for Patch<Id> {
 }
 
 /// What can be made into a [`Patch`]: a patch, [`Values`], and a tuple, an array, a `Vec` or an
-/// `Option` of them.
+/// `Option` of them. A tuple has up to eight, and can hold other tuples.
 pub trait IntoPatch<Id> {
     /// Returns the patch.
     fn into_patch(self) -> Patch<Id>;
