@@ -1,8 +1,11 @@
 use std::any::Any;
 use std::fmt;
-use std::sync::{Arc, Mutex};
+use std::ops::RangeBounds;
+use std::sync::{Arc, Mutex, TryLockError};
 
+use tutti_buffers::SignalSpec;
 use tutti_graph::{CommitError, Frame, Generation, Graph};
+use tutti_timeline::tutti_units::Beat;
 
 use crate::applied::{Applied, ApplyError, ChangeResult, Patched, PendingChange};
 use crate::builder::SessionBuilder;
@@ -13,7 +16,8 @@ use crate::events::Events;
 use crate::key::{Key, NodeId};
 use crate::nodes::{Nodes, PatchError, PatchPlan};
 use crate::output::{Event, OutputConfig, OutputState, SessionOutput, lock};
-use crate::patch::IntoPatch;
+use crate::patch::{IntoPatch, Source};
+use crate::recording::{ActiveRecording, BeatRange, RecordError, Recording};
 use crate::transport::{SessionTransport, TransportControls};
 use crate::values::{NodeValues, Values};
 
@@ -192,6 +196,91 @@ impl<Id: NodeId> Session<Id> {
             .map(|(id, controls)| (id, NodeValues::from_params(&controls.named_params())))
             .filter(|(_, values)| !values.is_empty())
             .collect()
+    }
+}
+
+impl<Id: NodeId> Session<Id> {
+    /// Records what a node puts out, from one beat of the song to another.
+    ///
+    /// The [`Recording`] gives the sound in blocks while it is played. The first frame is the one
+    /// that was played at the start beat. `from` is a [`Key`], for the first output of its node, or
+    /// a [`Key::output`]. The recording belongs to no patch, and changes nothing that is heard.
+    ///
+    /// `beats` can be open: `beat..` ends when the song stops, and `..` also starts as soon as the
+    /// song plays. The song has to reach the start beat after this call. Until it does, the
+    /// recording waits.
+    ///
+    /// A patch does not disturb it. It goes on with a node that is built again, and is silent while
+    /// the node is not there or has other channels.
+    ///
+    /// The sound is what the node puts out, at the moment when it reaches the speakers. A
+    /// microphone comes later than what is heard, and its recording is not moved back for that yet.
+    ///
+    /// # Errors
+    ///
+    /// [`RecordError`] says which node or output is not there, or that the range is empty.
+    ///
+    /// # Examples
+    ///
+    /// The first bar of a tone, into `encode`, which would write a file:
+    ///
+    /// ```
+    /// use futures_lite::StreamExt;
+    /// # use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
+    /// use tutti_session::tutti_buffers::Interleaved;
+    /// use tutti_session::tutti_timeline::{At, tutti_units::Beat};
+    /// use tutti_session::{Key, Recording, Session, Speakers, node, wire};
+    /// # use tutti_units::{Amplitude, Hz, Samples};
+    ///
+    /// const TONE: Key<OscillatorControls> = Key::new(1);
+    ///
+    /// async fn save(mut recording: Recording, mut encode: impl FnMut(Interleaved<'_, f32>)) {
+    ///     while let Some(block) = recording.next().await {
+    ///         encode(block.as_interleaved());
+    ///     }
+    ///     if recording.losses().lost > 0 {
+    ///         println!("some of the sound was lost");
+    ///     }
+    /// }
+    ///
+    /// # let (session, mut offline) = Session::builder().offline()?;
+    /// # let tone = node(TONE, OscillatorWave::Sine, |wave| {
+    /// #     Oscillator::new(*wave, Hz::new(440.0), Amplitude::new(0.1).unwrap())
+    /// # });
+    /// session.patch((tone, wire(TONE, Speakers)))?;
+    /// let recording = session.record(TONE, Beat::ZERO..Beat::new(4.0))?;
+    /// session.transport().play(At::NextBlock)?;
+    ///
+    /// # offline.render(Samples::new(100_000), |_| {});
+    /// let mut frames = 0;
+    /// # futures_lite::future::block_on(
+    /// save(recording, |block| frames += block.frames().get())
+    /// # );
+    /// // Four beats at 120 beats per minute and 48 kHz.
+    /// assert_eq!(frames, 96_000);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn record(
+        &self,
+        from: impl Into<Source<Id>>,
+        beats: impl RangeBounds<Beat>,
+    ) -> Result<Recording, RecordError<Id>> {
+        let source = from.into();
+        let beats = BeatRange::new(&beats).ok_or(RecordError::EmptyRange)?;
+        let mut nodes = lock(&self.0.nodes);
+        let channels = nodes.find_channels(&source)?;
+        let mut graph_state = lock(&self.0.graph_state);
+        let spec = SignalSpec::new(channels, graph_state.graph.config().sample_rate());
+        let (recording, tap) = ActiveRecording::new(beats, spec);
+        let recording = Arc::new(recording);
+        let graph = &mut graph_state.graph;
+        nodes.add_recording(graph, source, tap, Arc::clone(&recording))?;
+        graph_state.request_commit();
+        drop(graph_state);
+        drop(nodes);
+        self.0.transport.add_recording(Arc::clone(&recording));
+        self.0.output.wake_driver();
+        Ok(Recording::new(recording, spec))
     }
 }
 
@@ -477,6 +566,18 @@ impl<Id> SessionState<Id> {
 
     /// Frees what the renderer no longer uses.
     pub(crate) fn free_unused(&self) {
+        // A patch that is being built holds the nodes, and there is time after it.
+        let nodes = match self.nodes.try_lock() {
+            Ok(nodes) => Some(nodes),
+            Err(TryLockError::Poisoned(error)) => Some(error.into_inner()),
+            Err(TryLockError::WouldBlock) => None,
+        };
+        if let Some(mut nodes) = nodes {
+            let mut graph_state = lock(&self.graph_state);
+            if nodes.remove_finished_recordings(&mut graph_state.graph) {
+                graph_state.request_commit();
+            }
+        }
         lock(&self.graph_state).graph.reclaim();
     }
 
@@ -496,6 +597,14 @@ impl<Id> SessionState<Id> {
 }
 
 impl GraphState {
+    /// Makes the driver send the graph, for a change that nobody waits for.
+    fn request_commit(&mut self) {
+        if !self.is_closed && self.waiting_change.is_none() {
+            let (change, _) = Applied::new();
+            self.waiting_change = Some(change);
+        }
+    }
+
     fn take_applied_change(&mut self) -> Option<PendingChange> {
         let graph = &self.graph;
         let sent = self
