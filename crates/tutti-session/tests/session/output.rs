@@ -422,6 +422,8 @@ fn a_device_that_is_never_closed_ends_the_session() {
     let ended = "ended: the system did not close the output device";
     assert_eq!(names(&rig.events()), ["opened speakers", ended]);
     assert!(rig.events.is_closed());
+    rig.session().reopen_output();
+    assert_eq!(rig.poll(), None);
     let state = rig.session().output_state();
     assert!(matches!(state, OutputState::Ended { .. }));
     let late = rig.play(2.0);
@@ -523,6 +525,27 @@ fn code_of_the_app_in_a_wake_can_use_the_session() {
     assert!(thread.is_finished(), "a deadlock");
     assert_eq!(wakes.load(Ordering::Relaxed), 1);
     drop(thread.join().unwrap());
+}
+
+/// Closing a device can take seconds.
+#[test]
+fn a_command_while_the_device_closes_starts_at_the_next_frame() {
+    let speakers = Fake::new("speakers");
+    let mut rig = Rig::new(Some(&speakers));
+    rig.poll();
+    speakers.ask(48_000);
+    let transport = rig.session().transport();
+    speakers.on_close(move || {
+        transport.play(At::NextBlock).unwrap();
+    });
+    rig.session().reopen_output();
+    rig.poll();
+    // The device could have asked for one more buffer, of up to 48,000 frames.
+    speakers.ask(48_000);
+    let transport = rig.session().transport();
+    assert_eq!(transport.position().beat, Beat::new(0.0));
+    speakers.ask(24_000);
+    assert_eq!(transport.position().beat, Beat::new(1.0));
 }
 
 /// The device renders until it is closed, however long ago the driver looked at it.

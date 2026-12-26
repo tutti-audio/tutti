@@ -137,7 +137,7 @@ impl OutputConfig {
     }
 }
 
-/// Returns whether `tutti-cpal` has a conversion to `format`.
+/// Returns whether `tutti-cpal` has a conversion to `format`. It should say so itself, once it does.
 const fn is_playable(format: SampleFormat) -> bool {
     use SampleFormat::{F32, F64, I8, I16, I24, I32, U8, U16, U32};
     matches!(format, F32 | F64 | I8 | I16 | I24 | I32 | U8 | U16 | U32)

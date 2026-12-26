@@ -88,8 +88,8 @@ impl<Id> Driver<Id> {
     /// It can be called earlier, and a patch made in the meantime is then heard earlier. Opening and
     /// closing a device blocks, on some systems for seconds. Nothing is heard then in any case.
     pub fn poll(&mut self, now: Instant) -> Option<Instant> {
-        // The driver has the only one left.
-        if Arc::strong_count(&self.shared) == 1 {
+        // The driver has the only one left, or the renderer is gone.
+        if Arc::strong_count(&self.shared) == 1 || matches!(self.device, Device::Ended) {
             return None;
         }
         let reopen = self.shared.output.take_reopen();

@@ -26,6 +26,8 @@ struct Shared {
     state: Mutex<State>,
     data: Mutex<Option<DataCallback>>,
     error: Mutex<Option<ErrorCallback>>,
+    /// Runs while the stream is being closed.
+    on_close: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 #[derive(Default)]
@@ -66,6 +68,7 @@ impl Fake {
             state: Mutex::default(),
             data: Mutex::default(),
             error: Mutex::default(),
+            on_close: Mutex::default(),
         }))
     }
 
@@ -100,6 +103,11 @@ impl Fake {
     /// Asks for `frames` frames already while it starts to play.
     pub(crate) fn ask_early(&self, frames: usize) {
         lock(&self.0.state).asks_early = frames;
+    }
+
+    /// Runs `code` while the next stream is being closed.
+    pub(crate) fn on_close(&self, code: impl FnOnce() + Send + 'static) {
+        *lock(&self.0.on_close) = Some(Box::new(code));
     }
 
     /// Does not let go of the callbacks when the stream is closed.
@@ -255,6 +263,10 @@ impl StreamTrait for Stream {
 
 impl Drop for Stream {
     fn drop(&mut self) {
+        let on_close = lock(&self.0.0.on_close).take();
+        if let Some(code) = on_close {
+            code();
+        }
         let mut state = lock(&self.0.0.state);
         state.opened = None;
         let keeps = state.keeps_callbacks;

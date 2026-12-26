@@ -239,7 +239,11 @@ impl SharedTransport {
 
     #[cfg(feature = "cpal")]
     pub(crate) fn set_clock(&self, clock: Option<Clock>) {
-        let old = std::mem::replace(&mut self.lock().clock, clock);
+        let mut state = self.lock();
+        // Closing a device takes a while, and a command can come in between.
+        state.read_clock();
+        let old = std::mem::replace(&mut state.clock, clock);
+        drop(state);
         drop(old);
     }
 
