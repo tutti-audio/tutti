@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use crate::support::{Add, Level, Mixed, Part, add, add_node, heard, level, level_node, session};
 use tutti_param::{Controls, Param};
 use tutti_session::NoControls;
-use tutti_session::{IntoPatch, Key, Patch, Session, Speakers, UnknownNode, node, wire};
+use tutti_session::{
+    IntoPatch, Key, Patch, Session, Speakers, Uncompared, UnknownNode, node, wire,
+};
 use tutti_units::Gain;
 
 #[test]
@@ -55,12 +57,12 @@ fn only_a_node_with_other_settings_is_built_again() {
     let (session, mut offline) = session();
     let builds = Arc::new(AtomicU32::new(0));
     let patch = |settings: &'static str| {
-        let builds = Arc::clone(&builds);
-        let build = move |_: &&str| {
-            builds.fetch_add(1, Ordering::Relaxed);
+        let settings = (settings, Uncompared(Arc::clone(&builds)));
+        let level_node = node(level(1), settings, |(_, builds)| {
+            builds.0.fetch_add(1, Ordering::Relaxed);
             Level::new(2.0)
-        };
-        (node(level(1), settings, build), wire(level(1), Speakers))
+        });
+        (level_node, wire(level(1), Speakers))
     };
     session.patch(patch("a")).unwrap();
     session.patch(patch("a")).unwrap();
@@ -201,15 +203,15 @@ fn a_value_set_while_a_patch_is_made_is_kept() {
         .unwrap();
     let handle = session.clone();
     // The second node is built after the first, which has taken over its value by then.
-    let sets = move |(): &()| {
-        let controls = handle.controls(level(1)).unwrap();
+    let sets = |handle: &Uncompared<Session<Part>>| {
+        let controls = handle.0.controls(level(1)).unwrap();
         controls.level.store(Gain::new(7.0));
         Level::new(0.0)
     };
     session
         .patch((
             node(level(1), 'b', |_| Level::new(2.0)),
-            node(level(2), (), sets),
+            node(level(2), Uncompared(handle), sets),
             wire(level(1), Speakers),
         ))
         .unwrap();

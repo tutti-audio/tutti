@@ -1718,6 +1718,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-nodes-metronome"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=55d4a54fe232dd957f8c066c914187ef6888b04e#55d4a54fe232dd957f8c066c914187ef6888b04e"
+dependencies = [
+ "arc-lend",
+ "tutti-buffers",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-synthesis",
+ "tutti-graph-node",
+ "tutti-nodes-control",
+ "tutti-nodes-idle",
+ "tutti-param",
+ "tutti-rt-metrics",
+ "tutti-timeline",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-nodes-oscillator"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-nodes?rev=55d4a54fe232dd957f8c066c914187ef6888b04e#55d4a54fe232dd957f8c066c914187ef6888b04e"
@@ -1856,6 +1874,7 @@ dependencies = [
  "tutti-graph",
  "tutti-nodes-control",
  "tutti-nodes-filter",
+ "tutti-nodes-metronome",
  "tutti-nodes-oscillator",
  "tutti-nodes-spatial",
  "tutti-param",

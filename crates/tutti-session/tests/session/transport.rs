@@ -9,7 +9,8 @@ use tutti_session::tutti_graph::{
 use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_session::tutti_timeline::{At, CommandError, LoopRegion, Machine, PlayState, StopMode};
 use tutti_session::{
-    ApplyError, ChangeResult, Key, Offline, Patch, Speakers, TransportSource, node, wire,
+    ApplyError, ChangeResult, Key, Offline, Patch, Speakers, TransportSource, Uncompared, node,
+    wire,
 };
 use tutti_units::{Beat, Bpm, Frame};
 
@@ -63,7 +64,9 @@ impl Processor<f32> for BeatNumberProcessor {
 const BEATS: Key<NoControls, Part> = Key::new(Part::Other(1));
 
 fn beats(source: TransportSource) -> Patch<Part> {
-    node(BEATS, (), move |()| (BeatNumber(source), NoControls))
+    node(BEATS, Uncompared(source), |source| {
+        (BeatNumber(source.0.clone()), NoControls)
+    })
 }
 
 fn render(offline: &mut Offline<Part>, frames: usize) -> Vec<f32> {

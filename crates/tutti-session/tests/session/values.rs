@@ -1,11 +1,14 @@
 //! Saving the values of a node, and setting them with a patch.
 
-use crate::support::{Level, Part, add, add_node, heard, level, level_node, session};
+use crate::support::{
+    Level, LevelControls, Part, add, add_node, heard, level, level_node, session,
+};
 use tutti_param::{Controls, Param, Stepped};
 use tutti_session::NoControls;
 use tutti_session::tutti_graph::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_session::{
-    Key, NodeValues, PatchError, SavedValue, Session, SetValueError, Speakers, Values, node, wire,
+    Key, NodeValues, PatchError, SavedValue, Session, SetValueError, Speakers, Uncompared, Values,
+    node, wire,
 };
 use tutti_units::{Db, Gain, Hz, Pan};
 
@@ -118,10 +121,10 @@ fn a_refused_patch_moves_no_shared_parameter() {
     session.patch(level_node(1, 2.0)).unwrap();
     let running = session.controls(level(1)).unwrap();
     let patch = |output| {
-        let shared = running.clone();
-        let build = move |(): &()| (Level::new(2.0).0, shared);
+        let shared = Uncompared((*running).clone());
+        let build = |shared: &Uncompared<LevelControls>| (Level::new(2.0).0, shared.0.clone());
         let nine = only(level(2), saved([("level", number(9.0))]));
-        let nodes = (level_node(1, 2.0), node(level(2), (), build));
+        let nodes = (level_node(1, 2.0), node(level(2), shared, build));
         (nodes, nine, wire(level(1).output(output), Speakers))
     };
     assert!(session.patch(patch(5)).is_err());
@@ -140,8 +143,10 @@ fn a_refused_patch_keeps_no_value_in_a_shared_parameter() {
     let first = session.controls(level(1)).unwrap();
     let second = session.controls(level(2)).unwrap();
     second.level.store(Gain::new(7.0));
-    let shared = first.clone();
-    let again = node(level(2), 'b', move |_| (Level::new(2.0).0, shared));
+    let shared = Uncompared((*first).clone());
+    let again = node(level(2), ('b', shared), |(_, shared)| {
+        (Level::new(2.0).0, shared.0.clone())
+    });
     let bad = wire(level(1).output(5), Speakers);
     assert!(session.patch((level_node(1, 2.0), again, bad)).is_err());
     assert_eq!(first.level.load().get(), 2.0);

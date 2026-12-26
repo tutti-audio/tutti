@@ -1,6 +1,6 @@
 //! The nodes and wires in the graph, and how a patch changes them.
 
-use std::any::{Any, TypeId};
+use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
@@ -9,8 +9,9 @@ use std::sync::atomic::Ordering;
 use tutti_graph::port::{AudioSink, AudioSource, PortLabel};
 use tutti_graph::{ChannelMap, Declaration, EditError, Graph, NodeKey, Port, PrepareError, Wire};
 use tutti_nodes_control::control_label;
-use tutti_param::{Controls, NamedParam, ParamCell};
+use tutti_param::{NamedParam, ParamCell};
 
+use crate::controls::AnyControls;
 use crate::key::NodeId;
 use crate::patch::{AddNode, NodePart, Patch, Settings, Source, TargetKind};
 use crate::speakers::{FIRST_FREE, SpeakerInputs};
@@ -114,17 +115,6 @@ fn kind(channels: &ChannelMap) -> String {
     }
 }
 
-/// Controls of any type.
-pub(crate) trait AnyControls: Any + Send + Sync {
-    fn list(&self) -> Vec<NamedParam>;
-}
-
-impl<C: Controls + Any + Send + Sync> AnyControls for C {
-    fn list(&self) -> Vec<NamedParam> {
-        self.params()
-    }
-}
-
 /// A node with its settings, in the graph or about to be.
 pub(crate) struct Placed {
     node: NodeKey,
@@ -138,8 +128,7 @@ pub(crate) struct Placed {
 
 impl Placed {
     fn controls_type(&self) -> TypeId {
-        let controls: &dyn Any = &*self.controls;
-        controls.type_id()
+        self.controls.get().type_id()
     }
 }
 
@@ -273,7 +262,7 @@ impl<Id: NodeId> Nodes<Id> {
                     PlannedTarget::Input(id, index)
                 }
                 TargetKind::Param(id, param) => {
-                    let Some(cell) = param.cell(&*self.find(&plan, &id).controls) else {
+                    let Some(cell) = param.cell(self.find(&plan, &id).controls.get()) else {
                         return Err(PatchError::WrongControls(id));
                     };
                     PlannedTarget::Param(id, cell)
