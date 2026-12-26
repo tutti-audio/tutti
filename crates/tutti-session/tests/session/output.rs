@@ -482,7 +482,7 @@ fn a_notice_does_not_stop_the_sound() {
     let mut test = TestSession::new(&[&speakers]);
     test.start();
     test.take_events();
-    speakers.report(DeviceErrorKind::Moved);
+    speakers.report_error(DeviceErrorKind::Moved);
     test.poll();
     let events = test.take_events();
     assert!(
@@ -771,7 +771,7 @@ fn the_state_says_that_the_next_device_is_being_opened() {
     driver.poll(now);
     driver.poll(now);
     assert_eq!(*states.lock().unwrap(), [OutputState::Opening]);
-    speakers.report(DeviceErrorKind::Invalidated);
+    speakers.report_error(DeviceErrorKind::Invalidated);
     states.lock().unwrap().clear();
     for _ in 0..3 {
         driver.poll(now);
@@ -888,7 +888,7 @@ fn every_listener_has_its_own_events_and_counts_the_lost_ones() {
     let mut context = Context::from_waker(waker);
     assert!(pin!(late.next()).poll(&mut context).is_pending());
     for _ in 0..Events::<Event>::CAPACITY {
-        speakers.report(DeviceErrorKind::Moved);
+        speakers.report_error(DeviceErrorKind::Moved);
         test.poll();
     }
     // The first list has the start of the device on top.
@@ -913,7 +913,7 @@ fn the_events_are_a_stream_that_ends_with_the_session() {
     let mut context = Context::from_waker(&waker);
     assert!(events.poll_next(&mut context).is_pending());
 
-    speakers.report(DeviceErrorKind::Moved);
+    speakers.report_error(DeviceErrorKind::Moved);
     test.poll();
     assert_eq!(wakes.load(Ordering::Relaxed), 1);
     assert_eq!(events.size_hint(), (1, None));
@@ -985,7 +985,7 @@ fn code_of_the_app_in_a_wake_can_use_the_session() {
             .poll(&mut Context::from_waker(&waker))
             .is_pending()
     );
-    speakers.report(DeviceErrorKind::Moved);
+    speakers.report_error(DeviceErrorKind::Moved);
     // On a thread, so that a deadlock fails.
     let mut driver = test.driver;
     let thread = std::thread::spawn(move || {
@@ -1019,7 +1019,7 @@ fn a_command_during_a_change_of_the_device_starts_at_the_next_frame() {
     driver.poll(now);
     speakers.render(48_000);
     *transport_for_search.lock().unwrap() = Some(session.transport());
-    speakers.report(DeviceErrorKind::Invalidated);
+    speakers.report_error(DeviceErrorKind::Invalidated);
     for _ in 0..3 {
         driver.poll(now);
     }

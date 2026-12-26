@@ -1261,7 +1261,7 @@ dependencies = [
 [[package]]
 name = "tutti-audio-device"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-audio-device?rev=e39298524dea459e0595220e9f32e68e1021c948#e39298524dea459e0595220e9f32e68e1021c948"
+source = "git+https://github.com/tutti-audio/tutti-audio-device?rev=861a6987688654f2fe54a8029d6e4e896ad63e72#861a6987688654f2fe54a8029d6e4e896ad63e72"
 dependencies = [
  "bytemuck",
  "rubato",
@@ -1294,7 +1294,7 @@ dependencies = [
 [[package]]
 name = "tutti-cpal"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-audio-device?rev=e39298524dea459e0595220e9f32e68e1021c948#e39298524dea459e0595220e9f32e68e1021c948"
+source = "git+https://github.com/tutti-audio/tutti-audio-device?rev=861a6987688654f2fe54a8029d6e4e896ad63e72#861a6987688654f2fe54a8029d6e4e896ad63e72"
 dependencies = [
  "cpal",
  "tutti-audio-device",
