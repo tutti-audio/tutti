@@ -30,7 +30,8 @@ pub(super) struct DeviceFollowing {
     /// The commands that may still wait and that the session queued for a follower, or to give
     /// back what a follower took.
     follower_commands: BTreeSet<CommandId>,
-    /// The newest tempo map and the newest loop that the app queued.
+    /// The newest tempo map and the newest loop of the app that were queued, whether it gave them
+    /// or they were given back to it.
     app_tempo: Option<CommandId>,
     app_loop: Option<CommandId>,
     restore: Restore,
@@ -286,9 +287,9 @@ impl TransportState {
             let id = cancelled.id;
             following.follower_commands.remove(&id);
             let change = waiting.remove(&id);
-            // A command of the app counts if no other of its kind was given after it: an older
-            // one that waited for a later beat does not undo what the app gave since.
-            let is_newest = |newest| change.is_some() && newest == Some(id);
+            // Only the newest of its kind counts: an older one that waited for a later beat does
+            // not undo what the app gave since.
+            let is_newest = |newest| newest == Some(id);
             match cancelled.command {
                 Command::Tempo { map, .. } if is_newest(following.app_tempo) => app.tempo_map = map,
                 Command::Loop { region, .. } if is_newest(following.app_loop) => {
@@ -326,10 +327,16 @@ impl TransportState {
     /// Takes back what the follower has waiting that would undo `command` of the app, which is
     /// about to be queued.
     ///
-    /// Only a command for the next block can be undone: a later one comes after what waits.
+    /// Only a command for the next block does so, or for a frame that is no later. One for a beat,
+    /// a bar or a later frame leaves what waits to take effect first.
     pub(super) fn take_back_moves(&mut self, command: &Command) {
+        let is_next = match command.at() {
+            At::NextBlock => true,
+            At::Frame(frame) => frame <= self.earliest_frame + self.transport.latency(),
+            _ => false,
+        };
         // A command that is refused takes nothing back.
-        if !matches!(command.at(), At::NextBlock) || self.transport.check(command).is_err() {
+        if !is_next || self.transport.check(command).is_err() {
             return;
         }
         self.cancel_follower_commands(|waiting| {
@@ -375,6 +382,7 @@ impl TransportState {
             match self.transport.command(command, earliest_frame) {
                 Ok(id) => {
                     following.follower_commands.insert(id);
+                    following.app_tempo = Some(id);
                     restore.waiting_tempo = Some(id);
                     has_queued = true;
                 }
@@ -391,6 +399,7 @@ impl TransportState {
             match self.transport.command(command, earliest_frame) {
                 Ok(id) => {
                     following.follower_commands.insert(id);
+                    following.app_loop = Some(id);
                     has_queued = true;
                 }
                 // It can be too short at the tempo of the device, which is in force until the

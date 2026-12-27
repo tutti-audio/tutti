@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use tutti_session::tutti_audio_device::TestDevice;
 use tutti_session::tutti_buffers::AudioBuf;
-use tutti_session::tutti_graph::SampleRate;
+use tutti_session::tutti_graph::{Frame, SampleRate};
 use tutti_session::tutti_midi_connection::tutti_midi_os::PortId;
 use tutti_session::tutti_sync::{Following, Freewheel};
 use tutti_session::tutti_sync_midi::tutti_midi1::system::{
@@ -658,6 +658,24 @@ fn a_play_of_the_app_takes_back_a_stop_of_the_follower() {
     assert_eq!(studio.position().state, PlayState::Playing);
 }
 
+/// A frame that is rendered already means the next block too.
+#[test]
+fn a_play_at_a_passed_frame_takes_back_a_stop_of_the_follower() {
+    let mut studio = Studio::new();
+    let device = studio.follow_clock();
+    let mut clocks = studio.start_clock(30 * TICK);
+    studio.run_until(Some(&mut clocks), |studio| {
+        studio.position().state == PlayState::Playing
+    });
+    studio.keyboard.play(real_time(RealTime::Stop));
+    wait_until(|| device.status().following == Following::Armed);
+    drop(device);
+    let play = studio.transport().play(At::Frame(Frame::ZERO)).unwrap();
+    studio.run_until(None, |_| play.is_finished());
+    studio.run(20 * TICK, None);
+    assert_eq!(studio.position().state, PlayState::Playing);
+}
+
 #[test]
 fn a_stop_of_the_app_takes_back_a_play_of_the_follower() {
     let mut studio = Studio::new();
@@ -922,6 +940,31 @@ fn a_tempo_given_after_a_restore_wins_at_the_next_follow() {
     drop(second);
     studio.run(20 * TICK, None);
     assert_eq!(studio.position().tempo.get(), 90.0);
+}
+
+/// The restore was queued behind more latency than the graph has when the next follower comes.
+#[test]
+fn a_second_follow_after_a_latency_drop_takes_back_what_waits() {
+    let mut studio = Studio::new();
+    let patch = (
+        level_node(1, 0.0),
+        delay_node(24_000),
+        wire(level(1), DELAY),
+        wire(DELAY, Speakers),
+    );
+    studio.session.patch(patch.into_patch()).unwrap();
+    studio.run(10 * TICK, None);
+    let (first, _) = studio.follow_from_100_to_the_device();
+    drop(first);
+    studio.session.patch(delay_node(0)).unwrap();
+    studio.run(5 * TICK, None);
+    let second = studio.follow_clock();
+    studio.run(10 * TICK, None);
+    drop(second);
+    studio.run(80 * TICK, None);
+    assert_eq!(studio.position().tempo.get(), 100.0);
+    studio.transport().play(At::NextBlock).unwrap();
+    assert!(is_in_a_loop_of_one_beat(&mut studio));
 }
 
 /// The queue has no room for the restore when the next follower comes.
