@@ -249,8 +249,9 @@ impl ClipSource<f32> for ReopeningSource {
     }
 
     fn read(&mut self, out: InterleavedMut<'_, f32>) -> Result<Samples, StreamError> {
+        let wanted_count = out.frames();
         let count = self.with_source(|source| source.read(out))?;
-        if count.is_zero() {
+        if count < wanted_count {
             // It ended too early. The file may be complete at the next try.
             self.close();
         }
@@ -296,6 +297,13 @@ impl ClipReader {
             next_read: now,
             has_failed: false,
             runs_out: now,
+        }
+    }
+
+    /// Forgets that there was no thread, now that there is one.
+    fn start(&mut self) {
+        if std::mem::take(&mut self.has_failed) {
+            self.status.lock().error = None;
         }
     }
 
@@ -538,11 +546,15 @@ impl StreamReader {
 
     fn take_changes(&mut self, now: Instant) {
         let mut is_changed = false;
+        let old_count = self.clips.len();
         self.queue.changes.update(|changes| {
             is_changed = std::mem::take(&mut changes.is_changed);
             self.clips.append(&mut changes.new_clips);
             false
         });
+        for clip in &mut self.clips[old_count..] {
+            clip.start();
+        }
         if is_changed {
             for clip in &mut self.clips {
                 clip.look_again(now);
@@ -638,8 +650,7 @@ mod tests {
         assert_eq!(read(&mut source), Ok(10.0));
     }
 
-    #[test]
-    fn the_clip_that_runs_out_first_is_read_first() {
+    fn playing_transport() -> TransportPublisher {
         let tempo = TempoMap::constant(Bpm::new(120.0).expect("it is a tempo"));
         let max_block = Samples::new(512);
         let rate = SampleRate::HZ_48000;
@@ -649,35 +660,69 @@ mod tests {
                 from: Beat::ZERO,
             })
             .expect("it can play");
-        let transport = TransportPublisher::new(transport);
+        TransportPublisher::new(transport)
+    }
+
+    /// Returns the reader of a clip that plays, and what keeps the clip alive.
+    fn clip_reader(
+        sound: StreamedSound,
+        transport: &TransportPublisher,
+        status: Arc<Mutex<StreamStatus>>,
+    ) -> (impl Sized, ClipReader) {
+        let (node, mut handle, feeder) = StreamedClip::new(
+            &RenderConfig::default(),
+            sound.spec().channels,
+            transport,
+            ReopeningSource::new(Arc::new(sound)),
+            StreamCapacity::default(),
+        )
+        .expect("it can play");
+        let layout = SampleLayout::new(FRAMES).expect("it is not empty");
+        let set = handle.set(ClipValue::streamed(layout, Beat::ZERO));
+        set.expect("it can play");
+        let clip = ClipReader::new(feeder, Weak::new(), status, |_| ());
+        ((node, handle), clip)
+    }
+
+    #[test]
+    fn the_clip_that_runs_out_first_is_read_first() {
+        let transport = playing_transport();
         let now = Instant::now();
         let queue = Arc::new(StreamQueue::new(false));
         let mut nodes = Vec::new();
         let mut read_counts = Vec::new();
         for seconds_left in [3, 1, 2] {
             let (sound, read_count) = sound();
-            let channels = sound.spec().channels;
-            let (node, mut handle, feeder) = StreamedClip::new(
-                &RenderConfig::default(),
-                channels,
-                &transport,
-                ReopeningSource::new(Arc::new(sound)),
-                StreamCapacity::default(),
-            )
-            .expect("it can play");
-            let layout = SampleLayout::new(FRAMES).expect("it is not empty");
-            let set = handle.set(ClipValue::streamed(layout, Beat::ZERO));
-            set.expect("it can play");
-            let mut clip = ClipReader::new(feeder, Weak::new(), Arc::default(), |_| ());
+            let (node, mut clip) = clip_reader(sound, &transport, Arc::default());
             clip.runs_out = now + Duration::from_secs(seconds_left);
             queue.add(clip);
-            nodes.push((node, handle));
+            nodes.push(node);
             read_counts.push(read_count);
         }
         let mut reader = StreamReader::new(queue);
         reader.poll(Instant::now());
         let read_counts = read_counts.iter().map(|count| count.load(Ordering::SeqCst));
         assert!(read_counts.eq([0, 1, 0]));
+    }
+
+    /// The system had no thread for it at first.
+    #[test]
+    fn a_clip_that_waited_for_a_thread_is_read_and_can_fail_again() {
+        let transport = playing_transport();
+        let read_after = |read_count: usize| {
+            let (sound, count) = sound();
+            count.store(read_count, Ordering::SeqCst);
+            let status = Arc::new(Mutex::new(StreamStatus::default()));
+            let (_node, mut clip) = clip_reader(sound, &transport, Arc::clone(&status));
+            clip.fail(StreamError::NoThread);
+            let queue = Arc::new(StreamQueue::new(false));
+            queue.add(clip);
+            StreamReader::new(queue).poll(Instant::now());
+            status.lock().error.clone()
+        };
+        assert_eq!(read_after(0), None);
+        // The second read of the source fails.
+        assert!(matches!(read_after(1), Some(StreamError::Read(_))));
     }
 
     #[test]
