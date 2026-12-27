@@ -548,8 +548,6 @@ impl SessionTransport {
             return Ok(applied);
         }
         state.update_from_clock();
-        // Before the app's command, so that what is given back does not undo it.
-        state.retry_restore();
         let (command, intent) = match state.leave_to_device(command)? {
             Some(for_transport) => for_transport,
             None => {
@@ -627,10 +625,12 @@ impl SessionTransport {
         let mut state = self.state.lock();
         let waiting_count = state.waiting_commands.len();
         let finished = state.advance(rendered, earliest_frame);
+        // A command that ended leaves room.
+        let has_restored = state.retry_restore();
         let has_command_ended = state.waiting_commands.len() < waiting_count;
         let recordings = state.recordings.clone();
         drop(state);
-        if has_command_ended {
+        if has_command_ended || has_restored {
             // The song is at another place now, which the clips have to get ready for.
             self.stream_queue.wake();
         }

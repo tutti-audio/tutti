@@ -779,6 +779,42 @@ fn a_tempo_that_took_effect_at_its_beat_is_given_back() {
     assert_eq!(studio.position().tempo.get(), 60.0);
 }
 
+/// Nothing ends while the song stops, so there is nothing to try again, and nothing to poll for.
+#[test]
+fn a_stopped_session_with_a_full_queue_is_not_polled_all_the_time() {
+    let mut studio = Studio::new();
+    let device = studio.follow_clock();
+    studio.run(5 * TICK, None);
+    let waiting = studio.fill_the_queue(1_000.0);
+    drop(device);
+    studio.run(20 * TICK, None);
+    assert!(!waiting[0].is_finished());
+    let now = Instant::now();
+    let next = studio.driver.poll(now).unwrap();
+    assert!(next - now > TICK, "{:?}", next - now);
+}
+
+/// A stop can take back more than it takes room for. A tempo that the app gives into that room is
+/// not undone by the one that waits to be given back.
+#[test]
+fn a_tempo_of_the_app_wins_over_the_one_that_waits_for_room() {
+    let mut studio = Studio::new();
+    let transport = studio.transport();
+    transport
+        .set_tempo(constant_tempo(100.0), At::NextBlock)
+        .unwrap();
+    studio.run(5 * TICK, None);
+    let device = studio.follow_a_device_that_goes_on_from_beat_16();
+    assert!(!studio.fill_the_queue(1_000.0).is_empty());
+    drop(device);
+    transport.stop(StopMode::Pause, At::NextBlock).unwrap();
+    transport
+        .set_tempo(constant_tempo(90.0), At::NextBlock)
+        .unwrap();
+    studio.run(20 * TICK, None);
+    assert_eq!(studio.position().tempo.get(), 90.0);
+}
+
 #[test]
 fn a_silent_device_stops_the_transport_after_the_freewheel() {
     let mut studio = Studio::new();
