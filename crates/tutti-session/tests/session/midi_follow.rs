@@ -320,6 +320,23 @@ impl Studio {
         std::iter::from_fn(|| meter().ok()).collect()
     }
 
+    /// Plays at 100 beats per minute, and then follows the device until it has its tempo.
+    fn follow_from_100_to_the_device(&mut self) -> (FollowedDevice, Sending) {
+        let transport = self.transport();
+        transport
+            .set_tempo(constant_tempo(100.0), At::NextBlock)
+            .unwrap();
+        transport.set_loop(one_beat_loop(), At::NextBlock).unwrap();
+        transport.play(At::NextBlock).unwrap();
+        self.run(5 * TICK, None);
+        let device = self.follow_clock();
+        let mut clocks = self.start_clock(60 * TICK);
+        self.run_until(Some(&mut clocks), |studio| {
+            (studio.position().tempo.get() - TEMPO).abs() < 3.0
+        });
+        (device, clocks)
+    }
+
     /// Starts the clock of the keyboard, and plays on with it.
     fn start_clock(&mut self, duration: Duration) -> Sending {
         self.keyboard.play(real_time(RealTime::Start));
@@ -875,6 +892,51 @@ fn a_loop_too_short_for_the_tempo_of_the_app_is_dropped() {
     transport.seek(start, At::NextBlock).unwrap();
     studio.run(30 * TICK, None);
     assert!(studio.position().beat > Beat::new(1_000.1));
+}
+
+/// The restore still waits when the next follower comes, and does not take the song from it.
+#[test]
+fn a_second_follow_takes_back_what_waits_to_be_given_back() {
+    let mut studio = Studio::new();
+    let (first, _) = studio.follow_from_100_to_the_device();
+    drop(first);
+    let second = studio.follow_clock();
+    studio.run(10 * TICK, None);
+    assert!((studio.position().tempo.get() - TEMPO).abs() < 3.0);
+    drop(second);
+    studio.run_until(None, |studio| studio.position().tempo.get() == 100.0);
+}
+
+/// What the app gives after a drop wins over the restore that it follows, also when a follower
+/// takes both.
+#[test]
+fn a_tempo_given_after_a_restore_wins_at_the_next_follow() {
+    let mut studio = Studio::new();
+    let (first, _) = studio.follow_from_100_to_the_device();
+    drop(first);
+    studio
+        .transport()
+        .set_tempo(constant_tempo(90.0), At::NextBlock)
+        .unwrap();
+    let second = studio.follow_clock();
+    drop(second);
+    studio.run(20 * TICK, None);
+    assert_eq!(studio.position().tempo.get(), 90.0);
+}
+
+/// The queue has no room for the restore when the next follower comes.
+#[test]
+fn a_second_follow_keeps_what_could_not_be_given_back_yet() {
+    let mut studio = Studio::new();
+    let (first, _) = studio.follow_from_100_to_the_device();
+    // Three seconds ahead.
+    let waiting = studio.fill_the_queue(studio.position().beat.get() + 7.5);
+    drop(first);
+    let second = studio.follow_clock();
+    studio.run_until(None, |_| waiting[0].is_finished());
+    drop(second);
+    studio.run_until(None, |studio| studio.position().tempo.get() == 100.0);
+    assert!(is_in_a_loop_of_one_beat(&mut studio));
 }
 
 /// A stop can take back more than it takes room for. A tempo that the app gives into that room is
