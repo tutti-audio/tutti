@@ -138,13 +138,13 @@ impl<Id: NodeId + Send + Sync> Offline<Id> {
     /// last beat. It plays no loop. What began before the first beat is not heard, other than a
     /// clip that still goes on there. An [`input`](crate::input) is silent.
     ///
-    /// Clips miss nothing. If the sound of one cannot be read, the export fails.
+    /// If the sound of a clip cannot be read, the export fails.
     ///
     /// # Exporting what is playing
     ///
-    /// Patch the same description into a session of its own, and take over the values and the tempo.
-    /// Then the song plays on while it is exported. Build the description from the new session if a
-    /// node follows [its transport](crate::TransportControls::source).
+    /// Patch the same description into a session of its own, and take over the values and the
+    /// tempo. Then the song plays on while it is exported. Build the description from the new
+    /// session if a node follows [its transport](crate::TransportControls::source).
     ///
     /// # Samples that are too loud
     ///

@@ -13,8 +13,8 @@ use tutti_timeline::tutti_music::MeterMap;
 use tutti_timeline::tutti_tempo::TempoMap;
 use tutti_timeline::tutti_units::{Beat, Bpm, Frame, SampleRate, SampleSpan, Seconds};
 use tutti_timeline::{
-    At, Command, CommandError, CommandId, CommandResult, Locates, LoopRegion, Machine, Playback,
-    Position, StopMode, Transport,
+    At, Command, CommandError, CommandId, CommandResult, Locates, LoopRegion, Machine, Position,
+    StopMode, Transport,
 };
 
 use crate::applied::{Applied, ChangeResult, PendingChange};
@@ -437,7 +437,10 @@ impl SessionTransport {
         let state = self.state.lock();
         let spans = state.transport.transport().spans(frames);
         let is_playing = |(_, transport): &(Range<Frame>, &Transport)| {
-            matches!(transport.playback(), Playback::Playing { .. })
+            matches!(
+                transport.playback(),
+                tutti_timeline::Playback::Playing { .. }
+            )
         };
         let spans = spans.skip_while(|span| !is_playing(span));
         let spans = spans.take_while(is_playing).map(|(span, _)| span);

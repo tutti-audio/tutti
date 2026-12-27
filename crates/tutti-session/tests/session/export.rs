@@ -9,15 +9,15 @@ use std::time::Duration;
 use tutti_nodes_gain::{Gain, GainControls};
 use tutti_session::tutti_buffers::{AudioBuf, ChannelMap};
 use tutti_session::tutti_export::{self, ExportOptions, WavOptions, WavSampleFormat};
-use tutti_session::tutti_graph::{SampleRate, Samples, Seconds};
+use tutti_session::tutti_graph::{Frame, SampleRate, Samples, Seconds};
 use tutti_session::tutti_nodes_stream::{ClipSource, MemorySource, WavSource};
 use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
-use tutti_session::tutti_timeline::{At, LoopRegion, StopMode};
+use tutti_session::tutti_timeline::{At, LoopRegion, SecondsPerBeat, Segment, StopMode, TimeMap};
 use tutti_session::{
     ClipConfig, ClipControls, ClipPitch, ExportConfig, ExportError, ExportTail, FeedbackConfig,
     IntoPatch, Key, NoControls, Offline, Session, Sound, Speakers, clip, feedback, node, wire,
 };
-use tutti_units::{Beat, Bpm, Db};
+use tutti_units::{Beat, BeatDuration, Bpm, Db};
 
 use crate::support::Delay;
 
@@ -160,8 +160,13 @@ fn a_song_that_plays_in_a_loop_is_exported_without_it() {
 #[test]
 fn a_clip_that_keeps_its_pitch_is_ready_on_the_first_beat() {
     let song = || {
+        let faster = TimeMap::<Beat>::new([Segment {
+            start: BeatDuration::ZERO,
+            source: Seconds::ZERO,
+            slope: SecondsPerBeat::new(0.75).unwrap(),
+        }]);
         let config = ClipConfig::new(Sound::from(numbered()), Beat::ZERO);
-        song(config.pitch(ClipPitch::Kept))
+        song(config.map(faster.unwrap()).pitch(ClipPitch::Kept))
     };
     let (_session, offline_export) = offline(song());
     let exported = export_samples(offline_export, beats(1.0, 2.0));
@@ -242,6 +247,27 @@ fn a_song_that_the_app_stops_is_no_whole_file() {
     transport.stop(StopMode::Pause, stop).unwrap();
     let result = export(offline, beats(0.0, 2.0));
     assert!(matches!(result, Err(ExportError::Stopped)));
+}
+
+#[test]
+fn a_song_that_the_app_moves_past_the_end_is_no_whole_file() {
+    let (session, offline) = offline(numbered_song());
+    let transport = session.transport();
+    let far = Beat::new(100.0);
+    transport.seek(far, At::Beat(Beat::new(1.0))).unwrap();
+    let result = export(offline, beats(0.0, 2.0));
+    assert!(matches!(result, Err(ExportError::Stopped)));
+}
+
+#[test]
+fn a_range_or_latency_in_the_options_is_not_used() {
+    let (_session, offline_plain) = offline(numbered_song());
+    let expected = export_samples(offline_plain, beats(0.0, 1.0));
+    let mut config = beats(0.0, 1.0);
+    let options = &mut config.options;
+    options.latency(Samples::new(100)).range(..Frame::new(10));
+    let (_session, offline) = offline(numbered_song());
+    assert_same(&export_samples(offline, config), &expected);
 }
 
 #[test]

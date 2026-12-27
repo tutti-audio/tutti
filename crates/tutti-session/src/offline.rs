@@ -113,6 +113,7 @@ impl<Id> Drop for Offline<Id> {
 impl<Id> fmt::Debug for Offline<Id> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Offline")
+            .field("speakers", &self.speakers)
             .field("frames_rendered", &self.renderer.frames_rendered())
             .finish_non_exhaustive()
     }
