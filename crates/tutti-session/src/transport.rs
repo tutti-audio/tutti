@@ -491,13 +491,17 @@ impl SessionTransport {
             // Nothing is heard yet.
             return Some(earliest);
         };
-        // It grows with how long messages take to get here, up to a callback, so that one that was
-        // stuck does not delay all that come after it.
+        // It grows with how long messages take to get here, up to a callback. One that took longer
+        // was stuck, and does not delay those that come after it.
         let max_delay = samples_since(heard, earliest) + status.max_callback;
-        *delay = samples_since(heard_then, earliest)
-            .max(*delay)
-            .min(max_delay);
-        Some((heard_then + *delay).max(earliest))
+        let needed = samples_since(heard_then, earliest);
+        if needed <= max_delay {
+            *delay = needed.max(*delay);
+        }
+        *delay = (*delay).min(max_delay);
+        // While the sound card stalls, the clock runs on without it.
+        let latest = earliest + status.max_callback;
+        Some((heard_then + *delay).clamp(earliest, latest))
     }
 
     pub(crate) fn command(&self, command: Command) -> Result<Applied, CommandError> {

@@ -9,11 +9,11 @@ An app says what should be heard, and tutti plays it without a break in the soun
 
 * Play oscillators, filters and effects on the speakers, or render them without a sound card.
 * Connect one to another, and change that while they play.
-* Send notes to synthesizers, as from keys on the screen.
+* Send notes to synthesizers, from MIDI keyboards or from keys on the screen.
 * Set a parameter from any thread, as from a knob that the user turns.
 * Play, stop, seek and loop a song's beat, for a metronome and for effects that follow its tempo.
 
-It is not finished: MIDI devices and plugins come next.
+It is not finished: MIDI outputs and plugins come next.
 
 ## Example
 
