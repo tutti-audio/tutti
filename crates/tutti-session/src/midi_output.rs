@@ -17,6 +17,7 @@ use tutti_param::{Controls, ParamList};
 use tutti_rt_lock::Mutex;
 use tutti_rt_notify::{Listener, Notifiers, Tick};
 use tutti_timeline::tutti_units::Losses;
+use tutti_ump::midi1::system::{self, RealTime};
 use tutti_ump::sender::Record;
 use tutti_ump::{Message, Ump};
 
@@ -438,13 +439,14 @@ impl MessageSender {
             });
             if !is_sent {
                 self.lost += Losses::lost(1);
-                // It may be the end of a note, or lift a pedal.
-                // A clock or another message of the system changes no note.
-                self.must_release |= event.event.decode().is_ok_and(|message| {
-                    matches!(
-                        message,
-                        Message::Midi1ChannelVoice(..) | Message::Midi2ChannelVoice(..)
-                    ) && message.started_note().is_none()
+                // It may be the end of a note, or lift a pedal. A System Reset ends every note
+                // of its Group; a clock or another message of the system changes none.
+                self.must_release |= event.event.decode().is_ok_and(|message| match message {
+                    Message::Midi1ChannelVoice(..) | Message::Midi2ChannelVoice(..) => {
+                        message.started_note().is_none()
+                    }
+                    Message::System(_, system::Message::RealTime(RealTime::Reset)) => true,
+                    _ => false,
                 });
             }
         }

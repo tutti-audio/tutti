@@ -431,6 +431,18 @@ fn the_last_note_ends_later_if_its_end_was_refused() {
     });
 }
 
+/// A System Reset ends the notes of its Group (M2-104 section 7.6), so one that was refused
+/// leaves them sounding.
+#[test]
+fn a_note_ends_later_if_a_reset_was_refused() {
+    refuse_the_end_of_a_note(|studio| {
+        let reset = SystemMessage::RealTime(RealTime::Reset);
+        studio.play(Message::System(Group::MIN, reset));
+        studio.render(3);
+        wait_until(|| studio.controls().losses().total() == 1);
+    });
+}
+
 #[test]
 fn a_note_of_a_removed_node_ends_later_if_its_end_was_refused() {
     refuse_the_end_of_a_note(|studio| {
