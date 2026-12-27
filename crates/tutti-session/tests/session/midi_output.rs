@@ -19,6 +19,9 @@ use tutti_session::tutti_midi_connection::tutti_midi_os::tutti_ump::stream::Prot
 use tutti_session::tutti_midi_connection::tutti_midi_os::{
     Builder, Error, OsPortIdentity, Port, PortDirection, PortId,
 };
+use tutti_session::tutti_ump::midi1::MidiChannel;
+use tutti_session::tutti_ump::midi1::control_change::ControllerNumber;
+use tutti_session::tutti_ump::midi2::{ChannelVoice, ControlValue};
 use tutti_session::tutti_ump::{Message, Ump};
 use tutti_session::{
     Driver, Key, MidiOutputConfig, MidiOutputControls, MidiPorts, NoControls, NotesControls, Patch,
@@ -442,6 +445,60 @@ fn a_note_ends_later_if_its_end_was_refused_without_a_sound_card() {
         studio.speakers.unplug();
         studio.driver.poll(studio.now).unwrap();
     });
+}
+
+#[test]
+fn a_pedal_is_lifted_later_if_that_was_refused() {
+    let pedal = |value| {
+        let number = ControllerNumber::new(64).unwrap();
+        Message::midi2(
+            MidiChannel::MIN,
+            ChannelVoice::control_change(number, value),
+        )
+    };
+    let synthesizer = Synthesizer::default();
+    let ports = synthesizer.open();
+    let mut studio = Studio::new(&synthesizer, &ports);
+    studio.play(pedal(ControlValue::MAX));
+    studio.render(3);
+    synthesizer.wait_for(1);
+    synthesizer.0.lock().is_full = true;
+    studio.play(pedal(ControlValue::MIN));
+    studio.render(3);
+    wait_until(|| studio.controls().losses().total() == 1);
+    synthesizer.0.lock().is_full = false;
+    studio.driver.poll(studio.now).unwrap();
+    assert_eq!(synthesizer.wait_for(2)[1], pedal(ControlValue::MIN).into());
+}
+
+#[test]
+fn a_removed_node_does_not_wait_for_a_synthesizer_that_is_gone() {
+    let synthesizer = Synthesizer::default();
+    let ports = synthesizer.open();
+    let mut studio = Studio::new(&synthesizer, &ports);
+    studio.play(press(60));
+    studio.render(3);
+    synthesizer.wait_for(1);
+    synthesizer.unplug();
+    wait_until(|| studio.controls().open_port().is_none());
+    studio.session.patch(Patch::new()).unwrap();
+    studio.render(5);
+    synthesizer.plug_in();
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(!synthesizer.is_open());
+}
+
+#[test]
+fn a_session_that_ends_does_not_wait_for_a_synthesizer() {
+    let synthesizer = Synthesizer::default();
+    let ports = synthesizer.open();
+    let mut studio = Studio::new(&synthesizer, &ports);
+    studio.play(press(60));
+    studio.render(3);
+    synthesizer.wait_for(1);
+    synthesizer.0.lock().is_full = true;
+    drop(studio);
+    wait_until(|| !synthesizer.is_open());
 }
 
 #[test]

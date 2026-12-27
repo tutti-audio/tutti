@@ -414,8 +414,9 @@ impl MessageSender {
             });
             if !is_sent {
                 self.lost += Losses::lost(1);
-                let ends_note = event.event.decode();
-                self.must_release |= ends_note.is_ok_and(|message| message.ended_note().is_some());
+                // It may be the end of a note, or lift a pedal.
+                let message = event.event.decode();
+                self.must_release |= message.is_ok_and(|message| message.started_note().is_none());
             }
         }
         let reader_losses = self.reader.losses();
