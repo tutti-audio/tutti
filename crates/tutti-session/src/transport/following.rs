@@ -159,7 +159,7 @@ impl SessionTransport {
 impl TransportState {
     /// Returns what of `command` is for the transport, or `None` if the device decides it.
     ///
-    /// With a command comes what [`tell_follower`](Self::tell_follower) is to be given once it
+    /// With a command comes what [`give_follower_intent`](Self::give_follower_intent) is to be given once it
     /// is queued: a command that the queue refuses changes nothing.
     pub(super) fn leave_to_device(
         &mut self,
@@ -196,12 +196,12 @@ impl TransportState {
             Command::Tempo { map, .. } => Intent::Tempo(map.clone()),
             _ => return Ok(Some((command, None))),
         };
-        self.tell_follower(Some(intent));
+        self.give_follower_intent(Some(intent));
         Ok(None)
     }
 
-    /// Tells the follower, if there is one, what the app wants.
-    pub(super) fn tell_follower(&mut self, intent: Option<FollowerIntent>) {
+    /// Gives the follower, if there is one, what the app wants.
+    pub(super) fn give_follower_intent(&mut self, intent: Option<FollowerIntent>) {
         if let Some((_, follower)) = &mut self.following.follower
             && let Some(intent) = intent
         {

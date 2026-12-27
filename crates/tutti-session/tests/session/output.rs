@@ -766,7 +766,7 @@ fn another_device_plays_while_the_chosen_one_is_missing() {
 }
 
 #[test]
-fn the_reason_is_told_when_the_chosen_device_does_not_open() {
+fn the_reason_is_reported_when_the_chosen_device_does_not_open() {
     let speakers = device("speakers");
     let headphones = device("headphones");
     headphones.refuse_to_open(DeviceErrorKind::Busy);

@@ -200,9 +200,9 @@ fn plan_node<Id>(
     let transport = Arc::clone(&context.transport);
     let built = BuiltNode::new(tap.with_notify(notifier), controls);
     Ok(PlannedNode::New(built.when_accepted(move || {
-        let told_sender = Arc::downgrade(&sender);
+        let sender_to_release = Arc::downgrade(&sender);
         let new_connection = ports.connect_output(config, move |event| {
-            if let (OutputEvent::Opened(_), Some(sender)) = (event, told_sender.upgrade()) {
+            if let (OutputEvent::Opened(_), Some(sender)) = (event, sender_to_release.upgrade()) {
                 // What was down when it was unplugged may still sound.
                 sender.lock().release_all();
             }

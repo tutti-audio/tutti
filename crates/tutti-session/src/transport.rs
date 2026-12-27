@@ -561,7 +561,7 @@ impl SessionTransport {
         let id = state.transport.command(command.clone(), earliest_frame)?;
         state.waiting_commands.insert(id, change);
         state.app_queued(id, &command);
-        state.tell_follower(intent);
+        state.give_follower_intent(intent);
         drop(state);
         // What a clip needs next depends on where the song is.
         self.stream_queue.wake();
