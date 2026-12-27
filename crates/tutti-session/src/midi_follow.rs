@@ -8,7 +8,9 @@ use tutti_midi_connection::web_time::Instant;
 use tutti_midi_connection::{InputConfig, InputConnection, InputEvent, Ports};
 use tutti_sync_midi::PacketReader;
 use tutti_sync_midi::tutti_sync::tutti_timeline::{Command, Transport};
-use tutti_sync_midi::tutti_sync::{FollowSettings, Follower, Following, Heard, Intent, Status};
+use tutti_sync_midi::tutti_sync::{
+    AppTransport, FollowSettings, Follower, Following, Heard, Intent, Status,
+};
 use tutti_sync_midi::tutti_universal_sysex::mtc::Labels;
 use tutti_timeline::tutti_units::{Frame, Samples};
 
@@ -124,6 +126,9 @@ impl TransportControls {
     /// back when the following ends. A play arms again after a stop: the song starts when the
     /// device next does, or at once if it is playing.
     ///
+    /// A play, seek, tempo or loop that still waits at the `follow` ends the same way, and its
+    /// tempo or loop is kept too.
+    ///
     /// With MIDI Time Code, a tempo map says which beat a time of the device is, so
     /// [`set_tempo`](Self::set_tempo) is heard. It takes effect at the next block whatever its
     /// [`At`], and ends as it does without following, such as
@@ -186,7 +191,8 @@ impl TransportControls {
 /// A device that the transport follows, from [`TransportControls::follow`].
 ///
 /// Dropping it ends the following, and gives the app's tempo and loop back. The song goes on or
-/// stays stopped, as it is.
+/// stays stopped, as it is. If so many commands wait that there is no room for more, they come back
+/// once there is.
 #[must_use = "dropping it ends the following"]
 pub struct FollowedDevice {
     transport: Arc<SessionTransport>,
@@ -284,6 +290,17 @@ impl DeviceFollower {
         }
     }
 
+    /// Tells the follower the app's tempo map and loop, which the transport may not have yet.
+    pub(crate) fn with_app(mut self, app: AppTransport) -> Self {
+        self.follower = self.follower.with_app(app);
+        self
+    }
+
+    /// Returns the app's tempo map and loop, with the edits made while following.
+    pub(crate) fn app(&self) -> Option<&AppTransport> {
+        self.follower.app()
+    }
+
     /// Takes what happened on the port. Returns whether the device said something, so that a
     /// step is due.
     ///
@@ -338,11 +355,6 @@ impl DeviceFollower {
     pub(crate) fn intent(&mut self, intent: Intent, transport: &Transport, next_block: Frame) {
         // A stop is the only one that answers commands, and the session gives the app's own.
         self.follower.intent(intent, transport, next_block);
-    }
-
-    /// Returns the commands that give the app its tempo and loop back.
-    pub(crate) fn unfollow(self) -> impl IntoIterator<Item = Command> {
-        self.follower.unfollow()
     }
 
     pub(crate) fn status(&self) -> Status {

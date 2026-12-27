@@ -22,6 +22,7 @@ use tutti_session::tutti_sync_midi::tutti_universal_sysex::universal::{
     NonRealTime, RealTime as UniversalRealTime,
 };
 use tutti_session::tutti_sync_midi::tutti_universal_sysex::{Addressed, Recipient, Universal};
+use tutti_session::tutti_timeline::tutti_music::MeterMap;
 use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_session::tutti_timeline::tutti_units::{Beat, Bpm};
 use tutti_session::tutti_timeline::{At, LoopRegion, PlayState, Position, StopMode};
@@ -392,6 +393,116 @@ fn the_tempo_and_loop_of_the_app_are_back_when_the_following_ends() {
     studio.run(Duration::from_secs(1), None);
     let beat = studio.position().beat.get();
     assert!(beat < 1.0, "{beat}");
+}
+
+fn one_beat() -> Option<LoopRegion> {
+    LoopRegion::new(Beat::ZERO, Beat::new(1.0))
+}
+
+/// Plays on for more than a beat, and says whether the song stayed in a loop of one beat.
+fn is_in_a_loop_of_one_beat(studio: &mut Studio) -> bool {
+    studio.transport().seek(Beat::ZERO, At::NextBlock).unwrap();
+    studio.run(Duration::from_secs(1), None);
+    studio.position().beat < Beat::new(1.0)
+}
+
+/// The second follow comes while the transport has the device's tempo, and takes the app's from
+/// the first.
+#[test]
+fn a_second_follow_keeps_the_tempo_and_loop_of_the_app() {
+    let mut studio = Studio::new();
+    let transport = studio.transport();
+    transport.set_tempo(constant(100.0), At::NextBlock).unwrap();
+    transport.set_loop(one_beat(), At::NextBlock).unwrap();
+    studio.run(5 * TICK, None);
+    let first = studio.follow_clock();
+    let mut clocks = studio.start_clock(10 * TICK);
+    let second = studio.follow_clock();
+    studio.run(10 * TICK, Some(&mut clocks));
+    transport.stop(StopMode::Pause, At::NextBlock).unwrap();
+    drop(second);
+    drop(first);
+    transport.play(At::NextBlock).unwrap();
+    studio.run_until(None, |studio| {
+        studio.position().tempo.get() == 100.0 && studio.position().state == PlayState::Playing
+    });
+    assert!(is_in_a_loop_of_one_beat(&mut studio));
+}
+
+/// What the follower still has waiting when it is dropped does not undo what the app does next.
+#[test]
+fn a_tempo_given_after_a_drop_during_the_start_stays() {
+    let mut studio = Studio::new();
+    let patch = (
+        level_node(1, 0.0),
+        delay_node(24_000),
+        wire(level(1), DELAY),
+        wire(DELAY, Speakers),
+    );
+    studio.session.patch(patch.into_patch()).unwrap();
+    studio.run(10 * TICK, None);
+    let device = studio.follow_clock();
+    studio.keyboard.play(real_time(RealTime::Start));
+    let mut clocks = Sending::clocks();
+    // The first commands of the follower are half a second ahead, behind the delay.
+    studio.run_until(Some(&mut clocks), |_| {
+        device.status().following == Following::Rolling
+    });
+    studio.run(10 * TICK, Some(&mut clocks));
+    drop(device);
+    let tempo = studio
+        .transport()
+        .set_tempo(constant(90.0), At::NextBlock)
+        .unwrap();
+    studio.run_until(None, |_| tempo.is_finished());
+    studio.run(100 * TICK, None);
+    assert_eq!(studio.position().tempo.get(), 90.0);
+}
+
+#[test]
+fn a_tempo_that_waits_at_the_follow_is_kept() {
+    let mut studio = Studio::new();
+    let transport = studio.transport();
+    transport.play(At::NextBlock).unwrap();
+    studio.run(5 * TICK, None);
+    let at = At::Beat(Beat::new(2.0));
+    let tempo = transport.set_tempo(constant(60.0), at).unwrap();
+    let seek = transport.seek(Beat::new(16.0), at).unwrap();
+    let device = studio.follow_clock();
+    assert_left_to_device(tempo);
+    assert_left_to_device(seek);
+    // Past the beat that they waited for.
+    studio.run(120 * TICK, None);
+    assert_eq!(studio.position().tempo.get(), 120.0);
+    assert!(studio.position().beat < Beat::new(16.0));
+    drop(device);
+    studio.run_until(None, |studio| studio.position().tempo.get() == 60.0);
+}
+
+/// The queue has room for 32 commands. What the app gets back waits for room.
+#[test]
+fn the_tempo_is_given_back_when_the_queue_has_room() {
+    let mut studio = Studio::new();
+    let transport = studio.transport();
+    transport.set_tempo(constant(100.0), At::NextBlock).unwrap();
+    transport.play(At::NextBlock).unwrap();
+    studio.run(5 * TICK, None);
+    let device = studio.follow_clock();
+    let mut clocks = studio.start_clock(60 * TICK);
+    studio.run_until(Some(&mut clocks), |studio| {
+        (studio.position().tempo.get() - TEMPO).abs() < 3.0
+    });
+    // Meter changes wait for a beat three seconds ahead, and take all the room there is.
+    let at = At::Beat(Beat::new(studio.position().beat.get() + 7.5));
+    let meter = || transport.set_meter(MeterMap::default(), at);
+    let waiting: Vec<_> = std::iter::from_fn(|| meter().ok()).collect();
+    assert!(waiting.len() >= 28, "{}", waiting.len());
+    drop(device);
+    studio.run(30 * TICK, None);
+    if !waiting[0].is_finished() {
+        assert!((studio.position().tempo.get() - TEMPO).abs() < 3.0);
+    }
+    studio.run_until(None, |studio| studio.position().tempo.get() == 100.0);
 }
 
 #[test]

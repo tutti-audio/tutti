@@ -378,7 +378,9 @@ impl TransportState {
         self.earliest_frame = earliest_frame;
         self.transport.advance(rendered);
         let mut finished = Vec::new();
-        for command in self.transport.finished() {
+        let ended: Vec<_> = self.transport.finished().to_vec();
+        for command in ended {
+            self.forget_command(command.id);
             let Some(change) = self.waiting_commands.remove(&command.id) else {
                 continue;
             };
@@ -546,6 +548,8 @@ impl SessionTransport {
             return Ok(applied);
         }
         state.update_from_clock();
+        // Before the app's command, so that what is given back does not undo it.
+        state.retry_restore();
         let command = match state.leave_to_device(command)? {
             Some(command) => command,
             None => {
@@ -555,8 +559,10 @@ impl SessionTransport {
             }
         };
         let earliest_frame = state.earliest_frame;
+        let kind = std::mem::discriminant(&command);
         let id = state.transport.command(command, earliest_frame)?;
         state.waiting_commands.insert(id, change);
+        state.app_decided(kind);
         drop(state);
         // What a clip needs next depends on where the song is.
         self.stream_queue.wake();

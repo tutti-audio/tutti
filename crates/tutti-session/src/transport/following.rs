@@ -1,18 +1,24 @@
 //! The device that the transport follows.
 
+use std::collections::BTreeSet;
+use std::mem::{self, Discriminant};
 use std::sync::Arc;
 
 use tutti_audio_device::OutputClock;
 use tutti_audio_device::web_time::Instant;
 use tutti_graph::RenderMode;
 use tutti_midi_connection::InputEvent;
-use tutti_sync_midi::tutti_sync::{Intent, Status};
-use tutti_timeline::{At, Command, CommandError, Machine};
+use tutti_sync_midi::tutti_sync::{AppTransport, Intent, Status};
+use tutti_timeline::{At, Command, CommandError, CommandId, Machine};
 
 use super::{SessionTransport, TransportControls, TransportState};
+use crate::applied::{ChangeResult, PendingChange};
 use crate::midi_follow::DeviceFollower;
 
 /// What the transport follows, if anything.
+///
+/// The app's tempo map and loop are the session's from the first `follow` until the transport has
+/// them back: the follower has them while there is one, then `restore`, and then the queue.
 pub(super) struct DeviceFollowing {
     /// The device, with the number of its `follow`.
     follower: Option<(u64, DeviceFollower)>,
@@ -20,6 +26,13 @@ pub(super) struct DeviceFollowing {
     count: u64,
     /// An offline session has no sound card, and follows no device.
     is_offline: bool,
+    /// The follower's tempo and loop commands that may still wait.
+    given: BTreeSet<CommandId>,
+    /// The commands that give the app its tempo map and loop back, while the queue has no room
+    /// for them.
+    restore: Vec<Command>,
+    /// Those of them that are queued and may still wait.
+    restoring: BTreeSet<CommandId>,
 }
 
 impl DeviceFollowing {
@@ -28,12 +41,16 @@ impl DeviceFollowing {
             follower: None,
             count: 0,
             is_offline: mode == RenderMode::Offline,
+            given: BTreeSet::new(),
+            restore: Vec::new(),
+            restoring: BTreeSet::new(),
         }
     }
 
     /// Follows nothing any more, because nothing is rendered that could follow.
     pub(super) fn close(&mut self) {
         self.follower = None;
+        self.restore.clear();
     }
 }
 
@@ -52,11 +69,15 @@ impl SessionTransport {
             return None;
         }
         state.update_from_clock();
-        state.unfollow();
+        let (app, left) = state.take_app();
         state.following.count += 1;
         let id = state.following.count;
-        state.following.follower = Some((id, follower));
+        state.following.follower = Some((id, follower.with_app(app)));
         drop(state);
+        // A change that ends can run code of the app, which may call the session.
+        for change in left {
+            change.finish(Ok(ChangeResult::LeftToDevice));
+        }
         self.stream_queue.wake();
         Some(id)
     }
@@ -94,9 +115,20 @@ impl SessionTransport {
         }
     }
 
-    /// Brings the transport to the device that it follows, if any. Returns whether it follows one.
+    /// Brings the transport to the device that it follows, if any, or else gives the app back
+    /// what the queue had no room for. Returns whether there is more of that to do.
     pub(crate) fn poll_follower(&self) -> bool {
         let mut state = self.state.lock();
+        if !state.following.restore.is_empty() {
+            state.update_from_clock();
+            state.retry_restore();
+            let is_waiting = !state.following.restore.is_empty();
+            drop(state);
+            if !is_waiting {
+                self.stream_queue.wake();
+            }
+            return is_waiting;
+        }
         let Some((_, follower)) = &mut state.following.follower else {
             return false;
         };
@@ -196,11 +228,108 @@ impl TransportState {
         self.give_commands(commands)
     }
 
-    /// Gives the app its tempo and loop back, and follows nothing any more.
-    fn unfollow(&mut self) {
-        if let Some((_, follower)) = self.following.follower.take() {
-            self.give_commands(follower.unfollow());
+    /// Takes the app's tempo map and loop away from the transport, for a new follower.
+    ///
+    /// Returns them, and the changes of the app that the device decides now, which were still
+    /// waiting.
+    fn take_app(&mut self) -> (AppTransport, Vec<PendingChange>) {
+        let reachable = self.earliest_frame;
+        let following = &mut self.following;
+        let followed = following.follower.take();
+        let mut app = match followed.as_ref().and_then(|(_, follower)| follower.app()) {
+            Some(app) => app.clone(),
+            None => {
+                let from = reachable + self.transport.latency();
+                let transport = self.transport.transport().at(from);
+                AppTransport {
+                    tempo_map: transport.tempo_map().clone(),
+                    loop_region: transport.loop_region(),
+                }
+            }
+        };
+        for command in following.restore.drain(..) {
+            keep(&mut app, command);
         }
+        let given = mem::take(&mut following.given);
+        let restoring = mem::take(&mut following.restoring);
+        let waiting = &mut self.waiting_commands;
+        let cancelled = self.transport.cancel_if(reachable, |id, command| {
+            let is_left = matches!(
+                command,
+                Command::Play { .. }
+                    | Command::Seek { .. }
+                    | Command::Tempo { .. }
+                    | Command::Loop { .. }
+            );
+            given.contains(&id) || restoring.contains(&id) || (is_left && waiting.contains_key(&id))
+        });
+        let mut left = Vec::new();
+        // In the order given, so that the newest tempo and loop are the ones that stay.
+        for cancelled in cancelled {
+            let change = waiting.remove(&cancelled.id);
+            if change.is_some() || restoring.contains(&cancelled.id) {
+                keep(&mut app, cancelled.command);
+            }
+            left.extend(change);
+        }
+        (app, left)
+    }
+
+    /// Follows nothing any more, and gives the app its tempo map and loop back.
+    fn unfollow(&mut self) {
+        let Some((_, follower)) = self.following.follower.take() else {
+            return;
+        };
+        // What the follower still has waiting would come after what is given back.
+        let given = mem::take(&mut self.following.given);
+        let reachable = self.earliest_frame;
+        let _ = self
+            .transport
+            .cancel_if(reachable, |id, _| given.contains(&id));
+        if let Some(app) = follower.app() {
+            let at = At::NextBlock;
+            self.following.restore = vec![
+                Command::Tempo {
+                    map: app.tempo_map.clone(),
+                    at,
+                },
+                Command::Loop {
+                    region: app.loop_region,
+                    at,
+                },
+            ];
+            self.retry_restore();
+        }
+    }
+
+    /// Queues what gives the app its tempo map and loop back, as far as the queue has room.
+    pub(super) fn retry_restore(&mut self) {
+        let earliest_frame = self.earliest_frame;
+        let transport = &mut self.transport;
+        let DeviceFollowing {
+            restore, restoring, ..
+        } = &mut self.following;
+        restore.retain(
+            |command| match transport.command(command.clone(), earliest_frame) {
+                Ok(id) => {
+                    restoring.insert(id);
+                    false
+                }
+                Err(error) => matches!(error, CommandError::Full(_)),
+            },
+        );
+    }
+
+    /// Gives nothing back of the kind of a command that the app has given since.
+    pub(super) fn app_decided(&mut self, kind: Discriminant<Command>) {
+        let restore = &mut self.following.restore;
+        restore.retain(|command| mem::discriminant(command) != kind);
+    }
+
+    /// Forgets a command that does not wait any more.
+    pub(super) fn forget_command(&mut self, id: CommandId) {
+        self.following.given.remove(&id);
+        self.following.restoring.remove(&id);
     }
 
     /// Queues the commands of the follower, which nothing waits for.
@@ -208,10 +337,24 @@ impl TransportState {
         let mut has_commands = false;
         for command in commands {
             has_commands = true;
+            let is_of_app = matches!(command, Command::Tempo { .. } | Command::Loop { .. });
             // The follower looks at the transport again at the next step, and corrects what a
             // full queue left out.
-            let _ = self.transport.command(command, self.earliest_frame);
+            if let Ok(id) = self.transport.command(command, self.earliest_frame)
+                && is_of_app
+            {
+                self.following.given.insert(id);
+            }
         }
         has_commands
+    }
+}
+
+/// Puts what `command` says of the tempo map or the loop into `app`.
+fn keep(app: &mut AppTransport, command: Command) {
+    match command {
+        Command::Tempo { map, .. } => app.tempo_map = map,
+        Command::Loop { region, .. } => app.loop_region = region,
+        _ => {}
     }
 }

@@ -1,7 +1,9 @@
 //! What stands for MIDI devices in a build that has none, so that the transport is written once.
 
+use std::mem::Discriminant;
+
 use tutti_graph::RenderMode;
-use tutti_timeline::{Command, CommandError};
+use tutti_timeline::{Command, CommandError, CommandId};
 
 use super::{SessionTransport, TransportState};
 
@@ -35,6 +37,12 @@ impl SessionTransport {
 }
 
 impl TransportState {
+    pub(super) fn retry_restore(&mut self) {}
+
+    pub(super) fn app_decided(&mut self, _: Discriminant<Command>) {}
+
+    pub(super) fn forget_command(&mut self, _: CommandId) {}
+
     /// All of `command` is for the transport.
     pub(super) fn leave_to_device(
         &mut self,
