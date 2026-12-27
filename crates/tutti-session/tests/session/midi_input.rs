@@ -150,6 +150,8 @@ struct Studio {
     session: Session<TestId>,
     driver: Driver<TestId>,
     speakers: TestDevice,
+    /// The frames of a buffer.
+    buffer: usize,
     now: Instant,
 }
 
@@ -165,6 +167,7 @@ impl Studio {
             session,
             driver,
             speakers,
+            buffer: BUFFER,
             now: Instant::now(),
         }
     }
@@ -190,7 +193,7 @@ impl Studio {
         for _ in 0..buffers {
             self.poll();
             self.now += Duration::from_millis(10);
-            let frames = self.speakers.render(BUFFER).unwrap();
+            let frames = self.speakers.render(self.buffer).unwrap();
             rendered.extend(frames.iter().step_by(2));
         }
         self.poll();
@@ -242,9 +245,21 @@ fn a_keyboard_plays_until_it_is_unplugged() {
 
 #[test]
 fn messages_keep_their_distance_inside_a_block() {
+    assert_distance(BUFFER);
+}
+
+#[test]
+fn messages_keep_their_distance_with_a_small_buffer() {
+    // 1.3 ms, which is less than the age of the messages.
+    assert_distance(64);
+}
+
+#[track_caller]
+fn assert_distance(buffer: usize) {
     let keyboard = Keyboard::default();
     let ports = keyboard.open();
     let mut studio = Studio::new();
+    studio.buffer = buffer;
     studio.patch(&ports, MidiInputConfig::default());
     studio.render(30);
     // The clocks of the client and the device start with their first use.
@@ -267,6 +282,33 @@ fn messages_keep_their_distance_inside_a_block() {
     // 3 ms are 144 frames. The time between the two calls comes on top, at most 48.
     let distance = second - first;
     assert!((143..=194).contains(&distance), "{distance}");
+}
+
+#[test]
+fn a_lost_message_ends_only_the_notes_of_its_keyboard() {
+    let keyboard = Keyboard::default();
+    let ports = keyboard.open_with(Builder::new().event_capacity(16));
+    keyboard.list(vec![port(1), port(2)]);
+    let mut studio = Studio::new();
+    studio.patch(&ports, MidiInputConfig::default());
+    wait_until(|| studio.controls().open_ports().len() == 2);
+    studio.render(3);
+    for (index, input) in keyboard.inputs().iter().enumerate() {
+        let note = if index == 0 { press(60) } else { press(64) };
+        input.push(Arrival::new(note.into(), input.now()));
+        input.notify();
+    }
+    assert_eq!(studio.count_notes(), 2.0);
+    for lost_on in [1, 0] {
+        let input = &keyboard.inputs()[lost_on];
+        for _ in 0..100 {
+            let pressure = ChannelVoice::ChannelPressure(ControlValue::MAX);
+            let message = Message::midi2(MidiChannel::MIN, pressure);
+            input.push(Arrival::new(message.into(), input.now()));
+        }
+        input.notify();
+        assert_eq!(studio.count_notes(), lost_on as f32);
+    }
 }
 
 #[test]

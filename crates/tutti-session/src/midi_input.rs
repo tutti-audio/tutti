@@ -37,12 +37,15 @@ const MAX_NOTES: usize = 128;
 /// too, and connects again.
 ///
 /// The distance between two messages stays as they were played, and does not depend on the size of
-/// a block. Without a sound card, messages are not kept for later.
+/// a block. Only messages that the system delivers more than 10 ms late, or more than a buffer of
+/// the sound card if that is longer, are played as soon as they come. Without a sound card,
+/// messages are not kept for later.
 ///
-/// If a message is lost, all notes and pedals that are down on its device are let go, because it
-/// can have been the end of one. No more than 128 notes can sound at once: the ones after them are
-/// not played, and count as [lost](MidiInputControls::losses). Devices share the notes: if two of
-/// them hold the same key of the same channel, the first that lets it go ends the note.
+/// If too many messages come and one is lost, all notes and pedals that are down on its device are
+/// let go, because it can have been the end of one. No more than 128 notes can sound at once: the
+/// ones after them are not played, and count as [lost](MidiInputControls::losses). Devices share
+/// the notes: if two of them hold the same key of the same channel, the first that lets it go ends
+/// the note.
 ///
 /// If the app also calls `connect_input` on these `ports` itself, its function must not use the
 /// session or the controls of this node: they can wait for that function to return.

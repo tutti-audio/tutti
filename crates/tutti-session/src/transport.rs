@@ -491,16 +491,20 @@ impl SessionTransport {
             // Nothing is heard yet.
             return Some(earliest);
         };
-        // It grows with how long messages take to get here, up to a callback. One that took longer
+        let sample_rate = state.transport.transport().sample_rate();
+        let max_age = status
+            .max_callback
+            .max(to_samples(MIN_MESSAGE_AGE, sample_rate));
+        // It grows with how long messages take to get here, up to `max_age`. One that took longer
         // was stuck, and does not delay those that come after it.
-        let max_delay = samples_since(heard, earliest) + status.max_callback;
+        let max_delay = samples_since(heard, earliest) + max_age;
         let needed = samples_since(heard_then, earliest);
         if needed <= max_delay {
             *delay = needed.max(*delay);
         }
         *delay = (*delay).min(max_delay);
         // While the sound card stalls, the clock runs on without it.
-        let latest = earliest + status.max_callback;
+        let latest = earliest + max_age;
         Some((heard_then + *delay).clamp(earliest, latest))
     }
 
@@ -662,6 +666,14 @@ impl SessionTransport {
 }
 
 /// Returns the whole frames in `time`.
+/// Messages from a device that are no older than this keep their distance, however small the buffer
+/// of the sound card is.
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+const MIN_MESSAGE_AGE: Duration = Duration::from_millis(10);
+
 fn to_samples(time: Duration, sample_rate: SampleRate) -> Samples {
     let span = SampleSpan::from_seconds(Seconds::new(time.as_secs_f64()), sample_rate);
     span.map_or(Samples::ZERO, SampleSpan::to_samples_floor)
