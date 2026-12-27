@@ -447,16 +447,11 @@ impl SessionTransport {
         spans.reduce(|first, last| first.start..last.end)
     }
 
-    /// Returns the beat of `frame`, which is one of the next to render.
+    /// Returns the position on `frame`, which is one of the next to render.
     #[cfg(feature = "export")]
-    pub(crate) fn beat_at(&self, frame: Frame) -> Beat {
+    pub(crate) fn position_at(&self, frame: Frame) -> Position {
         let state = self.state.lock();
-        state
-            .transport
-            .transport()
-            .at(frame)
-            .position_at(frame)
-            .beat
+        state.transport.transport().at(frame).position_at(frame)
     }
 
     /// Returns the count of the places that the song has gone to, once the commands for the next

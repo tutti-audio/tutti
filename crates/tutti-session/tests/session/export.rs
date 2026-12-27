@@ -1,8 +1,8 @@
 //! Writing a song to a file.
 
 use std::io::{self, Cursor, Seek, SeekFrom, Write};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -14,8 +14,9 @@ use tutti_session::tutti_nodes_stream::{ClipSource, MemorySource, WavSource};
 use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_session::tutti_timeline::{At, LoopRegion, SecondsPerBeat, Segment, StopMode, TimeMap};
 use tutti_session::{
-    ClipConfig, ClipControls, ClipPitch, ExportConfig, ExportError, ExportTail, FeedbackConfig,
-    IntoPatch, Key, NoControls, Offline, Session, Sound, Speakers, clip, feedback, node, wire,
+    ClipConfig, ClipControls, ClipPitch, Event, ExportConfig, ExportError, ExportTail,
+    FeedbackConfig, IntoPatch, Key, NoControls, Offline, Session, Sound, Speakers,
+    TransportControls, clip, feedback, node, wire,
 };
 use tutti_units::{Beat, BeatDuration, Bpm, Db};
 
@@ -238,25 +239,108 @@ fn a_range_that_is_empty_is_refused() {
     assert!(matches!(result, Err(ExportError::Transport(_))));
 }
 
+/// The end of a range is mostly between two frames. The file has the frame that it is in.
 #[test]
-fn a_song_that_the_app_stops_is_no_whole_file() {
+fn any_range_at_any_tempo_is_exported() {
+    let ranges = [(0.0, 4.0), (1.0, 2.7), (0.0, 1.00001), (1e6, 1e6 + 1.7)];
+    for tempo in [120.0, 123.456, 140.0, 999.0] {
+        for (start, end) in ranges {
+            let (session, offline) = offline(numbered_song());
+            let tempo_map = TempoMap::constant(Bpm::new(tempo).unwrap());
+            session
+                .transport()
+                .set_tempo(tempo_map, At::NextBlock)
+                .unwrap();
+            let (_, report) = export(offline, beats(start, end)).unwrap();
+            let frames = (end - start) * 60.0 / tempo * 48_000.0;
+            let written = report.output_frames.get() as f64;
+            assert!(
+                (written - frames).abs() < 1.01,
+                "{written} for {frames} at {tempo}"
+            );
+        }
+    }
+}
+
+/// Exports the beats 1 to 3 of a song, and calls `disturb` when it writes for the `nth` time.
+fn export_disturbed(
+    nth: usize,
+    disturb: impl Fn(&TransportControls) + Send + 'static,
+) -> Result<(), ExportError<u32>> {
     let (session, offline) = offline(numbered_song());
-    let transport = session.transport();
-    let stop = At::Beat(Beat::new(1.0));
-    transport.play(At::NextBlock).unwrap();
-    transport.stop(StopMode::Pause, stop).unwrap();
-    let result = export(offline, beats(0.0, 2.0));
-    assert!(matches!(result, Err(ExportError::Stopped)));
+    let mut write_count = 0;
+    let file = TestFile(Cursor::new(Vec::new()), move || {
+        write_count += 1;
+        if write_count == nth {
+            disturb(&session.transport());
+        }
+        Ok(())
+    });
+    offline.export(beats(1.0, 3.0), file).wait().map(|_| ())
 }
 
 #[test]
-fn a_song_that_the_app_moves_past_the_end_is_no_whole_file() {
-    let (session, offline) = offline(numbered_song());
-    let transport = session.transport();
-    let far = Beat::new(100.0);
-    transport.seek(far, At::Beat(Beat::new(1.0))).unwrap();
-    let result = export(offline, beats(0.0, 2.0));
-    assert!(matches!(result, Err(ExportError::Stopped)));
+fn a_song_that_the_app_stops_or_moves_is_no_whole_file() {
+    assert!(export_disturbed(40, |_| {}).is_ok());
+    let disturbances: [fn(&TransportControls); 5] = [
+        |transport| {
+            transport.stop(StopMode::Pause, At::NextBlock).unwrap();
+        },
+        |transport| {
+            transport.seek(Beat::new(1.0), At::NextBlock).unwrap();
+        },
+        |transport| {
+            transport.seek(Beat::new(2.9), At::NextBlock).unwrap();
+        },
+        |transport| {
+            transport.seek(Beat::new(100.0), At::NextBlock).unwrap();
+        },
+        |transport| {
+            let region = LoopRegion::new(Beat::new(1.0), Beat::new(2.5));
+            transport.set_loop(region, At::NextBlock).unwrap();
+        },
+    ];
+    for (index, disturb) in disturbances.into_iter().enumerate() {
+        let result = export_disturbed(40, disturb);
+        assert!(
+            matches!(result, Err(ExportError::Interrupted)),
+            "{index}: {result:?}"
+        );
+    }
+}
+
+/// The first write is the header of the file, before the song plays.
+#[test]
+fn a_song_that_the_app_moves_before_it_plays_is_no_whole_file() {
+    let played = export_disturbed(1, |transport| {
+        transport.play(At::NextBlock).unwrap();
+    });
+    assert!(matches!(played, Err(ExportError::Interrupted)));
+    let moved = export_disturbed(1, |transport| {
+        transport.seek(Beat::new(1.5), At::NextBlock).unwrap();
+    });
+    assert!(matches!(moved, Err(ExportError::Interrupted)));
+}
+
+/// These were asked for before the export, and take effect while it runs.
+#[test]
+fn a_command_that_waited_for_its_beat_interrupts_the_export() {
+    let export_after = |command: fn(&TransportControls)| {
+        let (session, offline) = offline(numbered_song());
+        command(&session.transport());
+        export(offline, beats(0.0, 2.0)).map(|_| ())
+    };
+    let stopped = export_after(|transport| {
+        transport.play(At::NextBlock).unwrap();
+        let stop = At::Beat(Beat::new(1.0));
+        transport.stop(StopMode::Pause, stop).unwrap();
+    });
+    assert!(matches!(stopped, Err(ExportError::Interrupted)));
+    let moved = export_after(|transport| {
+        let to = Beat::new(1.5);
+        transport.seek(to, At::Beat(Beat::new(1.0))).unwrap();
+    });
+    assert!(matches!(moved, Err(ExportError::Interrupted)));
 }
 
 #[test]
@@ -270,20 +354,49 @@ fn a_range_or_latency_in_the_options_is_not_used() {
     assert_same(&export_samples(offline, config), &expected);
 }
 
-#[test]
-fn a_clip_that_cannot_be_read_fails_the_export() {
+/// Patches a clip whose sound can be opened again only while the returned flag is set.
+fn unreliable_song() -> (Session<u32>, Offline<u32>, Arc<AtomicBool>) {
     let (session, offline) = Session::builder().offline().unwrap();
-    let open_count = AtomicUsize::new(0);
-    let open = move || match open_count.fetch_add(1, Ordering::SeqCst) {
-        0 => Ok(MemorySource::new(numbered())),
-        _ => Err("the disk is gone".into()),
+    let is_there = Arc::new(AtomicBool::new(true));
+    let is_disk_there = Arc::clone(&is_there);
+    let open = move || match is_disk_there.load(Ordering::SeqCst) {
+        true => Ok(MemorySource::new(numbered())),
+        false => Err("the disk is gone".into()),
     };
     let sound = session.stream(open).unwrap();
-    session
-        .patch(song(ClipConfig::new(sound, Beat::ZERO)))
-        .unwrap();
+    let config = ClipConfig::new(sound, Beat::ZERO);
+    session.patch(song(config)).unwrap();
+    is_there.store(false, Ordering::SeqCst);
+    (session, offline, is_there)
+}
+
+#[test]
+fn a_clip_that_cannot_be_read_fails_the_export() {
+    let (_session, offline, _) = unreliable_song();
     let result = export(offline, beats(0.0, 1.0));
     assert!(matches!(result, Err(ExportError::Clip { clip: 1, .. })));
+}
+
+#[test]
+fn a_clip_that_failed_before_the_export_fails_it_unless_it_was_read_again() {
+    for is_retried in [false, true] {
+        let (session, mut offline, is_there) = unreliable_song();
+        // The app has read the news already.
+        let mut events = session.events();
+        offline.render(Samples::new(512), |_| {});
+        assert!(matches!(events.try_next(), Some(Event::ClipFailed { .. })));
+        if is_retried {
+            is_there.store(true, Ordering::SeqCst);
+            session.controls(CLIP).unwrap().now().retry();
+            offline.render(Samples::new(512), |_| {});
+        }
+        let result = export(offline, beats(0.0, 1.0));
+        match result {
+            Ok(_) => assert!(is_retried),
+            Err(ExportError::Clip { clip, .. }) => assert!(!is_retried && clip == 1),
+            Err(error) => panic!("{error}"),
+        }
+    }
 }
 
 /// Gives `on_write` what is written.

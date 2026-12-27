@@ -14,14 +14,12 @@ use tutti_export::{ExportOptions, Exporter, Report, Tail};
 use tutti_graph::{Frame, Samples};
 use tutti_rt_panic::catch;
 use tutti_timeline::tutti_units::{Beat, Db, Seconds};
-use tutti_timeline::{At, Command, CommandError, StopMode};
+use tutti_timeline::{At, Command, CommandError, Jumps, Position, StopMode};
 
 use crate::applied::Applied;
 use crate::clip::{ClipControls, ClipState};
-use crate::events::Events;
 use crate::key::NodeId;
 use crate::offline::Offline;
-use crate::output::Event;
 use crate::streaming::StreamError;
 use crate::task::{Task, TaskReporter};
 use crate::transport::samples_since;
@@ -33,8 +31,9 @@ const TIME_PER_STEP: Duration = Duration::from_millis(8);
 /// How long the song waits for clips to get ready before it plays.
 const MAX_PREPARATION: Seconds = Seconds::new(2.0);
 
-/// How far the song can be from a beat on the frame of that beat, from rounding.
-const BEAT_TOLERANCE: f64 = 1e-6;
+/// How far the song can be from a beat, in frames, when it starts or stops there. It does both on
+/// whole frames, and a beat can be between two. The rest is for rounding.
+const TOLERANCE: f64 = 1.5;
 
 /// Which part of a song [`Offline::export`] writes, and how.
 #[derive(Clone, Debug)]
@@ -101,9 +100,10 @@ pub enum ExportError<Id: fmt::Debug> {
     /// The transport refused to go to the first beat or to play to the last one.
     #[error("the song cannot be played")]
     Transport(#[from] CommandError),
-    /// The app stopped the song before the last beat, or moved it past that beat.
-    #[error("the song was stopped before the end of the export")]
-    Stopped,
+    /// The app stopped the song, moved it or put it in a loop during the export, so the file does
+    /// not have the beats in order.
+    #[error("the song was stopped or moved during the export")]
+    Interrupted,
     /// The sound of a clip could not be read.
     #[error("the sound of the clip {clip:?} could not be read")]
     Clip {
@@ -129,7 +129,8 @@ pub enum ExportError<Id: fmt::Debug> {
 type ExportTask<W, Id> = Task<(W, Report), ExportError<Id>>;
 
 impl<Id: NodeId + Send + Sync> Offline<Id> {
-    /// Plays a part of the song into a file, on a thread of its own.
+    /// Plays a part of the song into a file, on one of the threads that load the sounds of the
+    /// session.
     ///
     /// The [`Task`] ends with `writer` and a [`Report`]. If it is dropped, the export stops, and
     /// what it has written is not a whole file.
@@ -138,13 +139,17 @@ impl<Id: NodeId + Send + Sync> Offline<Id> {
     /// last beat. It plays no loop. What began before the first beat is not heard, other than a
     /// clip that still goes on there. An [`input`](crate::input) is silent.
     ///
-    /// If the sound of a clip cannot be read, the export fails.
+    /// Use a session that has rendered nothing before. In another one, a reverb or an echo can
+    /// still sound from what it played, and that is in the file.
+    ///
+    /// If the sound of a clip cannot be read, the export fails. It also fails if the app stops the
+    /// song meanwhile, or moves it.
     ///
     /// # Exporting what is playing
     ///
-    /// Patch the same description into a session of its own, and take over the values and the
-    /// tempo. Then the song plays on while it is exported. Build the description from the new
-    /// session if a node follows [its transport](crate::TransportControls::source).
+    /// Patch the same description into a session of its own, with the values of the other, and set
+    /// the same tempo. Then the song plays on while it is exported. Build the description from the
+    /// new session if a node follows [its transport](crate::TransportControls::source).
     ///
     /// # Samples that are too loud
     ///
@@ -289,10 +294,14 @@ impl<Id: NodeId, W: Write + Seek> Export<Id, W> {
             Self::Ended => unreachable!("a job is not called after its end"),
         };
         let end = Instant::now() + TIME_PER_STEP;
-        while Instant::now() < end {
-            if running.render_block()? {
-                return Ok(Step::Done(running.file.exporter.finish()?));
-            }
+        let mut is_finished = false;
+        while !is_finished && Instant::now() < end {
+            is_finished = running.render_block()?;
+        }
+        running.offline.finish_blocks();
+        running.check_clips()?;
+        if is_finished {
+            return Ok(Step::Done(running.file.exporter.finish()?));
         }
         let progress = running.progress();
         *self = Self::Running(running);
@@ -302,7 +311,6 @@ impl<Id: NodeId, W: Write + Seek> Export<Id, W> {
 
 struct RunningExport<Id, W> {
     offline: Offline<Id>,
-    events: Events<Event<Id>>,
     beats: Range<Beat>,
     stage: Stage,
     file: SongFile<W>,
@@ -314,7 +322,8 @@ enum Stage {
     Preparing(Samples),
     /// The song has been told to play.
     Starting(Applied),
-    Playing,
+    /// The song plays, and has jumped this often before.
+    Playing(Jumps),
     /// The song has stopped on the last beat.
     Ringing,
 }
@@ -354,7 +363,6 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
         let sample_rate = offline.renderer.config().sample_rate();
         let spec = SignalSpec::new(offline.speakers, sample_rate);
         Ok(Self {
-            events: offline.session_state.output.event_sender.subscribe(),
             offline,
             beats,
             stage: Stage::Preparing(MAX_PREPARATION.to_samples(sample_rate)),
@@ -379,11 +387,6 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
             }
         });
         written?;
-        while let Some(event) = self.events.try_next() {
-            if let Event::ClipFailed { clip, error } = event {
-                return Err(ExportError::Clip { clip, error });
-            }
-        }
         if let Stage::Preparing(frames_left) = &mut self.stage {
             *frames_left = frames_left.saturating_sub(max_block);
             if frames_left.is_zero() || !self.is_preparing() {
@@ -397,44 +400,71 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
     fn find_song(&mut self, frames: Range<Frame>) -> Result<Option<Range<usize>>, ExportError<Id>> {
         let transport = self.offline.session_state.transport();
         let playing = transport.find_playing(frames.clone());
-        match &self.stage {
-            Stage::Preparing(_) => return Ok(None),
-            Stage::Starting(play) if playing.is_none() => {
-                // Another command took its place if it has ended by now.
-                return if play.is_finished() {
-                    Err(ExportError::Stopped)
-                } else {
-                    Ok(None)
-                };
+        let sample_rate = self.offline.renderer.config().sample_rate();
+        // Returns how many frames after `beat` the song is.
+        let frames_after = |position: &Position, beat: Beat| {
+            let beats_per_second = position.tempo.get() / 60.0;
+            let beats = position.beat.get() - beat.get();
+            beats / beats_per_second * sample_rate.get()
+        };
+        let jumps = match (&self.stage, &playing) {
+            (Stage::Preparing(_), None) => return Ok(None),
+            // Another command took the place of `play` if it has ended by now.
+            (Stage::Starting(play), None) if !play.is_finished() => return Ok(None),
+            (Stage::Starting(_), Some(playing)) => {
+                let start = transport.position_at(playing.start);
+                if frames_after(&start, self.beats.start).abs() > TOLERANCE {
+                    return Err(ExportError::Interrupted);
+                }
+                start.jumps
             }
-            Stage::Ringing => return Ok(Some(0..0)),
-            Stage::Starting(_) | Stage::Playing => {}
-        }
+            (Stage::Preparing(_) | Stage::Starting(_), _) => return Err(ExportError::Interrupted),
+            (Stage::Playing(jumps), _) => *jumps,
+            (Stage::Ringing, None) => return Ok(Some(0..0)),
+            (Stage::Ringing, Some(_)) => return Err(ExportError::Interrupted),
+        };
         let playing = playing.unwrap_or(frames.start..frames.start);
-        let end_beat = transport.beat_at(playing.end).get();
-        let last_beat = self.beats.end.get();
+        let end = transport.position_at(playing.end);
+        let frames_after_end = frames_after(&end, self.beats.end);
         let has_stopped = playing.end < frames.end;
-        if has_stopped && end_beat < last_beat - BEAT_TOLERANCE
-            || end_beat > last_beat + BEAT_TOLERANCE
+        if end.jumps != jumps
+            || has_stopped && frames_after_end < -TOLERANCE
+            || frames_after_end > TOLERANCE
         {
-            return Err(ExportError::Stopped);
+            return Err(ExportError::Interrupted);
         }
         self.stage = if has_stopped {
             Stage::Ringing
         } else {
-            Stage::Playing
+            Stage::Playing(jumps)
         };
         let to_offset = |frame| samples_since(frames.start, frame).get();
         Ok(Some(to_offset(playing.start)..to_offset(playing.end)))
     }
 
-    fn is_preparing(&self) -> bool {
+    /// Returns the clips of the song, with their states.
+    fn clip_states(&self) -> impl Iterator<Item = (Id, ClipState)> + use<Id, W> {
         let controls = self.offline.session_state.all_controls();
-        controls.values().any(|controls| {
-            let controls: &dyn Any = &**controls;
-            let clip = controls.downcast_ref::<ClipControls>();
-            clip.is_some_and(|clip| matches!(clip.state(), ClipState::Preparing))
+        controls.into_iter().filter_map(|(id, controls)| {
+            let controls: &dyn Any = &*controls;
+            let clip = controls.downcast_ref::<ClipControls>()?;
+            Some((id, clip.state()))
         })
+    }
+
+    fn is_preparing(&self) -> bool {
+        let mut states = self.clip_states();
+        states.any(|(_, state)| matches!(state, ClipState::Preparing))
+    }
+
+    /// Returns an error if the sound of a clip could not be read.
+    fn check_clips(&self) -> Result<(), ExportError<Id>> {
+        for (clip, state) in self.clip_states() {
+            if let ClipState::Failed(error) = state {
+                return Err(ExportError::Clip { clip, error });
+            }
+        }
+        Ok(())
     }
 
     fn play(&self) -> Result<Applied, CommandError> {
@@ -452,9 +482,9 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
         let transport = self.offline.session_state.transport();
         match self.stage {
             Stage::Preparing(_) | Stage::Starting(_) => 0.0,
-            Stage::Playing => {
+            Stage::Playing(_) => {
                 let (start, end) = (self.beats.start.get(), self.beats.end.get());
-                let beat = transport.beat_at(transport.rendered()).get();
+                let beat = transport.position_at(transport.rendered()).beat.get();
                 ((beat - start) / (end - start)).clamp(0.0, 1.0) as f32
             }
             Stage::Ringing => 1.0,
