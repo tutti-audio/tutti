@@ -6,18 +6,22 @@
 use eframe::egui::{self, Align2, FontId, Rect, Sense, Slider, Stroke, Ui, Vec2};
 use tutti::nodes::metronome::{Metronome, MetronomeControls};
 use tutti::session::OutputState;
+use tutti::timeline::tutti_music::BarPosition;
 use tutti::timeline::tutti_tempo::TempoMap;
-use tutti::timeline::{At, PlayState, StopMode};
+use tutti::timeline::{At, StopMode};
 use tutti::units::{Beat, Bpm, Db};
 use tutti::{Key, Session, Speakers, Uncompared, node, wire};
 
 const CLICK: Key<MetronomeControls> = Key::new(1);
-const BEATS_PER_BAR: f64 = 4.0;
 
 struct App {
     /// It plays until it is dropped, with the window.
     session: Session,
+    /// What the user asked for. The position says what is heard, which comes a little later.
+    is_playing: bool,
     tempo: f64,
+    /// The last thing that did not work.
+    error: Option<String>,
 }
 
 impl App {
@@ -29,26 +33,25 @@ impl App {
         ))?;
         Ok(Self {
             session,
+            is_playing: false,
             tempo: 120.0,
+            error: None,
         })
     }
 
     fn show(&mut self, ui: &mut Ui) -> Result<(), Box<dyn std::error::Error>> {
         let transport = self.session.transport();
-        let position = transport.position();
-        let is_playing = position.state == PlayState::Playing;
 
         ui.horizontal(|ui| {
-            if ui
-                .button(if is_playing { "Stop" } else { "Play" })
-                .clicked()
-            {
+            let name = if self.is_playing { "Stop" } else { "Play" };
+            if ui.button(name).clicked() {
                 // The result says when the command is heard, which nothing here waits for.
-                if is_playing {
+                if self.is_playing {
                     transport.stop(StopMode::Pause, At::NextBlock)?;
                 } else {
                     transport.play(At::NextBlock)?;
                 }
+                self.is_playing = !self.is_playing;
             }
             if ui.button("To the start").clicked() {
                 transport.seek(Beat::ZERO, At::NextBlock)?;
@@ -64,7 +67,7 @@ impl App {
             transport.set_tempo(TempoMap::constant(tempo), At::NextBlock)?;
         }
 
-        // A parameter is read and written directly, and the node follows without a click.
+        // A parameter is read and written directly, and the node follows smoothly.
         let controls = self.session.controls(CLICK)?;
         let level = &controls.now().level;
         let mut decibels = level.load().get();
@@ -75,31 +78,31 @@ impl App {
             level.store(Db::new(decibels));
         }
 
-        show_bar(ui, position.beat);
+        show_bar(ui, &transport.position().bar);
         ui.label(match self.session.output_state() {
             OutputState::Running { device, .. } => format!("Plays on {}.", device.name),
             // It goes on by itself when there is a device.
             OutputState::Lost { error, .. } => format!("No sound: {error}."),
+            OutputState::Ended { error, .. } => format!("The sound has ended: {error}."),
+            OutputState::Closed => "The sound has ended.".to_owned(),
             _ => "Looking for a sound card.".to_owned(),
         });
-        // The position goes on without an event, so it is read again for the next frame.
-        ui.ctx().request_repaint();
         Ok(())
     }
 }
 
 /// The beats of a bar, and a line that moves over them.
-fn show_bar(ui: &mut Ui, beat: Beat) {
+fn show_bar(ui: &mut Ui, bar: &BarPosition) {
     let size = Vec2::new(ui.available_width(), 80.0);
     let (area, _) = ui.allocate_exact_size(size, Sense::hover());
-    let beat_width = area.width() / BEATS_PER_BAR as f32;
-    let beat_in_bar = beat.get().rem_euclid(BEATS_PER_BAR) as f32;
+    let beat_count = bar.signature.beats_per_bar().get();
+    let beat_width = area.width() / beat_count as f32;
     let painter = ui.painter_at(area);
     let visuals = ui.visuals();
-    for index in 0..BEATS_PER_BAR as usize {
-        let left = area.left() + index as f32 * beat_width;
+    for number in 1..=beat_count {
+        let left = area.left() + (number - 1) as f32 * beat_width;
         let cell = Rect::from_min_size(egui::pos2(left, area.top()), Vec2::new(beat_width, size.y));
-        let is_current = beat_in_bar as usize == index;
+        let is_current = bar.beat_in_bar.get() == number;
         let fill = if is_current {
             visuals.selection.bg_fill
         } else {
@@ -107,16 +110,17 @@ fn show_bar(ui: &mut Ui, beat: Beat) {
         };
         painter.rect_filled(cell.shrink(2.0), 4.0, fill);
         let font = FontId::proportional(24.0);
-        let number = (index + 1).to_string();
         painter.text(
             cell.center(),
             Align2::CENTER_CENTER,
-            number,
+            number.to_string(),
             font,
             visuals.text_color(),
         );
     }
-    let cursor = area.left() + beat_in_bar * beat_width;
+    let fraction = bar.fraction.get() / bar.beat_length().get();
+    let beats = f64::from(bar.beat_in_bar.get() - 1) + fraction;
+    let cursor = area.left() + beats as f32 * beat_width;
     let stroke = Stroke::new(2.0, visuals.warn_fg_color);
     painter.vline(cursor, area.y_range(), stroke);
 }
@@ -125,9 +129,15 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         egui::CentralPanel::default().show(ui, |ui| {
             if let Err(error) = self.show(ui) {
-                ui.label(error.to_string());
+                self.error = Some(error.to_string());
+            }
+            if let Some(error) = &self.error {
+                ui.label(error);
             }
         });
+        // The position goes on without an event, so it is read again for each frame of the screen.
+        // An app that is often idle can use `request_repaint_after` while the song stands still.
+        ui.ctx().request_repaint();
     }
 }
 
