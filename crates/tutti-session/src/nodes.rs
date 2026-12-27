@@ -6,7 +6,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use tutti_graph::port::{AudioSink, AudioSource, PortLabel};
+use tutti_graph::port::{AudioSink, AudioSource, EventSink, EventSource, PortLabel};
 use tutti_graph::{ChannelMap, Declaration, EditError, Graph, NodeKey, Port, PrepareError, Wire};
 use tutti_nodes_clip::ClipError;
 use tutti_nodes_control::control_label;
@@ -18,7 +18,7 @@ use crate::input::{InputControls, find_input_controls};
 use crate::key::NodeId;
 use crate::patch::{
     AddToGraph, AnySettings, ChangeNode, NodeContext, NodeToAdd, Patch, PatchNode, PlannedNode,
-    RunningNode, Source, TargetKind,
+    PortChoice, RunningNode, Source, TargetKind,
 };
 use crate::recording::{ActiveRecording, RecordError};
 use crate::speakers::{FIRST_NODE_KEY, SpeakerInputs};
@@ -58,6 +58,30 @@ pub enum PatchError<Id: fmt::Debug> {
         /// The input that the wire names.
         index: usize,
     },
+    /// A wire starts at an event output that the node does not have.
+    #[error("{id:?} has no event output {index}")]
+    MissingEventOutput {
+        /// The node.
+        id: Id,
+        /// The output that the wire names.
+        index: usize,
+    },
+    /// A wire ends at an event input that the node does not have.
+    #[error("{id:?} has no event input {index}")]
+    MissingEventInput {
+        /// The node.
+        id: Id,
+        /// The input that the wire names.
+        index: usize,
+    },
+    /// A wire joins an output for sound to an input for events, or the other way round.
+    #[error("{}", kinds_message(from, to.as_ref()))]
+    SoundAndEvents {
+        /// The node where the wire starts.
+        from: Id,
+        /// The node where the wire ends, or `None` for the speakers.
+        to: Option<Id>,
+    },
     /// A wire names a node with a key that has another type of controls than the node.
     #[error("a wire names {0:?} with a key for other controls")]
     WrongControls(Id),
@@ -93,7 +117,7 @@ pub enum PatchError<Id: fmt::Debug> {
         input: Box<ChannelMap>,
     },
     /// A wire closes a circle. Sound can go in a circle only through a
-    /// [`feedback`](crate::feedback()) loop.
+    /// [`feedback`](crate::feedback()) loop, and events cannot.
     #[error("the wire from {from:?} to {to:?} closes a circle")]
     Circle {
         /// The node where the wire starts.
@@ -101,6 +125,11 @@ pub enum PatchError<Id: fmt::Debug> {
         /// The node where the wire ends.
         to: Id,
     },
+}
+
+fn kinds_message<Id: fmt::Debug>(from: &Id, to: Option<&Id>) -> String {
+    let to = to.map_or_else(|| "the speakers".to_owned(), |to| format!("{to:?}"));
+    format!("the wire from {from:?} to {to} has sound at one end and events at the other")
 }
 
 fn channels_message<Id: fmt::Debug>(
@@ -226,7 +255,7 @@ struct PlannedWire<Id> {
 
 enum PlannedTarget<Id> {
     Speakers,
-    Input(Id, usize),
+    Input(Id, PortChoice),
     Param(Id, ParamCell),
 }
 
@@ -409,9 +438,9 @@ impl<Id: NodeId> Nodes<Id> {
             self.check_controls_type(plan, &wire.from.id, wire.from.controls)?;
             let to = match &wire.to.0 {
                 TargetKind::Speakers => PlannedTarget::Speakers,
-                TargetKind::Input(id, index, controls) => {
+                TargetKind::Input(id, port, controls) => {
                     self.check_controls_type(plan, id, *controls)?;
-                    PlannedTarget::Input(id.clone(), *index)
+                    PlannedTarget::Input(id.clone(), *port)
                 }
                 TargetKind::Param(id, param) => {
                     let Some(cell) = param.find_cell(&*self.find_node(plan, id).controls) else {
@@ -494,9 +523,17 @@ impl<Id: NodeId> Nodes<Id> {
         if node.controls_type() != source.controls {
             return Err(RecordError::WrongControls(id.clone()));
         }
-        find_output(source, node).map_err(|_| RecordError::MissingOutput {
+        let index = match source.port {
+            PortChoice::First if has_only_events(id, node) => {
+                return Err(RecordError::Events(id.clone()));
+            }
+            PortChoice::First => 0,
+            PortChoice::Audio(index) => index,
+            PortChoice::Event(_) => return Err(RecordError::Events(id.clone())),
+        };
+        find_audio_output(id, index, node).map_err(|_| RecordError::MissingOutput {
             id: id.clone(),
-            index: source.index,
+            index,
         })
     }
 
@@ -587,19 +624,24 @@ impl<Id: NodeId> Nodes<Id> {
     ) -> Result<BTreeMap<Wire, WireEnds<Id>>, PatchError<Id>> {
         let mut wires = BTreeMap::new();
         for PlannedWire { from, to } in &plan.wires {
-            let (port, channels) = find_output(from, self.find_node(plan, &from.id))?;
-            let (to, id) = match to {
-                PlannedTarget::Speakers => (self.speaker_inputs.find_input(&channels), None),
-                PlannedTarget::Input(id, index) => {
-                    (find_input(id, *index, self.find_node(plan, id))?, Some(id))
+            let node = self.find_node(plan, &from.id);
+            let (wire, id) = match to {
+                PlannedTarget::Speakers => {
+                    let (port, channels) = find_sound_output(from, None, node)?;
+                    let input = self.speaker_inputs.find_input(&channels);
+                    (Wire::audio(port, input), None)
                 }
-                PlannedTarget::Param(id, cell) => (
-                    find_param_input(id, cell, self.find_node(plan, id))?,
-                    Some(id),
-                ),
+                PlannedTarget::Param(id, cell) => {
+                    let (port, _) = find_sound_output(from, Some(id), node)?;
+                    let input = find_param_input(id, cell, self.find_node(plan, id))?;
+                    (Wire::audio(port, input), Some(id))
+                }
+                PlannedTarget::Input(id, input) => {
+                    let target = self.find_node(plan, id);
+                    (find_wire(from, node, id, *input, target)?, Some(id))
+                }
             };
-            let ends = (from.id.clone(), id.cloned());
-            wires.insert(Wire::audio(port, to), ends);
+            wires.insert(wire, (from.id.clone(), id.cloned()));
         }
         for output in &self.recorded_outputs {
             let source = &output.source;
@@ -607,7 +649,8 @@ impl<Id: NodeId> Nodes<Id> {
                 continue;
             }
             // A node that is another one by now, and has no such output, is recorded as silence.
-            if let Ok((port, channels)) = find_output(source, self.find_node(plan, &source.id))
+            if let Ok((port, channels)) =
+                find_sound_output(source, None, self.find_node(plan, &source.id))
                 && channels == output.channels
             {
                 let ends = (source.id.clone(), None);
@@ -676,10 +719,108 @@ fn remove_node(graph: &mut Graph<f32>, node: &GraphNode) {
     }
 }
 
-/// Returns the audio output that a wire starts at. Ports that are both an input and an output count
-/// first, as `Key::output` documents.
-fn find_output<Id: NodeId>(
+/// Returns the wire from `node` to the input `to_port` of `target`. If neither end says what it
+/// carries, that is sound, unless the node has only events to give.
+fn find_wire<Id: NodeId>(
     from: &Source<Id>,
+    node: &GraphNode,
+    to: &Id,
+    to_port: PortChoice,
+    target: &GraphNode,
+) -> Result<Wire, PatchError<Id>> {
+    let audio = |output, input| {
+        let (output, _) = find_audio_output(&from.id, output, node)?;
+        Ok(Wire::audio(output, find_audio_input(to, input, target)?))
+    };
+    let event = |output, input| {
+        let output = find_event_output(&from.id, output, node)?;
+        Ok(Wire::event(output, find_event_input(to, input, target)?))
+    };
+    match (from.port, to_port) {
+        (PortChoice::First, PortChoice::First) if has_only_events(&from.id, node) => event(0, 0),
+        (PortChoice::First, PortChoice::First) => audio(0, 0),
+        (PortChoice::First, PortChoice::Audio(input)) => audio(0, input),
+        (PortChoice::Audio(output), PortChoice::First) => audio(output, 0),
+        (PortChoice::Audio(output), PortChoice::Audio(input)) => audio(output, input),
+        (PortChoice::First, PortChoice::Event(input)) => event(0, input),
+        (PortChoice::Event(output), PortChoice::First) => event(output, 0),
+        (PortChoice::Event(output), PortChoice::Event(input)) => event(output, input),
+        (PortChoice::Audio(_), PortChoice::Event(_))
+        | (PortChoice::Event(_), PortChoice::Audio(_)) => Err(PatchError::SoundAndEvents {
+            from: from.id.clone(),
+            to: Some(to.clone()),
+        }),
+    }
+}
+
+/// Returns whether `node` gives events and no sound.
+fn has_only_events<Id: NodeId>(id: &Id, node: &GraphNode) -> bool {
+    find_audio_output(id, 0, node).is_err() && find_event_output(id, 0, node).is_ok()
+}
+
+/// Returns the audio output that a wire starts at, which ends at the node `to` or, with `None`, at
+/// the speakers.
+fn find_sound_output<Id: NodeId>(
+    from: &Source<Id>,
+    to: Option<&Id>,
+    node: &GraphNode,
+) -> Result<(Port<AudioSource>, ChannelMap), PatchError<Id>> {
+    match from.port {
+        PortChoice::First => find_audio_output(&from.id, 0, node),
+        PortChoice::Audio(index) => find_audio_output(&from.id, index, node),
+        PortChoice::Event(_) => Err(PatchError::SoundAndEvents {
+            from: from.id.clone(),
+            to: to.cloned(),
+        }),
+    }
+}
+
+/// Returns the event output at `index`. Ports that are both an input and an output count first, as
+/// `Key::event_output` documents.
+fn find_event_output<Id: NodeId>(
+    id: &Id,
+    index: usize,
+    node: &GraphNode,
+) -> Result<Port<EventSource>, PatchError<Id>> {
+    let GraphPart { key, declaration } = node.output_part.as_ref().unwrap_or(&node.input_part);
+    let in_places = declaration.event_in_places().iter();
+    let outputs = declaration.event_outputs().iter();
+    let port = in_places
+        .map(|(port, _)| EventSource::from(port))
+        .chain(outputs.map(|(port, _)| port.into()))
+        .nth(index)
+        .ok_or_else(|| PatchError::MissingEventOutput {
+            id: id.clone(),
+            index,
+        })?;
+    Ok(Port::new(*key, port))
+}
+
+/// Returns the event input at `index`.
+fn find_event_input<Id: NodeId>(
+    id: &Id,
+    index: usize,
+    node: &GraphNode,
+) -> Result<Port<EventSink>, PatchError<Id>> {
+    let GraphPart { key, declaration } = &node.input_part;
+    let in_places = declaration.event_in_places().iter();
+    let inputs = declaration.event_inputs().iter();
+    let port = in_places
+        .map(|(port, _)| EventSink::from(port))
+        .chain(inputs.map(|(port, ())| port.into()))
+        .nth(index)
+        .ok_or_else(|| PatchError::MissingEventInput {
+            id: id.clone(),
+            index,
+        })?;
+    Ok(Port::new(*key, port))
+}
+
+/// Returns the audio output at `index`. Ports that are both an input and an output count first, as
+/// `Key::output` documents.
+fn find_audio_output<Id: NodeId>(
+    id: &Id,
+    index: usize,
     node: &GraphNode,
 ) -> Result<(Port<AudioSource>, ChannelMap), PatchError<Id>> {
     let GraphPart { key, declaration } = node.output_part.as_ref().unwrap_or(&node.input_part);
@@ -688,16 +829,16 @@ fn find_output<Id: NodeId>(
     let outputs = declaration.audio_outputs().iter();
     let (port, channels) = in_places
         .chain(outputs.map(|(port, channels)| (port.into(), *channels)))
-        .nth(from.index)
+        .nth(index)
         .ok_or_else(|| PatchError::MissingOutput {
-            id: from.id.clone(),
-            index: from.index,
+            id: id.clone(),
+            index,
         })?;
     Ok((Port::new(*key, port), channels))
 }
 
 /// Returns the audio input at `index`. An input with a label moves a parameter and is not counted.
-fn find_input<Id: NodeId>(
+fn find_audio_input<Id: NodeId>(
     id: &Id,
     index: usize,
     node: &GraphNode,

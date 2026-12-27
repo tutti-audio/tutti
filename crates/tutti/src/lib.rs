@@ -61,9 +61,10 @@ pub use tutti_buffers as buffers;
 /// The graph: nodes, wires, and the renderer that runs them on the audio thread.
 #[doc(inline)]
 pub use tutti_graph as graph;
-/// The nodes that make and change sound, for [`node`].
+/// The nodes that make and change sound or notes, for [`node`].
 ///
-/// Not here yet: notes, meters, plugins, and reading the signal back.
+/// Not here yet: instruments from SoundFont and SFZ files, meters, plugins, and reading the signal
+/// back.
 ///
 /// Some names are used twice. [`dynamics::Key`](crate::nodes::dynamics::Key) is the signal that a
 /// compressor listens to, and [`Key`] is the app's name for a node.
@@ -91,9 +92,15 @@ pub mod nodes {
     /// Gains, mixes and fades.
     #[doc(inline)]
     pub use tutti_nodes_gain as gain;
+    /// Synthesizers that play notes, such as those of [`notes`](crate::notes()).
+    #[doc(inline)]
+    pub use tutti_nodes_instrument as instrument;
     /// A click on each beat.
     #[doc(inline)]
     pub use tutti_nodes_metronome as metronome;
+    /// Changes to notes, such as a transposer and an arpeggiator, and notes at a place in the song.
+    #[doc(inline)]
+    pub use tutti_nodes_midi as midi;
     /// What moves the parameters of other nodes: slow waves (LFOs), envelopes, a follower of the
     /// level, and automation. For tremolo and auto-pan see [`modulator`].
     #[doc(inline)]
@@ -139,6 +146,9 @@ pub use tutti_session as session;
 /// [`Session::stream`].
 #[doc(inline)]
 pub use tutti_session::tutti_nodes_stream as files;
+/// MIDI messages, such as the start of a note, for [`notes`].
+#[doc(inline)]
+pub use tutti_session::tutti_ump as midi;
 /// The transport: play, stop, seek and loop on exact frames.
 #[doc(inline)]
 pub use tutti_timeline as timeline;
@@ -149,8 +159,8 @@ pub use tutti_units as units;
 #[doc(inline)]
 pub use tutti_session::{
     Applied, ClipConfig, ClipControls, ClipPitch, FeedbackConfig, IntoPatch, Key, NoControls,
-    NodeControls, Patch, Session, SessionBuilder, Sound, Speakers, Task, Uncompared, Values, clip,
-    feedback, node, wire,
+    NodeControls, NotesControls, Patch, Session, SessionBuilder, Sound, Speakers, Task, Uncompared,
+    Values, clip, feedback, node, notes, wire,
 };
 
 #[cfg(all(doctest, feature = "cpal", feature = "nodes"))]

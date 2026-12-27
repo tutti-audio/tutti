@@ -25,7 +25,7 @@ export = ["tutti-session/export"]
 # headers and libclang to build, beside those of ALSA (`libpipewire-0.3-dev`, `libclang-dev`).
 pipewire = ["cpal", "tutti-session/pipewire"]
 pulseaudio = ["cpal", "tutti-session/pulseaudio"]
-# The nodes that make and change sound: oscillators, filters, effects.
+# The nodes that make and change sound or notes: oscillators, filters, effects, instruments.
 nodes = [
     "dep:tutti-nodes-convolution",
     "dep:tutti-nodes-delay",
@@ -33,7 +33,9 @@ nodes = [
     "dep:tutti-nodes-dynamics",
     "dep:tutti-nodes-filter",
     "dep:tutti-nodes-gain",
+    "dep:tutti-nodes-instrument",
     "dep:tutti-nodes-metronome",
+    "dep:tutti-nodes-midi",
     "dep:tutti-nodes-modulation",
     "dep:tutti-nodes-modulator",
     "dep:tutti-nodes-oscillator",
@@ -60,6 +62,7 @@ serde = [
     "tutti-nodes-dynamics?/serde",
     "tutti-nodes-filter?/serde",
     "tutti-nodes-gain?/serde",
+    "tutti-nodes-instrument?/serde",
     "tutti-nodes-metronome?/serde",
     "tutti-nodes-modulation?/serde",
     "tutti-nodes-modulator?/serde",
@@ -83,7 +86,9 @@ tutti-nodes-distortion = { workspace = true, optional = true }
 tutti-nodes-dynamics = { workspace = true, optional = true }
 tutti-nodes-filter = { workspace = true, optional = true }
 tutti-nodes-gain = { workspace = true, optional = true }
+tutti-nodes-instrument = { workspace = true, optional = true }
 tutti-nodes-metronome = { workspace = true, optional = true }
+tutti-nodes-midi = { workspace = true, optional = true }
 tutti-nodes-modulation = { workspace = true, optional = true }
 tutti-nodes-modulator = { workspace = true, optional = true }
 # With the function that designs a table for its oscillators without aliasing.

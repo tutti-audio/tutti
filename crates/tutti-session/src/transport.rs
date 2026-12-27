@@ -376,6 +376,12 @@ impl TransportState {
         }
     }
 
+    /// Returns the first frame of the graph's outputs where what is sent now can still be heard.
+    fn next_open_frame(&mut self) -> Frame {
+        self.update_from_clock();
+        self.earliest_frame + self.transport.latency()
+    }
+
     fn heard_position(&self) -> Position {
         let heard = self.heard;
         let unheard = self
@@ -458,9 +464,13 @@ impl SessionTransport {
     /// block have taken effect.
     pub(crate) fn next_locates(&self) -> Locates {
         let mut state = self.state.lock();
-        state.update_from_clock();
-        let next_block = state.earliest_frame + state.transport.latency();
+        let next_block = state.next_open_frame();
         state.transport.transport().at(next_block).locates()
+    }
+
+    /// Returns the first frame of the graph's outputs that an event sent now can still reach.
+    pub(crate) fn next_open_frame(&self) -> Frame {
+        self.state.lock().next_open_frame()
     }
 
     pub(crate) fn command(&self, command: Command) -> Result<Applied, CommandError> {

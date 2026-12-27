@@ -8,6 +8,7 @@ mod export;
 mod feedback;
 mod input;
 mod load;
+mod notes;
 mod output;
 mod patch;
 mod pitch;

@@ -55,7 +55,7 @@ tutti-nodes-clip = { workspace = true, features = ["fft"] }
 tutti-nodes-feedback = { workspace = true }
 # `control_label`, which finds the input that moves a parameter.
 tutti-nodes-control = { workspace = true }
-# The inlet that brings the sound of a microphone into the graph.
+# The inlets that bring the sound of a microphone, and notes, into the graph.
 tutti-nodes-inlet = { workspace = true }
 # `Fold`, which converts between the channels of the speakers, of mono and of a device.
 tutti-nodes-spatial = { workspace = true }
@@ -75,6 +75,8 @@ tutti-param = { workspace = true }
 serde = { workspace = true, optional = true }
 # The transport.
 tutti-timeline = { workspace = true }
+# `Ump`, a MIDI message on a wire.
+tutti-ump = { workspace = true }
 # The `Error` derive of the crate's errors.
 thiserror = { workspace = true }
 
@@ -106,6 +108,8 @@ serde_json = { workspace = true }
 tutti-nodes-filter = { workspace = true }
 tutti-nodes-gain = { workspace = true }
 tutti-nodes-oscillator = { workspace = true }
+# A synthesizer, which plays notes.
+tutti-nodes-instrument = { workspace = true }
 # A node that follows the transport.
 tutti-nodes-metronome = { workspace = true }
 # `Offset`, which a control input of a test node needs.

@@ -1752,7 +1752,9 @@ dependencies = [
  "tutti-nodes-dynamics",
  "tutti-nodes-filter",
  "tutti-nodes-gain",
+ "tutti-nodes-instrument",
  "tutti-nodes-metronome",
+ "tutti-nodes-midi",
  "tutti-nodes-modulation",
  "tutti-nodes-modulator",
  "tutti-nodes-oscillator",
@@ -2232,6 +2234,7 @@ dependencies = [
  "libm",
  "tutti-midi-set",
  "tutti-midi1",
+ "tutti-mpe",
  "tutti-ump",
  "tutti-units",
  "tutti-universal-sysex",
@@ -2409,6 +2412,9 @@ dependencies = [
 name = "tutti-midi-set"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=f971c440e8c5b229c47446e01cf4187564dc42ff#f971c440e8c5b229c47446e01cf4187564dc42ff"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "tutti-midi1"
@@ -2417,6 +2423,7 @@ source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=f971c440e8c5b22
 dependencies = [
  "bytemuck",
  "libm",
+ "serde",
  "thiserror 2.0.24",
  "tutti-midi-set",
  "tutti-music",
@@ -2433,6 +2440,17 @@ dependencies = [
  "thiserror 2.0.24",
  "tutti-audio-file",
  "tutti-buffers",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-mpe"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=f971c440e8c5b229c47446e01cf4187564dc42ff#f971c440e8c5b229c47446e01cf4187564dc42ff"
+dependencies = [
+ "thiserror 2.0.24",
+ "tutti-midi1",
+ "tutti-ump",
  "tutti-units",
 ]
 
@@ -2509,6 +2527,15 @@ dependencies = [
  "tutti-rt-lock",
  "tutti-rt-metrics",
  "tutti-rt-seqlock",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-cut"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=8c347559d3caf4e79080387f6488ad5c7ea61a35#8c347559d3caf4e79080387f6488ad5c7ea61a35"
+dependencies = [
+ "tutti-buffers",
  "tutti-units",
 ]
 
@@ -2641,6 +2668,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-nodes-instrument"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=8c347559d3caf4e79080387f6488ad5c7ea61a35#8c347559d3caf4e79080387f6488ad5c7ea61a35"
+dependencies = [
+ "arrayvec",
+ "serde",
+ "tutti-buffers",
+ "tutti-dsp-analog-filter",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-noise",
+ "tutti-dsp-oscillator",
+ "tutti-dsp-section",
+ "tutti-dsp-spatial",
+ "tutti-dsp-synthesis",
+ "tutti-general-midi",
+ "tutti-graph-node",
+ "tutti-nodes-control",
+ "tutti-nodes-cut",
+ "tutti-param",
+ "tutti-rt-metrics",
+ "tutti-ump",
+ "tutti-units",
+ "tutti-universal-sysex",
+ "tutti-voice-allocation",
+]
+
+[[package]]
 name = "tutti-nodes-metronome"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-nodes?rev=8c347559d3caf4e79080387f6488ad5c7ea61a35#8c347559d3caf4e79080387f6488ad5c7ea61a35"
@@ -2655,6 +2709,24 @@ dependencies = [
  "tutti-rt-metrics",
  "tutti-rt-seqlock",
  "tutti-timeline",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-midi"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=8c347559d3caf4e79080387f6488ad5c7ea61a35#8c347559d3caf4e79080387f6488ad5c7ea61a35"
+dependencies = [
+ "tutti-buffers",
+ "tutti-events",
+ "tutti-graph-node",
+ "tutti-midi-effects",
+ "tutti-nodes-control",
+ "tutti-param",
+ "tutti-rt-metrics",
+ "tutti-rt-seqlock",
+ "tutti-timeline",
+ "tutti-ump",
  "tutti-units",
 ]
 
@@ -2957,6 +3029,7 @@ dependencies = [
  "tutti-nodes-filter",
  "tutti-nodes-gain",
  "tutti-nodes-inlet",
+ "tutti-nodes-instrument",
  "tutti-nodes-metronome",
  "tutti-nodes-oscillator",
  "tutti-nodes-spatial",
@@ -2967,6 +3040,7 @@ dependencies = [
  "tutti-rt-metrics",
  "tutti-rt-panic",
  "tutti-timeline",
+ "tutti-ump",
  "tutti-units",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
@@ -3018,6 +3092,7 @@ source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=f971c440e8c5b22
 dependencies = [
  "bytemuck",
  "libm",
+ "serde",
  "thiserror 2.0.24",
  "tutti-midi-set",
  "tutti-midi1",
@@ -3055,6 +3130,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=f971c440e8c5b229c47446e01cf4187564dc42ff#f971c440e8c5b229c47446e01cf4187564dc42ff"
 dependencies = [
  "bytemuck",
+ "serde",
  "thiserror 2.0.24",
  "tutti-midi-derive",
  "tutti-midi-set",
@@ -3062,6 +3138,21 @@ dependencies = [
  "tutti-music",
  "tutti-ump",
  "tutti-units",
+]
+
+[[package]]
+name = "tutti-voice-allocation"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=8c347559d3caf4e79080387f6488ad5c7ea61a35#8c347559d3caf4e79080387f6488ad5c7ea61a35"
+dependencies = [
+ "serde",
+ "tutti-general-midi",
+ "tutti-midi-set",
+ "tutti-midi1",
+ "tutti-mpe",
+ "tutti-ump",
+ "tutti-units",
+ "tutti-universal-sysex",
 ]
 
 [[package]]

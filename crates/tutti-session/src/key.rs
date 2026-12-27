@@ -4,7 +4,7 @@ use std::marker::PhantomData;
 
 use tutti_param::{Controls, Param, ParamValue};
 
-use crate::patch::{ParamFinder, Source, Target};
+use crate::patch::{ParamFinder, PortChoice, Source, Target};
 
 /// What an app can use as its own id of a node: an enum, a number, a `uuid`.
 ///
@@ -92,9 +92,10 @@ impl<C, Id> Key<C, Id> {
 impl<C: Any, Id: NodeId> Key<C, Id> {
     /// Returns the audio input at `index`, to wire something to it.
     ///
-    /// The key itself stands for input 0. Ports that change the sound in place, and so are an input
-    /// and an output, come first, then the other inputs in the order that the node documents. The
-    /// inputs that move a parameter are not counted: see [`param`](Self::param).
+    /// The key itself stands for input 0, if sound is wired to it. Ports that change the sound in
+    /// place, and so are an input and an output, come first, then the other inputs in the order
+    /// that the node documents. The inputs that move a parameter are not counted: see
+    /// [`param`](Self::param).
     ///
     /// # Examples
     ///
@@ -111,13 +112,38 @@ impl<C: Any, Id: NodeId> Key<C, Id> {
     /// # let _: tutti_session::Patch = ducked;
     /// ```
     pub fn input(&self, index: usize) -> Target<Id> {
-        Target::input(self.id.clone(), index, TypeId::of::<C>())
+        let port = PortChoice::Audio(index);
+        Target::input(self.id.clone(), port, TypeId::of::<C>())
+    }
+
+    /// Returns the event input at `index`, to wire the event output of another node to it.
+    ///
+    /// Events are MIDI messages, such as the start of a note. The key itself stands for input 0 of
+    /// a wire that comes from a node without sound, such as [`notes`](crate::notes()). Ports that
+    /// change events in place, and so are an input and an output, come first.
+    ///
+    /// # Examples
+    ///
+    /// Two synthesizers play the same notes, which one hands on to the other:
+    ///
+    /// ```
+    /// use tutti_session::{Key, NoControls, wire};
+    ///
+    /// const ARPEGGIO: Key<NoControls> = Key::new(1);
+    /// const BASS: Key<NoControls> = Key::new(2);
+    ///
+    /// let same_notes = wire(ARPEGGIO, BASS.event_input(0));
+    /// # let _: tutti_session::Patch = same_notes;
+    /// ```
+    pub fn event_input(&self, index: usize) -> Target<Id> {
+        let port = PortChoice::Event(index);
+        Target::input(self.id.clone(), port, TypeId::of::<C>())
     }
 
     /// Returns the audio output at `index`, to wire it to something.
     ///
-    /// The key itself stands for output 0. Ports that change the sound in place come first, as for
-    /// [`input`](Self::input).
+    /// The key itself stands for output 0, if it is wired to an input for sound. Ports that change
+    /// the sound in place come first, as for [`input`](Self::input).
     ///
     /// # Examples
     ///
@@ -130,7 +156,17 @@ impl<C: Any, Id: NodeId> Key<C, Id> {
     /// # let _: tutti_session::Patch = second;
     /// ```
     pub fn output(&self, index: usize) -> Source<Id> {
-        Source::new(self.id.clone(), index, TypeId::of::<C>())
+        let port = PortChoice::Audio(index);
+        Source::new(self.id.clone(), port, TypeId::of::<C>())
+    }
+
+    /// Returns the event output at `index`, to wire it to the event input of another node.
+    ///
+    /// The key itself stands for output 0, unless the node has an output for sound.
+    /// Ports that change events in place come first, as for [`event_input`](Self::event_input).
+    pub fn event_output(&self, index: usize) -> Source<Id> {
+        let port = PortChoice::Event(index);
+        Source::new(self.id.clone(), port, TypeId::of::<C>())
     }
 
     /// Returns the input that moves a parameter, to wire something to it.
