@@ -7,9 +7,10 @@ use tutti_session::tutti_audio_device::TestDevice;
 use tutti_session::tutti_graph::ChannelMap;
 use tutti_session::tutti_midi_connection::InputEvent;
 use tutti_session::tutti_midi_connection::tutti_midi_os::{Arrival, Builder, Error, PortId};
-use tutti_session::tutti_ump::Message;
 use tutti_session::tutti_ump::midi1::MidiChannel;
+use tutti_session::tutti_ump::midi1::system::{Message as System, RealTime};
 use tutti_session::tutti_ump::midi2::{ChannelVoice, ControlValue};
+use tutti_session::tutti_ump::{Group, Message};
 use tutti_session::{
     Driver, IntoPatch, Key, MidiInputConfig, MidiInputControls, MidiPorts, NoControls, Patch,
     Session, Speakers, midi_input, wire,
@@ -254,10 +255,48 @@ fn too_many_messages_leave_no_note_down() {
         let pressure = ChannelVoice::ChannelPressure(ControlValue::MAX);
         keyboard.play(Message::midi2(MidiChannel::MIN, pressure));
     }
+    // The ends of the notes find no room either.
+    for note in 0..100 {
+        keyboard.play(release(note));
+    }
     assert!(studio.controls().losses().total() > 0);
     assert_eq!(studio.count_notes(), 0.0);
     keyboard.play(press(60));
     assert_eq!(studio.count_notes(), 1.0);
+}
+
+/// Plays more than the node's queue takes of what neither starts nor ends a note.
+fn fill_queue(keyboard: &Keyboard, studio: &Studio) {
+    let lost = studio.controls().losses().total();
+    for _ in 0..1_100 {
+        let pressure = ChannelVoice::ChannelPressure(ControlValue::MAX);
+        keyboard.play(Message::midi2(MidiChannel::MIN, pressure));
+    }
+    assert!(studio.controls().losses().total() > lost);
+}
+
+#[test]
+fn only_a_lost_message_that_would_have_ended_a_note_ends_it() {
+    let keyboard = Keyboard::default();
+    let ports = keyboard.open();
+    let mut studio = Studio::new();
+    studio.patch(&ports, MidiInputConfig::default());
+    studio.render(3);
+    keyboard.play(press(60));
+    fill_queue(&keyboard, &studio);
+    let lost = studio.controls().losses().total();
+    keyboard.play(Message::System(
+        Group::MIN,
+        System::RealTime(RealTime::TimingClock),
+    ));
+    assert_eq!(studio.controls().losses().total(), lost + 1);
+    assert_eq!(studio.count_notes(), 1.0);
+
+    fill_queue(&keyboard, &studio);
+    let lost = studio.controls().losses().total();
+    keyboard.play(release(60));
+    assert_eq!(studio.controls().losses().total(), lost + 1);
+    assert_eq!(studio.count_notes(), 0.0);
 }
 
 #[test]

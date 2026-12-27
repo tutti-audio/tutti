@@ -241,7 +241,7 @@ impl MessageReceiver {
         // The message can start one more note, which has to end too.
         let needed = self.count_releases() + 2;
         let Some(frame) = frame.filter(|_| self.writer.remaining_capacity() >= needed) else {
-            self.lose(port, Losses::lost(1));
+            self.refuse(port, packet);
             return;
         };
         let frame = frame.max(self.last_frame);
@@ -255,6 +255,21 @@ impl MessageReceiver {
         }
     }
 
+    /// Counts a message of the port that the queue does not take, and lets the port's notes go if
+    /// it would have ended one or lifted a pedal.
+    fn refuse(&mut self, port: PortId, packet: Ump) {
+        self.lost += Losses::lost(1);
+        let mut notes = self.notes.iter_mut();
+        let is_pending = notes.find(|(id, _)| *id == port).is_some_and(|(_, notes)| {
+            // Refused, so that the record counts what it would have ended.
+            let _ = notes.send(packet, |_| false);
+            notes.pending() != 0
+        });
+        if is_pending {
+            self.release_notes(port);
+        }
+    }
+
     fn count_releases(&self) -> usize {
         self.notes
             .iter()
@@ -262,7 +277,7 @@ impl MessageReceiver {
             .sum()
     }
 
-    /// Counts messages of the port that were lost. One can have been the end of a note.
+    /// Counts messages of the port that were lost unseen. One can have been the end of a note.
     fn lose(&mut self, port: PortId, losses: Losses) {
         self.lost += losses;
         self.release_notes(port);
