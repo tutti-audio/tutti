@@ -317,10 +317,16 @@ impl ClipReader {
 
     /// Makes the next [`read`](Self::read) happen at `now` if the node has missed frames since the
     /// last call. After this, the next miss wakes the tick of the thread that reads.
+    ///
+    /// Does nothing for a clip that has failed. Its node is silent in every block, and a retry
+    /// is what gets it read again.
     fn take_missed(&mut self, now: Instant) {
         let Some(missed) = &mut self.missed else {
             return;
         };
+        if self.has_failed {
+            return;
+        }
         // No task has to be woken: a notification unparks the thread of the tick by itself, while
         // a future is pending. So it is asked until one is.
         let mut cx = Context::from_waker(Waker::noop());
@@ -649,6 +655,7 @@ mod tests {
     use tutti_audio_device::SilentDevice;
     use tutti_buffers::{AudioBuf, BufferError, ChannelCount};
     use tutti_graph::RenderConfig;
+    use tutti_nodes_clip::tutti_rt_notify::Notifier;
     use tutti_nodes_clip::{
         ClipValue, SampleLayout, StreamCapacity, StreamedClip, TransportPublisher,
     };
@@ -796,6 +803,41 @@ mod tests {
         assert_eq!(read_after(0), None);
         // The second read of the source fails.
         assert!(matches!(read_after(1), Some(StreamError::Read(_))));
+    }
+
+    /// Returns a clip reader whose node is stood in for by the returned notifier.
+    fn listening_clip(
+        transport: &TransportPublisher,
+        notifiers: &Notifiers,
+    ) -> (impl Sized, ClipReader, Notifier) {
+        let (node, mut clip) = clip_reader(sound().0, transport, Arc::default());
+        let (notifier, listener) = notifiers.notifier();
+        clip.missed = Some(listener);
+        (node, clip, notifier)
+    }
+
+    /// The node of a failed clip is silent in every block, and says so in every block.
+    #[test]
+    fn a_failed_clip_is_not_read_early_until_it_is_retried() {
+        let transport = playing_transport();
+        let (notifiers, _tick) = Notifiers::new();
+        let (_node, mut clip, notifier) = listening_clip(&transport, &notifiers);
+        let now = Instant::now();
+        clip.fail(StreamError::NoThread);
+        clip.next_read = now + READY_INTERVAL;
+        for _ in 0..3 {
+            notifier.notify();
+            clip.take_missed(now);
+        }
+        assert_eq!(clip.next_read, now + READY_INTERVAL);
+
+        clip.status.lock().must_retry = true;
+        clip.look_again(now);
+        assert_eq!(clip.next_read, now);
+        clip.next_read = now + READY_INTERVAL;
+        notifier.notify();
+        clip.take_missed(now);
+        assert_eq!(clip.next_read, now);
     }
 
     #[test]
