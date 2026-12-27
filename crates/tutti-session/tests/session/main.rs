@@ -3,6 +3,8 @@
 mod applied;
 mod clip;
 mod controls;
+#[cfg(feature = "export")]
+mod export;
 mod feedback;
 mod input;
 mod load;

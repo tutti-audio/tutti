@@ -2191,11 +2191,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-export"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-export?rev=83457a08b2cc4ef23344f8260d86f06f48a4866f#83457a08b2cc4ef23344f8260d86f06f48a4866f"
+dependencies = [
+ "rubato",
+ "serde",
+ "thiserror 2.0.24",
+ "tutti-aiff",
+ "tutti-buffers",
+ "tutti-dsp-dynamics",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-quantization",
+ "tutti-dsp-spatial",
+ "tutti-flac",
+ "tutti-mp3",
+ "tutti-units",
+ "tutti-vorbis",
+ "tutti-wav",
+]
+
+[[package]]
 name = "tutti-flac"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=0d07e7d101bc06aefd5004f735cd919679d6a467#0d07e7d101bc06aefd5004f735cd919679d6a467"
 dependencies = [
  "md-5",
+ "serde",
  "thiserror 2.0.24",
  "tutti-audio-file",
  "tutti-buffers",
@@ -2407,6 +2429,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=0d07e7d101bc06aefd5004f735cd919679d6a467#0d07e7d101bc06aefd5004f735cd919679d6a467"
 dependencies = [
  "libm",
+ "serde",
  "thiserror 2.0.24",
  "tutti-audio-file",
  "tutti-buffers",
@@ -2926,6 +2949,7 @@ dependencies = [
  "tutti-buffers",
  "tutti-cpal",
  "tutti-dsp-interpolation",
+ "tutti-export",
  "tutti-graph",
  "tutti-nodes-clip",
  "tutti-nodes-control",
@@ -3046,6 +3070,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=0d07e7d101bc06aefd5004f735cd919679d6a467#0d07e7d101bc06aefd5004f735cd919679d6a467"
 dependencies = [
  "libm",
+ "serde",
  "thiserror 2.0.24",
  "tutti-audio-file",
  "tutti-buffers",

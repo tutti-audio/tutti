@@ -17,13 +17,15 @@ workspace = true
 [features]
 # The sound cards of the system: `Session::start`. On Linux it needs the ALSA headers (`libasound2-dev`).
 cpal = ["dep:tutti-cpal"]
+# Writing a song to a file: `Offline::export`.
+export = ["dep:tutti-export"]
 # The sound systems of Linux desktops, which come before ALSA where they run. PipeWire needs its
 # headers and libclang to build, beside those of ALSA (`libpipewire-0.3-dev`, `libclang-dev`).
 pipewire = ["cpal", "tutti-cpal/pipewire"]
 pulseaudio = ["cpal", "tutti-cpal/pulseaudio"]
 # `Serialize` and `Deserialize` for the saved values and `OutputConfig`, and for the types of these
 # crates.
-serde = ["dep:serde", "tutti-audio-device/serde", "tutti-param/serde", "tutti-timeline/serde"]
+serde = ["dep:serde", "tutti-audio-device/serde", "tutti-export?/serde", "tutti-param/serde", "tutti-timeline/serde"]
 # Reading sound files of these formats.
 wav = ["tutti-nodes-stream/wav"]
 aiff = ["tutti-nodes-stream/aiff"]
@@ -42,6 +44,8 @@ tutti-audio-device = { workspace = true }
 tutti-buffers = { workspace = true }
 # The sound cards of the system.
 tutti-cpal = { workspace = true, optional = true }
+# The encoders of the files, and the conversion to their channels, rate and samples.
+tutti-export = { workspace = true, optional = true }
 # The running graph: `Graph`, `Renderer`, and the nodes and wires a patch is made of.
 tutti-graph = { workspace = true }
 # `Clip`, which plays recorded sound at a place in the song. `fft` is for clips that keep their
