@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use tutti_session::tutti_buffers::AudioBuf;
 use tutti_session::tutti_graph::{SampleRate, Samples};
-use tutti_session::tutti_nodes_clip::ClipError;
+use tutti_session::tutti_nodes_clip::{ClipError, ClipInterpolation};
 use tutti_session::tutti_nodes_stream::MemorySource;
 use tutti_session::tutti_timeline::{At, SecondsPerBeat, Segment, TimeMap};
 use tutti_session::{
@@ -200,4 +200,28 @@ fn what_cannot_be_read_is_counted() {
     let clip = session.controls(CLIP).unwrap();
     assert!(matches!(clip.now().state(), ClipState::Failed(_)));
     assert_ne!(clip.now().losses(), Losses::ZERO);
+}
+
+#[test]
+fn another_gain_does_not_start_a_clip_again() {
+    let render_with = |change: fn(ClipConfig) -> ClipConfig| {
+        let sound = Sound::from(tone());
+        let (session, mut offline) = Session::builder().offline().unwrap();
+        let config = at_speed(&sound, 1.3, ClipPitch::Kept);
+        session.patch(song(config.clone())).unwrap();
+        play(&session, &mut offline);
+        render(&mut offline, BEAT);
+        session.patch(song(change(config))).unwrap();
+        render(&mut offline, BEAT)
+    };
+    let unchanged = render_with(|config| config);
+    let same = render_with(|config| config.interpolation(ClipInterpolation::Sinc));
+    assert!(same == unchanged, "the interpolation is not used");
+    let quieter = render_with(|config| config.gain(Gain::new(0.5)));
+    // The old gain fades out first.
+    let pairs = unchanged.iter().zip(&quieter).skip(2_000);
+    let first_other = pairs
+        .map(|(a, b)| (a / 2.0 - b).abs())
+        .position(|error| error > 1e-5);
+    assert_eq!(first_other, None);
 }
