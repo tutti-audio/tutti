@@ -715,6 +715,70 @@ fn a_stop_takes_the_room_of_what_it_takes_back() {
         .unwrap();
 }
 
+/// Of two tempos the app gave, the one given last is the app's, also while the other one still
+/// waits for its beat.
+#[test]
+fn the_tempo_given_last_is_given_back() {
+    let later = At::Beat(Beat::new(16.0));
+    for (first, second, expected) in [
+        ((60.0, later), (90.0, At::NextBlock), 90.0),
+        ((90.0, At::NextBlock), (60.0, later), 60.0),
+    ] {
+        for is_rendered_between in [true, false] {
+            let mut studio = Studio::new();
+            let transport = studio.transport();
+            for (tempo, at) in [first, second] {
+                transport.set_tempo(constant_tempo(tempo), at).unwrap();
+            }
+            if is_rendered_between {
+                studio.run(5 * TICK, None);
+            }
+            let device = studio.follow_clock();
+            drop(device);
+            studio.run(10 * TICK, None);
+            assert_eq!(studio.position().tempo.get(), expected);
+        }
+    }
+}
+
+#[test]
+fn the_loop_given_last_is_given_back() {
+    let later = At::Beat(Beat::new(16.0));
+    for (first, second, expected) in [
+        ((one_beat_loop(), later), (None, At::NextBlock), false),
+        ((None, At::NextBlock), (one_beat_loop(), later), true),
+    ] {
+        let mut studio = Studio::new();
+        let transport = studio.transport();
+        transport.play(At::NextBlock).unwrap();
+        for (region, at) in [first, second] {
+            transport.set_loop(region, at).unwrap();
+        }
+        studio.run(5 * TICK, None);
+        let device = studio.follow_clock();
+        drop(device);
+        assert_eq!(is_in_a_loop_of_one_beat(&mut studio), expected);
+    }
+}
+
+/// A tempo given first, for a beat that has passed, is in force, and so it is the app's.
+#[test]
+fn a_tempo_that_took_effect_at_its_beat_is_given_back() {
+    let mut studio = Studio::new();
+    let transport = studio.transport();
+    let at = At::Beat(Beat::new(0.5));
+    transport.set_tempo(constant_tempo(60.0), at).unwrap();
+    transport
+        .set_tempo(constant_tempo(90.0), At::NextBlock)
+        .unwrap();
+    transport.play(At::NextBlock).unwrap();
+    studio.run_until(None, |studio| studio.position().tempo.get() == 60.0);
+    let device = studio.follow_clock();
+    drop(device);
+    studio.run(10 * TICK, None);
+    assert_eq!(studio.position().tempo.get(), 60.0);
+}
+
 #[test]
 fn a_silent_device_stops_the_transport_after_the_freewheel() {
     let mut studio = Studio::new();

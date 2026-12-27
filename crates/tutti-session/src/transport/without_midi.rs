@@ -42,6 +42,8 @@ impl SessionTransport {
 impl TransportState {
     pub(super) fn retry_restore(&mut self) {}
 
+    pub(super) fn app_queued(&mut self, _: CommandId, _: &Command) {}
+
     pub(super) fn take_back_moves(&mut self, _: &Command) {}
 
     pub(super) fn forget_command(&mut self, _: CommandId) {}

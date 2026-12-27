@@ -125,9 +125,9 @@ impl TransportControls {
     /// [`set_tempo`](Self::set_tempo) with MIDI Clock. A play arms again after a stop: the song
     /// starts when the device next does, or at once if it is playing.
     ///
-    /// The tempo and the loop are kept, and given back when the following ends. A play, seek,
-    /// tempo or loop that waits at the `follow` ends as `LeftToDevice`, and its tempo or loop is
-    /// kept too.
+    /// The newest tempo and loop that the app gave are kept, and come back when the following
+    /// ends. They come back at once, also one that still waited for its beat. A play, seek, tempo
+    /// or loop that waits at the `follow` ends as `LeftToDevice`.
     ///
     /// With MIDI Time Code, a tempo map says which beat a time of the device is. So
     /// [`set_tempo`](Self::set_tempo) is heard. It takes effect at the next block whatever its

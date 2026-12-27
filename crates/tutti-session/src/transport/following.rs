@@ -31,6 +31,9 @@ pub(super) struct DeviceFollowing {
     /// The commands that may still wait and that the session queued for a follower, or to give
     /// back what a follower took.
     follower_commands: BTreeSet<CommandId>,
+    /// The newest tempo map and the newest loop that the app queued.
+    app_tempo: Option<CommandId>,
+    app_loop: Option<CommandId>,
     /// The commands that give the app its tempo map and loop back, while the queue has no room
     /// for them.
     restore: Vec<Command>,
@@ -43,6 +46,8 @@ impl DeviceFollowing {
             follow_count: 0,
             is_offline: mode == RenderMode::Offline,
             follower_commands: BTreeSet::new(),
+            app_tempo: None,
+            app_loop: None,
             restore: Vec::new(),
         }
     }
@@ -259,9 +264,13 @@ impl TransportState {
             }
         };
         for command in following.restore.drain(..) {
-            keep(&mut app, command);
+            match command {
+                Command::Tempo { map, .. } => app.tempo_map = map,
+                Command::Loop { region, .. } => app.loop_region = region,
+                _ => {}
+            }
         }
-        let follower_commands = &mut following.follower_commands;
+        let follower_commands = &following.follower_commands;
         let waiting = &mut self.waiting_commands;
         let cancelled = self
             .transport
@@ -273,13 +282,21 @@ impl TransportState {
                 _ => false,
             });
         let mut left = Vec::new();
-        // In the order given, so that the newest tempo and loop are the ones that stay.
         for cancelled in cancelled {
-            follower_commands.remove(&cancelled.id);
-            if let Some(change) = waiting.remove(&cancelled.id) {
-                keep(&mut app, cancelled.command);
-                left.push(change);
+            let id = cancelled.id;
+            following.follower_commands.remove(&id);
+            let change = waiting.remove(&id);
+            // A command of the app counts if no other of its kind was given after it: an older
+            // one that waited for a later beat does not undo what the app gave since.
+            let is_newest = |newest| change.is_some() && newest == Some(id);
+            match cancelled.command {
+                Command::Tempo { map, .. } if is_newest(following.app_tempo) => app.tempo_map = map,
+                Command::Loop { region, .. } if is_newest(following.app_loop) => {
+                    app.loop_region = region;
+                }
+                _ => {}
             }
+            left.extend(change);
         }
         (app, left)
     }
@@ -366,6 +383,20 @@ impl TransportState {
         );
     }
 
+    /// Records a tempo map or a loop of the app that was queued.
+    pub(super) fn app_queued(&mut self, id: CommandId, command: &Command) {
+        let following = &mut self.following;
+        match command {
+            Command::Tempo { .. } => {
+                following.app_tempo = Some(id);
+            }
+            Command::Loop { .. } => {
+                following.app_loop = Some(id);
+            }
+            _ => {}
+        }
+    }
+
     /// Forgets a command that does not wait any more.
     pub(super) fn forget_command(&mut self, id: CommandId) {
         self.following.follower_commands.remove(&id);
@@ -383,14 +414,5 @@ impl TransportState {
             }
         }
         has_commands
-    }
-}
-
-/// Puts what `command` says of the tempo map or the loop into `app`.
-fn keep(app: &mut AppTransport, command: Command) {
-    match command {
-        Command::Tempo { map, .. } => app.tempo_map = map,
-        Command::Loop { region, .. } => app.loop_region = region,
-        _ => {}
     }
 }
