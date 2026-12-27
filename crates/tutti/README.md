@@ -59,6 +59,8 @@ tutti = { git = "https://github.com/tutti-audio/tutti" }
 
 * `cpal`, on by default: playing on a sound card.
 * `nodes`, on by default: the oscillators, filters and effects in `tutti::nodes`.
+* `pipewire`, `pulseaudio`: on Linux, playing through PipeWire or PulseAudio where it runs. Without
+  them, the sound goes through ALSA. PipeWire needs `libpipewire-0.3-dev` and `libclang-dev` to build.
 * `serde`: saving and loading with [serde](https://serde.rs).
 
 ## More

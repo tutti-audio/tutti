@@ -151,7 +151,9 @@
 //!   [`SessionBuilder::output_devices`] gives.
 //! * `serde`: saving and loading of [`Values`], [`OutputConfig`] and [`InputConfig`], and of the
 //!   types of `tutti-audio-device`, `tutti-param` and `tutti-timeline`.
-//!
+//! * `pipewire`, `pulseaudio`: on Linux, a session plays through PipeWire or PulseAudio where it
+//!   runs, and through ALSA elsewhere. With both features, PipeWire comes first. They turn on
+//!   `cpal`. PipeWire needs its headers and libclang to build.
 //! * `wasm-bindgen`: playing in a web page, together with `cpal`.
 //!
 //! It needs `std`.

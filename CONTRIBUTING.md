@@ -24,6 +24,9 @@ cargo deny check
 ci/check-revisions.sh Cargo.lock
 ```
 
+On Linux, `--all-features` needs the headers of ALSA and PipeWire, and libclang: `libasound2-dev`,
+`libpipewire-0.3-dev` and `libclang-dev` on Debian and Ubuntu.
+
 ## The rules
 
 [`CLAUDE.md`](CLAUDE.md) holds the rules every change follows, and

@@ -22,8 +22,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup show
-      # The headers of the sound card, for cpal.
-      - run: sudo apt-get update && sudo apt-get install --yes libasound2-dev
+      # The headers of all sound systems, for cpal.
+      - run: sudo apt-get update && sudo apt-get install --yes libasound2-dev libpipewire-0.3-dev libclang-dev
       - run: cargo fmt --all --check
       - run: ci/check-revisions.sh Cargo.lock
       - run: ci/check-revisions-test.sh

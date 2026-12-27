@@ -19,6 +19,10 @@ workspace = true
 default = ["cpal", "nodes"]
 # Playing on a sound card. On Linux it needs the ALSA headers (`libasound2-dev`).
 cpal = ["tutti-session/cpal"]
+# The sound systems of Linux desktops, which come before ALSA where they run. PipeWire needs its
+# headers and libclang to build, beside those of ALSA (`libpipewire-0.3-dev`, `libclang-dev`).
+pipewire = ["cpal", "tutti-session/pipewire"]
+pulseaudio = ["cpal", "tutti-session/pulseaudio"]
 # The nodes that make and change sound: oscillators, filters, effects.
 nodes = [
     "dep:tutti-nodes-convolution",

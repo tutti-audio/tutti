@@ -45,6 +45,8 @@
 //! * `cpal`, on by default: playing on a sound card. On Linux it needs the ALSA headers
 //!   (`libasound2-dev` on Debian and Ubuntu).
 //! * `nodes`, on by default: the module `nodes`.
+//! * `pipewire`, `pulseaudio`: on Linux, playing through PipeWire or PulseAudio where it runs, and
+//!   through ALSA elsewhere. PipeWire needs `libpipewire-0.3-dev` and `libclang-dev` to build.
 //! * `serde`: saving and loading with serde, for the types of all these crates.
 //! * `wasm-bindgen`: playing in a web page, together with `cpal`. See [`session`].
 #![forbid(unsafe_code)]
