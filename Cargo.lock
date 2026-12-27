@@ -3228,7 +3228,6 @@ dependencies = [
  "tutti-rt-metrics",
  "tutti-rt-notify",
  "tutti-rt-panic",
- "tutti-sync",
  "tutti-sync-midi",
  "tutti-timeline",
  "tutti-ump",

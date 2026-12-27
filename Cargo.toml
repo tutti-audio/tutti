@@ -64,7 +64,6 @@ tutti-rt-lock = { git = "https://github.com/tutti-audio/tutti-rt", rev = "381ce3
 tutti-rt-metrics = { git = "https://github.com/tutti-audio/tutti-rt", rev = "381ce3aa80b1306392c83a32bef2dd321cf5fa4c", version = "0.1.0" }
 tutti-rt-notify = { git = "https://github.com/tutti-audio/tutti-rt", rev = "381ce3aa80b1306392c83a32bef2dd321cf5fa4c", version = "0.1.0" }
 tutti-rt-panic = { git = "https://github.com/tutti-audio/tutti-rt", rev = "381ce3aa80b1306392c83a32bef2dd321cf5fa4c", version = "0.1.0" }
-tutti-sync = { git = "https://github.com/tutti-audio/tutti-sync", rev = "db8455d6b9030d51ef3b4963666f2e9aba833dd0", version = "0.1.0" }
 tutti-sync-midi = { git = "https://github.com/tutti-audio/tutti-sync", rev = "db8455d6b9030d51ef3b4963666f2e9aba833dd0", version = "0.1.0" }
 tutti-timeline = { git = "https://github.com/tutti-audio/tutti-timeline", rev = "b467749c98651f5a28d431a321d4008d92b3b9dd", version = "0.1.0" }
 tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "6fd166b818c929f5840fb7d1404329d1b4075a0b", version = "0.1.0" }

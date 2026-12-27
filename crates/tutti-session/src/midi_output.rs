@@ -460,7 +460,7 @@ impl MessageSender {
     fn release_all(&mut self) {
         let time = self.next_time(None);
         let mut result = Ok(());
-        self.notes.for_each_release(|packet| {
+        self.notes.release(|packet| {
             if result.is_ok() {
                 result = send(self.connection.as_deref(), time, packet);
             }
@@ -468,9 +468,6 @@ impl MessageSender {
         });
         self.must_release = result.is_err();
         self.can_release_later = matches!(result, Err(TrySendError::Full(())));
-        if result.is_ok() {
-            self.notes = Record::new(MAX_NOTES);
-        }
     }
 
     /// Takes the connection out, and keeps its losses.

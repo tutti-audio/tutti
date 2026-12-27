@@ -1388,3 +1388,32 @@ fn what_to_follow_can_be_saved() {
         assert_eq!(loaded, config);
     }
 }
+
+/// The saved form of what to follow, which an app has in its files.
+#[cfg(feature = "serde")]
+#[test]
+fn what_to_follow_is_saved_as_before() {
+    let start = Labels {
+        hours: 1,
+        minutes: 2,
+        seconds: 3,
+        frames: 4,
+    };
+    let time_code = FollowConfig::time_code(port(1).identity, start);
+    let mut clock = FollowConfig::midi_clock(port(2).identity);
+    clock.settings.freewheel = Freewheel::Unlimited;
+    let time_code_saved = concat!(
+        r#"{"port":{"Other":"keyboard 1"},"#,
+        r#""source":{"TimeCode":{"start":{"hours":1,"minutes":2,"seconds":3,"frames":4}}},"#,
+        r#""settings":{"offset":0.0,"freewheel":{"For":0.25}}}"#,
+    );
+    let clock_saved = concat!(
+        r#"{"port":{"Other":"keyboard 2"},"source":"MidiClock","#,
+        r#""settings":{"offset":0.0,"freewheel":"Unlimited"}}"#,
+    );
+    for (config, saved) in [(time_code, time_code_saved), (clock, clock_saved)] {
+        assert_eq!(serde_json::to_string(&config).unwrap(), saved);
+        let loaded: FollowConfig = serde_json::from_str(saved).unwrap();
+        assert_eq!(loaded, config);
+    }
+}

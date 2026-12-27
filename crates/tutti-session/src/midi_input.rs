@@ -256,14 +256,10 @@ impl MessageReceiver {
     }
 
     fn count_releases(&self) -> usize {
-        let mut count = 0;
-        for (_, notes) in &self.notes {
-            notes.for_each_release(|_| {
-                count += 1;
-                true
-            });
-        }
-        count
+        self.notes
+            .iter()
+            .map(|(_, notes)| notes.release_count())
+            .sum()
     }
 
     /// Counts messages of the port that were lost. One can have been the end of a note.
@@ -277,8 +273,7 @@ impl MessageReceiver {
         let mut notes = self.notes.iter_mut();
         if let Some((_, notes)) = notes.find(|(id, _)| *id == port) {
             // It fails only if the node is gone, which ends the notes too.
-            notes.for_each_release(|packet| self.writer.push(frame, packet).is_ok());
-            *notes = Record::new(MAX_NOTES);
+            notes.release(|packet| self.writer.push(frame, packet).is_ok());
         }
     }
 
