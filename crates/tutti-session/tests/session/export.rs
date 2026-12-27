@@ -185,11 +185,11 @@ fn a_clip_that_keeps_its_pitch_is_ready_on_the_first_beat() {
     assert_same(&exported, &played);
 }
 
-/// A beat of sound, and its echoes. The first is as loud, and then each is half as loud as the one
-/// before.
-fn echo_song() -> impl IntoPatch<u32> {
+/// A beat of sound, and its echoes, this many frames apart. The first is as loud, and then each is
+/// half as loud as the one before.
+fn echo_song(delay: usize) -> impl IntoPatch<u32> {
     const HALF: Key<GainControls> = Key::new(4);
-    let echo = FeedbackConfig::new(ChannelMap::MONO).delay(Samples::new(BEAT));
+    let echo = FeedbackConfig::new(ChannelMap::MONO).delay(Samples::new(delay));
     let loud = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5; BEAT]);
     (
         clip(CLIP, ClipConfig::new(Sound::from(loud), Beat::ZERO)),
@@ -210,7 +210,7 @@ fn echo_song() -> impl IntoPatch<u32> {
 #[test]
 fn the_tail_is_what_rings_on() {
     let end = |tail| {
-        let (_session, offline) = offline(echo_song());
+        let (_session, offline) = offline(echo_song(BEAT));
         export_samples(offline, beats(0.0, 1.0).tail(tail))
     };
     assert_eq!(end(ExportTail::Cut).len(), BEAT);
@@ -227,6 +227,21 @@ fn the_tail_is_what_rings_on() {
     let max_length = Seconds::new(0.75);
     let cut = end(ExportTail::UntilQuiet { below, max_length });
     assert_eq!(cut.len(), BEAT + 36_000);
+}
+
+#[test]
+fn a_tail_until_quiet_ends_after_two_seconds_of_silence() {
+    let tail = ExportTail::UntilQuiet {
+        // Only the first echo is louder.
+        below: Db::new(-9.0),
+        max_length: Seconds::new(30.0),
+    };
+    // A silence of 95000 frames before the echo, which is under two seconds, and one of 97000.
+    for (silence, length) in [(95_000, 2 * BEAT + 95_000), (97_000, BEAT)] {
+        let (_session, offline) = offline(echo_song(BEAT + silence));
+        let file = export_samples(offline, beats(0.0, 1.0).tail(tail));
+        assert_eq!(file.len(), length, "{silence} frames of silence");
+    }
 }
 
 #[test]
