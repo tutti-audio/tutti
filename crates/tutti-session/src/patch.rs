@@ -3,7 +3,8 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use tutti_graph::{AddError, Declaration, Graph, Node, NodeKey, PrepareError};
+use tutti_graph::{AddError, Declaration, Graph, Node, NodeKey, PrepareError, RenderConfig};
+use tutti_nodes_clip::{ClipError, PublishedTransport};
 use tutti_param::{Controls, Param, ParamCell, ParamList, ParamValue};
 
 use crate::controls::AnyControls;
@@ -26,10 +27,10 @@ pub struct Patch<Id = u32> {
 
 pub(crate) struct PatchNode<Id> {
     pub(crate) id: Id,
-    /// Leaves with the node that is built from them.
+    /// Leaves with the node that gets them.
     pub(crate) settings: Option<Box<dyn AnySettings>>,
-    /// Takes the settings above.
-    pub(crate) build: BuildNode,
+    /// Takes the settings above. It is called only if they are not those of the running node.
+    pub(crate) plan: PlanNode,
 }
 
 pub(crate) struct PatchWire<Id> {
@@ -37,16 +38,74 @@ pub(crate) struct PatchWire<Id> {
     pub(crate) to: Target<Id>,
 }
 
+/// The settings of a [`node`], with the types of its controls and of `build`, so that another node
+/// with equal settings is not taken for this one.
+type NodeSettings<S, C, F> = (S, PhantomData<fn() -> (C, F)>);
+
+type PlanNode = Box<
+    dyn Fn(
+            &dyn AnySettings,
+            Option<RunningNode<'_>>,
+            &NodeContext,
+        ) -> Result<PlannedNode, ClipError>
+        + Send,
+>;
+
+/// What a session gives the nodes that it makes itself.
+pub(crate) struct NodeContext {
+    pub(crate) config: RenderConfig,
+    pub(crate) transport: PublishedTransport,
+}
+
+/// The node that runs under the id of a node in a patch.
+pub(crate) struct RunningNode<'a> {
+    pub(crate) settings: &'a dyn AnySettings,
+    pub(crate) controls: &'a dyn AnyControls,
+}
+
+impl<'a> RunningNode<'a> {
+    /// Returns the settings and the controls, if they have these types.
+    pub(crate) fn downcast<S: Any, C: Any>(self) -> Option<(&'a S, &'a C)> {
+        let (settings, controls): (&dyn Any, &dyn Any) = (self.settings, self.controls);
+        settings.downcast_ref().zip(controls.downcast_ref())
+    }
+}
+
+/// What becomes of a node in a patch.
+pub(crate) enum PlannedNode {
+    New(BuiltNode),
+    /// The running node stays. The function gives it the settings, once the patch is accepted.
+    Kept(ChangeNode),
+}
+
+pub(crate) type ChangeNode = Box<dyn FnOnce()>;
+
 /// A node that is built and not yet in the graph.
 pub(crate) struct BuiltNode {
     pub(crate) controls: Arc<dyn AnyControls>,
     pub(crate) add_to_graph: AddToGraph,
 }
 
-type BuildNode = Box<dyn Fn(&dyn AnySettings) -> BuiltNode + Send>;
-
 pub(crate) type AddToGraph =
     Box<dyn FnOnce(&mut Graph<f32>, NodeKey) -> Result<Declaration, PrepareError>>;
+
+impl BuiltNode {
+    pub(crate) fn new<N, C>(node: N, controls: C) -> Self
+    where
+        N: Node<f32> + 'static,
+        C: Controls + Any + Send + Sync,
+    {
+        Self {
+            controls: Arc::new(controls),
+            add_to_graph: Box::new(move |graph, key| {
+                graph.add(key, node).map_err(|error| match error {
+                    AddError::Prepare(error, _) => error,
+                    error => unreachable!("the key is new: {error}"),
+                })
+            }),
+        }
+    }
+}
 
 /// Describes a node: `build` makes it, and its controls, from `settings`.
 ///
@@ -116,34 +175,14 @@ where
             "`build` uses a variable from around it: put it into the settings, which are compared"
         );
     }
-    // With the types of the controls and of `build`, so that another node with equal settings is not
-    // taken for this one.
     let settings = (settings, PhantomData::<fn() -> (C, F)>);
-    let build = Box::new(move |settings: &dyn AnySettings| {
-        let settings: &dyn Any = settings;
-        let settings = settings.downcast_ref::<(S, PhantomData<fn() -> (C, F)>)>();
-        let Some((settings, _)) = settings else {
-            unreachable!("the settings are those of this node")
-        };
+    let plan = move |(settings, _): &NodeSettings<S, C, F>,
+                     _: Option<RunningNode<'_>>,
+                     _: &NodeContext| {
         let (node, controls) = build(settings);
-        BuiltNode {
-            controls: Arc::new(controls),
-            add_to_graph: Box::new(move |graph, key| {
-                graph.add(key, node).map_err(|error| match error {
-                    AddError::Prepare(error, _) => error,
-                    error => unreachable!("the key is new: {error}"),
-                })
-            }),
-        }
-    });
-    Patch {
-        nodes: vec![PatchNode {
-            id: key.id().clone(),
-            settings: Some(Box::new(settings)),
-            build,
-        }],
-        ..Patch::new()
-    }
+        Ok(PlannedNode::New(BuiltNode::new(node, controls)))
+    };
+    Patch::with_node(key.id().clone(), settings, plan)
 }
 
 /// A part of the settings of a [`node`] that is not compared: every value of it equals every other.
@@ -365,6 +404,35 @@ impl<Id> Patch<Id> {
             nodes: Vec::new(),
             wires: Vec::new(),
             values: Vec::new(),
+        }
+    }
+
+    /// Creates a patch with one node, of which `plan` says what becomes of it.
+    pub(crate) fn with_node<S, F>(id: Id, settings: S, plan: F) -> Self
+    where
+        S: PartialEq + Send + 'static,
+        F: Fn(&S, Option<RunningNode<'_>>, &NodeContext) -> Result<PlannedNode, ClipError>
+            + Send
+            + 'static,
+    {
+        let plan = move |settings: &dyn AnySettings,
+                         running: Option<RunningNode<'_>>,
+                         context: &NodeContext| {
+            let settings: &dyn Any = settings;
+            let settings = settings.downcast_ref();
+            plan(
+                settings.expect("the settings are those of this node"),
+                running,
+                context,
+            )
+        };
+        Self {
+            nodes: vec![PatchNode {
+                id,
+                settings: Some(Box::new(settings)),
+                plan: Box::new(plan),
+            }],
+            ..Self::new()
         }
     }
 }

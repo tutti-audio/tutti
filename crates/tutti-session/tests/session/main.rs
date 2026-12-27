@@ -1,6 +1,7 @@
 //! The session through its public API, rendered offline and on a sound card for tests.
 
 mod applied;
+mod clip;
 mod controls;
 mod input;
 mod load;

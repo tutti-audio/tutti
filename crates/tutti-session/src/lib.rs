@@ -99,6 +99,8 @@
 //!
 //! * [`Session::patch`] takes the whole description, and refuses one that does not fit together.
 //! * [`node`] and [`wire`] are its parts. [`Key`] names a node, and [`Speakers`] is where it ends.
+//! * [`clip`] is a node that plays recorded sound at a place in the song. [`Session::load`] reads
+//!   the sound from a file.
 //! * [`Uncompared`] is for a setting that cannot be compared.
 //!
 //! To change and save it:
@@ -163,6 +165,7 @@
 
 mod applied;
 mod builder;
+mod clip;
 mod completion;
 mod controls;
 mod driver;
@@ -197,6 +200,7 @@ struct ReadmeDoctests;
 pub use applied::{Applied, ApplyError, ChangeResult, Patched};
 pub use builder::SessionBuilder;
 pub use builder::StartError;
+pub use clip::{ClipConfig, ClipControls, clip};
 pub use controls::{CurrentControls, NodeControls};
 pub use driver::Driver;
 pub use events::Events;
@@ -216,6 +220,7 @@ pub use tutti_buffers;
 #[cfg(feature = "cpal")]
 pub use tutti_cpal;
 pub use tutti_graph;
+pub use tutti_nodes_clip;
 pub use tutti_nodes_control::TransportSource;
 pub use tutti_nodes_stream;
 pub use tutti_param;

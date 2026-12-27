@@ -7,7 +7,7 @@ use std::time::Duration;
 use tutti_audio_device::OutputClock;
 use tutti_audio_device::web_time::Instant;
 use tutti_graph::{RenderConfig, Samples};
-use tutti_nodes_control::{TransportPublisher, TransportSource};
+use tutti_nodes_control::{PublishedTransport, TransportPublisher, TransportSource};
 use tutti_rt_lock::Mutex;
 use tutti_timeline::tutti_music::MeterMap;
 use tutti_timeline::tutti_tempo::TempoMap;
@@ -414,6 +414,11 @@ impl SessionTransport {
                 is_closed: false,
             }),
         }
+    }
+
+    /// Returns what a clip follows.
+    pub(crate) fn published(&self) -> PublishedTransport {
+        self.state.lock().transport.published()
     }
 
     fn command(&self, command: Command) -> Result<Applied, CommandError> {
