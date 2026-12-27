@@ -1,0 +1,138 @@
+//! The threads for work that must not hold up the sound, such as reading files.
+
+use std::collections::VecDeque;
+use std::ops::ControlFlow;
+use std::sync::Arc;
+use std::task::Poll;
+use std::thread;
+
+use tutti_rt_panic::catch;
+
+use crate::completion::IS_WEB_PAGE;
+use crate::waitable::Waitable;
+
+/// One step of some work. It is called again until it breaks, and must not panic.
+pub(crate) type Job = Box<dyn FnMut() -> ControlFlow<()> + Send>;
+
+/// How many files are read at a time. The others wait, so that the first ones are ready soon.
+const MAX_THREADS: usize = 4;
+
+/// Does [`Job`]s in the order they come, on threads that start when there is work. In a web page,
+/// which has no threads, [`poll`](Self::poll) does them.
+pub(crate) struct Worker(Arc<Waitable<WorkQueue>>);
+
+struct WorkQueue {
+    jobs: VecDeque<Job>,
+    thread_count: usize,
+    /// How many of the threads have no job.
+    idle_count: usize,
+    is_closed: bool,
+}
+
+impl Worker {
+    pub(crate) fn new() -> Self {
+        Self(Arc::new(Waitable::new(WorkQueue {
+            jobs: VecDeque::new(),
+            thread_count: 0,
+            idle_count: 0,
+            is_closed: false,
+        })))
+    }
+
+    /// Does `job` when the earlier ones are done. It is dropped if the worker is closed first, or
+    /// if no thread can be started.
+    pub(crate) fn add(&self, job: Job) {
+        let mut job = Some(job);
+        let mut needs_thread = false;
+        self.0.update(|queue| {
+            if queue.is_closed {
+                return false;
+            }
+            queue.jobs.extend(job.take());
+            let is_busy = queue.idle_count < queue.jobs.len();
+            needs_thread = !IS_WEB_PAGE && is_busy && queue.thread_count < MAX_THREADS;
+            if needs_thread {
+                queue.thread_count += 1;
+                queue.idle_count += 1;
+            }
+            true
+        });
+        if needs_thread {
+            self.start_thread();
+        }
+    }
+
+    fn start_thread(&self) {
+        let queue = Arc::clone(&self.0);
+        let thread = thread::Builder::new().name("tutti-worker".to_owned());
+        if thread.spawn(move || run_jobs(&queue)).is_ok() {
+            return;
+        }
+        let mut abandoned_jobs = VecDeque::new();
+        self.0.update(|queue| {
+            queue.thread_count -= 1;
+            queue.idle_count -= 1;
+            if queue.thread_count == 0 {
+                abandoned_jobs = std::mem::take(&mut queue.jobs);
+            }
+            false
+        });
+        // Their drops can run code of the app, so they come after the lock.
+        drop(abandoned_jobs);
+    }
+
+    /// Does one step in a web page. Returns whether there is more to do.
+    pub(crate) fn poll(&self) -> bool {
+        if !IS_WEB_PAGE {
+            return false;
+        }
+        let job = self.0.lock().jobs.pop_front();
+        let Some(mut job) = job else {
+            return false;
+        };
+        if job().is_continue() {
+            self.0.lock().jobs.push_front(job);
+        } else {
+            drop(job);
+        }
+        !self.0.lock().jobs.is_empty()
+    }
+
+    /// Drops the jobs that are not done. One that runs ends after its step.
+    pub(crate) fn close(&self) {
+        let mut jobs = VecDeque::new();
+        self.0.update(|queue| {
+            queue.is_closed = true;
+            jobs = std::mem::take(&mut queue.jobs);
+            true
+        });
+        drop(jobs);
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+fn run_jobs(queue: &Waitable<WorkQueue>) {
+    while let Some(mut job) = queue.wait(take_job) {
+        while !queue.lock().is_closed && job().is_continue() {}
+        // It can hold what the app gave, whose drop may panic. The thread goes on then.
+        let _ = catch(|| drop(job));
+        queue.lock().idle_count += 1;
+    }
+}
+
+/// Returns the next job for an idle thread, or `None` if there will be none.
+fn take_job(queue: &mut WorkQueue) -> Poll<Option<Job>> {
+    if queue.is_closed {
+        return Poll::Ready(None);
+    }
+    let Some(job) = queue.jobs.pop_front() else {
+        return Poll::Pending;
+    };
+    queue.idle_count -= 1;
+    Poll::Ready(Some(job))
+}

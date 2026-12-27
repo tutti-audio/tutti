@@ -72,6 +72,7 @@ impl<Id> Offline<Id> {
         let frame = Frame::new(self.renderer.frames_rendered());
         self.session_state.complete_rendered(frame, frame);
         self.session_state.free_unused();
+        self.session_state.worker.poll();
     }
 }
 

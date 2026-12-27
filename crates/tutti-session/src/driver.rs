@@ -182,6 +182,9 @@ impl<Id: NodeId> Driver<Id> {
             .inputs
             .poll(self.session_state.inputs(), now, event_sender);
         let next_poll = next_input_poll.map_or(next_poll, |next| next.min(next_poll));
+        if self.session_state.worker.poll() {
+            return Some(now);
+        }
         Some(next_poll.min(now + self.poll_delay()))
     }
 

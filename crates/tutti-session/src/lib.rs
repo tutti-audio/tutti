@@ -173,7 +173,9 @@ mod output;
 mod patch;
 mod recording;
 mod session;
+mod sound;
 mod speakers;
+mod task;
 mod transport;
 mod values;
 mod waitable;
@@ -183,6 +185,7 @@ mod waitable;
     feature = "wasm-bindgen"
 ))]
 mod web;
+mod worker;
 
 /// Runs the example of the README as a documentation test.
 #[cfg(all(doctest, feature = "cpal"))]
@@ -203,6 +206,8 @@ pub use output::{Event, OutputConfig, OutputState};
 pub use patch::{IntoPatch, NoControls, Patch, Source, Speakers, Target, Uncompared, node, wire};
 pub use recording::{RecordError, Recording};
 pub use session::{Session, UnknownNode};
+pub use sound::{LoadError, Sound};
+pub use task::Task;
 pub use transport::TransportControls;
 pub use tutti_audio_device::{self, ConnectionError, DeviceId, OpenDevice, web_time};
 pub use tutti_buffers;
@@ -210,6 +215,7 @@ pub use tutti_buffers;
 pub use tutti_cpal;
 pub use tutti_graph;
 pub use tutti_nodes_control::TransportSource;
+pub use tutti_nodes_stream;
 pub use tutti_param;
 pub use tutti_timeline;
 pub use values::{NodeValues, SavedValue, SetValueError, Values};

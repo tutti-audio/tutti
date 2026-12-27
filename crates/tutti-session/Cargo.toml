@@ -44,11 +44,15 @@ tutti-nodes-control = { workspace = true }
 tutti-nodes-inlet = { workspace = true }
 # `Fold`, which converts between the channels of the speakers, of mono and of a device.
 tutti-nodes-spatial = { workspace = true }
+# `ClipSource`, sound that is read from a file, and its conversion to another sample rate.
+tutti-nodes-stream = { workspace = true }
 # `AudioTap`, which copies the sound of a node for a recording.
 tutti-nodes-tap = { workspace = true }
 # Locks that catch a wait on the audio thread.
 tutti-rt-lock = { workspace = true }
-# Contains a panic of the app's function that finds the devices.
+# `Gauge`, which tells how far a task is.
+tutti-rt-metrics = { workspace = true }
+# Contains a panic of the app's code: what finds the devices, and what reads a file.
 tutti-rt-panic = { workspace = true }
 # `Controls`, the list of a node's parameters, and `Param`.
 tutti-param = { workspace = true }

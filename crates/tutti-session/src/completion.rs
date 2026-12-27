@@ -5,6 +5,13 @@ use std::task::{Context, Poll};
 
 use crate::waitable::Waitable;
 
+/// Whether this runs in a web page, which has one thread.
+pub(crate) const IS_WEB_PAGE: bool = cfg!(all(
+    target_arch = "wasm32",
+    target_os = "unknown",
+    not(target_feature = "atomics")
+));
+
 thread_local! {
     static IS_FINDING_DEVICES: Cell<bool> = const { Cell::new(false) };
 }
@@ -38,11 +45,7 @@ pub(crate) fn assert_can_block() {
 
 /// Panics in a web page, which has one thread, and says what to do `instead`.
 pub(crate) fn assert_not_in_page(instead: &str) {
-    if cfg!(all(
-        target_arch = "wasm32",
-        target_os = "unknown",
-        not(target_feature = "atomics")
-    )) {
+    if IS_WEB_PAGE {
         panic!("a web page cannot wait: {instead} instead");
     }
 }

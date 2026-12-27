@@ -1274,8 +1274,10 @@ checksum = "bea0c5a5abf647b38a9b1965cc00189af6a9988721a04e87a71c1721ea2ebff1"
 dependencies = [
  "audioadapter",
  "audioadapter-buffers",
+ "num-complex",
  "num-integer",
  "num-traits",
+ "realfft",
  "visibility",
  "windowfunctions",
 ]
@@ -1922,6 +1924,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-dsp-paging"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
+dependencies = [
+ "thiserror 2.0.24",
+ "tutti-buffers",
+ "tutti-dsp-sample",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-dsp-quantization"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
@@ -1964,6 +1977,18 @@ dependencies = [
  "tutti-dsp-lti",
  "tutti-dsp-section",
  "tutti-dsp-stft",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-dsp-sample"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
+dependencies = [
+ "bytemuck",
+ "thiserror 2.0.24",
+ "tutti-buffers",
+ "tutti-dsp-interpolation",
  "tutti-units",
 ]
 
@@ -2600,6 +2625,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-nodes-stream"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=5819688b0c107c5d88091c29ab3a37a4b8f14894#5819688b0c107c5d88091c29ab3a37a4b8f14894"
+dependencies = [
+ "bytemuck",
+ "rtrb",
+ "rubato",
+ "thiserror 2.0.24",
+ "tutti-buffers",
+ "tutti-dsp-paging",
+ "tutti-dsp-sample",
+ "tutti-rt-panic",
+ "tutti-rt-seqlock",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-nodes-synthesis"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-nodes?rev=5819688b0c107c5d88091c29ab3a37a4b8f14894#5819688b0c107c5d88091c29ab3a37a4b8f14894"
@@ -2744,9 +2786,11 @@ dependencies = [
  "tutti-nodes-metronome",
  "tutti-nodes-oscillator",
  "tutti-nodes-spatial",
+ "tutti-nodes-stream",
  "tutti-nodes-tap",
  "tutti-param",
  "tutti-rt-lock",
+ "tutti-rt-metrics",
  "tutti-rt-panic",
  "tutti-timeline",
  "tutti-units",
