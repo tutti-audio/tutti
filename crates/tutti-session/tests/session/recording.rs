@@ -516,7 +516,7 @@ fn a_change_of_latency_after_a_loss_does_not_silence_the_rest() {
 
 /// Sound is lost, a patch changes the latency, and more sound is lost, before any of it is read.
 #[test]
-fn a_loss_is_told_apart_from_a_change_of_latency() {
+fn a_loss_is_distinguished_from_a_change_of_latency() {
     for (old_latency, new_latency) in [(1_000, 9_000), (9_000, 1_000), (1_000, 1_000)] {
         for end in [beat(13.0), beat(20.0)] {
             let name = format!("{old_latency} to {new_latency}, end {}", end.get());

@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use tutti_audio_device::web_time::Instant;
 use tutti_buffers::{Planes, SignalSpec};
-use tutti_export::{ExportOptions, Exporter, Report, Tail};
+use tutti_export::{ExportOptions, Exporter, Report, TailTrimmer};
 use tutti_graph::{Frame, Samples};
 use tutti_rt_panic::catch;
 use tutti_timeline::tutti_units::{Beat, Db, Seconds};
@@ -39,7 +39,7 @@ const TOLERANCE: f64 = 1.5;
 #[non_exhaustive]
 pub struct ExportConfig {
     /// The format of the file, its channels and sample rate, and changes to the sound such as its
-    /// gain. The latency and the range in it are not used.
+    /// gain.
     pub options: ExportOptions,
     /// The first beat, and the one that is no longer in the file.
     pub beats: Range<Beat>,
@@ -87,6 +87,23 @@ pub enum ExportTail {
     },
     /// The sound of this time, also if it is silent.
     Length(Seconds),
+}
+
+/// How long it has to be quiet for [`ExportTail::UntilQuiet`] to end.
+const MAX_SILENCE: Seconds = Seconds::new(2.0);
+
+/// Returns the tail as the encoders take it.
+fn file_tail(tail: ExportTail) -> tutti_export::ExportTail {
+    use tutti_export::ExportTail as FileTail;
+    match tail {
+        ExportTail::Cut => FileTail::Cut,
+        ExportTail::UntilQuiet { below, max_length } => FileTail::UntilQuiet {
+            below,
+            max_silence: MAX_SILENCE,
+            max_length,
+        },
+        ExportTail::Length(length) => FileTail::Length(length),
+    }
 }
 
 /// Why a song could not be exported.
@@ -337,7 +354,7 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
         writer: W,
     ) -> Result<Self, ExportError<Id>> {
         let ExportConfig {
-            mut options,
+            options,
             beats,
             tail,
         } = config;
@@ -362,8 +379,6 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
         stop_loop?;
         stop?;
         let seek = seek?;
-        // The graph makes up for the latency of its nodes, and only the range is written.
-        options.latency(Samples::ZERO).range(..);
         let sample_rate = offline.renderer.config().sample_rate();
         let spec = SignalSpec::new(offline.speakers, sample_rate);
         Ok(Self {
@@ -372,7 +387,7 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
             stage: Stage::Seeking(seek),
             file: SongFile {
                 exporter: options.create(writer, spec)?,
-                tail: RunningTail::new(tail, spec),
+                tail: TailTrimmer::new(spec, file_tail(tail)),
             },
         })
     }
@@ -505,33 +520,7 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
 
 struct SongFile<W> {
     exporter: Exporter<W, f32>,
-    tail: RunningTail,
-}
-
-enum RunningTail {
-    UntilQuiet(Box<Tail<f32>>),
-    /// The frames that are left.
-    Length(Samples),
-}
-
-impl RunningTail {
-    fn new(tail: ExportTail, spec: SignalSpec) -> Self {
-        match tail {
-            ExportTail::Cut => Self::Length(Samples::ZERO),
-            ExportTail::UntilQuiet { below, max_length } => {
-                let max_length = max_length.to_samples(spec.sample_rate);
-                Self::UntilQuiet(Box::new(Tail::new(spec, below).max_len(max_length)))
-            }
-            ExportTail::Length(length) => Self::Length(length.to_samples(spec.sample_rate)),
-        }
-    }
-
-    fn is_finished(&self) -> bool {
-        match self {
-            Self::UntilQuiet(tail) => tail.is_finished(),
-            Self::Length(frames_left) => frames_left.is_zero(),
-        }
-    }
+    tail: TailTrimmer<f32>,
 }
 
 impl<W: Write + Seek> SongFile<W> {
@@ -543,13 +532,6 @@ impl<W: Write + Seek> SongFile<W> {
     ) -> Result<(), tutti_export::ExportError> {
         self.exporter.write(block.slice(song.clone()))?;
         let rest = block.slice(song.end..);
-        match &mut self.tail {
-            RunningTail::UntilQuiet(tail) => self.exporter.write(tail.process(rest)?),
-            RunningTail::Length(frames_left) => {
-                let length = rest.frames().min(*frames_left);
-                *frames_left = frames_left.saturating_sub(length);
-                self.exporter.write(rest.slice(..length.get()))
-            }
-        }
+        self.exporter.write(self.tail.process(rest)?)
     }
 }

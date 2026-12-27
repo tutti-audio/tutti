@@ -3,15 +3,16 @@
 use std::fmt;
 use std::sync::Arc;
 
+use tutti_midi_connection::tutti_midi_os::tutti_midi_time::Clock;
 use tutti_midi_connection::tutti_midi_os::{Error, OsPortIdentity, Port};
 use tutti_midi_connection::web_time::Instant;
 use tutti_midi_connection::{InputConfig, InputConnection, InputEvent, Ports};
-use tutti_sync_midi::PacketReader;
 use tutti_sync_midi::tutti_sync::tutti_timeline::{Command, Transport};
 use tutti_sync_midi::tutti_sync::{
     AppTransport, FollowSettings, Follower, Following, Heard, Intent, Status,
 };
 use tutti_sync_midi::tutti_universal_sysex::mtc::Labels;
+use tutti_sync_midi::{MIDI_CLOCK_FOLLOW, PacketReader, TIME_CODE_FOLLOW};
 use tutti_timeline::tutti_units::{Frame, Samples};
 
 use crate::transport::{SessionTransport, TransportControls};
@@ -47,7 +48,7 @@ pub struct FollowConfig {
 
 impl FollowConfig {
     /// Creates the configuration to follow the MIDI Clock of a port, with
-    /// [`FollowSettings::MIDI_CLOCK`].
+    /// [`MIDI_CLOCK_FOLLOW`].
     ///
     /// [`TransportControls::follow`] has an example.
     #[must_use]
@@ -55,12 +56,12 @@ impl FollowConfig {
         Self {
             port,
             source: FollowSource::MidiClock,
-            settings: FollowSettings::MIDI_CLOCK,
+            settings: MIDI_CLOCK_FOLLOW,
         }
     }
 
     /// Creates the configuration to follow the MIDI Time Code of a port, with
-    /// [`FollowSettings::TIME_CODE`]. `start` is the time code at beat 0.
+    /// [`TIME_CODE_FOLLOW`]. `start` is the time code at beat 0.
     ///
     /// # Examples
     ///
@@ -81,7 +82,7 @@ impl FollowConfig {
         Self {
             port,
             source: FollowSource::TimeCode { start },
-            settings: FollowSettings::TIME_CODE,
+            settings: TIME_CODE_FOLLOW,
         }
     }
 }
@@ -97,20 +98,8 @@ pub enum FollowSource {
     /// It states a time.
     TimeCode {
         /// The time code at beat 0.
-        #[cfg_attr(feature = "serde", serde(with = "LabelsFields"))]
         start: Labels,
     },
-}
-
-/// [`Labels`] has no serde of its own.
-#[cfg(feature = "serde")]
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(remote = "Labels")]
-struct LabelsFields {
-    hours: u8,
-    minutes: u8,
-    seconds: u8,
-    frames: u8,
 }
 
 impl TransportControls {
@@ -231,7 +220,7 @@ impl TransportControls {
 /// fn show(device: &FollowedDevice) {
 ///     if let Some(error) = device.error() {
 ///         println!("MIDI failed: {error}");
-///     } else if let Some((port, error)) = device.refused_ports().first() {
+///     } else if let Some((port, error)) = device.ports_not_opened().first() {
 ///         println!("{} cannot be opened: {error}", port.name);
 ///     } else if let Some(port) = device.open_port() {
 ///         let is_rolling = device.status().following == Following::Rolling;
@@ -281,8 +270,8 @@ impl FollowedDevice {
     ///
     /// [`FollowedDevice`] has an example.
     #[must_use]
-    pub fn refused_ports(&self) -> Vec<(Port, Error)> {
-        let ports = self.connection().map(InputConnection::refused_ports);
+    pub fn ports_not_opened(&self) -> Vec<(Port, Error)> {
+        let ports = self.connection().map(InputConnection::ports_not_opened);
         ports.unwrap_or_default()
     }
 
@@ -327,8 +316,8 @@ impl fmt::Debug for FollowedDevice {
 pub(crate) struct DeviceFollower {
     follower: Follower,
     reader: PacketReader,
-    /// The messages and the follower count microseconds from here.
-    origin: Instant,
+    /// The time of the messages and of the follower.
+    clock: Clock,
     has_time_code: bool,
 }
 
@@ -341,7 +330,7 @@ impl DeviceFollower {
         Self {
             follower: Follower::new(settings),
             reader,
-            origin: Instant::now(),
+            clock: Clock::new(),
             has_time_code,
         }
     }
@@ -359,8 +348,8 @@ impl DeviceFollower {
     pub(crate) fn receive(&mut self, event: InputEvent) -> bool {
         match event {
             InputEvent::Received { packet, at, .. } => {
-                let at = self.to_midi_time(at);
-                let events = self.reader.read(packet, at);
+                let at = self.clock.to_instant(at);
+                let events = self.reader.receive(packet, at);
                 let has_events = !events.is_empty();
                 events
                     .into_iter()
@@ -368,7 +357,7 @@ impl DeviceFollower {
                 has_events
             }
             InputEvent::Closed { .. } => {
-                let now = self.to_midi_time(Instant::now());
+                let now = self.clock.now();
                 let lost = self.reader.on_close(now);
                 let is_lost = lost.is_some();
                 lost.into_iter()
@@ -381,7 +370,7 @@ impl DeviceFollower {
 
     /// Takes a silence that has lasted too long by `now`.
     pub(crate) fn check_silence(&mut self, now: Instant) {
-        let now = self.to_midi_time(now);
+        let now = self.clock.to_instant(now);
         if let Some(event) = self.reader.on_timeout(now) {
             self.follower.source(event);
         }
@@ -397,7 +386,7 @@ impl DeviceFollower {
         next_block: Frame,
         latency: Samples,
     ) -> impl IntoIterator<Item = Command> + use<> {
-        let at = self.to_midi_time(now);
+        let at = self.clock.to_instant(now);
         let heard = Heard { frame, at };
         self.follower.step(transport, heard, next_block, latency)
     }
@@ -421,10 +410,5 @@ impl DeviceFollower {
     /// beats.
     pub(crate) fn has_time_code(&self) -> bool {
         self.has_time_code
-    }
-
-    fn to_midi_time(&self, at: Instant) -> tutti_ump::Instant {
-        let since = at.saturating_duration_since(self.origin).as_micros();
-        tutti_ump::Instant::from_micros(u64::try_from(since).unwrap_or(u64::MAX))
     }
 }

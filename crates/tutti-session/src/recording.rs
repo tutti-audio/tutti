@@ -24,9 +24,6 @@ const QUEUE_LENGTH: Seconds = Seconds::new(4.0);
 
 /// How long the devices can take to say when they played and recorded.
 const DELAY_TIMEOUT: Seconds = Seconds::new(1.0);
-/// How far apart the moments are at which the delay is looked for.
-const DELAY_SEARCH_STEP: Seconds = Seconds::new(0.01);
-
 /// The sound of a node from one beat to another, from [`Session::record`](crate::Session::record).
 ///
 /// It gives the sound in blocks, in order and without holes, while it is played. The first frame of
@@ -483,31 +480,14 @@ impl RecordingState {
         let (None, Some(start)) = (self.moved_by, self.start) else {
             return;
         };
-        self.input_delay = output_clock.and_then(|clock| self.measure_input_delay(clock));
+        let input_clock = self.input.as_ref().and_then(InputControls::clock);
+        self.input_delay = input_clock
+            .zip(output_clock)
+            .and_then(|(input, output)| input.delay_behind(output));
         let timeout = DELAY_TIMEOUT.to_samples_ceil(self.sample_rate);
         let is_too_late = output_clock.is_none() || self.followed >= start + timeout;
         let unmoved = is_too_late.then_some(Samples::ZERO);
         self.moved_by = self.input_delay.or(unmoved);
-    }
-
-    /// Measures how much later the input plays a moment than the speakers do.
-    ///
-    /// The devices know it only for a moment that the input has played by now, and since when it
-    /// played without a gap. So this looks for the latest one.
-    fn measure_input_delay(&self, output_clock: &OutputClock) -> Option<Samples> {
-        let input_clock = self.input.as_ref()?.clock()?;
-        let step = DELAY_SEARCH_STEP.to_samples(self.sample_rate);
-        (0..100).find_map(|steps| {
-            let heard = Frame::new(
-                self.followed
-                    .get()
-                    .checked_sub((step * steps).get() as u64)?,
-            );
-            let recorded = input_clock.graph_frame_at(output_clock.heard_at(heard)?)?;
-            // A frame that is not played yet is a guess.
-            let is_played = recorded < self.followed;
-            is_played.then(|| recorded.checked_samples_since(heard))?
-        })
     }
 
     /// Adds what the input lost since the last call, if it was recorded then.

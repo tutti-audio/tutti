@@ -3,7 +3,8 @@
 use std::fmt;
 use std::sync::Arc;
 
-use tutti_graph::{Frame, RenderMode, Samples};
+use tutti_audio_device::InputTiming;
+use tutti_graph::{Frame, RenderMode};
 use tutti_midi_connection::tutti_midi_os::{Error, Port, PortId};
 use tutti_midi_connection::web_time::Instant;
 use tutti_midi_connection::{InputConfig, InputConnection, InputEvent, Ports};
@@ -123,8 +124,7 @@ fn plan_node<Id>(
     let receiver = Arc::new(Mutex::new(MessageReceiver {
         writer,
         transport: Arc::clone(&context.transport),
-        delay: Samples::ZERO,
-        last_frame: Frame::ZERO,
+        timing: context.transport.input_timing(),
         notes: Vec::new(),
         lost: Losses::default(),
     }));
@@ -166,11 +166,11 @@ impl MidiInputControls {
     /// Returns the ports that could not be opened, such as one that another program uses, and why.
     /// They are tried again.
     #[must_use]
-    pub fn refused_ports(&self) -> Vec<(Port, Error)> {
+    pub fn ports_not_opened(&self) -> Vec<(Port, Error)> {
         let ports = self
             .connection
             .get()
-            .map(|connection| connection.refused_ports());
+            .map(|connection| connection.ports_not_opened());
         ports.unwrap_or_default()
     }
 
@@ -210,10 +210,8 @@ impl fmt::Debug for MidiInputControls {
 struct MessageReceiver {
     writer: EventInletWriter,
     transport: Arc<SessionTransport>,
-    /// How much later than it was played a message is heard.
-    delay: Samples,
-    /// The frame of the newest message in the queue.
-    last_frame: Frame,
+    /// Says when to play a message, unless the session plays on no device.
+    timing: Option<InputTiming>,
     /// The notes and pedals that are down on each open port. There is always room in the queue to
     /// let all of them go.
     notes: Vec<(PortId, Record)>,
@@ -227,7 +225,7 @@ impl MessageReceiver {
             InputEvent::Received {
                 port, packet, at, ..
             } => self.play(port, packet, at),
-            InputEvent::Lost { port, losses, .. } => self.lose(port, losses),
+            InputEvent::PacketsLost { port, losses, .. } => self.lose(port, losses),
             InputEvent::Closed { port, .. } => {
                 self.release_notes(port.id);
                 self.notes.retain(|(id, _)| *id != port.id);
@@ -237,15 +235,15 @@ impl MessageReceiver {
     }
 
     fn play(&mut self, port: PortId, packet: Ump, at: Instant) {
-        let frame = self.transport.arrival_frame(at, &mut self.delay);
+        let latency = self.transport.graph_latency();
+        let timing = self.timing.as_mut();
+        let frame = timing.and_then(|timing| timing.frame(at, latency));
         // The message can start one more note, which has to end too.
         let needed = self.count_releases() + 2;
         let Some(frame) = frame.filter(|_| self.writer.remaining_capacity() >= needed) else {
-            self.lose(port, Losses::lost(1));
+            self.refuse(port, packet);
             return;
         };
-        let frame = frame.max(self.last_frame);
-        self.last_frame = frame;
         let mut notes = self.notes.iter_mut();
         let is_sent = notes.find(|(id, _)| *id == port).is_some_and(|(_, notes)| {
             notes.send(packet, |packet| self.writer.push(frame, packet).is_ok())
@@ -255,18 +253,29 @@ impl MessageReceiver {
         }
     }
 
-    fn count_releases(&self) -> usize {
-        let mut count = 0;
-        for (_, notes) in &self.notes {
-            notes.for_each_release(|_| {
-                count += 1;
-                true
-            });
+    /// Counts a message of the port that the queue does not take, and lets the port's notes go if
+    /// it would have ended one or lifted a pedal.
+    fn refuse(&mut self, port: PortId, packet: Ump) {
+        self.lost += Losses::lost(1);
+        let mut notes = self.notes.iter_mut();
+        let is_pending = notes.find(|(id, _)| *id == port).is_some_and(|(_, notes)| {
+            // Refused, so that the record counts what it would have ended.
+            let _ = notes.send(packet, |_| false);
+            notes.pending() != 0
+        });
+        if is_pending {
+            self.release_notes(port);
         }
-        count
     }
 
-    /// Counts messages of the port that were lost. One can have been the end of a note.
+    fn count_releases(&self) -> usize {
+        self.notes
+            .iter()
+            .map(|(_, notes)| notes.release_count())
+            .sum()
+    }
+
+    /// Counts messages of the port that were lost unseen. One can have been the end of a note.
     fn lose(&mut self, port: PortId, losses: Losses) {
         self.lost += losses;
         self.release_notes(port);
@@ -277,13 +286,15 @@ impl MessageReceiver {
         let mut notes = self.notes.iter_mut();
         if let Some((_, notes)) = notes.find(|(id, _)| *id == port) {
             // It fails only if the node is gone, which ends the notes too.
-            notes.for_each_release(|packet| self.writer.push(frame, packet).is_ok());
-            *notes = Record::new(MAX_NOTES);
+            notes.release(|packet| self.writer.push(frame, packet).is_ok());
         }
     }
 
     fn next_open_frame(&mut self) -> Frame {
-        self.last_frame = self.transport.next_open_frame().max(self.last_frame);
-        self.last_frame
+        let latency = self.transport.graph_latency();
+        match &mut self.timing {
+            Some(timing) => timing.earliest_frame(latency),
+            None => self.transport.next_open_frame(),
+        }
     }
 }

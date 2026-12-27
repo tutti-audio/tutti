@@ -7,6 +7,7 @@ use std::sync::{Arc, Weak};
 use std::task::{Context, Wake, Waker};
 use std::thread;
 
+use tutti_audio_device::OutputTiming;
 use tutti_graph::RenderMode;
 use tutti_midi_connection::tutti_midi_os::{Error, Port};
 use tutti_midi_connection::web_time::Instant;
@@ -17,8 +18,8 @@ use tutti_param::{Controls, ParamList};
 use tutti_rt_lock::Mutex;
 use tutti_rt_notify::{Listener, Notifiers, Tick};
 use tutti_timeline::tutti_units::Losses;
+use tutti_ump::Ump;
 use tutti_ump::sender::Record;
-use tutti_ump::{Message, Ump};
 
 use crate::key::{Key, NodeId};
 use crate::midi_connection::NodeConnection;
@@ -176,9 +177,8 @@ fn plan_node<Id>(
         reader,
         transport: Arc::clone(&context.transport),
         connection: None,
-        last_time: None,
+        timing: context.transport.output_timing(),
         notes: Record::new(MAX_NOTES),
-        must_release: false,
         can_release_later: false,
         lost: Losses::default(),
         known_reader_losses: Losses::default(),
@@ -199,9 +199,9 @@ fn plan_node<Id>(
     let transport = Arc::clone(&context.transport);
     let built = BuiltNode::new(tap.with_notify(notifier), controls);
     Ok(PlannedNode::New(built.when_accepted(move || {
-        let told_sender = Arc::downgrade(&sender);
+        let sender_to_release = Arc::downgrade(&sender);
         let new_connection = ports.connect_output(config, move |event| {
-            if let (OutputEvent::Opened(_), Some(sender)) = (event, told_sender.upgrade()) {
+            if let (OutputEvent::Opened(_), Some(sender)) = (event, sender_to_release.upgrade()) {
                 // What was down when it was unplugged may still sound.
                 sender.lock().release_all();
             }
@@ -275,11 +275,11 @@ impl MidiOutputControls {
     ///
     /// There is more than one only for equal devices. They are tried again.
     #[must_use]
-    pub fn refused_ports(&self) -> Vec<(Port, Error)> {
+    pub fn ports_not_opened(&self) -> Vec<(Port, Error)> {
         let ports = self
             .connection
             .get()
-            .map(|connection| connection.refused_ports());
+            .map(|connection| connection.ports_not_opened());
         ports.unwrap_or_default()
     }
 
@@ -372,7 +372,7 @@ impl MidiOutputs {
         for sender in self.senders() {
             // One that is sending is looked at the next time, so that the driver does not wait.
             if let Some(mut sender) = sender.try_lock()
-                && sender.must_release
+                && sender.notes.pending() != 0
             {
                 sender.release_all();
             }
@@ -406,12 +406,10 @@ struct MessageSender {
     transport: Arc<SessionTransport>,
     /// Empty before the patch is accepted, and after the node is gone.
     connection: Option<Arc<OutputConnection>>,
-    /// The time of the newest message.
-    last_time: Option<Instant>,
+    /// Says when to send a message, unless the session plays on no device.
+    timing: Option<OutputTiming>,
     /// The notes and pedals that are down on the device.
     notes: Record,
-    /// Whether the end of a note may not have been sent.
-    must_release: bool,
     /// Whether the device is there, but could not take the ends of the notes.
     can_release_later: bool,
     lost: Losses,
@@ -422,30 +420,20 @@ struct MessageSender {
 
 impl MessageSender {
     fn send_waiting(&mut self) {
-        // One look for all, so that their distance is right.
-        let status = self.transport.output_status();
         while let Pull::Ready(event) = self.reader.pull() {
-            if self.must_release {
+            // What the device refused may have left a note or a pedal down.
+            if self.notes.pending() != 0 {
                 self.release_all();
             }
             // Without a sound card nothing is heard, and nothing has to be on its beat.
-            let heard = status
-                .as_ref()
-                .and_then(|status| status.heard_at(event.frame));
-            let time = self.next_time(heard);
+            let timing = self.timing.as_mut();
+            let heard = timing.and_then(|timing| timing.instant(event.frame));
+            let time = heard.unwrap_or_else(|| self.now());
             let is_sent = self.notes.send(event.event, |packet| {
                 send(self.connection.as_deref(), time, packet).is_ok()
             });
             if !is_sent {
                 self.lost += Losses::lost(1);
-                // It may be the end of a note, or lift a pedal.
-                // A clock or another message of the system changes no note.
-                self.must_release |= event.event.decode().is_ok_and(|message| {
-                    matches!(
-                        message,
-                        Message::Midi1ChannelVoice(..) | Message::Midi2ChannelVoice(..)
-                    ) && message.started_note().is_none()
-                });
             }
         }
         let reader_losses = self.reader.losses();
@@ -458,19 +446,15 @@ impl MessageSender {
 
     /// Lets all notes and pedals go, after what was sent before.
     fn release_all(&mut self) {
-        let time = self.next_time(None);
+        let time = self.now();
         let mut result = Ok(());
-        self.notes.for_each_release(|packet| {
+        self.notes.release(|packet| {
             if result.is_ok() {
                 result = send(self.connection.as_deref(), time, packet);
             }
             result.is_ok()
         });
-        self.must_release = result.is_err();
         self.can_release_later = matches!(result, Err(TrySendError::Full(())));
-        if result.is_ok() {
-            self.notes = Record::new(MAX_NOTES);
-        }
     }
 
     /// Takes the connection out, and keeps its losses.
@@ -481,13 +465,11 @@ impl MessageSender {
         Some(connection)
     }
 
-    /// Returns when to send a message that is heard at `heard`, or now without that. It is never
-    /// before the one that came last.
-    fn next_time(&mut self, heard: Option<Instant>) -> Instant {
-        let time = heard.unwrap_or_else(Instant::now);
-        let time = self.last_time.map_or(time, |last| last.max(time));
-        self.last_time = Some(time);
-        time
+    /// Returns the time now, not before that of the newest message.
+    fn now(&mut self) -> Instant {
+        self.timing
+            .as_mut()
+            .map_or_else(Instant::now, OutputTiming::now)
     }
 }
 

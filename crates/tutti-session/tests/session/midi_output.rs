@@ -51,6 +51,8 @@ struct SynthesizerState {
     received: Vec<(ClientInstant, Ump)>,
     open: Option<OutputSink>,
     is_full: bool,
+    /// How many more messages it takes before it is full, if it says.
+    room: Option<usize>,
 }
 
 impl Synthesizer {
@@ -138,8 +140,11 @@ impl OutputInterface for SynthesizerInput {
 
     fn send_at(&self, at: ClientInstant, packets: &[Ump]) -> Result<(), TrySendError<()>> {
         let mut system = self.0.0.lock();
-        if system.is_full {
+        if system.is_full || system.room == Some(0) {
             return Err(TrySendError::Full(()));
+        }
+        if let Some(room) = &mut system.room {
+            *room -= 1;
         }
         let packets = packets.iter().map(|packet| (at, *packet));
         system.received.extend(packets);
@@ -426,6 +431,18 @@ fn the_last_note_ends_later_if_its_end_was_refused() {
     });
 }
 
+/// A System Reset ends the notes of its Group (M2-104 section 7.6), so one that was refused
+/// leaves them sounding.
+#[test]
+fn a_note_ends_later_if_a_reset_was_refused() {
+    refuse_the_end_of_a_note(|studio| {
+        let reset = SystemMessage::RealTime(RealTime::Reset);
+        studio.play(Message::System(Group::MIN, reset));
+        studio.render(3);
+        wait_until(|| studio.controls().losses().total() == 1);
+    });
+}
+
 #[test]
 fn a_note_of_a_removed_node_ends_later_if_its_end_was_refused() {
     refuse_the_end_of_a_note(|studio| {
@@ -440,6 +457,30 @@ fn a_note_ends_later_if_its_end_was_refused_without_a_sound_card() {
         studio.speakers.unplug();
         studio.driver.poll(studio.now).unwrap();
     });
+}
+
+#[test]
+fn an_end_of_a_note_that_was_taken_is_not_sent_again() {
+    let synthesizer = Synthesizer::default();
+    let ports = synthesizer.open();
+    let mut studio = Studio::new(&synthesizer, &ports);
+    studio.play(press(60));
+    studio.play(press(62));
+    studio.render(3);
+    synthesizer.wait_for(2);
+    // Room for the end of one of the two notes.
+    synthesizer.0.lock().room = Some(1);
+    studio.session.patch(Patch::new()).unwrap();
+    studio.render(5);
+    synthesizer.wait_for(3);
+    synthesizer.0.lock().room = None;
+    studio.driver.poll(studio.now).unwrap();
+    synthesizer.wait_for(4);
+    let ended: Vec<_> = synthesizer.received()[2..]
+        .iter()
+        .map(|packet| packet.decode().unwrap().ended_note())
+        .collect();
+    assert_eq!(ended, [release(60).ended_note(), release(62).ended_note()]);
 }
 
 #[test]

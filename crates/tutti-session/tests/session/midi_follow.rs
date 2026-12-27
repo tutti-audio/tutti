@@ -1189,7 +1189,7 @@ fn a_port_that_cannot_be_opened_is_reported() {
     studio.keyboard.0.lock().busy = Some(port(1).id);
     let config = FollowConfig::midi_clock(port(1).identity);
     let device = studio.transport().follow(&studio.ports, config);
-    wait_until(|| !device.refused_ports().is_empty());
+    wait_until(|| !device.ports_not_opened().is_empty());
     assert!(device.open_port().is_none());
     assert!(device.error().is_none());
     studio.run(5 * TICK, None);
@@ -1315,9 +1315,9 @@ fn a_closed_session_reports_no_refused_port() {
     studio.keyboard.0.lock().busy = Some(port(1).id);
     let config = FollowConfig::midi_clock(port(1).identity);
     let device = studio.transport().follow(&studio.ports, config);
-    wait_until(|| !device.refused_ports().is_empty());
+    wait_until(|| !device.ports_not_opened().is_empty());
     drop(studio.driver);
-    assert!(device.refused_ports().is_empty());
+    assert!(device.ports_not_opened().is_empty());
 }
 
 #[test]
@@ -1385,6 +1385,35 @@ fn what_to_follow_can_be_saved() {
     for config in [config, FollowConfig::midi_clock(port(2).identity)] {
         let saved = serde_json::to_string(&config).unwrap();
         let loaded: FollowConfig = serde_json::from_str(&saved).unwrap();
+        assert_eq!(loaded, config);
+    }
+}
+
+/// The saved form of what to follow, which an app has in its files.
+#[cfg(feature = "serde")]
+#[test]
+fn what_to_follow_is_saved_as_before() {
+    let start = Labels {
+        hours: 1,
+        minutes: 2,
+        seconds: 3,
+        frames: 4,
+    };
+    let time_code = FollowConfig::time_code(port(1).identity, start);
+    let mut clock = FollowConfig::midi_clock(port(2).identity);
+    clock.settings.freewheel = Freewheel::Unlimited;
+    let time_code_saved = concat!(
+        r#"{"port":{"Other":"keyboard 1"},"#,
+        r#""source":{"TimeCode":{"start":{"hours":1,"minutes":2,"seconds":3,"frames":4}}},"#,
+        r#""settings":{"offset":0.0,"freewheel":{"For":0.25}}}"#,
+    );
+    let clock_saved = concat!(
+        r#"{"port":{"Other":"keyboard 2"},"source":"MidiClock","#,
+        r#""settings":{"offset":0.0,"freewheel":"Unlimited"}}"#,
+    );
+    for (config, saved) in [(time_code, time_code_saved), (clock, clock_saved)] {
+        assert_eq!(serde_json::to_string(&config).unwrap(), saved);
+        let loaded: FollowConfig = serde_json::from_str(saved).unwrap();
         assert_eq!(loaded, config);
     }
 }

@@ -58,5 +58,5 @@ impl TransportState {
         Ok(Some((command, None)))
     }
 
-    pub(super) fn tell_follower(&mut self, _: Option<FollowerIntent>) {}
+    pub(super) fn give_follower_intent(&mut self, _: Option<FollowerIntent>) {}
 }

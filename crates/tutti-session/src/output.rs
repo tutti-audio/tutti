@@ -11,7 +11,6 @@ use tutti_audio_device::{
 };
 use tutti_graph::{Renderer, Samples, Seconds};
 use tutti_rt_lock::Mutex;
-use tutti_rt_panic::catch;
 
 use crate::completion::while_finding_devices;
 use crate::events::EventSender;
@@ -149,23 +148,25 @@ impl OutputConfig {
         self
     }
 
-    /// Returns how to open whichever device plays, in a session with this largest block.
-    pub(crate) fn to_connection_config(&self, max_block: Samples) -> ConnectionConfig {
-        let mut config = ConnectionConfig::new()
-            .buffer_size(self.buffer_size.unwrap_or(max_block))
-            .latency_offset(self.latency_offset);
+    /// Returns how to open whichever device plays.
+    pub(crate) fn to_connection_config(&self) -> ConnectionConfig {
+        let mut config = ConnectionConfig::new().latency_offset(self.latency_offset);
+        if let Some(frames) = self.buffer_size {
+            config = config.buffer_size(frames);
+        }
         if let Some(channels) = &self.channels {
             config = config.channels(channels.iter().copied());
         }
         if self.is_sample_rate_exact {
             config = config.exact_sample_rate();
         }
+        if let Some(device) = &self.device {
+            config = config.device(device.clone());
+        }
+        if !self.has_fallback {
+            config = config.without_fallback();
+        }
         config
-    }
-
-    /// Returns whether `device` plays in place of the chosen one.
-    pub(crate) fn is_fallback(&self, device: &OpenDevice) -> bool {
-        self.device.is_some() && self.device != device.id
     }
 }
 
@@ -199,27 +200,11 @@ impl OutputDevices {
     ) -> Self {
         let find_devices = Arc::new(find_devices);
         Self(Arc::new(move |renderer, graph_outputs, config| {
-            let max_block = renderer.config().max_block().samples();
-            let connection_config = config.lock().to_connection_config(max_block);
-            let (find_devices, config) = (Arc::clone(&find_devices), Arc::clone(config));
-            let find_sorted_devices = move || {
-                let config = config.lock().clone();
-                // A panic is reported by its message, and the search goes on.
-                let found =
-                    catch(|| while_finding_devices(|| find_devices(config.device.as_ref())));
-                sort_devices(
-                    found.unwrap_or_default(),
-                    config.device.as_ref(),
-                    config.has_fallback,
-                    OutputDevice::output_id,
-                )
-            };
-            OutputConnection::new(
-                renderer,
-                graph_outputs,
-                connection_config,
-                find_sorted_devices,
-            )
+            let connection_config = config.lock().to_connection_config();
+            let find_devices = Arc::clone(&find_devices);
+            OutputConnection::new(renderer, graph_outputs, connection_config, move |chosen| {
+                while_finding_devices(|| find_devices(chosen))
+            })
         }))
     }
 
@@ -252,25 +237,6 @@ impl OutputDevices {
     ) -> OutputConnection<f32> {
         (self.0)(renderer, graph_outputs, config)
     }
-}
-
-/// Puts the chosen device before the others, or leaves them out without a fallback.
-pub(crate) fn sort_devices<D>(
-    devices: Vec<D>,
-    chosen: Option<&DeviceId>,
-    has_fallback: bool,
-    find_id: impl Fn(&D) -> Option<DeviceId>,
-) -> Vec<D> {
-    let Some(chosen) = chosen else {
-        return devices;
-    };
-    let is_chosen = |device: &D| find_id(device).as_ref() == Some(chosen);
-    let (mut sorted_devices, other_devices): (Vec<_>, Vec<_>) =
-        devices.into_iter().partition(is_chosen);
-    if has_fallback {
-        sorted_devices.extend(other_devices);
-    }
-    sorted_devices
 }
 
 /// What a session plays on now, from [`Session::output_state`](crate::Session::output_state).
@@ -495,19 +461,22 @@ mod tests {
     /// The session cannot show all of them, such as the corrected delay.
     #[test]
     fn a_connection_gets_every_setting() {
-        let config = OutputConfig::default()
+        let device = DeviceId::new("speakers");
+        let config = OutputConfig::device(device.clone())
+            .without_fallback()
             .buffer_size(Samples::new(64))
             .channels([2, 3])
             .latency_offset(Seconds::new(0.01))
             .exact_sample_rate();
         let expected = ConnectionConfig::new()
+            .device(device)
+            .without_fallback()
             .buffer_size(Samples::new(64))
             .channels([2, 3])
             .latency_offset(Seconds::new(0.01))
             .exact_sample_rate();
-        assert_eq!(config.to_connection_config(Samples::new(512)), expected);
-        let expected = ConnectionConfig::new().buffer_size(Samples::new(512));
+        assert_eq!(config.to_connection_config(), expected);
         let config = OutputConfig::default();
-        assert_eq!(config.to_connection_config(Samples::new(512)), expected);
+        assert_eq!(config.to_connection_config(), ConnectionConfig::new());
     }
 }

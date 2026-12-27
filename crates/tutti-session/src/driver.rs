@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use tutti_audio_device::web_time::Instant;
 use tutti_audio_device::{ConnectionEvent, GraphOutput, OutputConnection};
-use tutti_graph::{Renderer, Samples};
+use tutti_graph::Renderer;
 use tutti_rt_lock::Mutex;
 
 use crate::completion::IS_WEB_PAGE;
@@ -70,7 +70,6 @@ pub struct Driver<Id> {
     /// Whether a device played at the last poll.
     had_device: bool,
     inputs: InputConnections<Id>,
-    max_block: Samples,
     /// Reads for the clips where there is no thread for it.
     stream_reader: Option<StreamReader>,
     session_state: Arc<SessionState<Id>>,
@@ -98,7 +97,6 @@ impl<Id: NodeId> Driver<Id> {
             config,
             waiting_since: None,
             had_device: false,
-            max_block,
             stream_reader: IS_WEB_PAGE.then(|| session_state.stream_reader()),
             _sent_notes: SentNotesGuard(session_state.shared_transport()),
             session_state,
@@ -161,7 +159,6 @@ impl<Id: NodeId> Driver<Id> {
         while let Some(event) = self.connection.next_event() {
             self.handle_event(event);
         }
-        self.update_waiting();
         let state = self.session_state.output.state();
         if matches!(state, OutputState::Ended { .. }) {
             return None;
@@ -189,9 +186,10 @@ impl<Id: NodeId> Driver<Id> {
             // first frame on.
             self.session_state.send_change();
         } else if matches!(state, OutputState::Lost { .. }) {
-            self.session_state.complete_heard();
             self.session_state.complete_as_not_heard(|_| true);
-            self.session_state.transport().skip_lost_sound();
+            // After that, or what nobody heard would be reported as applied. Commands go on to
+            // take effect, which makes room for more.
+            self.session_state.complete_heard();
         } else {
             // The last one was closed for another one, which can take long to open.
             self.session_state.output.set_state(OutputState::Opening);
@@ -227,20 +225,10 @@ impl<Id: NodeId> Driver<Id> {
     /// Tells the connection what the app wants.
     fn update_config(&mut self, now: Instant) {
         let config = self.session_state.output.config();
-        let old_config = self.config.lock().clone();
-        if config != old_config {
-            let connection_config = config.to_connection_config(self.max_block);
-            let device = self.connection.device();
-            // A chosen device that plays goes on, whatever may play instead of it.
-            let is_chosen_open = device.is_some_and(|device| !config.is_fallback(device));
-            let is_fallback_changed = config.has_fallback != old_config.has_fallback;
-            let must_reopen =
-                config.device != old_config.device || (is_fallback_changed && !is_chosen_open);
+        if config != *self.config.lock() {
+            let connection_config = config.to_connection_config();
             *self.config.lock() = config;
             self.connection.set_config(connection_config, now);
-            if must_reopen {
-                self.connection.reopen(now);
-            }
         }
         if self.session_state.output.take_reopen_request() {
             self.connection.reopen(now);
@@ -250,14 +238,22 @@ impl<Id: NodeId> Driver<Id> {
     fn handle_event(&self, event: ConnectionEvent) {
         match event {
             ConnectionEvent::Running => self.report_running(),
+            ConnectionEvent::WaitingForUser(device) => {
+                let is_fallback = device.is_fallback;
+                self.send_event(Event::OutputWaitingForUser {
+                    device,
+                    is_fallback,
+                });
+            }
             ConnectionEvent::NotOpened { name, id, error } => {
                 self.send_event(Event::OutputNotOpened { name, id, error });
             }
-            ConnectionEvent::Lost(error) => {
+            ConnectionEvent::Lost { error, unheard } => {
                 self.send_event(Event::OutputLost { error });
+                self.session_state.complete_before_loss(unheard.start);
             }
             ConnectionEvent::Notice(error) => self.send_event(Event::OutputNotice(error)),
-            ConnectionEvent::Ended(error) => {
+            ConnectionEvent::Ended { error, .. } => {
                 self.send_event(Event::OutputEnded { error });
                 self.session_state.close();
             }
@@ -265,33 +261,16 @@ impl<Id: NodeId> Driver<Id> {
         }
     }
 
-    /// Tells the app that the device plays, or that the browser waits for the user.
+    /// Tells the app that the device plays.
     fn report_running(&self) {
         let Some(device) = self.connection.device().cloned() else {
             return;
         };
-        let is_fallback = self.config.lock().is_fallback(&device);
-        self.send_event(if self.connection.is_waiting_for_user() {
-            Event::OutputWaitingForUser {
-                device,
-                is_fallback,
-            }
-        } else {
-            Event::OutputRunning {
-                device,
-                is_fallback,
-            }
+        let is_fallback = device.is_fallback;
+        self.send_event(Event::OutputRunning {
+            device,
+            is_fallback,
         });
-    }
-
-    /// Tells the app when the browser no longer waits for the user.
-    fn update_waiting(&self) {
-        let state = self.session_state.output.state();
-        if matches!(state, OutputState::WaitingForUser { .. })
-            && !self.connection.is_waiting_for_user()
-        {
-            self.report_running();
-        }
     }
 
     /// Tells the app what happened, and changes the state with it.

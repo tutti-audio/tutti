@@ -736,6 +736,14 @@ impl<Id> SessionState<Id> {
         self.transport.complete_heard();
     }
 
+    /// As [`complete_heard`](Self::complete_heard), after the device was lost.
+    pub(crate) fn complete_before_loss(&self, heard: Frame) {
+        if let Some(change) = self.take_applied_change() {
+            self.transport.complete_when_heard(change);
+        }
+        self.transport.complete_before_loss(heard);
+    }
+
     /// Completes the changes that are in the frames before `rendered`, which are all heard. A
     /// command that is given now can take effect from `earliest_frame` on.
     pub(crate) fn complete_rendered(&self, rendered: Frame, earliest_frame: Frame) {

@@ -24,7 +24,6 @@ export = ["dep:tutti-export"]
 midi = [
     "dep:tutti-midi-connection",
     "dep:tutti-rt-notify",
-    "dep:tutti-sync",
     "dep:tutti-sync-midi",
 ]
 # The sound systems of Linux desktops, which come before ALSA where they run. PipeWire needs its
@@ -33,7 +32,7 @@ pipewire = ["cpal", "tutti-cpal/pipewire"]
 pulseaudio = ["cpal", "tutti-cpal/pulseaudio"]
 # `Serialize` and `Deserialize` for the saved values and `OutputConfig`, and for the types of these
 # crates.
-serde = ["dep:serde", "tutti-audio-device/serde", "tutti-export?/serde", "tutti-midi-connection?/serde", "tutti-param/serde", "tutti-sync?/serde", "tutti-timeline/serde"]
+serde = ["dep:serde", "tutti-audio-device/serde", "tutti-export?/serde", "tutti-midi-connection?/serde", "tutti-param/serde", "tutti-sync-midi?/serde", "tutti-timeline/serde"]
 # Reading sound files of these formats.
 wav = ["tutti-nodes-stream/wav"]
 aiff = ["tutti-nodes-stream/aiff"]
@@ -93,8 +92,6 @@ thiserror = { workspace = true }
 tutti-midi-connection = { workspace = true, optional = true }
 # Wakes the thread that sends to MIDI devices, from the audio thread.
 tutti-rt-notify = { workspace = true, optional = true }
-# Only to save the `FollowSettings` that `tutti-sync-midi` uses, with the `serde` feature.
-tutti-sync = { workspace = true, optional = true }
 # Reads the MIDI Clock and Time Code of a device that the transport follows.
 tutti-sync-midi = { workspace = true, optional = true }
 
