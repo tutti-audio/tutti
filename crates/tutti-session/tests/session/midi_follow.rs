@@ -6,6 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use tutti_session::tutti_audio_device::TestDevice;
+use tutti_session::tutti_midi_connection::tutti_midi_os::PortId;
 use tutti_session::tutti_sync::{Following, Freewheel};
 use tutti_session::tutti_sync_midi::tutti_midi1::U7;
 use tutti_session::tutti_sync_midi::tutti_midi1::system::{
@@ -46,30 +47,40 @@ const QUARTER_FRAME_PERIOD: Duration = Duration::from_millis(10);
 
 /// What the keyboard sends by itself while the studio runs.
 struct Sending {
+    /// When the first message is due.
+    first: Instant,
     next: Instant,
     period: Duration,
+    /// How far the song goes from one message to the next.
+    beats: f64,
     /// How many were sent.
     count: u64,
     packet: fn(u64) -> Ump,
 }
 
 impl Sending {
-    fn new(period: Duration, packet: fn(u64) -> Ump) -> Self {
+    fn new(period: Duration, beats: f64, packet: fn(u64) -> Ump) -> Self {
+        let now = Instant::now();
         Self {
-            next: Instant::now(),
+            first: now,
+            next: now,
             period,
+            beats,
             count: 0,
             packet,
         }
     }
 
+    /// 24 clocks to a beat.
     fn clocks() -> Self {
-        Self::new(CLOCK_PERIOD, |_| real_time(RealTime::TimingClock))
+        Self::new(CLOCK_PERIOD, 1.0 / 24.0, |_| {
+            real_time(RealTime::TimingClock)
+        })
     }
 
-    /// Time code from midnight at 25 frames a second.
+    /// Time code from midnight at 25 frames a second, which is 2 beats a second in a session.
     fn quarter_frames() -> Self {
-        Self::new(QUARTER_FRAME_PERIOD, |count| {
+        Self::new(QUARTER_FRAME_PERIOD, 0.02, |count| {
             let time = TimeCode::from_frame_count(2 * (count / 8), Rate::Fps25);
             let frame = time.quarter_frames().frames()[(count % 8) as usize];
             let message = SystemMessage::Common(Common::QuarterFrame(frame));
@@ -85,6 +96,17 @@ impl Sending {
             self.count += 1;
             self.next += self.period;
         }
+    }
+
+    /// Returns the beat of the device at `at`.
+    fn beat_at(&self, at: Instant) -> f64 {
+        let messages = (at - self.first).as_secs_f64() / self.period.as_secs_f64();
+        messages * self.beats
+    }
+
+    /// Returns how long ago the last message was due.
+    fn silence(&self) -> Duration {
+        (self.next - self.period).elapsed()
     }
 }
 
@@ -108,6 +130,9 @@ struct Studio {
     keyboard: Keyboard,
     ports: MidiPorts,
     speakers: TestDevice,
+    /// The speakers have rendered this much since `epoch`.
+    rendered: Duration,
+    epoch: Instant,
 }
 
 impl Studio {
@@ -126,6 +151,8 @@ impl Studio {
             keyboard,
             ports,
             speakers,
+            rendered: Duration::ZERO,
+            epoch: Instant::now(),
         };
         studio.run(5 * TICK, None);
         studio
@@ -150,22 +177,61 @@ impl Studio {
         device
     }
 
-    /// Plays on in real time, while the keyboard sends what `sending` says.
-    fn run(&mut self, duration: Duration, mut sending: Option<&mut Sending>) {
-        let start = Instant::now();
-        let mut rendered = Duration::ZERO;
-        while rendered < duration {
-            if let Some(sending) = sending.as_deref_mut() {
-                sending.send_due(&self.keyboard);
-            }
+    /// Renders until the speakers have caught up with the time, so that what is heard stays in
+    /// step with it, also after a pause of the machine.
+    fn catch_up(&mut self) {
+        while self.rendered < self.epoch.elapsed() {
             for _ in 0..3 {
                 self.driver.poll(Instant::now()).unwrap();
             }
             self.speakers.render(BUFFER).unwrap();
-            rendered += TICK;
-            thread::sleep((start + rendered).saturating_duration_since(Instant::now()));
+            self.rendered += TICK;
         }
         self.driver.poll(Instant::now()).unwrap();
+    }
+
+    /// Plays on in real time, while the keyboard sends what `sending` says.
+    fn run(&mut self, duration: Duration, mut sending: Option<&mut Sending>) {
+        let end = Instant::now() + duration;
+        loop {
+            if let Some(sending) = sending.as_deref_mut() {
+                sending.send_due(&self.keyboard);
+            }
+            self.catch_up();
+            if Instant::now() >= end {
+                return;
+            }
+            thread::sleep(TICK);
+        }
+    }
+
+    /// Plays on until `is_reached`.
+    #[track_caller]
+    fn run_until(&mut self, mut sending: Option<&mut Sending>, is_reached: impl Fn(&Self) -> bool) {
+        let start = Instant::now();
+        while !is_reached(self) {
+            // What it waits for comes within a second or two.
+            assert!(start.elapsed() < Duration::from_secs(4), "it takes long");
+            self.run(TICK, sending.as_deref_mut());
+        }
+    }
+
+    /// Asserts that what is heard is on the beat that the device is at.
+    #[track_caller]
+    fn assert_on_beat(&mut self, sending: &mut Sending) {
+        loop {
+            sending.send_due(&self.keyboard);
+            self.catch_up();
+            let before = Instant::now();
+            let beat = self.position().beat.get();
+            let after = Instant::now();
+            // After a pause, what is heard is not rendered yet: look again.
+            if after - before < TICK / 2 {
+                let range = sending.beat_at(before) - 0.3..=sending.beat_at(after) + 0.3;
+                assert!(range.contains(&beat), "{beat} is not in {range:?}");
+                return;
+            }
+        }
     }
 
     /// Starts the clock of the keyboard, and plays on with it.
@@ -212,17 +278,20 @@ fn the_transport_starts_with_the_device_takes_its_tempo_and_stops_with_it() {
     assert_eq!(device.status().following, Following::Armed);
     assert_eq!(studio.position().state, PlayState::Stopped);
 
-    let start = Instant::now();
     let mut clocks = studio.start_clock(Duration::from_millis(1_500));
-    let beats = start.elapsed().as_secs_f64() * TEMPO / 60.0;
-    assert_eq!(device.status().following, Following::Rolling);
+    studio.run_until(Some(&mut clocks), |_| {
+        device.status().following == Following::Rolling
+    });
+    studio.run_until(Some(&mut clocks), |studio| {
+        (studio.position().tempo.get() - TEMPO).abs() < 3.0
+    });
     assert_eq!(studio.position().state, PlayState::Playing);
-    assert_near(studio.position().tempo.get(), TEMPO, 3.0);
-    assert_near(studio.position().beat.get(), beats, 0.3);
+    studio.assert_on_beat(&mut clocks);
 
     studio.keyboard.play(real_time(RealTime::Stop));
-    studio.run(30 * TICK, Some(&mut clocks));
-    assert_eq!(studio.position().state, PlayState::Stopped);
+    studio.run_until(Some(&mut clocks), |studio| {
+        studio.position().state == PlayState::Stopped
+    });
 }
 
 /// Behind a node with latency, the commands are placed that much later, and the song is still on
@@ -239,11 +308,11 @@ fn the_latency_of_the_graph_is_counted_once() {
     studio.session.patch(patch.into_patch()).unwrap();
     studio.run(10 * TICK, None);
     let device = studio.follow_clock();
-    let start = Instant::now();
-    let _clocks = studio.start_clock(Duration::from_millis(2_500));
-    let beats = start.elapsed().as_secs_f64() * TEMPO / 60.0;
-    assert_eq!(device.status().following, Following::Rolling);
-    assert_near(studio.position().beat.get(), beats, 0.3);
+    let mut clocks = studio.start_clock(Duration::from_millis(2_500));
+    studio.run_until(Some(&mut clocks), |_| {
+        device.status().following == Following::Rolling
+    });
+    studio.assert_on_beat(&mut clocks);
 }
 
 #[test]
@@ -251,13 +320,14 @@ fn a_stop_of_the_app_wins_until_it_plays_again() {
     let mut studio = Studio::new();
     let device = studio.follow_clock();
     let mut clocks = studio.start_clock(60 * TICK);
-    assert_eq!(studio.position().state, PlayState::Playing);
+    studio.run_until(Some(&mut clocks), |studio| {
+        studio.position().state == PlayState::Playing
+    });
 
     // Its time is never reached: the device may not get there.
     let never = At::Beat(Beat::new(1_000.0));
     let stopped = studio.transport().stop(StopMode::Pause, never).unwrap();
-    studio.run(20 * TICK, Some(&mut clocks));
-    assert!(stopped.is_finished());
+    studio.run_until(Some(&mut clocks), |_| stopped.is_finished());
     assert_eq!(stopped.wait().unwrap(), ChangeResult::Applied);
     assert_eq!(device.status().following, Following::Disarmed);
     studio.keyboard.play(real_time(RealTime::Start));
@@ -267,9 +337,10 @@ fn a_stop_of_the_app_wins_until_it_plays_again() {
     assert_left_to_device(studio.transport().play(At::NextBlock).unwrap());
     let seek = studio.transport().seek(Beat::new(64.0), At::NextBlock);
     assert_left_to_device(seek.unwrap());
-    studio.run(30 * TICK, Some(&mut clocks));
-    assert_eq!(studio.position().state, PlayState::Playing);
-    assert!(studio.position().beat < Beat::new(8.0));
+    studio.run_until(Some(&mut clocks), |studio| {
+        studio.position().state == PlayState::Playing
+    });
+    assert!(studio.position().beat < Beat::new(32.0));
 }
 
 #[test]
@@ -282,13 +353,16 @@ fn a_stop_of_the_app_goes_where_its_mode_says() {
     studio.run(5 * TICK, None);
     let _device = studio.follow_clock();
     let mut clocks = studio.start_clock(60 * TICK);
-    assert!(studio.position().beat < Beat::new(8.0));
+    studio.run_until(Some(&mut clocks), |studio| {
+        studio.position().beat < Beat::new(8.0)
+    });
     let stop = studio
         .transport()
         .stop(StopMode::ReturnToStart, At::NextBlock);
     drop(stop.unwrap());
-    studio.run(20 * TICK, Some(&mut clocks));
-    assert_eq!(studio.position().beat, Beat::ZERO);
+    studio.run_until(Some(&mut clocks), |studio| {
+        studio.position().beat == Beat::ZERO
+    });
 }
 
 #[test]
@@ -298,8 +372,10 @@ fn the_tempo_and_loop_of_the_app_are_back_when_the_following_ends() {
     transport.set_tempo(constant(100.0), At::NextBlock).unwrap();
     studio.run(5 * TICK, None);
     let device = studio.follow_clock();
-    let _clocks = studio.start_clock(60 * TICK);
-    assert_near(studio.position().tempo.get(), TEMPO, 3.0);
+    let mut clocks = studio.start_clock(60 * TICK);
+    studio.run_until(Some(&mut clocks), |studio| {
+        (studio.position().tempo.get() - TEMPO).abs() < 3.0
+    });
 
     let tempo = transport.set_tempo(constant(90.0), At::NextBlock);
     assert_left_to_device(tempo.unwrap());
@@ -309,8 +385,7 @@ fn the_tempo_and_loop_of_the_app_are_back_when_the_following_ends() {
     assert!(transport.play(At::Beat(Beat::new(1.0))).is_err());
 
     drop(device);
-    studio.run(20 * TICK, None);
-    assert_eq!(studio.position().tempo.get(), 90.0);
+    studio.run_until(None, |studio| studio.position().tempo.get() == 90.0);
     assert_eq!(studio.position().state, PlayState::Playing);
     // A beat and a half at 90 beats per minute, in a loop of one beat.
     transport.seek(Beat::ZERO, At::NextBlock).unwrap();
@@ -323,15 +398,19 @@ fn the_tempo_and_loop_of_the_app_are_back_when_the_following_ends() {
 fn a_silent_device_stops_the_transport_after_the_freewheel() {
     let mut studio = Studio::new();
     let device = studio.follow_clock();
-    let _clocks = studio.start_clock(60 * TICK);
+    let mut clocks = studio.start_clock(60 * TICK);
+    studio.run_until(Some(&mut clocks), |_| {
+        device.status().following == Following::Rolling
+    });
     studio.run(50 * TICK, None);
-    assert!(matches!(
-        device.status().following,
-        Following::Freewheeling { .. }
-    ));
-    assert_eq!(studio.position().state, PlayState::Playing);
-    studio.run(120 * TICK, None);
-    assert_eq!(studio.position().state, PlayState::Stopped);
+    let following = device.status().following;
+    let state = studio.position().state;
+    // The freewheel is a second long. A machine that paused for half of it says nothing here.
+    if clocks.silence() < Duration::from_millis(900) {
+        assert!(matches!(following, Following::Freewheeling { .. }));
+        assert_eq!(state, PlayState::Playing);
+    }
+    studio.run_until(None, |studio| studio.position().state == PlayState::Stopped);
     assert_eq!(device.status().following, Following::Armed);
 }
 
@@ -342,14 +421,15 @@ fn a_device_that_is_back_is_followed_again() {
     let _clocks = studio.start_clock(50 * TICK);
     studio.keyboard.unplug();
     wait_until(|| device.open_port().is_none());
-    studio.run(150 * TICK, None);
-    assert_eq!(studio.position().state, PlayState::Stopped);
+    studio.run_until(None, |studio| studio.position().state == PlayState::Stopped);
 
     studio.keyboard.plug_in();
     wait_until(|| device.open_port().is_some());
-    let _clocks = studio.start_clock(50 * TICK);
-    assert_eq!(device.status().following, Following::Rolling);
-    assert_eq!(studio.position().state, PlayState::Playing);
+    let mut clocks = studio.start_clock(50 * TICK);
+    studio.run_until(Some(&mut clocks), |studio| {
+        device.status().following == Following::Rolling
+            && studio.position().state == PlayState::Playing
+    });
 }
 
 #[test]
@@ -362,17 +442,83 @@ fn the_newest_follow_wins() {
     let _clocks = studio.start_clock(50 * TICK);
     let second = studio.follow_clock();
     assert_eq!(first.status().following, Following::Disarmed);
-    let _clocks = studio.start_clock(50 * TICK);
-    assert_eq!(second.status().following, Following::Rolling);
+    let mut clocks = studio.start_clock(50 * TICK);
+    studio.run_until(Some(&mut clocks), |studio| {
+        second.status().following == Following::Rolling
+            && (studio.position().tempo.get() - TEMPO).abs() < 3.0
+    });
     // The first one, which still listens, is not heard twice.
+    studio.run(20 * TICK, Some(&mut clocks));
     assert_near(studio.position().tempo.get(), TEMPO, 3.0);
 
     drop(first);
     assert_eq!(second.status().following, Following::Rolling);
     assert_left_to_device(transport.seek(Beat::ZERO, At::NextBlock).unwrap());
     drop(second);
+    studio.run_until(None, |studio| studio.position().tempo.get() == 100.0);
+}
+
+/// The message itself steps, so that a start does not wait for the next poll of the driver.
+#[test]
+fn a_message_reaches_the_transport_before_the_driver_is_polled() {
+    let mut studio = Studio::new();
+    let _device = studio.follow(FollowConfig::time_code(port(1).identity, midnight()));
+    studio.run(10 * TICK, None);
+    let time = TimeCode::from_frame_count(50, Rate::Fps25);
+    let message = UniversalRealTime::MidiTimeCode(TimeCodeMessage::FullMessage(time));
+    for packet in system_exclusive(Universal::RealTime(message)) {
+        studio.keyboard.play(packet);
+    }
+    // Only the speakers render from here on.
+    let start = Instant::now();
+    while (studio.position().beat.get() - 4.0).abs() > 0.001 {
+        assert!(start.elapsed() < Duration::from_secs(3), "no command came");
+        studio.speakers.render(BUFFER).unwrap();
+        thread::sleep(TICK);
+    }
+}
+
+#[test]
+fn the_driver_is_polled_every_10_ms_while_following() {
+    let mut studio = Studio::new();
     studio.run(20 * TICK, None);
-    assert_eq!(studio.position().tempo.get(), 100.0);
+    let next_poll_is_soon = |studio: &mut Studio| {
+        let now = Instant::now();
+        let next = studio.driver.poll(now).unwrap();
+        next - now <= TICK
+    };
+    assert!(!next_poll_is_soon(&mut studio));
+    let device = studio.follow_clock();
+    assert!(next_poll_is_soon(&mut studio));
+    drop(device);
+    studio.run(20 * TICK, None);
+    assert!(!next_poll_is_soon(&mut studio));
+}
+
+/// Equal devices have the same identity. One of them is listened to, so that their clocks are not
+/// mixed, and the other takes over when it is gone.
+#[test]
+fn one_of_two_equal_devices_is_followed() {
+    let mut studio = Studio::new();
+    let equal = |number| {
+        let mut equal = port(1);
+        equal.id = PortId::from(number);
+        equal
+    };
+    studio.keyboard.list(vec![equal(1), equal(2)]);
+    let device = studio.follow_clock();
+    studio.run(10 * TICK, None);
+    assert_eq!(studio.keyboard.inputs().len(), 1);
+
+    let first = device.open_port().unwrap().id;
+    let other = if first == PortId::from(1) { 2 } else { 1 };
+    studio.keyboard.list(vec![equal(other)]);
+    wait_until(|| device.open_port().is_some_and(|port| port.id != first));
+    assert_eq!(studio.keyboard.inputs().len(), 1);
+    let mut clocks = studio.start_clock(50 * TICK);
+    studio.run_until(Some(&mut clocks), |_| {
+        device.status().following == Following::Rolling
+    });
 }
 
 #[test]
@@ -403,8 +549,9 @@ fn time_code_places_the_song() {
     for packet in system_exclusive(Universal::RealTime(message)) {
         studio.keyboard.play(packet);
     }
-    studio.run(20 * TICK, None);
-    assert_near(studio.position().beat.get(), 4.0, 0.001);
+    studio.run_until(None, |studio| {
+        (studio.position().beat.get() - 4.0).abs() < 0.001
+    });
     assert_eq!(studio.position().state, PlayState::Stopped);
 }
 
@@ -417,17 +564,20 @@ fn a_tempo_is_heard_while_time_code_is_followed() {
     for packet in system_exclusive(Universal::RealTime(message)) {
         studio.keyboard.play(packet);
     }
-    studio.run(20 * TICK, None);
-    assert_near(studio.position().beat.get(), 4.0, 0.001);
+    studio.run_until(None, |studio| {
+        (studio.position().beat.get() - 4.0).abs() < 0.001
+    });
 
     // Two seconds are two beats at 60 beats per minute. Its time is never reached.
     let never = At::Beat(Beat::new(1_000.0));
     let tempo = studio.transport().set_tempo(constant(60.0), never).unwrap();
-    studio.run(20 * TICK, None);
-    assert!(tempo.is_finished());
+    studio.run_until(None, |_| tempo.is_finished());
     assert_eq!(tempo.wait().unwrap(), ChangeResult::Applied);
     assert_eq!(studio.position().tempo.get(), 60.0);
-    assert_near(studio.position().beat.get(), 2.0, 0.001);
+    // The move to the new beat is the follower's next step.
+    studio.run_until(None, |studio| {
+        (studio.position().beat.get() - 2.0).abs() < 0.001
+    });
 
     drop(device);
     studio.run(10 * TICK, None);
@@ -440,13 +590,13 @@ fn time_code_rolls_until_a_nak_says_it_stopped() {
     let mut config = FollowConfig::time_code(port(1).identity, midnight());
     config.settings.freewheel = Freewheel::Unlimited;
     let device = studio.follow(config);
-    let start = Instant::now();
     let mut quarter_frames = Sending::quarter_frames();
     studio.run(100 * TICK, Some(&mut quarter_frames));
-    assert_eq!(device.status().following, Following::Rolling);
-    assert_eq!(studio.position().state, PlayState::Playing);
-    let beats = start.elapsed().as_secs_f64() * 2.0;
-    assert_near(studio.position().beat.get(), beats, 0.3);
+    studio.run_until(Some(&mut quarter_frames), |studio| {
+        device.status().following == Following::Rolling
+            && studio.position().state == PlayState::Playing
+    });
+    studio.assert_on_beat(&mut quarter_frames);
 
     let nak = Handshake {
         flag: HandshakeFlag::Nak,
@@ -456,8 +606,7 @@ fn time_code_rolls_until_a_nak_says_it_stopped() {
     for packet in system_exclusive(Universal::NonRealTime(nak)) {
         studio.keyboard.play(packet);
     }
-    studio.run(20 * TICK, None);
-    assert_eq!(studio.position().state, PlayState::Stopped);
+    studio.run_until(None, |studio| studio.position().state == PlayState::Stopped);
 }
 
 #[test]

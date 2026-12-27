@@ -3,7 +3,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use tutti_midi_connection::tutti_midi_os::{Error, OsPortIdentity, Port, PortId};
+use tutti_midi_connection::tutti_midi_os::{Error, OsPortIdentity, Port};
 use tutti_midi_connection::web_time::Instant;
 use tutti_midi_connection::{InputConfig, InputConnection, InputEvent, Ports};
 use tutti_sync_midi::tutti_midi1::system::{Common, Message as SystemMessage};
@@ -275,8 +275,6 @@ pub(crate) struct DeviceFollower {
     reader: MessageReader,
     /// The messages and the follower count microseconds from here.
     origin: Instant,
-    /// The first port that sent. Another one with the same identity is not mixed in.
-    port: Option<PortId>,
 }
 
 enum MessageReader {
@@ -304,27 +302,20 @@ impl DeviceFollower {
             follower: Follower::new(settings),
             reader,
             origin: Instant::now(),
-            port: None,
         }
     }
 
     /// Takes what happened on the port. Returns whether the device said something, so that a
     /// step is due.
+    ///
+    /// The connection is to one port: of two equal devices it opens one at a time.
     pub(crate) fn receive(&mut self, event: InputEvent) -> bool {
-        match event {
-            InputEvent::Received {
-                port, packet, at, ..
-            } if *self.port.get_or_insert(port) == port => {
-                let at = self.time(at);
-                self.read(packet, at);
-                true
-            }
-            InputEvent::Closed { port, .. } if self.port == Some(port.id) => {
-                self.port = None;
-                false
-            }
-            _ => false,
-        }
+        let InputEvent::Received { packet, at, .. } = event else {
+            return false;
+        };
+        let at = self.time(at);
+        self.read(packet, at);
+        true
     }
 
     fn read(&mut self, packet: Ump, at: tutti_ump::Instant) {
