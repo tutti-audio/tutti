@@ -1,16 +1,17 @@
 use std::fmt;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
 use tutti_audio_device::web_time::Instant;
 use tutti_audio_device::{ConnectionEvent, GraphOutput, OutputConnection};
 use tutti_graph::{Renderer, Samples};
+use tutti_rt_lock::Mutex;
 
 use crate::completion::assert_not_in_page;
 use crate::input::{InputConnections, InputDevices};
 use crate::key::NodeId;
-use crate::output::{Event, OutputConfig, OutputDevices, OutputState, lock};
+use crate::output::{Event, OutputConfig, OutputDevices, OutputState};
 use crate::session::SessionState;
 
 /// Between two looks while a change is on its way to the audio thread.
@@ -174,7 +175,7 @@ impl<Id: NodeId> Driver<Id> {
     /// Tells the connection what the app wants.
     fn update_config(&mut self, now: Instant) {
         let config = self.session_state.output.config();
-        let old_config = lock(&self.config).clone();
+        let old_config = self.config.lock().clone();
         if config != old_config {
             let connection_config = config.to_connection_config(self.max_block);
             let device = self.connection.device();
@@ -183,7 +184,7 @@ impl<Id: NodeId> Driver<Id> {
             let is_fallback_changed = config.has_fallback != old_config.has_fallback;
             let must_reopen =
                 config.device != old_config.device || (is_fallback_changed && !is_chosen_open);
-            *lock(&self.config) = config;
+            *self.config.lock() = config;
             self.connection.set_config(connection_config, now);
             if must_reopen {
                 self.connection.reopen(now);
@@ -217,7 +218,7 @@ impl<Id: NodeId> Driver<Id> {
         let Some(device) = self.connection.device().cloned() else {
             return;
         };
-        let is_fallback = lock(&self.config).is_fallback(&device);
+        let is_fallback = self.config.lock().is_fallback(&device);
         self.send_event(if self.connection.is_waiting_for_user() {
             Event::OutputWaitingForUser {
                 device,

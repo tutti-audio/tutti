@@ -2355,6 +2355,7 @@ dependencies = [
  "tutti-nodes-spatial",
  "tutti-nodes-tap",
  "tutti-param",
+ "tutti-rt-lock",
  "tutti-rt-panic",
  "tutti-timeline",
  "tutti-units",

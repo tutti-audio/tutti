@@ -53,6 +53,7 @@ tutti-nodes-spectral = { git = "https://github.com/tutti-audio/tutti-nodes", rev
 tutti-nodes-tap = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "5819688b0c107c5d88091c29ab3a37a4b8f14894", version = "0.1.0" }
 tutti-nodes-synthesis = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "5819688b0c107c5d88091c29ab3a37a4b8f14894", version = "0.1.0" }
 tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "c0a9542c92841c351a762ac4931d39a9cc3d3a05", version = "0.1.0" }
+tutti-rt-lock = { git = "https://github.com/tutti-audio/tutti-rt", rev = "5b010a9393c2a2ab08aeb6a7004058f0e3c5358f", version = "0.1.0" }
 tutti-rt-panic = { git = "https://github.com/tutti-audio/tutti-rt", rev = "5b010a9393c2a2ab08aeb6a7004058f0e3c5358f", version = "0.1.0" }
 tutti-timeline = { git = "https://github.com/tutti-audio/tutti-timeline", rev = "52c42186e6c1e2c60fc3d9f926193c66812efaef", version = "0.1.0" }
 tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "c0a9542c92841c351a762ac4931d39a9cc3d3a05", version = "0.1.0" }

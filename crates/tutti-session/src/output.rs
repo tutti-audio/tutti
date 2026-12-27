@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock};
 use std::thread::Thread;
 
 use tutti_audio_device::{
@@ -10,6 +10,7 @@ use tutti_audio_device::{
     OutputConnection, OutputDevice,
 };
 use tutti_graph::{Renderer, Samples, Seconds};
+use tutti_rt_lock::Mutex;
 use tutti_rt_panic::catch;
 
 use crate::completion::while_finding_devices;
@@ -198,10 +199,10 @@ impl OutputDevices {
         let find_devices = Arc::new(find_devices);
         Self(Arc::new(move |renderer, graph_outputs, config| {
             let max_block = renderer.config().max_block().samples();
-            let connection_config = lock(config).to_connection_config(max_block);
+            let connection_config = config.lock().to_connection_config(max_block);
             let (find_devices, config) = (Arc::clone(&find_devices), Arc::clone(config));
             let find_sorted_devices = move || {
-                let config = lock(&config).clone();
+                let config = config.lock().clone();
                 // A panic is reported by its message, and the search goes on.
                 let found =
                     catch(|| while_finding_devices(|| find_devices(config.device.as_ref())));
@@ -419,12 +420,6 @@ pub(crate) struct SessionOutput<Id> {
     driver_thread: OnceLock<Thread>,
 }
 
-/// Locks `mutex`. Nothing is half changed when a panic of the app unwinds, so a poisoned lock is
-/// fine.
-pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 impl<Id> SessionOutput<Id> {
     pub(crate) fn new(state: OutputState, config: OutputConfig) -> Self {
         Self {
@@ -437,19 +432,19 @@ impl<Id> SessionOutput<Id> {
     }
 
     pub(crate) fn state(&self) -> OutputState {
-        lock(&self.state).clone()
+        self.state.lock().clone()
     }
 
     pub(crate) fn set_state(&self, state: OutputState) {
-        *lock(&self.state) = state;
+        *self.state.lock() = state;
     }
 
     pub(crate) fn config(&self) -> OutputConfig {
-        lock(&self.config).clone()
+        self.config.lock().clone()
     }
 
     pub(crate) fn set_config(&self, config: OutputConfig) {
-        *lock(&self.config) = config.without_invalid_offset();
+        *self.config.lock() = config.without_invalid_offset();
         self.wake_driver();
     }
 

@@ -2,13 +2,14 @@
 
 use std::future::Future;
 use std::pin::{Pin, pin};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 
 use futures_lite::{Stream, StreamExt};
 use tutti_buffers::{ChannelCount, SoundSystem, Speaker, SpeakerArrangement};
+use tutti_rt_lock::Mutex;
 use tutti_session::tutti_audio_device::{DeviceErrorKind, TestDevice};
 use tutti_session::tutti_graph::{ChannelMap, Frame, SampleRate, Samples, Seconds};
 use tutti_session::tutti_timeline::tutti_music::MeterMap;
@@ -18,7 +19,7 @@ use tutti_session::{
     Applied, ApplyError, ChangeResult, ConnectionError, DeviceId, Driver, Events, OutputConfig,
     OutputState, Session, SessionBuilder, Speakers, TransportControls, node, wire,
 };
-use tutti_units::Gain;
+use tutti_units::{Gain, Losses};
 
 use crate::support::{Level, TestId, level, level_node, numbers, numbers_node};
 
@@ -47,7 +48,7 @@ impl TestSession {
         let devices: Vec<_> = devices.iter().copied().cloned().collect();
         let devices = Arc::new(Mutex::new(devices));
         let plugged_in = Arc::clone(&devices);
-        let builder = builder.output_devices(move || plugged_in.lock().unwrap().clone());
+        let builder = builder.output_devices(move || plugged_in.lock().clone());
         let (session, driver) = builder.build().unwrap();
         Self {
             events: session.events(),
@@ -63,7 +64,7 @@ impl TestSession {
     }
 
     fn set_devices(&self, devices: &[&TestDevice]) {
-        *self.devices.lock().unwrap() = devices.iter().copied().cloned().collect();
+        *self.devices.lock() = devices.iter().copied().cloned().collect();
     }
 
     /// Returns how long the driver wants to sleep.
@@ -88,7 +89,7 @@ impl TestSession {
             let Some(sleep) = self.poll() else { return };
             let sleep = sleep.min(end - self.now);
             self.now += sleep;
-            let devices = self.devices.lock().unwrap().clone();
+            let devices = self.devices.lock().clone();
             for device in devices {
                 device.render((sleep.as_secs_f64() * 48_000.0) as usize);
             }
@@ -429,7 +430,7 @@ fn a_function_that_waits_for_the_session_finds_nothing_instead() {
     let taken = Arc::clone(&waits);
     // Without a device, so that each poll after a reopening looks for one at once.
     let builder = Session::builder().output_devices(move || {
-        let wait = taken.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let wait = taken.lock().take();
         // Lazily, as an iterator may be.
         let mut wait = Some(wait);
         let speakers = speakers.clone();
@@ -460,7 +461,7 @@ fn a_function_that_waits_for_the_session_finds_nothing_instead() {
         |_, mut events| poll(pin!(async { while events.next().await.is_some() {} })),
     ];
     let mut find = |wait: Wait| {
-        *waits.lock().unwrap_or_else(PoisonError::into_inner) = Some(wait);
+        *waits.lock() = Some(wait);
         session.reopen_output();
         driver.poll(now);
         driver.poll(now);
@@ -788,32 +789,32 @@ fn the_state_says_that_the_next_device_is_being_opened() {
         Arc::clone(&session_for_search),
     );
     let builder = Session::builder().output_devices(move || {
-        if let Some(session) = &*session.lock().unwrap() {
-            seen.lock().unwrap().push(session.output_state());
+        if let Some(session) = &*session.lock() {
+            seen.lock().push(session.output_state());
         }
         [found.clone()]
     });
     let (session, mut driver) = builder.build().unwrap();
     let now = Instant::now();
-    *session_for_search.lock().unwrap() = Some(session.clone());
+    *session_for_search.lock() = Some(session.clone());
     driver.poll(now);
     driver.poll(now);
     speakers.render(FADE);
     session.reopen_output();
     driver.poll(now);
     speakers.render(FADE);
-    states.lock().unwrap().clear();
+    states.lock().clear();
     driver.poll(now);
     driver.poll(now);
-    assert_eq!(*states.lock().unwrap(), [OutputState::Opening]);
+    assert_eq!(*states.lock(), [OutputState::Opening]);
     speakers.report_error(DeviceErrorKind::Invalidated);
-    states.lock().unwrap().clear();
+    states.lock().clear();
     for _ in 0..3 {
         driver.poll(now);
     }
-    let states = states.lock().unwrap();
+    let states = states.lock();
     assert!(matches!(states[0], OutputState::Lost { .. }), "{states:?}");
-    *session_for_search.lock().unwrap() = None;
+    *session_for_search.lock() = None;
 }
 
 /// It corrects only a number, so the sound need not stop.
@@ -947,7 +948,8 @@ fn every_listener_has_its_own_events_and_counts_the_lost_ones() {
         test.poll();
     }
     // The first list has the start of the device on top.
-    assert_eq!((test.events.lost(), late.lost()), (1, 0));
+    assert_eq!(test.events.losses(), Losses::evicted(1));
+    assert_eq!(late.losses(), Losses::ZERO);
     assert_eq!(test.take_events().len(), Events::<Event>::CAPACITY);
     let next = pin!(late.next()).poll(&mut context);
     assert!(matches!(next, Poll::Ready(Some(Event::OutputNotice(_)))));
@@ -1063,7 +1065,7 @@ fn a_command_during_a_change_of_the_device_starts_at_the_next_frame() {
     let transport_for_search = Arc::new(Mutex::new(None::<TransportControls>));
     let (found, search_transport) = (speakers.clone(), Arc::clone(&transport_for_search));
     let builder = Session::builder().output_devices(move || {
-        if let Some(transport) = search_transport.lock().unwrap().take() {
+        if let Some(transport) = search_transport.lock().take() {
             transport.play(At::NextBlock).unwrap();
         }
         [found.clone()]
@@ -1073,7 +1075,7 @@ fn a_command_during_a_change_of_the_device_starts_at_the_next_frame() {
     driver.poll(now);
     driver.poll(now);
     speakers.render(48_000);
-    *transport_for_search.lock().unwrap() = Some(session.transport());
+    *transport_for_search.lock() = Some(session.transport());
     speakers.report_error(DeviceErrorKind::Invalidated);
     for _ in 0..3 {
         driver.poll(now);

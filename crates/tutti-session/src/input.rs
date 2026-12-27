@@ -3,7 +3,7 @@
 use std::any::Any;
 use std::collections::BTreeMap;
 use std::fmt;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use tutti_audio_device::web_time::Instant;
 use tutti_audio_device::{
@@ -20,6 +20,7 @@ use tutti_graph::{
 use tutti_graph::{Float, SampleRate};
 use tutti_nodes_inlet::{FollowReadings, FollowingInlet, InletWriter};
 use tutti_param::{Controls, ParamList};
+use tutti_rt_lock::Mutex;
 use tutti_rt_panic::catch;
 use tutti_timeline::tutti_units::Losses;
 
@@ -27,7 +28,7 @@ use crate::completion::while_finding_devices;
 use crate::controls::AnyControls;
 use crate::events::EventSender;
 use crate::key::{Key, NodeId};
-use crate::output::{Event, lock, sort_devices};
+use crate::output::{Event, sort_devices};
 use crate::patch::{Patch, node};
 
 /// Which device an [`input`] records from, and how.
@@ -258,7 +259,7 @@ impl InputControls {
     /// Returns which device the node records from now.
     #[must_use]
     pub fn state(&self) -> InputState {
-        lock(&self.0).state.clone()
+        self.0.lock().state.clone()
     }
 
     /// Returns how many frames of the node were silent because the device had not brought them.
@@ -266,12 +267,12 @@ impl InputControls {
     /// It counts from the first sound of the node on, and only grows.
     #[must_use]
     pub fn losses(&self) -> Losses {
-        let readings = lock(&self.0).readings.clone();
+        let readings = self.0.lock().readings.clone();
         readings.map_or(Losses::lost(0), |readings| readings.losses())
     }
 
     pub(crate) fn clock(&self) -> Option<InputClock> {
-        lock(&self.0).clock.clone()
+        self.0.lock().clock.clone()
     }
 
     fn is_same(&self, other: &Self) -> bool {
@@ -343,14 +344,14 @@ impl Node<f32> for InputNode {
         cx: &mut PrepareContext<'_>,
     ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
         let inlet = self.inlet.get_or_insert_with(|| {
-            let mut parts = lock(&self.controls.0);
+            let mut parts = self.controls.0.lock();
             let max_block = cx.config().max_block().samples();
             let buffer_size = parts.config.buffer_size.unwrap_or(max_block);
             // Twice what each side should move at once, for devices with larger buffers.
             // No device has a second in a buffer, but saved settings can say anything.
-            let second = cx.config().sample_rate().get() as usize;
-            let target = Samples::new(2 * (buffer_size.get().min(second) + max_block.get()));
-            let capacity = Samples::new(4 * target.get());
+            let second = Seconds::new(1.0).to_samples_ceil(cx.config().sample_rate());
+            let target = (buffer_size.min(second) + max_block) * 2;
+            let capacity = target * 4;
             let (inlet, writer, readings) = FollowingInlet::new(
                 parts.config.node_channels(),
                 capacity,
@@ -477,7 +478,7 @@ impl<Id: NodeId> InputConnections<Id> {
             inputs.any(|(input, controls)| input == id && controls.is_same(&open.controls))
         });
         for (id, controls) in inputs {
-            let mut parts = lock(&controls.0);
+            let mut parts = controls.0.lock();
             let Some(writer) = parts.writer.take() else {
                 continue;
             };
@@ -543,7 +544,7 @@ impl OpenInput {
                 }
                 _ => continue,
             };
-            lock(&self.controls.0).state = state.clone();
+            self.controls.0.lock().state = state.clone();
             event_sender.send(&Event::InputChanged { input, state });
         }
         next_poll

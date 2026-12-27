@@ -42,6 +42,8 @@ tutti-nodes-inlet = { workspace = true }
 tutti-nodes-spatial = { workspace = true }
 # `AudioTap`, which copies the sound of a node for a recording.
 tutti-nodes-tap = { workspace = true }
+# Locks that catch a wait on the audio thread.
+tutti-rt-lock = { workspace = true }
 # Contains a panic of the app's function that finds the devices.
 tutti-rt-panic = { workspace = true }
 # `Controls`, the list of a node's parameters, and `Param`.

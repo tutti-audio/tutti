@@ -57,17 +57,17 @@ impl<Id> Offline<Id> {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn render(&mut self, frames: Samples, mut output: impl FnMut(Planes<'_, f32>)) {
-        let max_block = self.renderer.config().max_block().samples().get();
-        let mut frames_left = frames.get();
-        while frames_left > 0 {
+        let max_block = self.renderer.config().max_block().samples();
+        let mut frames_left = frames;
+        while !frames_left.is_zero() {
             let block_length = frames_left.min(max_block);
             let frame = Frame::new(self.renderer.frames_rendered());
             self.session_state
-                .complete_rendered(frame, frame + Samples::new(block_length));
+                .complete_rendered(frame, frame + block_length);
             self.session_state.send_change();
             self.renderer
-                .render(Samples::new(block_length), |_, _, planes| output(planes));
-            frames_left -= block_length;
+                .render(block_length, |_, _, planes| output(planes));
+            frames_left = frames_left.saturating_sub(block_length);
         }
         let frame = Frame::new(self.renderer.frames_rendered());
         self.session_state.complete_rendered(frame, frame);

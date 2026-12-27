@@ -1,10 +1,11 @@
 use std::any::Any;
 use std::fmt;
 use std::ops::RangeBounds;
-use std::sync::{Arc, Mutex, TryLockError};
+use std::sync::Arc;
 
 use tutti_buffers::SignalSpec;
 use tutti_graph::{CommitError, Frame, Generation, Graph};
+use tutti_rt_lock::Mutex;
 use tutti_timeline::tutti_units::Beat;
 
 use crate::applied::{Applied, ApplyError, ChangeResult, Patched, PendingChange};
@@ -16,7 +17,7 @@ use crate::events::Events;
 use crate::input::{InputControls, find_input_controls};
 use crate::key::{Key, NodeId};
 use crate::nodes::{Nodes, PatchError, PatchPlan};
-use crate::output::{Event, OutputConfig, OutputState, SessionOutput, lock};
+use crate::output::{Event, OutputConfig, OutputState, SessionOutput};
 use crate::patch::{IntoPatch, Source};
 use crate::recording::{ActiveRecording, BeatRange, RecordError, Recording};
 use crate::transport::{SessionTransport, TransportControls};
@@ -115,10 +116,10 @@ impl<Id: NodeId> Session<Id> {
         // Before the lock, so that what a refused patch leaves is dropped after it: a drop of what the
         // app gave can run code that calls the session.
         let mut plan = PatchPlan::new();
-        let mut nodes = lock(&self.0.nodes);
+        let mut nodes = self.0.nodes.lock();
         // Everything that runs code of the app comes before the first change.
         nodes.plan(&mut patch, &mut plan)?;
-        let mut graph_state = lock(&self.0.graph_state);
+        let mut graph_state = self.0.graph_state.lock();
         let node_changes = nodes.apply(&mut graph_state.graph, &mut plan)?;
         let latency = graph_state.graph.topology().timing().alignment();
         self.0.transport.raise_latency(latency.get());
@@ -128,7 +129,7 @@ impl<Id: NodeId> Session<Id> {
             let replaced = graph_state.waiting_change.replace(change);
             replaced.map(|replaced| (replaced, Ok(ChangeResult::Replaced)))
         };
-        let mut controls = lock(&self.0.controls);
+        let mut controls = self.0.controls.lock();
         let old_controls = controls.replace(node_changes.removed.keys(), node_changes.added);
         // The app can have set a value since the new nodes were built. From here on its handles have the
         // new controls, and the renderer gets no new node before `graph_state` is unlocked.
@@ -159,7 +160,7 @@ impl<Id: NodeId> Session<Id> {
         &self,
         key: Key<C, Id>,
     ) -> Result<NodeControls<C>, UnknownNode<Id>> {
-        let controls = lock(&self.0.controls).find_controls(key.id());
+        let controls = self.0.controls.lock().find_controls(key.id());
         controls.ok_or_else(|| UnknownNode(key.id().clone()))
     }
 
@@ -191,7 +192,7 @@ impl<Id: NodeId> Session<Id> {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn values(&self) -> Values<Id> {
-        let controls = lock(&self.0.controls).current_controls().clone();
+        let controls = self.0.controls.lock().current_controls().clone();
         let controls = controls.into_iter();
         controls
             .map(|(id, controls)| (id, NodeValues::from_params(&controls.named_params())))
@@ -275,9 +276,9 @@ impl<Id: NodeId> Session<Id> {
     ) -> Result<Recording, RecordError<Id>> {
         let source = from.into();
         let beats = BeatRange::new(&beats).ok_or(RecordError::EmptyRange)?;
-        let mut nodes = lock(&self.0.nodes);
+        let mut nodes = self.0.nodes.lock();
         let channels = nodes.find_channels(&source)?;
-        let mut graph_state = lock(&self.0.graph_state);
+        let mut graph_state = self.0.graph_state.lock();
         let spec = SignalSpec::new(channels, graph_state.graph.config().sample_rate());
         let (recording, tap) = ActiveRecording::new(beats, spec, nodes.find_input(&source));
         let recording = Arc::new(recording);
@@ -489,7 +490,7 @@ struct GraphState {
 impl<Id: NodeId> SessionState<Id> {
     /// Returns the inputs of the last patch.
     pub(crate) fn inputs(&self) -> Vec<(Id, InputControls)> {
-        let controls = lock(&self.controls);
+        let controls = self.controls.lock();
         let nodes = controls.current_controls().iter();
         nodes
             .filter_map(|(id, controls)| Some((id.clone(), find_input_controls(&**controls)?)))
@@ -521,7 +522,7 @@ impl<Id> SessionState<Id> {
 
     /// Returns whether a change is on its way to the audio thread.
     pub(crate) fn is_changing(&self) -> bool {
-        let graph_state = lock(&self.graph_state);
+        let graph_state = self.graph_state.lock();
         graph_state.waiting_change.is_some() || graph_state.sent_change.is_some()
     }
 
@@ -548,7 +549,7 @@ impl<Id> SessionState<Id> {
 
     /// Returns the change that the renderer has taken since the last call.
     fn take_applied_change(&self) -> Option<PendingChange> {
-        let mut graph_state = lock(&self.graph_state);
+        let mut graph_state = self.graph_state.lock();
         let applied_change = graph_state.take_applied_change();
         if applied_change.is_some() {
             // What ran before is gone, and with it its latency.
@@ -562,7 +563,7 @@ impl<Id> SessionState<Id> {
     /// Sends the latest change to the renderer. Call it only when a block is rendered next: a later
     /// change has to wait until that block has taken this one.
     pub(crate) fn send_change(&self) {
-        let failed = lock(&self.graph_state).send_waiting_change();
+        let failed = self.graph_state.lock().send_waiting_change();
         if let Some((change, error)) = failed {
             change.finish(Err(error));
         }
@@ -572,7 +573,7 @@ impl<Id> SessionState<Id> {
     /// one does.
     pub(crate) fn complete_all_as_not_heard(&self) {
         let applied_change = self.take_applied_change();
-        let graph_state = lock(&self.graph_state);
+        let graph_state = self.graph_state.lock();
         let sent = graph_state.sent_change.iter().map(|(_, change)| change);
         let changes: Vec<_> = sent.chain(&graph_state.waiting_change).cloned().collect();
         drop(graph_state);
@@ -588,23 +589,18 @@ impl<Id> SessionState<Id> {
     /// Frees what the renderer no longer uses.
     pub(crate) fn free_unused(&self) {
         // A patch that is being built holds the nodes, and there is time after it.
-        let nodes = match self.nodes.try_lock() {
-            Ok(nodes) => Some(nodes),
-            Err(TryLockError::Poisoned(error)) => Some(error.into_inner()),
-            Err(TryLockError::WouldBlock) => None,
-        };
-        if let Some(mut nodes) = nodes {
-            let mut graph_state = lock(&self.graph_state);
+        if let Some(mut nodes) = self.nodes.try_lock() {
+            let mut graph_state = self.graph_state.lock();
             if nodes.remove_finished_recordings(&mut graph_state.graph) {
                 graph_state.request_commit();
             }
         }
-        lock(&self.graph_state).graph.reclaim();
+        self.graph_state.lock().graph.reclaim();
     }
 
     /// Ends every change: the renderer is about to go.
     pub(crate) fn close(&self) {
-        let mut graph_state = lock(&self.graph_state);
+        let mut graph_state = self.graph_state.lock();
         graph_state.is_closed = true;
         let changes = (
             graph_state.waiting_change.take(),

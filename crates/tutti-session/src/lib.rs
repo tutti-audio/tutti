@@ -174,6 +174,7 @@ mod session;
 mod speakers;
 mod transport;
 mod values;
+mod waitable;
 #[cfg(all(
     target_arch = "wasm32",
     target_os = "unknown",
