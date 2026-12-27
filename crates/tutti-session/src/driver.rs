@@ -187,6 +187,9 @@ impl<Id: NodeId> Driver<Id> {
             self.session_state.send_change();
         } else if matches!(state, OutputState::Lost { .. }) {
             self.session_state.complete_as_not_heard(|_| true);
+            // After that, or what nobody heard would be reported as applied. Commands go on to
+            // take effect, which makes room for more.
+            self.session_state.complete_heard();
         } else {
             // The last one was closed for another one, which can take long to open.
             self.session_state.output.set_state(OutputState::Opening);

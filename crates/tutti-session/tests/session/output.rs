@@ -482,6 +482,58 @@ fn a_device_that_never_asks_for_sound_lets_nobody_wait() {
     );
 }
 
+/// Plays and pauses, many more times than commands can wait at once.
+#[track_caller]
+fn play_and_pause_many_times(test: &mut TestSession) {
+    for turn in 0..300 {
+        let transport = test.session().transport();
+        let command = match turn % 2 {
+            0 => transport.play(At::NextBlock),
+            _ => transport.stop(StopMode::Pause, At::NextBlock),
+        };
+        assert!(command.is_ok(), "command {turn}: {command:?}");
+        test.run(SECOND / 10);
+    }
+}
+
+#[test]
+fn commands_go_on_after_the_only_device_is_lost() {
+    let speakers = device("speakers");
+    let mut test = TestSession::new(&[&speakers]);
+    test.start();
+    test.run(SECOND);
+    test.set_devices(&[]);
+    speakers.unplug();
+    test.poll();
+    let transport = test.session().transport();
+    transport.stop(StopMode::Pause, At::NextBlock).unwrap();
+    transport.seek(Beat::new(1.0), At::NextBlock).unwrap();
+    play_and_pause_many_times(&mut test);
+}
+
+#[test]
+fn commands_go_on_without_a_device_from_the_start() {
+    let mut test = TestSession::new(&[]);
+    test.poll();
+    play_and_pause_many_times(&mut test);
+}
+
+#[test]
+fn a_change_made_while_the_device_is_lost_is_not_applied() {
+    let speakers = device("speakers");
+    let mut test = TestSession::new(&[&speakers]);
+    test.start();
+    test.run(SECOND);
+    test.set_devices(&[]);
+    speakers.unplug();
+    test.poll();
+    let applied = test.play(2.0);
+    let playing = test.session().transport().play(At::NextBlock).unwrap();
+    test.run(SECOND);
+    assert_eq!(finished_result(applied).unwrap(), ChangeResult::NotHeard);
+    assert_eq!(finished_result(playing).unwrap(), ChangeResult::NotHeard);
+}
+
 /// The next one may be lost, too, before it plays anything.
 #[test]
 fn changes_that_a_lost_device_did_not_play_end_even_if_another_one_takes_over() {
