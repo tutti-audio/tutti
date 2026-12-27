@@ -279,6 +279,8 @@ pub(crate) struct ClipReader {
     report: Box<dyn Fn(StreamError) + Send>,
     /// When to look at the clip again.
     next_read: Instant,
+    /// When the clip was last read, if it was.
+    last_read: Option<Instant>,
     has_failed: bool,
     /// When the clip will have played all that is read.
     runs_out: Instant,
@@ -301,6 +303,7 @@ impl ClipReader {
             status,
             report: Box::new(report),
             next_read: now,
+            last_read: None,
             has_failed: false,
             runs_out: now,
             missed: None,
@@ -315,8 +318,9 @@ impl ClipReader {
         self
     }
 
-    /// Makes the next [`read`](Self::read) happen at `now` if the node has missed frames since the
-    /// last call. After this, the next miss wakes the tick of the thread that reads.
+    /// Makes the next [`read`](Self::read) come early if the node has missed frames since the
+    /// last call: at `now`, or [`WAITING_INTERVAL`] after the last read if that is later. After
+    /// this, the next miss wakes the tick of the thread that reads.
     ///
     /// Does nothing for a clip that has failed. Its node is silent in every block, and a retry
     /// is what gets it read again.
@@ -331,7 +335,10 @@ impl ClipReader {
         // a future is pending. So it is asked until one is.
         let mut cx = Context::from_waker(Waker::noop());
         while pin!(missed.notified()).poll(&mut cx).is_ready() {
-            self.next_read = now;
+            let soonest = self
+                .last_read
+                .map_or(now, |last| now.max(last + WAITING_INTERVAL));
+            self.next_read = self.next_read.min(soonest);
         }
     }
 
@@ -366,6 +373,7 @@ impl ClipReader {
             // A clip that is new or was silent has not said how far the song is.
             self.feeder.advance_to(transport.rendered());
         }
+        self.last_read = Some(now);
         let (within, next_read) = match self.feeder.fill() {
             Ok(Filled::Read { within }) => (within, now),
             Ok(Filled::Waiting { within }) => (within, now + WAITING_INTERVAL),
@@ -816,6 +824,25 @@ mod tests {
         (node, clip, notifier)
     }
 
+    #[test]
+    fn a_miss_is_answered_at_once_and_then_at_most_so_often() {
+        let transport = playing_transport();
+        let (notifiers, _tick) = Notifiers::new();
+        let (_node, mut clip, notifier) = listening_clip(&transport, &notifiers);
+        let now = Instant::now();
+        clip.next_read = now + READY_INTERVAL;
+        clip.last_read = Some(now - READY_INTERVAL);
+        notifier.notify();
+        clip.take_missed(now);
+        assert_eq!(clip.next_read, now);
+
+        clip.next_read = now + READY_INTERVAL;
+        clip.last_read = Some(now);
+        notifier.notify();
+        clip.take_missed(now);
+        assert_eq!(clip.next_read, now + WAITING_INTERVAL);
+    }
+
     /// The node of a failed clip is silent in every block, and says so in every block.
     #[test]
     fn a_failed_clip_is_not_read_early_until_it_is_retried() {
@@ -838,6 +865,23 @@ mod tests {
         notifier.notify();
         clip.take_missed(now);
         assert_eq!(clip.next_read, now);
+    }
+
+    /// The thread of the tick waits for the next miss, not only for the first.
+    #[test]
+    fn a_miss_after_one_that_was_taken_wakes_the_tick() {
+        let transport = playing_transport();
+        let (notifiers, tick) = Notifiers::new();
+        let mut tick = tick.expect("there is a thread");
+        let (_node, mut clip, notifier) = listening_clip(&transport, &notifiers);
+        // It learns which thread to unpark.
+        let _ = tick.run_once(Duration::ZERO);
+        notifier.notify();
+        clip.take_missed(Instant::now());
+        notifier.notify();
+        let start = Instant::now();
+        let _ = tick.run_once(Duration::from_secs(2));
+        assert!(start.elapsed() < Duration::from_secs(1), "nothing woke it");
     }
 
     #[test]
