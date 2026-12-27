@@ -22,10 +22,6 @@ const CHANGE_INTERVAL: Duration = Duration::from_millis(2);
 /// Between two looks while nothing is on its way, to free what is no longer used.
 const IDLE_INTERVAL: Duration = Duration::from_millis(50);
 /// Between two looks while the transport follows a device.
-#[cfg(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-))]
 const FOLLOW_INTERVAL: Duration = Duration::from_millis(10);
 /// How long a change waits for the user to click on a web page.
 const WAITING_CHANGE_LIMIT: Duration = Duration::from_millis(500);
@@ -215,10 +211,6 @@ impl<Id: NodeId> Driver<Id> {
             return Some(now);
         }
         let next_poll = next_poll.min(now + self.poll_delay());
-        #[cfg(all(
-            feature = "midi",
-            not(all(target_arch = "wasm32", target_os = "unknown"))
-        ))]
         let next_poll = if self.session_state.transport().poll_follower() {
             next_poll.min(now + FOLLOW_INTERVAL)
         } else {

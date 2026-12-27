@@ -167,7 +167,7 @@ impl TransportControls {
     ///
     /// [`At`]: tutti_timeline::At
     pub fn follow(&self, ports: &Ports, config: FollowConfig) -> FollowedDevice {
-        let transport = Arc::clone(self.transport());
+        let transport = Arc::clone(self.session_transport());
         let follower = DeviceFollower::new(config.source, config.settings);
         let id = transport.start_following(follower);
         let connection = id.map(|id| {
