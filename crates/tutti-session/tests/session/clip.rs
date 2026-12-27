@@ -1,0 +1,268 @@
+//! Clips on the timeline of the session.
+
+use tutti_session::tutti_buffers::AudioBuf;
+use tutti_session::tutti_graph::{SampleRate, Samples};
+use tutti_session::tutti_nodes_clip::{ClipError, ClipFade, ClipInterpolation, Law, SampleLayout};
+use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
+use tutti_session::tutti_timeline::{At, SecondsPerBeat, Segment, StopMode, TimeMap};
+use tutti_session::{
+    ChangeResult, ClipConfig, ClipControls, IntoPatch, Key, Offline, PatchError, Session, Sound,
+    Speakers, clip, wire,
+};
+use tutti_units::{Beat, BeatDuration, Bpm, Gain, Seconds};
+
+const CLIP: Key<ClipControls> = Key::new(1);
+
+/// The frames of a beat at 120 beats a minute.
+const BEAT: usize = 24_000;
+
+/// Frame `n` is `(n + 1) / 65536`.
+fn ramp_value(frame: usize) -> f32 {
+    (frame + 1) as f32 / 65_536.0
+}
+
+fn ramp() -> Sound {
+    let values: Vec<f32> = (0..2 * BEAT).map(ramp_value).collect();
+    Sound::from(AudioBuf::from_mono(SampleRate::HZ_48000, &values))
+}
+
+/// Ten beats of `value`.
+fn steady(value: f32) -> Sound {
+    Sound::from(AudioBuf::from_mono(
+        SampleRate::HZ_48000,
+        &vec![value; 10 * BEAT],
+    ))
+}
+
+fn at(sound: &Sound, beat: f64) -> ClipConfig {
+    ClipConfig::new(sound.clone(), Beat::new(beat))
+}
+
+fn song(config: ClipConfig) -> impl IntoPatch<u32> {
+    (clip(CLIP, config), wire(CLIP, Speakers))
+}
+
+/// A session that plays `config` from beat 0 on.
+fn playing(config: ClipConfig) -> (Session<u32>, Offline<u32>) {
+    let (session, offline) = Session::builder().offline().unwrap();
+    session.patch(song(config)).unwrap();
+    session.transport().play(At::NextBlock).unwrap();
+    (session, offline)
+}
+
+/// Returns the next `frames` frames of the left speaker.
+fn render(offline: &mut Offline<u32>, frames: usize) -> Vec<f32> {
+    let mut left = Vec::new();
+    offline.render(Samples::new(frames), |block| {
+        left.extend_from_slice(block.plane(0));
+    });
+    left
+}
+
+/// Returns the largest step between two frames that follow each other.
+fn largest_step(values: &[f32]) -> f32 {
+    let steps = values.windows(2).map(|pair| (pair[1] - pair[0]).abs());
+    steps.fold(0.0, f32::max)
+}
+
+#[test]
+fn a_clip_plays_its_sound_at_its_beat() {
+    let (_session, mut offline) = playing(at(&ramp(), 1.0));
+    let heard = render(&mut offline, 4 * BEAT);
+    assert!(heard[..BEAT].iter().all(|value| *value == 0.0));
+    for frame in [0, 1, 1_000, 2 * BEAT - 1] {
+        assert_eq!(heard[BEAT + frame], ramp_value(frame), "{frame}");
+    }
+    assert!(heard[3 * BEAT + 64..].iter().all(|value| *value == 0.0));
+}
+
+#[test]
+fn a_clip_follows_the_transport() {
+    let (session, mut offline) = playing(at(&ramp(), 1.0));
+    session
+        .transport()
+        .seek(Beat::new(1.5), At::NextBlock)
+        .unwrap();
+    let heard = render(&mut offline, 1_000);
+    assert_eq!(heard[500], ramp_value(BEAT / 2 + 500));
+    session
+        .transport()
+        .stop(StopMode::Pause, At::NextBlock)
+        .unwrap();
+    let heard = render(&mut offline, 1_000);
+    assert!(heard[64..].iter().all(|value| *value == 0.0));
+}
+
+#[test]
+fn each_part_of_the_configuration_is_heard() {
+    let sound = ramp();
+    let all = SampleLayout::new(sound.frames()).unwrap();
+    let second_half = all
+        .with_region(Samples::new(BEAT)..Samples::new(2 * BEAT))
+        .unwrap();
+    let fade = ClipFade::new(Seconds::new(0.25), Law::Linear);
+    let double_speed = TimeMap::<Beat>::new([Segment {
+        start: BeatDuration::ZERO,
+        source: Seconds::ZERO,
+        slope: SecondsPerBeat::new(1.0).unwrap(),
+    }]);
+    let clip = || at(&sound, 0.0);
+    // The frame 6000 is the middle of a fade of a quarter of a second at either end of one beat.
+    let one_beat = clip().length(BeatDuration::new(1.0));
+    for (config, frame, expected) in [
+        (clip().layout(second_half), 100, ramp_value(BEAT + 100)),
+        (clip().gain(Gain::new(0.5)), 100, ramp_value(100) / 2.0),
+        (one_beat.clone(), BEAT + 100, 0.0),
+        (clip().fade_in(fade), 6_000, ramp_value(6_000) / 2.0),
+        (one_beat.fade_out(fade), 18_000, ramp_value(18_000) / 2.0),
+        (clip().map(double_speed.unwrap()), 100, ramp_value(200)),
+    ] {
+        let (_session, mut offline) = playing(config.clone());
+        let heard = render(&mut offline, 2 * BEAT)[frame];
+        assert!((heard - expected).abs() < 1e-4, "{heard}: {config:?}");
+    }
+}
+
+#[test]
+fn the_interpolation_is_heard() {
+    let values: Vec<f32> = (0..BEAT).map(|frame| (frame as f32 * 1.7).sin()).collect();
+    let sound = Sound::from(AudioBuf::from_mono(SampleRate::HZ_48000, &values));
+    let slower = TimeMap::<Beat>::new([Segment {
+        start: BeatDuration::ZERO,
+        source: Seconds::ZERO,
+        slope: SecondsPerBeat::new(0.35).unwrap(),
+    }]);
+    let config = at(&sound, 0.0).map(slower.unwrap());
+    let [cubic, sinc] = [ClipInterpolation::Cubic, ClipInterpolation::Sinc].map(|interpolation| {
+        let (_session, mut offline) = playing(config.clone().interpolation(interpolation));
+        render(&mut offline, 1_000)
+    });
+    assert_ne!(cubic, sinc);
+}
+
+#[test]
+fn another_configuration_changes_the_clip_without_a_jump() {
+    let first = at(&steady(0.5), 0.0);
+    let (session, mut offline) = playing(first.clone());
+    let before = render(&mut offline, 1_000);
+    let loud = steady(0.9);
+    let applied = session.patch(song(at(&loud, 0.0))).unwrap().applied;
+    let after = render(&mut offline, 1_000);
+    assert_eq!(applied.wait().unwrap(), ChangeResult::Applied);
+    assert_eq!((before[999], after[999]), (0.5, 0.9));
+    let heard = [&before[900..], &after].concat();
+    assert!(largest_step(&heard) < 0.02, "{}", largest_step(&heard));
+
+    // The first one again, and then the second.
+    session.patch(song(first)).unwrap();
+    assert_eq!(render(&mut offline, 1_000)[999], 0.5);
+    session.patch(song(at(&loud, 0.0))).unwrap();
+    assert_eq!(render(&mut offline, 1_000)[999], 0.9);
+
+    // Moved away.
+    session.patch(song(at(&loud, 5.0))).unwrap();
+    let moved = render(&mut offline, 1_000);
+    assert_eq!(moved[999], 0.0);
+    assert!(largest_step(&moved) < 0.02);
+}
+
+#[test]
+fn a_refused_patch_leaves_the_clip_as_it_is() {
+    let sound = steady(0.5);
+    let (session, mut offline) = playing(at(&sound, 0.0));
+    render(&mut offline, 1_000);
+    // The clip can play this. The graph refuses the wire after that.
+    let quiet = at(&sound, 0.0).gain(Gain::new(0.1));
+    let patch = (clip(CLIP, quiet.clone()), wire(CLIP.output(1), Speakers));
+    let refused = session.patch(patch).unwrap_err();
+    assert!(matches!(
+        refused,
+        PatchError::MissingOutput { id: 1, index: 1 }
+    ));
+    assert_eq!(render(&mut offline, 1_000), [0.5; 1_000]);
+    // So the same clip in a good patch is still a change.
+    session.patch(song(quiet)).unwrap();
+    let heard = render(&mut offline, 1_000)[999];
+    assert!((heard - 0.05).abs() < 1e-6, "{heard}");
+}
+
+#[test]
+fn a_sound_with_other_channels_makes_a_new_node() {
+    let (session, mut offline) = playing(at(&steady(0.5), 0.0));
+    let (left, right) = (vec![0.25; BEAT], vec![0.75; BEAT]);
+    let interleaved: Vec<f32> = left
+        .iter()
+        .zip(&right)
+        .flat_map(|(left, right)| [*left, *right])
+        .collect();
+    let block = tutti_session::tutti_buffers::Interleaved::new(
+        &interleaved,
+        tutti_session::tutti_buffers::ChannelCount::STEREO,
+    );
+    let stereo = AudioBuf::from_interleaved(SampleRate::HZ_48000, block.unwrap());
+    session.patch(song(at(&Sound::from(stereo), 0.0))).unwrap();
+    let mut last = [0.0; 2];
+    offline.render(Samples::new(1_000), |block| {
+        last = [0, 1].map(|plane| *block.plane(plane).last().unwrap());
+    });
+    assert_eq!(last, [0.25, 0.75]);
+}
+
+#[test]
+fn a_clip_that_cannot_play_is_refused() {
+    let (session, _offline) = Session::builder().offline::<u32>().unwrap();
+    let refuse = |config| match session.patch(song(config)) {
+        Err(PatchError::Clip { id: 1, source }) => source,
+        other => panic!("{other:?}"),
+    };
+    let empty = Sound::from(AudioBuf::from_mono(SampleRate::HZ_48000, &[]));
+    assert!(matches!(
+        refuse(at(&empty, 0.0)),
+        ClipError::InvalidLayout(_)
+    ));
+    let slow = Sound::from(AudioBuf::from_mono(SampleRate::HZ_44100, &[0.0; 10]));
+    assert!(matches!(refuse(at(&slow, 0.0)), ClipError::Rate { .. }));
+    let nowhere = refuse(at(&ramp(), f64::NAN));
+    assert!(matches!(nowhere, ClipError::Start));
+    let fade = ClipFade::new(Seconds::new(0.1), Law::Linear);
+    let endless = refuse(at(&ramp(), 0.0).fade_out(fade));
+    assert!(matches!(endless, ClipError::FadeOutWithoutEnd));
+    // A clip that is there is refused in the same way, and stays.
+    session.patch(song(at(&ramp(), 0.0))).unwrap();
+    assert!(matches!(refuse(at(&slow, 0.0)), ClipError::Rate { .. }));
+    assert!(session.controls(CLIP).is_ok());
+}
+
+#[test]
+fn what_a_faster_tempo_silences_is_counted() {
+    // A segment lasts 240 frames at 120 beats a minute, and 32 at 900, which is too short.
+    let short_segments = TimeMap::<Beat>::new([0.0, 0.01, 0.02].map(|start| Segment {
+        start: BeatDuration::new(start),
+        source: Seconds::new(start / 2.0),
+        slope: SecondsPerBeat::new(0.5).unwrap(),
+    }));
+    let config = at(&steady(0.5), 0.0).map(short_segments.unwrap());
+    let (session, mut offline) = playing(config.clone());
+    let clip = session.controls(CLIP).unwrap();
+    render(&mut offline, 1_000);
+    assert_eq!(clip.now().losses().lost, 0);
+    let fast = TempoMap::constant(Bpm::new(900.0).unwrap());
+    session
+        .transport()
+        .stop(StopMode::Pause, At::NextBlock)
+        .unwrap();
+    session
+        .transport()
+        .seek(Beat::new(0.0), At::NextBlock)
+        .unwrap();
+    session.transport().set_tempo(fast, At::NextBlock).unwrap();
+    session.transport().play(At::NextBlock).unwrap();
+    render(&mut offline, 1_000);
+    let losses = clip.now().losses();
+    assert_ne!(losses.lost, 0);
+    // The node stays with another configuration, and so does what it has counted.
+    session
+        .patch(song(at(&config.sound, 0.0).gain(Gain::new(0.5))))
+        .unwrap();
+    assert!(clip.now().losses().lost >= losses.lost);
+}

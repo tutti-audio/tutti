@@ -61,7 +61,7 @@ pub use tutti_buffers as buffers;
 pub use tutti_graph as graph;
 /// The nodes that make and change sound, for [`node`].
 ///
-/// Not here yet: notes, clips, meters, plugins, feedback loops, and
+/// Not here yet: notes, meters, plugins, feedback loops, and
 /// reading the signal back.
 ///
 /// Some names are used twice. [`dynamics::Key`](crate::nodes::dynamics::Key) is the signal that a
@@ -121,6 +121,9 @@ pub mod nodes {
     /// Sources that build a sound from parts: FM, additive, formants and grains.
     #[doc(inline)]
     pub use tutti_nodes_synthesis as synthesis;
+    /// Recorded sound at a place in the song, for [`clip`](crate::clip()).
+    #[doc(inline)]
+    pub use tutti_session::tutti_nodes_clip as clip;
 }
 /// The parameters of a node, and the list of them that a session saves.
 ///
@@ -143,8 +146,8 @@ pub use tutti_units as units;
 
 #[doc(inline)]
 pub use tutti_session::{
-    Applied, IntoPatch, Key, NoControls, NodeControls, Patch, Session, SessionBuilder, Sound,
-    Speakers, Task, Uncompared, Values, node, wire,
+    Applied, ClipConfig, ClipControls, IntoPatch, Key, NoControls, NodeControls, Patch, Session,
+    SessionBuilder, Sound, Speakers, Task, Uncompared, Values, clip, node, wire,
 };
 
 #[cfg(all(doctest, feature = "cpal", feature = "nodes"))]

@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
 
 use tutti_graph::port::{AudioSink, AudioSource, PortLabel};
 use tutti_graph::{ChannelMap, Declaration, EditError, Graph, NodeKey, Port, PrepareError, Wire};
+use tutti_nodes_clip::ClipError;
 use tutti_nodes_control::control_label;
 use tutti_nodes_tap::AudioTap;
 use tutti_param::{NamedParam, ParamCell};
@@ -15,7 +16,10 @@ use tutti_param::{NamedParam, ParamCell};
 use crate::controls::AnyControls;
 use crate::input::{InputControls, find_input_controls};
 use crate::key::NodeId;
-use crate::patch::{AddToGraph, AnySettings, Patch, PatchNode, Source, TargetKind};
+use crate::patch::{
+    AddToGraph, AnySettings, ChangeNode, NodeContext, Patch, PatchNode, PlannedNode, RunningNode,
+    Source, TargetKind,
+};
 use crate::recording::{ActiveRecording, RecordError};
 use crate::speakers::{FIRST_NODE_KEY, SpeakerInputs};
 use crate::values::{SetValueError, Values};
@@ -64,6 +68,14 @@ pub enum PatchError<Id: fmt::Debug> {
         id: Id,
         /// The name of the parameter.
         param: String,
+    },
+    /// A [`clip`](crate::clip()) cannot play what its [`ClipConfig`](crate::ClipConfig) says.
+    #[error("the clip {id:?} cannot play")]
+    Clip {
+        /// The node.
+        id: Id,
+        /// Why.
+        source: ClipError,
     },
     /// The ends of a wire have different channels. A node such as a pan, or the fold of
     /// `tutti-nodes-spatial`, converts them.
@@ -143,11 +155,21 @@ pub(crate) struct PatchPlan<Id> {
     /// In the order of the patch, which is the order of their sums in the graph.
     nodes_to_add: Vec<(Id, AddToGraph)>,
     new_nodes: BTreeMap<Id, GraphNode>,
+    /// The running nodes that get other settings.
+    kept_nodes: Vec<KeptNode<Id>>,
+    /// The settings that those had before, to be dropped with the plan.
+    old_settings: Vec<Box<dyn AnySettings>>,
     wires: Vec<PlannedWire<Id>>,
     values: Vec<Values<Id>>,
     /// The parameters of the nodes that run now. A new node can share one with them, and it must
     /// not move before the patch is accepted.
     running_params: BTreeSet<PortLabel>,
+}
+
+struct KeptNode<Id> {
+    id: Id,
+    settings: Box<dyn AnySettings>,
+    change: ChangeNode,
 }
 
 struct PlannedWire<Id> {
@@ -167,6 +189,8 @@ impl<Id: NodeId> PatchPlan<Id> {
             ids: BTreeSet::new(),
             nodes_to_add: Vec::new(),
             new_nodes: BTreeMap::new(),
+            kept_nodes: Vec::new(),
+            old_settings: Vec::new(),
             wires: Vec::new(),
             values: Vec::new(),
             running_params: BTreeSet::new(),
@@ -245,8 +269,8 @@ impl<Id> Nodes<Id> {
 }
 
 impl<Id: NodeId> Nodes<Id> {
-    /// Checks `patch`, and builds each node that is new or has other settings. The result goes into
-    /// the empty `plan`.
+    /// Checks `patch`, and builds each node that is new, or has other settings that the running one
+    /// cannot take. The result goes into the empty `plan`.
     ///
     /// What the app gave stays in the two, whether the patch is accepted, refused, or code of the
     /// app panics here. The nodes are locked, and a drop can run code that calls the session.
@@ -254,6 +278,7 @@ impl<Id: NodeId> Nodes<Id> {
         &mut self,
         patch: &mut Patch<Id>,
         plan: &mut PatchPlan<Id>,
+        context: &NodeContext,
     ) -> Result<(), PatchError<Id>> {
         for node in &patch.nodes {
             if !plan.ids.insert(node.id.clone()) {
@@ -275,7 +300,7 @@ impl<Id: NodeId> Nodes<Id> {
         for PatchNode {
             id,
             settings,
-            build,
+            plan: plan_node,
         } in &mut patch.nodes
         {
             let new_settings = settings.as_deref().expect("a patch is planned once");
@@ -283,7 +308,26 @@ impl<Id: NodeId> Nodes<Id> {
             if old.is_some_and(|old| old.settings.is_equal(new_settings)) {
                 continue;
             }
-            let built = build(new_settings);
+            let running = old.map(|old| RunningNode {
+                settings: &*old.settings,
+                controls: &*old.controls,
+            });
+            let planned = plan_node(new_settings, running, context);
+            let planned = planned.map_err(|source| PatchError::Clip {
+                id: id.clone(),
+                source,
+            })?;
+            let built = match planned {
+                PlannedNode::New(built) => built,
+                PlannedNode::Kept(change) => {
+                    plan.kept_nodes.push(KeptNode {
+                        id: id.clone(),
+                        settings: settings.take().expect("they are there"),
+                        change,
+                    });
+                    continue;
+                }
+            };
             let node = GraphNode {
                 key: NodeKey::new(self.next_key),
                 settings: settings.take().expect("they are there"),
@@ -353,6 +397,13 @@ impl<Id: NodeId> Nodes<Id> {
                 }
                 return Err(error);
             }
+        }
+        for kept in plan.kept_nodes.drain(..) {
+            (kept.change)();
+            let node = self.nodes.get_mut(&kept.id);
+            let node = node.expect("a node that is kept is there");
+            plan.old_settings
+                .push(std::mem::replace(&mut node.settings, kept.settings));
         }
         let is_removed = |id: &Id| plan.new_nodes.contains_key(id) || !plan.ids.contains(id);
         let removed: BTreeMap<_, _> = self.nodes.extract_if(.., |id, _| is_removed(id)).collect();

@@ -49,6 +49,10 @@ impl Sound {
         self.0.spec()
     }
 
+    pub(crate) fn to_shared_audio(&self) -> Arc<AudioBuf<f32>> {
+        Arc::clone(&self.0)
+    }
+
     /// Returns the frames, for example to draw them.
     #[must_use]
     pub fn as_audio(&self) -> &AudioBuf<f32> {
@@ -94,7 +98,8 @@ pub enum LoadError {
     /// The sound cannot be converted to the sample rate of the session.
     #[error("the sound could not be converted")]
     Convert(#[source] ConversionError),
-    /// There is not enough memory for the sound, at the length that the source says.
+    /// There is not enough memory for the sound, at the length that the source says. Some systems
+    /// end the program instead.
     #[error("there is not enough memory for the sound")]
     OutOfMemory(#[source] TryReserveError),
     /// The code of the source panicked, with this message. In a web page, a panic ends the program

@@ -19,7 +19,7 @@ use crate::input::{InputControls, find_input_controls};
 use crate::key::{Key, NodeId};
 use crate::nodes::{Nodes, PatchError, PatchPlan};
 use crate::output::{Event, OutputConfig, OutputState, SessionOutput};
-use crate::patch::{IntoPatch, Source};
+use crate::patch::{IntoPatch, NodeContext, Source};
 use crate::recording::{ActiveRecording, BeatRange, RecordError, Recording};
 use crate::sound::{LoadError, Sound, load_job};
 use crate::task::Task;
@@ -58,7 +58,11 @@ impl<Id: NodeId> Session<Id> {
     /// - One with other settings: the node is built again, and its parameters keep the values they
     ///   have now. A parameter whose first value follows from the settings, and changes with them,
     ///   takes the new one.
+    /// - A [`clip`](crate::clip()) with other settings: the running node is kept and changes,
+    ///   unless its documentation says otherwise.
     /// - One that is not in the patch any more: the node is removed.
+    ///
+    /// The change of such a clip can be heard a moment before the rest of the patch.
     ///
     /// [`Values`] in the patch set the parameters when this returns, as
     /// [`controls`](Self::controls) would. So a node that is kept can be heard with them a moment
@@ -122,7 +126,7 @@ impl<Id: NodeId> Session<Id> {
         let mut plan = PatchPlan::new();
         let mut nodes = self.0.nodes.lock();
         // Everything that runs code of the app comes before the first change.
-        nodes.plan(&mut patch, &mut plan)?;
+        nodes.plan(&mut patch, &mut plan, &self.0.node_context)?;
         let mut graph_state = self.0.graph_state.lock();
         let node_changes = nodes.apply(&mut graph_state.graph, &mut plan)?;
         let latency = graph_state.graph.topology().timing().alignment();
@@ -314,8 +318,8 @@ impl<Id> Session<Id> {
     ///
     /// # Errors
     ///
-    /// The task ends with a [`LoadError`], if the source cannot be read or converted, or the
-    /// session ends first.
+    /// The task ends with a [`LoadError`], if the source cannot be read or converted, panics, or is
+    /// too long for the memory, or if the session ends first.
     ///
     /// # Examples
     ///
@@ -537,7 +541,7 @@ pub struct UnknownNode<Id: fmt::Debug>(pub Id);
 ///
 /// Where several locks are held, they are taken in the order of the fields.
 pub(crate) struct SessionState<Id> {
-    sample_rate: SampleRate,
+    node_context: NodeContext,
     /// Held while a patch is made, with code of the app in it.
     nodes: Mutex<Nodes<Id>>,
     graph_state: Mutex<GraphState>,
@@ -573,10 +577,16 @@ impl<Id> SessionState<Id> {
     pub(crate) fn new(graph: Graph<f32>, nodes: Nodes<Id>, output: SessionOutput<Id>) -> Self {
         // The empty graph is the first change: the renderer renders nothing before it has one.
         let (first_change, _) = Applied::new();
+        let config = *graph.config();
+        let transport = SessionTransport::new(&config);
+        let node_context = NodeContext {
+            config,
+            transport: transport.published(),
+        };
         Self {
-            sample_rate: graph.config().sample_rate(),
+            node_context,
             nodes: Mutex::new(nodes),
-            transport: Arc::new(SessionTransport::new(graph.config())),
+            transport: Arc::new(transport),
             graph_state: Mutex::new(GraphState {
                 graph,
                 waiting_change: Some(first_change),
@@ -590,7 +600,7 @@ impl<Id> SessionState<Id> {
     }
 
     pub(crate) const fn sample_rate(&self) -> SampleRate {
-        self.sample_rate
+        self.node_context.config.sample_rate()
     }
 
     pub(crate) fn transport(&self) -> &SessionTransport {
