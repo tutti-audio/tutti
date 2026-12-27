@@ -143,6 +143,10 @@ impl TransportControls {
     /// device is followed until the next play. [`set_meter`](Self::set_meter) does what it always
     /// does.
     ///
+    /// When the following ends, what the follower has waiting to start, stop or move the song
+    /// still happens. So an app that drops the handle as soon as the device stops gets the stop.
+    /// A play, stop or seek of the app for the next block takes back what would undo it.
+    ///
     /// Of a port's 16 groups one is followed, as
     /// [`PacketReader`](tutti_sync_midi::PacketReader) says. A port that closes has lost the
     /// device.
@@ -210,8 +214,8 @@ impl TransportControls {
 /// A device that the transport follows, from [`TransportControls::follow`].
 ///
 /// Dropping it ends the following, and gives the app's tempo and loop back. The song goes on or
-/// stays stopped, as it is. If so many commands wait that there is no room for more, they come back
-/// once there is.
+/// stays stopped, after any start, stop or move that the follower still has waiting. If so many
+/// commands wait that there is no room for more, the tempo and loop come back once there is.
 ///
 /// Once the session is closed, the handle has no port, no refused port and no error.
 ///

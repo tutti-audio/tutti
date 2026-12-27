@@ -558,6 +558,7 @@ impl SessionTransport {
                 return Ok(applied);
             }
         };
+        state.take_back_moves(&command);
         let earliest_frame = state.earliest_frame;
         let id = state.transport.command(command, earliest_frame)?;
         state.waiting_commands.insert(id, change);

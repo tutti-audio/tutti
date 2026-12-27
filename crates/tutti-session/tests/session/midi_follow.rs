@@ -10,10 +10,10 @@ use tutti_session::tutti_buffers::AudioBuf;
 use tutti_session::tutti_graph::SampleRate;
 use tutti_session::tutti_midi_connection::tutti_midi_os::PortId;
 use tutti_session::tutti_sync::{Following, Freewheel};
-use tutti_session::tutti_sync_midi::tutti_midi1::U7;
 use tutti_session::tutti_sync_midi::tutti_midi1::system::{
     Common, Message as SystemMessage, RealTime,
 };
+use tutti_session::tutti_sync_midi::tutti_midi1::{U7, U14};
 use tutti_session::tutti_sync_midi::tutti_universal_sysex::mtc::{
     Labels, Message as TimeCodeMessage, Rate, TimeCode,
 };
@@ -138,6 +138,10 @@ fn system_exclusive(message: Universal) -> Vec<Ump> {
     };
     let payload = addressed.payload();
     Packets::from_payload(Group::MIN, Payload::from(payload.as_slice())).collect()
+}
+
+fn common(message: Common) -> Ump {
+    Message::System(Group::MIN, SystemMessage::Common(message)).into()
 }
 
 /// A session that plays on speakers of the test, and a keyboard that it can follow.
@@ -291,6 +295,29 @@ impl Studio {
             let step = (pair[1] - pair[0]) / STEP;
             assert!((0.9..1.1).contains(&step), "{step} steps at frame {frame}");
         }
+    }
+
+    /// Follows the clock of the keyboard, which then says to go on from beat 16. What the
+    /// follower queues from that waits, as nothing is rendered.
+    fn follow_a_device_that_goes_on_from_beat_16(&mut self) -> FollowedDevice {
+        let device = self.follow_clock();
+        let sixteenths = U14::new(64).unwrap();
+        self.keyboard
+            .play(common(Common::SongPositionPointer(sixteenths)));
+        self.keyboard.play(real_time(RealTime::Continue));
+        // It goes on at the next clock.
+        self.keyboard.play(real_time(RealTime::TimingClock));
+        wait_until(|| device.status().following == Following::Rolling);
+        device
+    }
+
+    /// Takes all the room that the queue of the transport has with changes that wait for `beat`,
+    /// and returns them.
+    fn fill_the_queue(&self, beat: f64) -> Vec<Applied> {
+        let transport = self.transport();
+        let at = At::Beat(Beat::new(beat));
+        let meter = || transport.set_meter(MeterMap::default(), at);
+        std::iter::from_fn(|| meter().ok()).collect()
     }
 
     /// Starts the clock of the keyboard, and plays on with it.
@@ -580,6 +607,112 @@ fn a_stop_that_a_full_queue_refuses_does_not_disarm() {
     assert!(!waiting.is_empty());
     assert!(transport.stop(StopMode::Pause, At::NextBlock).is_err());
     assert_eq!(device.status().following, Following::Armed);
+}
+
+/// A stop of the device reaches the song although the app drops the handle at once.
+#[test]
+fn a_stop_of_the_device_stays_when_the_handle_is_dropped_at_once() {
+    let mut studio = Studio::new();
+    let device = studio.follow_clock();
+    let mut clocks = studio.start_clock(30 * TICK);
+    studio.run_until(Some(&mut clocks), |studio| {
+        studio.position().state == PlayState::Playing
+    });
+    studio.keyboard.play(real_time(RealTime::Stop));
+    wait_until(|| device.status().following == Following::Armed);
+    drop(device);
+    studio.run_until(None, |studio| studio.position().state == PlayState::Stopped);
+}
+
+#[test]
+fn a_play_of_the_app_takes_back_a_stop_of_the_follower() {
+    let mut studio = Studio::new();
+    let device = studio.follow_clock();
+    let mut clocks = studio.start_clock(30 * TICK);
+    studio.run_until(Some(&mut clocks), |studio| {
+        studio.position().state == PlayState::Playing
+    });
+    studio.keyboard.play(real_time(RealTime::Stop));
+    wait_until(|| device.status().following == Following::Armed);
+    drop(device);
+    let play = studio.transport().play(At::NextBlock).unwrap();
+    studio.run_until(None, |_| play.is_finished());
+    studio.run(20 * TICK, None);
+    assert_eq!(studio.position().state, PlayState::Playing);
+}
+
+#[test]
+fn a_stop_of_the_app_takes_back_a_play_of_the_follower() {
+    let mut studio = Studio::new();
+    let device = studio.follow_a_device_that_goes_on_from_beat_16();
+    drop(device);
+    let stop = studio
+        .transport()
+        .stop(StopMode::Stop, At::NextBlock)
+        .unwrap();
+    studio.run_until(None, |_| stop.is_finished());
+    studio.run(20 * TICK, None);
+    assert_eq!(studio.position().state, PlayState::Stopped);
+    assert!(studio.position().beat < Beat::new(16.0));
+}
+
+#[test]
+fn a_seek_of_the_app_takes_back_a_seek_of_the_follower() {
+    let mut studio = Studio::new();
+    let device = studio.follow_a_device_that_goes_on_from_beat_16();
+    drop(device);
+    let seek = studio
+        .transport()
+        .seek(Beat::new(8.0), At::NextBlock)
+        .unwrap();
+    studio.run_until(None, |_| seek.is_finished());
+    studio.run(20 * TICK, None);
+    assert!(studio.position().beat < Beat::new(16.0));
+    assert_eq!(studio.position().state, PlayState::Playing);
+}
+
+#[test]
+fn a_stop_of_the_app_while_following_takes_back_a_seek_of_the_follower() {
+    let mut studio = Studio::new();
+    let _device = studio.follow_a_device_that_goes_on_from_beat_16();
+    let stop = studio
+        .transport()
+        .stop(StopMode::Stop, At::NextBlock)
+        .unwrap();
+    studio.run_until(None, |_| stop.is_finished());
+    studio.run(20 * TICK, None);
+    assert_eq!(studio.position().state, PlayState::Stopped);
+    assert!(studio.position().beat < Beat::new(16.0));
+}
+
+/// A stop for a later beat comes after what the follower has waiting, which it needs to get there.
+#[test]
+fn a_later_stop_of_the_app_takes_nothing_back() {
+    let mut studio = Studio::new();
+    let device = studio.follow_a_device_that_goes_on_from_beat_16();
+    drop(device);
+    let at = At::Beat(Beat::new(16.5));
+    let stop = studio.transport().stop(StopMode::Pause, at).unwrap();
+    studio.run_until(None, |_| stop.is_finished());
+    studio.run(5 * TICK, None);
+    assert_eq!(studio.position().state, PlayState::Stopped);
+    assert!(studio.position().beat >= Beat::new(16.0));
+}
+
+/// What a stop takes back makes room for it.
+#[test]
+fn a_stop_takes_the_room_of_what_it_takes_back() {
+    let mut studio = Studio::new();
+    let device = studio.follow_clock();
+    // A start from beat 0, where the transport is: the follower queues a play only.
+    studio.keyboard.play(real_time(RealTime::Start));
+    studio.keyboard.play(real_time(RealTime::TimingClock));
+    wait_until(|| device.status().following == Following::Rolling);
+    assert!(!studio.fill_the_queue(1_000.0).is_empty());
+    studio
+        .transport()
+        .stop(StopMode::Pause, At::NextBlock)
+        .unwrap();
 }
 
 #[test]
