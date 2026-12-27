@@ -391,7 +391,7 @@ impl TransportState {
                 clock_heard
             } else {
                 // `rendered - output_delay`, or zero.
-                Frame::ZERO + samples_since(Frame::ZERO + self.output_delay, self.rendered)
+                self.rendered.saturating_sub(self.output_delay)
             };
             // The clock goes back a little when the device has paused, but a song does not.
             self.heard = heard.max(self.heard);
@@ -526,8 +526,8 @@ impl SessionTransport {
             .max(to_samples(MIN_MESSAGE_AGE, sample_rate));
         // It grows with how long messages take to get here, up to `max_age`. One that took longer
         // was stuck, and does not delay those that come after it.
-        let max_delay = samples_since(heard, earliest) + max_age;
-        let needed = samples_since(heard_then, earliest);
+        let max_delay = earliest.saturating_samples_since(heard) + max_age;
+        let needed = earliest.saturating_samples_since(heard_then);
         if needed <= max_delay {
             *delay = needed.max(*delay);
         }
@@ -611,9 +611,9 @@ impl SessionTransport {
     pub(crate) fn time_to_next_change(&self) -> Option<Duration> {
         let state = self.state.lock();
         let deadline = state.transport.deadline();
-        let to_command = deadline.map(|deadline| samples_since(state.rendered, deadline));
+        let to_command = deadline.map(|deadline| deadline.saturating_samples_since(state.rendered));
         let reached = state.reached_changes.iter().map(|(frame, _)| *frame).min();
-        let to_heard = reached.map(|frame| samples_since(state.heard, frame));
+        let to_heard = reached.map(|frame| frame.saturating_samples_since(state.heard));
         let frames = to_command.into_iter().chain(to_heard).min()?;
         let sample_rate = state.transport.transport().sample_rate();
         Duration::try_from_secs_f64(frames.to_seconds(sample_rate).get()).ok()
@@ -751,9 +751,4 @@ const MIN_MESSAGE_AGE: Duration = Duration::from_millis(10);
 fn to_samples(time: Duration, sample_rate: SampleRate) -> Samples {
     let span = SampleSpan::from_seconds(Seconds::new(time.as_secs_f64()), sample_rate);
     span.map_or(Samples::ZERO, SampleSpan::to_samples_floor)
-}
-
-/// Returns how many frames `frame` is after `earlier`, or zero if it is before.
-pub(crate) fn samples_since(earlier: Frame, frame: Frame) -> Samples {
-    Samples::saturating_from(frame.get().saturating_sub(earlier.get()))
 }
