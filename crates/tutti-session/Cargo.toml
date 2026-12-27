@@ -23,7 +23,6 @@ export = ["dep:tutti-export"]
 # ALSA headers. In a web page it adds nothing.
 midi = [
     "dep:tutti-midi-connection",
-    "dep:tutti-midi-effects",
     "dep:tutti-rt-notify",
     "dep:tutti-sync",
     "dep:tutti-sync-midi",
@@ -92,8 +91,6 @@ thiserror = { workspace = true }
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
 # The MIDI ports of the computer, which stay connected while a device is unplugged.
 tutti-midi-connection = { workspace = true, optional = true }
-# `SentNotes`, which ends the notes of a device that is gone.
-tutti-midi-effects = { workspace = true, optional = true }
 # Wakes the thread that sends to MIDI devices, from the audio thread.
 tutti-rt-notify = { workspace = true, optional = true }
 # Only to save the `FollowSettings` that `tutti-sync-midi` uses, with the `serde` feature.
