@@ -8,6 +8,8 @@ mod export;
 mod feedback;
 mod input;
 mod load;
+#[cfg(feature = "midi")]
+mod midi_input;
 mod notes;
 mod output;
 mod patch;

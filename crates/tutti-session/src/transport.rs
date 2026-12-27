@@ -473,6 +473,33 @@ impl SessionTransport {
         self.state.lock().next_open_frame()
     }
 
+    /// Returns the frame to play what a device sent at `at`, so that it is heard `delay` after it
+    /// was played, or `None` if there is no sound card.
+    ///
+    /// `delay` is the caller's, and starts as zero. It is changed no more than it has to be, so
+    /// that messages keep their distance.
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    pub(crate) fn arrival_frame(&self, at: Instant, delay: &mut Samples) -> Option<Frame> {
+        let mut state = self.state.lock();
+        let earliest = state.next_open_frame();
+        let status = state.output_clock.as_ref()?.status()?;
+        let heard = status.frame_at(Instant::now());
+        let Some((heard, heard_then)) = heard.zip(status.frame_at(at)) else {
+            // Nothing is heard yet.
+            return Some(earliest);
+        };
+        // It grows with how long messages take to get here, up to a callback, so that one that was
+        // stuck does not delay all that come after it.
+        let max_delay = samples_since(heard, earliest) + status.max_callback;
+        *delay = samples_since(heard_then, earliest)
+            .max(*delay)
+            .min(max_delay);
+        Some((heard_then + *delay).max(earliest))
+    }
+
     pub(crate) fn command(&self, command: Command) -> Result<Applied, CommandError> {
         let (change, applied) = Applied::new();
         let mut state = self.state.lock();

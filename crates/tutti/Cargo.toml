@@ -16,11 +16,13 @@ publish = false
 workspace = true
 
 [features]
-default = ["cpal", "export", "nodes", "wav", "aiff", "flac", "mp3", "vorbis"]
+default = ["cpal", "export", "midi", "nodes", "wav", "aiff", "flac", "mp3", "vorbis"]
 # Playing on a sound card. On Linux it needs the ALSA headers (`libasound2-dev`).
 cpal = ["tutti-session/cpal"]
 # Writing a song to a sound file.
 export = ["tutti-session/export"]
+# MIDI keyboards and controllers. On Linux it needs the ALSA headers too. In a web page it adds nothing.
+midi = ["tutti-session/midi"]
 # The sound systems of Linux desktops, which come before ALSA where they run. PipeWire needs its
 # headers and libclang to build, beside those of ALSA (`libpipewire-0.3-dev`, `libclang-dev`).
 pipewire = ["cpal", "tutti-session/pipewire"]

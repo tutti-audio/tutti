@@ -103,6 +103,7 @@
 //!   the sound from a file, and [`Session::stream`] reads it while it plays.
 //! * [`feedback`] is a node that lets sound go in a circle, for echoes of any kind.
 //! * [`notes`] is a node that plays the notes that the app sends, such as from keys on the screen.
+//! * `midi_input` is a node that plays what comes from MIDI keyboards, with the feature `midi`.
 //! * [`Uncompared`] is for a setting that cannot be compared.
 //!
 //! To change and save it:
@@ -154,8 +155,11 @@
 //!   headers. Without it, a session plays only on the devices that
 //!   [`SessionBuilder::output_devices`] gives.
 //! * `export`: writing a song to a file, with `Offline::export`.
-//! * `serde`: saving and loading of [`Values`], [`OutputConfig`] and [`InputConfig`], and of the
-//!   types of `tutti-audio-device`, `tutti-param` and `tutti-timeline`.
+//! * `midi`: MIDI keyboards and controllers, with `midi_input`. On Linux it needs the ALSA headers.
+//!   In a web page it adds nothing.
+//! * `serde`: saving and loading of [`Values`], [`OutputConfig`], [`InputConfig`] and
+//!   `MidiInputConfig`, and of the types of `tutti-audio-device`, `tutti-param` and
+//!   `tutti-timeline`.
 //! * `pipewire`, `pulseaudio`: on Linux, a session plays through PipeWire or PulseAudio where it
 //!   runs, and through ALSA elsewhere. With both features, PipeWire comes first. They turn on
 //!   `cpal`. PipeWire needs its headers and libclang to build.
@@ -179,6 +183,11 @@ mod export;
 mod feedback;
 mod input;
 mod key;
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+mod midi_input;
 mod nodes;
 mod notes;
 mod offline;
@@ -218,6 +227,11 @@ pub use export::{ExportConfig, ExportError, ExportTail};
 pub use feedback::{FeedbackConfig, feedback};
 pub use input::{InputConfig, InputControls, InputState, input};
 pub use key::{Key, NodeId};
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+pub use midi_input::{MidiInputControls, midi_input};
 pub use nodes::PatchError;
 pub use notes::{NotesControls, SendError, notes};
 pub use offline::Offline;
@@ -236,6 +250,11 @@ pub use tutti_cpal;
 #[cfg(feature = "export")]
 pub use tutti_export;
 pub use tutti_graph;
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+pub use tutti_midi_connection::{self, InputConfig as MidiInputConfig, Ports as MidiPorts};
 pub use tutti_nodes_clip;
 pub use tutti_nodes_control::TransportSource;
 pub use tutti_nodes_stream;

@@ -61,6 +61,7 @@ tutti = { git = "https://github.com/tutti-audio/tutti" }
 * `cpal`, on by default: playing on a sound card.
 * `nodes`, on by default: the oscillators, filters and effects in `tutti::nodes`.
 * `export`, on by default: writing a song to a sound file.
+* `midi`, on by default: MIDI keyboards and controllers, with `midi_input`.
 * `wav`, `aiff`, `flac`, `mp3`, `vorbis`, all on by default: reading these sound files.
 * `pipewire`, `pulseaudio`: on Linux, playing through PipeWire or PulseAudio where it runs. Without
   them, the sound goes through ALSA. PipeWire needs `libpipewire-0.3-dev` and `libclang-dev` to build.

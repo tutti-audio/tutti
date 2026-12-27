@@ -19,13 +19,16 @@ workspace = true
 cpal = ["dep:tutti-cpal"]
 # Writing a song to a file: `Offline::export`.
 export = ["dep:tutti-export"]
+# MIDI keyboards and controllers: `midi_input`. On Linux it needs the ALSA headers. In a web page it
+# adds nothing.
+midi = ["dep:tutti-midi-connection", "dep:tutti-midi-effects"]
 # The sound systems of Linux desktops, which come before ALSA where they run. PipeWire needs its
 # headers and libclang to build, beside those of ALSA (`libpipewire-0.3-dev`, `libclang-dev`).
 pipewire = ["cpal", "tutti-cpal/pipewire"]
 pulseaudio = ["cpal", "tutti-cpal/pulseaudio"]
 # `Serialize` and `Deserialize` for the saved values and `OutputConfig`, and for the types of these
 # crates.
-serde = ["dep:serde", "tutti-audio-device/serde", "tutti-export?/serde", "tutti-param/serde", "tutti-timeline/serde"]
+serde = ["dep:serde", "tutti-audio-device/serde", "tutti-export?/serde", "tutti-midi-connection?/serde", "tutti-param/serde", "tutti-timeline/serde"]
 # Reading sound files of these formats.
 wav = ["tutti-nodes-stream/wav"]
 aiff = ["tutti-nodes-stream/aiff"]
@@ -79,6 +82,12 @@ tutti-timeline = { workspace = true }
 tutti-ump = { workspace = true }
 # The `Error` derive of the crate's errors.
 thiserror = { workspace = true }
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
+# The MIDI ports of the computer, which stay connected while a device is unplugged.
+tutti-midi-connection = { workspace = true, optional = true }
+# `SentNotes`, which ends the notes of a device that is gone.
+tutti-midi-effects = { workspace = true, optional = true }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 # The timer of a web page.
