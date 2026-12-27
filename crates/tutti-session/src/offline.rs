@@ -95,7 +95,7 @@ impl<Id> Offline<Id> {
         frames
     }
 
-    fn finish_blocks(&mut self) {
+    pub(crate) fn finish_blocks(&mut self) {
         let frame = Frame::new(self.renderer.frames_rendered());
         self.session_state.complete_rendered(frame, frame);
         self.session_state.free_unused();
