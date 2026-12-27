@@ -316,7 +316,7 @@ fn midnight() -> Labels {
     }
 }
 
-fn constant(tempo: f64) -> TempoMap {
+fn constant_tempo(tempo: f64) -> TempoMap {
     TempoMap::constant(Bpm::new(tempo).unwrap())
 }
 
@@ -432,7 +432,9 @@ fn a_stop_of_the_app_goes_where_its_mode_says() {
 fn the_tempo_and_loop_of_the_app_are_back_when_the_following_ends() {
     let mut studio = Studio::new();
     let transport = studio.transport();
-    transport.set_tempo(constant(100.0), At::NextBlock).unwrap();
+    transport
+        .set_tempo(constant_tempo(100.0), At::NextBlock)
+        .unwrap();
     studio.run(5 * TICK, None);
     let device = studio.follow_clock();
     let mut clocks = studio.start_clock(60 * TICK);
@@ -440,7 +442,7 @@ fn the_tempo_and_loop_of_the_app_are_back_when_the_following_ends() {
         (studio.position().tempo.get() - TEMPO).abs() < 3.0
     });
 
-    let tempo = transport.set_tempo(constant(90.0), At::NextBlock);
+    let tempo = transport.set_tempo(constant_tempo(90.0), At::NextBlock);
     assert_left_to_device(tempo.unwrap());
     let bar = LoopRegion::new(Beat::ZERO, Beat::new(1.0));
     assert_left_to_device(transport.set_loop(bar, At::NextBlock).unwrap());
@@ -457,7 +459,7 @@ fn the_tempo_and_loop_of_the_app_are_back_when_the_following_ends() {
     assert!(beat < 1.0, "{beat}");
 }
 
-fn one_beat() -> Option<LoopRegion> {
+fn one_beat_loop() -> Option<LoopRegion> {
     LoopRegion::new(Beat::ZERO, Beat::new(1.0))
 }
 
@@ -474,8 +476,10 @@ fn is_in_a_loop_of_one_beat(studio: &mut Studio) -> bool {
 fn a_second_follow_keeps_the_tempo_and_loop_of_the_app() {
     let mut studio = Studio::new();
     let transport = studio.transport();
-    transport.set_tempo(constant(100.0), At::NextBlock).unwrap();
-    transport.set_loop(one_beat(), At::NextBlock).unwrap();
+    transport
+        .set_tempo(constant_tempo(100.0), At::NextBlock)
+        .unwrap();
+    transport.set_loop(one_beat_loop(), At::NextBlock).unwrap();
     studio.run(5 * TICK, None);
     let first = studio.follow_clock();
     let mut clocks = studio.start_clock(10 * TICK);
@@ -510,7 +514,7 @@ fn a_tempo_given_after_a_drop_during_the_start_stays() {
     drop(device);
     let tempo = studio
         .transport()
-        .set_tempo(constant(90.0), At::NextBlock)
+        .set_tempo(constant_tempo(90.0), At::NextBlock)
         .unwrap();
     studio.run_until(None, |_| tempo.is_finished());
     studio.run(20 * TICK, None);
@@ -524,7 +528,7 @@ fn a_tempo_that_waits_at_the_follow_is_kept() {
     transport.play(At::NextBlock).unwrap();
     studio.run(5 * TICK, None);
     let at = At::Beat(Beat::new(2.0));
-    let tempo = transport.set_tempo(constant(60.0), at).unwrap();
+    let tempo = transport.set_tempo(constant_tempo(60.0), at).unwrap();
     let seek = transport.seek(Beat::new(16.0), at).unwrap();
     let device = studio.follow_clock();
     assert_left_to_device(tempo);
@@ -542,7 +546,9 @@ fn a_tempo_that_waits_at_the_follow_is_kept() {
 fn the_tempo_is_given_back_when_the_queue_has_room() {
     let mut studio = Studio::new();
     let transport = studio.transport();
-    transport.set_tempo(constant(100.0), At::NextBlock).unwrap();
+    transport
+        .set_tempo(constant_tempo(100.0), At::NextBlock)
+        .unwrap();
     transport.play(At::NextBlock).unwrap();
     studio.run(5 * TICK, None);
     let device = studio.follow_clock();
@@ -639,7 +645,9 @@ fn clocks_with_no_start_after_the_port_came_back_are_not_followed() {
 fn the_newest_follow_wins() {
     let mut studio = Studio::new();
     let transport = studio.transport();
-    transport.set_tempo(constant(100.0), At::NextBlock).unwrap();
+    transport
+        .set_tempo(constant_tempo(100.0), At::NextBlock)
+        .unwrap();
     studio.run(5 * TICK, None);
     let first = studio.follow_clock();
     let _clocks = studio.start_clock(50 * TICK);
@@ -773,7 +781,10 @@ fn a_tempo_is_heard_while_time_code_is_followed() {
 
     // Two seconds are two beats at 60 beats per minute. Its time is never reached.
     let never = At::Beat(Beat::new(1_000.0));
-    let tempo = studio.transport().set_tempo(constant(60.0), never).unwrap();
+    let tempo = studio
+        .transport()
+        .set_tempo(constant_tempo(60.0), never)
+        .unwrap();
     studio.run_until(None, |_| tempo.is_finished());
     assert_eq!(tempo.wait().unwrap(), ChangeResult::Applied);
     assert_eq!(studio.position().tempo.get(), 60.0);

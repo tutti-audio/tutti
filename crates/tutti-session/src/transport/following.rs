@@ -26,11 +26,11 @@ pub(super) struct DeviceFollowing {
     /// The device, with the number of its `follow`.
     follower: Option<(u64, DeviceFollower)>,
     /// How many times a device was followed.
-    count: u64,
+    follow_count: u64,
     /// An offline session has no sound card, and follows no device.
     is_offline: bool,
     /// The follower's tempo and loop commands that may still wait.
-    given: BTreeSet<CommandId>,
+    follower_commands: BTreeSet<CommandId>,
     /// The commands that give the app its tempo map and loop back, while the queue has no room
     /// for them.
     restore: Vec<Command>,
@@ -42,9 +42,9 @@ impl DeviceFollowing {
     pub(super) fn new(mode: RenderMode) -> Self {
         Self {
             follower: None,
-            count: 0,
+            follow_count: 0,
             is_offline: mode == RenderMode::Offline,
-            given: BTreeSet::new(),
+            follower_commands: BTreeSet::new(),
             restore: Vec::new(),
             restoring: BTreeSet::new(),
         }
@@ -72,9 +72,9 @@ impl SessionTransport {
             return None;
         }
         state.update_from_clock();
-        let (app, left) = state.take_app();
-        state.following.count += 1;
-        let id = state.following.count;
+        let (app, left) = state.take_app_transport();
+        state.following.follow_count += 1;
+        let id = state.following.follow_count;
         state.following.follower = Some((id, follower.with_app(app)));
         drop(state);
         // A change that ends can run code of the app, which may call the session.
@@ -246,7 +246,7 @@ impl TransportState {
     ///
     /// Returns them, and the changes of the app that the device decides now, which were still
     /// waiting.
-    fn take_app(&mut self) -> (AppTransport, Vec<PendingChange>) {
+    fn take_app_transport(&mut self) -> (AppTransport, Vec<PendingChange>) {
         let reachable = self.earliest_frame;
         let following = &mut self.following;
         let followed = following.follower.take();
@@ -264,7 +264,7 @@ impl TransportState {
         for command in following.restore.drain(..) {
             keep(&mut app, command);
         }
-        let given = mem::take(&mut following.given);
+        let follower_commands = mem::take(&mut following.follower_commands);
         let restoring = mem::take(&mut following.restoring);
         let waiting = &mut self.waiting_commands;
         let cancelled = self.transport.cancel_if(reachable, |id, command| {
@@ -275,7 +275,9 @@ impl TransportState {
                     | Command::Tempo { .. }
                     | Command::Loop { .. }
             );
-            given.contains(&id) || restoring.contains(&id) || (is_left && waiting.contains_key(&id))
+            follower_commands.contains(&id)
+                || restoring.contains(&id)
+                || (is_left && waiting.contains_key(&id))
         });
         let mut left = Vec::new();
         // In the order given, so that the newest tempo and loop are the ones that stay.
@@ -295,11 +297,11 @@ impl TransportState {
             return;
         };
         // What the follower still has waiting would come after what is given back.
-        let given = mem::take(&mut self.following.given);
+        let follower_commands = mem::take(&mut self.following.follower_commands);
         let reachable = self.earliest_frame;
         let _ = self
             .transport
-            .cancel_if(reachable, |id, _| given.contains(&id));
+            .cancel_if(reachable, |id, _| follower_commands.contains(&id));
         if let Some(app) = follower.app() {
             let at = At::NextBlock;
             self.following.restore = vec![
@@ -342,7 +344,7 @@ impl TransportState {
 
     /// Forgets a command that does not wait any more.
     pub(super) fn forget_command(&mut self, id: CommandId) {
-        self.following.given.remove(&id);
+        self.following.follower_commands.remove(&id);
         self.following.restoring.remove(&id);
     }
 
@@ -357,7 +359,7 @@ impl TransportState {
             if let Ok(id) = self.transport.command(command, self.earliest_frame)
                 && is_of_app
             {
-                self.following.given.insert(id);
+                self.following.follower_commands.insert(id);
             }
         }
         has_commands

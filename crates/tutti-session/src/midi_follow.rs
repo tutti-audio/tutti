@@ -121,27 +121,27 @@ impl TransportControls {
     ///
     /// Meanwhile the device decides. [`play`](Self::play), [`seek`](Self::seek) and
     /// [`set_loop`](Self::set_loop) end as
-    /// [`ChangeResult::LeftToDevice`](crate::ChangeResult::LeftToDevice), and so does
-    /// [`set_tempo`](Self::set_tempo) with MIDI Clock. The tempo and the loop are kept, and given
-    /// back when the following ends. A play arms again after a stop: the song starts when the
-    /// device next does, or at once if it is playing.
+    /// [`ChangeResult::LeftToDevice`](crate::ChangeResult::LeftToDevice). So does
+    /// [`set_tempo`](Self::set_tempo) with MIDI Clock. A play arms again after a stop: the song
+    /// starts when the device next does, or at once if it is playing.
     ///
-    /// A play, seek, tempo or loop that still waits at the `follow` ends the same way, and its
-    /// tempo or loop is kept too.
+    /// The tempo and the loop are kept, and given back when the following ends. A play, seek,
+    /// tempo or loop that waits at the `follow` ends as `LeftToDevice`, and its tempo or loop is
+    /// kept too.
     ///
-    /// With MIDI Time Code, a tempo map says which beat a time of the device is, so
+    /// With MIDI Time Code, a tempo map says which beat a time of the device is. So
     /// [`set_tempo`](Self::set_tempo) is heard. It takes effect at the next block whatever its
     /// [`At`], and ends as it does without following, such as
     /// [`ChangeResult::Applied`](crate::ChangeResult::Applied). The song moves to the beat that the
     /// new map has at the time of the device, unless the app has stopped it. While the time code
     /// runs, the map plays at the speed of the device.
     ///
-    /// What has been played keeps its tempo while the device sets one;
+    /// What has been played keeps its tempo while the device sets one.
     /// [`Follower`](tutti_sync_midi::tutti_sync::Follower) says how far that goes.
     ///
-    /// [`stop`](Self::stop) always works, at the next block whatever its [`At`], and no start of
-    /// the device is followed until the next play. [`set_meter`](Self::set_meter) does what it
-    /// always does.
+    /// [`stop`](Self::stop) always works, at the next block whatever its [`At`]. No start of the
+    /// device is followed until the next play. [`set_meter`](Self::set_meter) does what it always
+    /// does.
     ///
     /// Of a port's 16 groups one is followed, as
     /// [`PacketReader`](tutti_sync_midi::PacketReader) says. A port that closes has lost the
@@ -169,6 +169,22 @@ impl TransportControls {
     /// println!("{:?}", device.status().following);
     /// // Later the app decides the tempo again.
     /// drop(device);
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// The device decides a play:
+    ///
+    /// ```no_run
+    /// use tutti_session::tutti_timeline::At;
+    /// use tutti_session::{ChangeResult, FollowConfig, MidiPorts, Session};
+    ///
+    /// # fn play(session: &Session, ports: &MidiPorts, config: FollowConfig)
+    /// # -> Result<(), Box<dyn std::error::Error>> {
+    /// let _device = session.transport().follow(ports, config);
+    /// let play = session.transport().play(At::NextBlock)?;
+    /// // The song starts when the device does.
+    /// assert_eq!(play.wait()?, ChangeResult::LeftToDevice);
     /// # Ok(())
     /// # }
     /// ```
@@ -343,7 +359,7 @@ impl DeviceFollower {
     pub(crate) fn receive(&mut self, event: InputEvent) -> bool {
         match event {
             InputEvent::Received { packet, at, .. } => {
-                let at = self.time(at);
+                let at = self.to_midi_time(at);
                 let events = self.reader.read(packet, at);
                 let has_events = !events.is_empty();
                 events
@@ -352,7 +368,7 @@ impl DeviceFollower {
                 has_events
             }
             InputEvent::Closed { .. } => {
-                let now = self.time(Instant::now());
+                let now = self.to_midi_time(Instant::now());
                 let lost = self.reader.on_close(now);
                 let is_lost = lost.is_some();
                 lost.into_iter()
@@ -365,7 +381,7 @@ impl DeviceFollower {
 
     /// Takes a silence that has lasted too long by `now`.
     pub(crate) fn check_silence(&mut self, now: Instant) {
-        let now = self.time(now);
+        let now = self.to_midi_time(now);
         if let Some(event) = self.reader.on_timeout(now) {
             self.follower.source(event);
         }
@@ -381,7 +397,7 @@ impl DeviceFollower {
         next_block: Frame,
         latency: Samples,
     ) -> impl IntoIterator<Item = Command> + use<> {
-        let at = self.time(now);
+        let at = self.to_midi_time(now);
         let heard = Heard { frame, at };
         self.follower.step(transport, heard, next_block, latency)
     }
@@ -402,7 +418,7 @@ impl DeviceFollower {
         self.has_time_code
     }
 
-    fn time(&self, at: Instant) -> tutti_ump::Instant {
+    fn to_midi_time(&self, at: Instant) -> tutti_ump::Instant {
         let since = at.saturating_duration_since(self.origin).as_micros();
         tutti_ump::Instant::from_micros(u64::try_from(since).unwrap_or(u64::MAX))
     }
