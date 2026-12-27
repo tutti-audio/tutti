@@ -58,7 +58,11 @@ impl<Id: NodeId> Session<Id> {
     /// - One with other settings: the node is built again, and its parameters keep the values they
     ///   have now. A parameter whose first value follows from the settings, and changes with them,
     ///   takes the new one.
+    /// - A [`clip`](crate::clip()) with other settings: the running node is kept and changes,
+    ///   unless its documentation says otherwise.
     /// - One that is not in the patch any more: the node is removed.
+    ///
+    /// The change of such a clip can be heard a moment before the rest of the patch.
     ///
     /// [`Values`] in the patch set the parameters when this returns, as
     /// [`controls`](Self::controls) would. So a node that is kept can be heard with them a moment

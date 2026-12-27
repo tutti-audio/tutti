@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use tutti_graph::ChannelMap;
 use tutti_nodes_clip::{
-    Clip, ClipAudio, ClipError, ClipFade, ClipHandle, ClipInterpolation, ClipMap, ClipValue,
-    SampleLayout,
+    Clip, ClipAudio, ClipError, ClipFade, ClipHandle, ClipInterpolation, ClipMap, ClipReadings,
+    ClipValue, SampleLayout,
 };
 use tutti_param::{Controls, ParamList};
 use tutti_rt_lock::Mutex;
@@ -140,7 +140,7 @@ impl ClipConfig {
         self
     }
 
-    fn to_value(&self) -> Result<ClipValue<f32>, ClipError> {
+    fn to_clip_value(&self) -> Result<ClipValue<f32>, ClipError> {
         let layout = match self.layout {
             Some(layout) => layout,
             None => SampleLayout::new(self.sound.frames())?,
@@ -177,8 +177,12 @@ impl ClipConfig {
 /// A patch with another `config` for the same key changes the clip that plays, with a short
 /// crossfade where it sounds. Only a sound with other channels makes a new node.
 ///
-/// A patch is refused with [`PatchError::Clip`](crate::PatchError::Clip) if the clip cannot play,
-/// for example because the sound has another sample rate than the session.
+/// # Errors
+///
+/// The patch is refused with [`PatchError::Clip`](crate::PatchError::Clip) if the clip is new or
+/// changed and cannot play: for example, because the sound has another sample rate than the
+/// session, or because its [`map`](ClipConfig::map) is too fast at the tempo that the song has now.
+/// If the tempo changes later, the clip stays, and what it cannot play is silent.
 ///
 /// # Examples
 ///
@@ -215,24 +219,31 @@ fn plan_clip(
     running: Option<RunningNode<'_>>,
     context: &NodeContext,
 ) -> Result<PlannedNode, ClipError> {
-    let value = config.to_value()?;
+    let value = config.to_clip_value()?;
     let running = running.and_then(RunningNode::downcast::<ClipConfig, ClipControls>);
     if let Some((_, controls)) = running.filter(|(old, _)| old.channels() == config.channels()) {
-        let value = controls.0.lock().check(value)?;
-        let controls = controls.clone();
+        let value = controls.handle.lock().check(value)?;
+        let handle = Arc::clone(&controls.handle);
         return Ok(PlannedNode::Kept(Box::new(move || {
-            controls.0.lock().set_checked(value);
+            handle.lock().set_checked(value);
         })));
     }
     let (node, mut handle) = Clip::new(&context.config, config.channels(), &context.transport);
     handle.set(value)?;
-    let controls = ClipControls(Arc::new(Mutex::new(handle)));
+    let controls = ClipControls {
+        readings: handle.readings.clone(),
+        handle: Arc::new(Mutex::new(handle)),
+    };
     Ok(PlannedNode::New(BuiltNode::new(node, controls)))
 }
 
 /// The controls of a [`clip`]. It has no parameters: another [`ClipConfig`] in a patch changes it.
 #[derive(Clone)]
-pub struct ClipControls(Arc<Mutex<ClipHandle<f32>>>);
+pub struct ClipControls {
+    handle: Arc<Mutex<ClipHandle<f32>>>,
+    /// Those of the handle, which a patch may have locked.
+    readings: ClipReadings,
+}
 
 impl ClipControls {
     /// Returns how many frames of the clip were silent because a change of the tempo made its
@@ -241,7 +252,7 @@ impl ClipControls {
     /// It only grows, until a patch makes a new node.
     #[must_use]
     pub fn losses(&self) -> Losses {
-        self.0.lock().readings.out_of_range.get()
+        self.readings.out_of_range.get()
     }
 }
 
