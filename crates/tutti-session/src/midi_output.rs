@@ -17,9 +17,8 @@ use tutti_param::{Controls, ParamList};
 use tutti_rt_lock::Mutex;
 use tutti_rt_notify::{Listener, Notifiers, Tick};
 use tutti_timeline::tutti_units::Losses;
-use tutti_ump::midi1::system::{self, RealTime};
+use tutti_ump::Ump;
 use tutti_ump::sender::Record;
-use tutti_ump::{Message, Ump};
 
 use crate::key::{Key, NodeId};
 use crate::midi_connection::NodeConnection;
@@ -179,7 +178,6 @@ fn plan_node<Id>(
         connection: None,
         last_time: None,
         notes: Record::new(MAX_NOTES),
-        must_release: false,
         can_release_later: false,
         lost: Losses::default(),
         known_reader_losses: Losses::default(),
@@ -373,7 +371,7 @@ impl MidiOutputs {
         for sender in self.senders() {
             // One that is sending is looked at the next time, so that the driver does not wait.
             if let Some(mut sender) = sender.try_lock()
-                && sender.must_release
+                && sender.notes.pending() != 0
             {
                 sender.release_all();
             }
@@ -411,8 +409,6 @@ struct MessageSender {
     last_time: Option<Instant>,
     /// The notes and pedals that are down on the device.
     notes: Record,
-    /// Whether the end of a note may not have been sent.
-    must_release: bool,
     /// Whether the device is there, but could not take the ends of the notes.
     can_release_later: bool,
     lost: Losses,
@@ -426,7 +422,8 @@ impl MessageSender {
         // One look for all, so that their distance is right.
         let status = self.transport.output_status();
         while let Pull::Ready(event) = self.reader.pull() {
-            if self.must_release {
+            // What the device refused may have left a note or a pedal down.
+            if self.notes.pending() != 0 {
                 self.release_all();
             }
             // Without a sound card nothing is heard, and nothing has to be on its beat.
@@ -439,15 +436,6 @@ impl MessageSender {
             });
             if !is_sent {
                 self.lost += Losses::lost(1);
-                // It may be the end of a note, or lift a pedal. A System Reset ends every note
-                // of its Group; a clock or another message of the system changes none.
-                self.must_release |= event.event.decode().is_ok_and(|message| match message {
-                    Message::Midi1ChannelVoice(..) | Message::Midi2ChannelVoice(..) => {
-                        message.started_note().is_none()
-                    }
-                    Message::System(_, system::Message::RealTime(RealTime::Reset)) => true,
-                    _ => false,
-                });
             }
         }
         let reader_losses = self.reader.losses();
@@ -468,7 +456,6 @@ impl MessageSender {
             }
             result.is_ok()
         });
-        self.must_release = result.is_err();
         self.can_release_later = matches!(result, Err(TrySendError::Full(())));
     }
 
