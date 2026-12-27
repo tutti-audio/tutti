@@ -477,6 +477,59 @@ fn changes_that_a_lost_device_played_were_heard() {
     assert_eq!(finished_result(playing).unwrap(), ChangeResult::Applied);
 }
 
+/// The device has taken the changes, and is unplugged before they are heard.
+#[test]
+fn changes_on_their_way_to_the_ear_are_lost_with_the_device() {
+    for is_polled_before in [false, true] {
+        let speakers = device("speakers").with_latency(SECOND);
+        let mut test = TestSession::new(&[&speakers]);
+        test.start();
+        speakers.render(4_800);
+        test.poll();
+        let applied = test.play(2.0);
+        let transport = test.session().transport();
+        let playing = transport.play(At::NextBlock).unwrap();
+        test.poll();
+        speakers.render(4_800);
+        assert_eq!(last_frame(&speakers), [2.0; 2]);
+        if is_polled_before {
+            test.poll();
+        }
+        test.set_devices(&[]);
+        speakers.unplug();
+        // The song does not jump over the sound that nobody hears.
+        assert_eq!(transport.position().beat, Beat::ZERO);
+        test.poll();
+        assert_eq!(transport.position().beat, Beat::ZERO);
+        for change in [applied, playing] {
+            assert_eq!(finished_result(change).unwrap(), ChangeResult::NotHeard);
+        }
+    }
+}
+
+/// The user says that the sound takes longer than the device knows.
+#[test]
+fn the_position_does_not_go_back_when_the_delay_grows() {
+    let speakers = device("speakers");
+    let mut test = TestSession::new(&[&speakers]);
+    test.start();
+    let transport = test.session().transport();
+    transport.play(At::NextBlock).unwrap();
+    test.poll();
+    speakers.render(24_000);
+    speakers.render(24_000);
+    let before = transport.position().beat;
+    assert!(before > Beat::new(1.0));
+    let config = OutputConfig::default().latency_offset(Seconds::new(0.5));
+    test.session().set_output(config);
+    test.poll();
+    speakers.render(4_800);
+    let after = transport.position().beat;
+    assert!(after >= before, "{after:?} after {before:?}");
+    // It waits for the sound, and does not go on from where it was.
+    assert!(after < Beat::new(before.get() + 0.1), "{after:?}");
+}
+
 /// What waits is heard on the next device, so it does not end in between.
 #[test]
 fn a_change_of_the_device_ends_no_change() {
