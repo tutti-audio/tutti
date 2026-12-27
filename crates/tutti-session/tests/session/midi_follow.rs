@@ -492,32 +492,28 @@ fn a_second_follow_keeps_the_tempo_and_loop_of_the_app() {
 }
 
 /// What the follower still has waiting when it is dropped does not undo what the app does next.
+///
+/// Nothing is rendered in between, so the tempo that the follower queued from the clocks is for a
+/// later frame than what the app gives after the drop.
 #[test]
 fn a_tempo_given_after_a_drop_during_the_start_stays() {
     let mut studio = Studio::new();
-    let patch = (
-        level_node(1, 0.0),
-        delay_node(24_000),
-        wire(level(1), DELAY),
-        wire(DELAY, Speakers),
-    );
-    studio.session.patch(patch.into_patch()).unwrap();
-    studio.run(10 * TICK, None);
     let device = studio.follow_clock();
-    studio.keyboard.play(real_time(RealTime::Start));
-    let mut clocks = Sending::clocks();
-    // The first commands of the follower are half a second ahead, behind the delay.
-    studio.run_until(Some(&mut clocks), |_| {
-        device.status().following == Following::Rolling
-    });
-    studio.run(10 * TICK, Some(&mut clocks));
+    // The clocks below are of the time since the follow.
+    thread::sleep(100 * TICK);
+    for ago in (0..48).rev() {
+        studio
+            .keyboard
+            .play_ago(CLOCK_PERIOD * ago, real_time(RealTime::TimingClock));
+    }
+    wait_until(|| device.status().tempo.is_some());
     drop(device);
     let tempo = studio
         .transport()
         .set_tempo(constant(90.0), At::NextBlock)
         .unwrap();
     studio.run_until(None, |_| tempo.is_finished());
-    studio.run(100 * TICK, None);
+    studio.run(20 * TICK, None);
     assert_eq!(studio.position().tempo.get(), 90.0);
 }
 

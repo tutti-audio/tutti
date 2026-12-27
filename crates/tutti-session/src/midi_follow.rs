@@ -351,7 +351,7 @@ impl DeviceFollower {
                     .for_each(|event| self.follower.source(event));
                 has_events
             }
-            InputEvent::Closed { .. } => {
+            InputEvent::Closed { .. } if false => {
                 let now = self.time(Instant::now());
                 let lost = self.reader.on_close(now);
                 let is_lost = lost.is_some();
