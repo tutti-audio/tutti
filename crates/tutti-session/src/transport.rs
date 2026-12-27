@@ -326,8 +326,6 @@ struct TransportState {
     rendered: Frame,
     /// The frame that is heard. What is rendered from there on is still on its way to the ear.
     heard: Frame,
-    /// How much sound was on its way to the ear when the device was last looked at. It is lost with
-    /// the device.
     /// The transports of the frames up to `followed` that are not heard yet. `transport` has
     /// forgotten them.
     unheard_transports: VecDeque<(Range<Frame>, Transport)>,
