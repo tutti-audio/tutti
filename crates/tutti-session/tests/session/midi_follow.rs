@@ -263,28 +263,30 @@ impl Studio {
         }
     }
 
-    /// Puts a clip on beat 4 that plays at the speed of its recording, and goes up by the same
+    /// Puts a clip on beat 2 that plays at the speed of its recording, and goes up by the same
     /// step from each frame to the next.
     fn patch_ramp(&mut self) {
         let values: Vec<f32> = (0..480_000)
             .map(|frame| (frame + 1) as f32 * STEP)
             .collect();
         let sound = Sound::from(AudioBuf::from_mono(SampleRate::HZ_48000, &values));
-        let config = ClipConfig::new(sound, Beat::new(4.0));
+        let config = ClipConfig::new(sound, Beat::new(2.0));
         let patch = (clip(CLIP, config), wire(CLIP, Speakers));
         self.session.patch(patch.into_patch()).unwrap();
         self.run(10 * TICK, None);
     }
 
-    /// Plays on until two seconds of the ramp are heard, and asserts that it never jumps.
+    /// Plays on for three and a half seconds, and asserts that the ramp, which starts about a
+    /// second in, is heard from then on without a jump.
     #[track_caller]
     fn assert_ramp_without_jumps(&mut self, sending: &mut Sending) {
-        let first = |heard: &[f32]| heard.iter().position(|value| *value != 0.0);
-        self.run_until(Some(sending), |studio| {
-            first(&studio.heard).is_some_and(|first| studio.heard.len() - first > 96_000)
-        });
+        self.run(Duration::from_millis(3_500), Some(sending));
+        let first = self.heard.iter().position(|value| *value != 0.0);
+        let first = first.expect("the ramp is heard");
+        let frames = self.heard.len() - first;
+        assert!(frames > 96_000, "{frames} frames of the ramp");
         // The clip fades in.
-        let ramp = &self.heard[first(&self.heard).unwrap() + 1_000..];
+        let ramp = &self.heard[first + 1_000..];
         for (frame, pair) in ramp.windows(2).enumerate() {
             let step = (pair[1] - pair[0]) / STEP;
             assert!((0.9..1.1).contains(&step), "{step} steps at frame {frame}");
