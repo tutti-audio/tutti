@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::mpsc::TrySendError;
 use std::time::{Duration, Instant};
 
+use tutti_nodes_midi::{ClockOut, ClockOutReadings};
 use tutti_rt_lock::Mutex;
 use tutti_session::tutti_audio_device::TestDevice;
 use tutti_session::tutti_graph::{
@@ -19,16 +20,19 @@ use tutti_session::tutti_midi_connection::tutti_midi_os::tutti_ump::stream::Prot
 use tutti_session::tutti_midi_connection::tutti_midi_os::{
     Builder, Error, OsPortIdentity, Port, PortDirection, PortId,
 };
+use tutti_session::tutti_sync_midi::tutti_midi1::system::{Message as SystemMessage, RealTime};
+use tutti_session::tutti_timeline::At;
 use tutti_session::tutti_ump::midi1::MidiChannel;
 use tutti_session::tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_session::tutti_ump::midi2::{ChannelVoice, ControlValue};
-use tutti_session::tutti_ump::{Message, Ump};
+use tutti_session::tutti_ump::{Group, Message, Ump};
 use tutti_session::{
     Driver, Key, MidiOutputConfig, MidiOutputControls, MidiPorts, NoControls, NotesControls, Patch,
-    Session, midi_output, node, notes, wire,
+    Session, Uncompared, midi_output, node, notes, wire,
 };
 use tutti_units::Losses;
 
+use crate::midi_support::wait_until;
 use crate::notes::{press, release};
 use crate::support::{TestId, session};
 
@@ -200,15 +204,6 @@ impl Studio {
             self.now += Duration::from_millis(10);
             self.speakers.render(BUFFER).unwrap();
         }
-    }
-}
-
-fn wait_until(is_done: impl Fn() -> bool) {
-    let start = Instant::now();
-    while !is_done() {
-        // It only guards a hang.
-        assert!(start.elapsed() < Duration::from_secs(30), "it takes long");
-        std::thread::sleep(Duration::from_millis(1));
     }
 }
 
@@ -577,6 +572,65 @@ fn an_offline_session_sends_nothing() {
     assert!(!synthesizer.is_open());
     let controls = session.controls(SYNTH).unwrap().now().clone();
     assert_eq!(controls.losses(), Losses::default());
+}
+
+/// A clock changes no note, so one that the device refuses lets none go.
+#[test]
+fn a_refused_clock_ends_no_note() {
+    let synthesizer = Synthesizer::default();
+    let ports = synthesizer.open();
+    let mut studio = Studio::new(&synthesizer, &ports);
+    studio.play(press(60));
+    studio.render(3);
+    synthesizer.wait_for(1);
+    synthesizer.0.lock().is_full = true;
+    let clock = SystemMessage::RealTime(RealTime::TimingClock);
+    studio.play(Message::System(Group::MIN, clock));
+    studio.render(3);
+    wait_until(|| studio.controls().losses().total() == 1);
+    synthesizer.0.lock().is_full = false;
+    studio.driver.poll(studio.now).unwrap();
+    studio.play(press(64));
+    studio.render(3);
+    assert_eq!(synthesizer.wait_for(2)[1], press(64).into());
+}
+
+#[test]
+fn a_synthesizer_gets_the_clock_of_the_transport() {
+    const CLOCK: Key<ClockOutReadings, TestId> = Key::new(TestId::Other(23));
+    let synthesizer = Synthesizer::default();
+    let ports = synthesizer.open();
+    let mut studio = Studio::new(&synthesizer, &ports);
+    let source = studio.session.transport().source();
+    let clock = node(CLOCK, Uncompared(source), |source| {
+        ClockOut::new(source.0.clone())
+    });
+    let synth = midi_output(SYNTH, &ports, Synthesizer::config());
+    let patch = (clock, synth, wire(CLOCK, SYNTH));
+    studio.session.patch(patch).unwrap();
+    studio.render(3);
+    studio.session.transport().play(At::NextBlock).unwrap();
+    // A beat at 120 beats per minute, which has 24 clocks.
+    studio.render(50);
+    let is_real_time = |packet: &Ump, expected: RealTime| {
+        matches!(
+            packet.decode(),
+            Ok(Message::System(_, SystemMessage::RealTime(message))) if message == expected
+        )
+    };
+    wait_until(|| {
+        let received = synthesizer.received();
+        let clocks = received
+            .iter()
+            .filter(|packet| is_real_time(packet, RealTime::TimingClock));
+        clocks.count() >= 24
+    });
+    let received = synthesizer.received();
+    assert!(
+        received
+            .iter()
+            .any(|packet| is_real_time(packet, RealTime::Start))
+    );
 }
 
 #[track_caller]

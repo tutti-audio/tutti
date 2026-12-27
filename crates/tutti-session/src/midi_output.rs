@@ -18,7 +18,7 @@ use tutti_param::{Controls, ParamList};
 use tutti_rt_lock::Mutex;
 use tutti_rt_notify::{Listener, Notifiers, Tick};
 use tutti_timeline::tutti_units::Losses;
-use tutti_ump::Ump;
+use tutti_ump::{Message, Ump};
 
 use crate::key::{Key, NodeId};
 use crate::midi_connection::NodeConnection;
@@ -73,6 +73,30 @@ const MAX_NOTES: usize = 128;
 ///     midi_input(KEYBOARD, ports, MidiInputConfig::default()),
 ///     midi_output(SYNTH, ports, config),
 ///     wire(KEYBOARD, SYNTH),
+/// ))?;
+/// # Ok(())
+/// # }
+/// ```
+///
+/// Sending MIDI Clock, Start and Stop, so that a drum machine plays with the song:
+///
+/// ```
+/// use tutti_nodes_midi::{ClockOut, ClockOutReadings};
+/// use tutti_session::{
+///     Key, MidiOutputConfig, MidiOutputControls, MidiPorts, Session, Uncompared, midi_output,
+///     node, wire,
+/// };
+///
+/// const CLOCK: Key<ClockOutReadings> = Key::new(1);
+/// const DRUMS: Key<MidiOutputControls> = Key::new(2);
+///
+/// # fn start(session: &Session, ports: &MidiPorts, config: MidiOutputConfig)
+/// #     -> Result<(), Box<dyn std::error::Error>> {
+/// let transport = session.transport().source();
+/// session.patch((
+///     node(CLOCK, Uncompared(transport), |source| ClockOut::new(source.0.clone())),
+///     midi_output(DRUMS, ports, config),
+///     wire(CLOCK, DRUMS),
 /// ))?;
 /// # Ok(())
 /// # }
@@ -415,8 +439,13 @@ impl MessageSender {
             if !is_sent {
                 self.lost += Losses::lost(1);
                 // It may be the end of a note, or lift a pedal.
-                let message = event.event.decode();
-                self.must_release |= message.is_ok_and(|message| message.started_note().is_none());
+                // A clock or another message of the system changes no note.
+                self.must_release |= event.event.decode().is_ok_and(|message| {
+                    matches!(
+                        message,
+                        Message::Midi1ChannelVoice(..) | Message::Midi2ChannelVoice(..)
+                    ) && message.started_note().is_none()
+                });
             }
         }
         let reader_losses = self.reader.losses();

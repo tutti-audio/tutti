@@ -1,3 +1,19 @@
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+mod following;
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+mod midi_devices;
+#[cfg(not(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+)))]
+mod without_midi;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::ops::Range;
@@ -5,11 +21,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tutti_audio_device::OutputClock;
-#[cfg(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-))]
-use tutti_audio_device::OutputStatus;
 use tutti_audio_device::web_time::Instant;
 use tutti_graph::{RenderConfig, Samples};
 use tutti_nodes_control::{PublishedTransport, TransportPublisher, TransportSource};
@@ -18,8 +29,8 @@ use tutti_timeline::tutti_music::MeterMap;
 use tutti_timeline::tutti_tempo::TempoMap;
 use tutti_timeline::tutti_units::{Beat, Bpm, Frame, SampleRate, SampleSpan, Seconds};
 use tutti_timeline::{
-    At, Command, CommandError, CommandId, CommandResult, Locates, LoopRegion, Machine, Position,
-    StopMode, Transport,
+    At, Command, CommandError, CommandId, CommandResult, Locates, LoopRegion, Position, StopMode,
+    Transport,
 };
 
 use crate::applied::{Applied, ChangeResult, PendingChange};
@@ -30,6 +41,16 @@ use crate::applied::{Applied, ChangeResult, PendingChange};
 use crate::midi_output::MidiOutputs;
 use crate::recording::ActiveRecording;
 use crate::streaming::StreamQueue;
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+use following::DeviceFollowing;
+#[cfg(not(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+)))]
+use without_midi::{DeviceFollowing, MidiOutputs};
 
 /// Plays, stops and moves through the song, from [`Session::transport`](crate::Session::transport).
 ///
@@ -54,8 +75,12 @@ use crate::streaming::StreamQueue;
 ///
 /// A command gives [`CommandError`] if it can never take effect: a play at a beat, which a stopped
 /// transport does not reach, a beat that is infinite or not a number, or a loop that is shorter
-/// than a block at the tempo of the song. It gives it, too, when [`Machine::CAPACITY`] commands
+/// than a block at the tempo of the song. It gives it, too, when
+/// [`Machine::CAPACITY`](tutti_timeline::Machine::CAPACITY) commands
 /// wait.
+///
+/// With the feature `midi`, `follow` hands the transport to another device, which then decides most
+/// of this.
 ///
 /// # Examples
 ///
@@ -282,10 +307,6 @@ impl fmt::Debug for TransportControls {
 /// The transport of a session. Its lock is held only for moments, never while a patch is made.
 pub(crate) struct SessionTransport {
     stream_queue: Arc<StreamQueue>,
-    #[cfg(all(
-        feature = "midi",
-        not(all(target_arch = "wasm32", target_os = "unknown"))
-    ))]
     midi_outputs: MidiOutputs,
     state: Mutex<TransportState>,
     source: TransportSource,
@@ -326,6 +347,7 @@ struct TransportState {
     /// their transports.
     followed: Frame,
     is_closed: bool,
+    following: DeviceFollowing,
 }
 
 impl TransportState {
@@ -357,7 +379,9 @@ impl TransportState {
         self.earliest_frame = earliest_frame;
         self.transport.advance(rendered);
         let mut finished = Vec::new();
-        for command in self.transport.finished() {
+        let ended: Vec<_> = self.transport.finished().to_vec();
+        for command in ended {
+            self.forget_command(command.id);
             let Some(change) = self.waiting_commands.remove(&command.id) else {
                 continue;
             };
@@ -431,10 +455,6 @@ impl SessionTransport {
         let transport = TransportPublisher::new(initial_transport);
         Self {
             stream_queue,
-            #[cfg(all(
-                feature = "midi",
-                not(all(target_arch = "wasm32", target_os = "unknown"))
-            ))]
             midi_outputs: MidiOutputs::default(),
             source: transport.source(),
             state: Mutex::new(TransportState {
@@ -450,6 +470,7 @@ impl SessionTransport {
                 recordings: Vec::new(),
                 followed: Frame::ZERO,
                 is_closed: false,
+                following: DeviceFollowing::new(config.mode()),
             }),
         }
     }
@@ -502,83 +523,18 @@ impl SessionTransport {
         self.state.lock().next_open_frame()
     }
 
-    /// Returns the frame to play what a device sent at `at`, so that it is heard `delay` after it
-    /// was played, or `None` if there is no sound card.
-    ///
-    /// `delay` is the caller's, and starts as zero. It is changed no more than it has to be, so
-    /// that messages keep their distance.
-    #[cfg(all(
-        feature = "midi",
-        not(all(target_arch = "wasm32", target_os = "unknown"))
-    ))]
-    pub(crate) fn arrival_frame(&self, at: Instant, delay: &mut Samples) -> Option<Frame> {
-        let mut state = self.state.lock();
-        let earliest = state.next_open_frame();
-        let status = state.output_clock.as_ref()?.status()?;
-        let heard = status.frame_at(Instant::now());
-        let Some((heard, heard_then)) = heard.zip(status.frame_at(at)) else {
-            // Nothing is heard yet.
-            return Some(earliest);
-        };
-        let sample_rate = state.transport.transport().sample_rate();
-        let max_age = status
-            .max_callback
-            .max(to_samples(MIN_MESSAGE_AGE, sample_rate));
-        // It grows with how long messages take to get here, up to `max_age`. One that took longer
-        // was stuck, and does not delay those that come after it.
-        let max_delay = earliest.saturating_samples_since(heard) + max_age;
-        let needed = earliest.saturating_samples_since(heard_then);
-        if needed <= max_delay {
-            *delay = needed.max(*delay);
-        }
-        *delay = (*delay).min(max_delay);
-        // While the sound card stalls, the clock runs on without it.
-        let latest = earliest + max_age;
-        Some((heard_then + *delay).clamp(earliest, latest))
-    }
-
-    /// Returns what the device has rendered and what is heard now, or `None` without a device.
-    #[cfg(all(
-        feature = "midi",
-        not(all(target_arch = "wasm32", target_os = "unknown"))
-    ))]
-    pub(crate) fn output_status(&self) -> Option<OutputStatus> {
-        self.state.lock().output_clock.as_ref()?.status()
-    }
-
-    /// Returns the nodes that send to MIDI devices.
-    #[cfg(all(
-        feature = "midi",
-        not(all(target_arch = "wasm32", target_os = "unknown"))
-    ))]
-    pub(crate) fn midi_outputs(&self) -> &MidiOutputs {
-        &self.midi_outputs
-    }
-
     /// Ends the notes on MIDI devices, because nothing is rendered that could end them.
     pub(crate) fn release_sent_notes(&self) {
-        #[cfg(all(
-            feature = "midi",
-            not(all(target_arch = "wasm32", target_os = "unknown"))
-        ))]
         self.midi_outputs.release_all();
     }
 
     /// Tries again to end the notes that a MIDI device could not take the ends of.
     pub(crate) fn retry_releases(&self) {
-        #[cfg(all(
-            feature = "midi",
-            not(all(target_arch = "wasm32", target_os = "unknown"))
-        ))]
         self.midi_outputs.retry_releases();
     }
 
     /// Ends the notes on MIDI devices for the last time, because the driver is gone.
     fn close_midi_outputs(&self) {
-        #[cfg(all(
-            feature = "midi",
-            not(all(target_arch = "wasm32", target_os = "unknown"))
-        ))]
         self.midi_outputs.close();
     }
 
@@ -586,16 +542,26 @@ impl SessionTransport {
         let (change, applied) = Applied::new();
         let mut state = self.state.lock();
         if state.is_closed {
-            // A wrong command is refused all the same. The queue of the machine is not used, as it
-            // would only fill up. The change is dropped, which ends it as closed.
-            let transport = state.transport.transport().clone();
-            Machine::new(transport).command(command, state.rendered)?;
+            // A wrong command is refused all the same. It is not queued, as the queue would only
+            // fill up. The change is dropped, which ends it as closed.
+            state.transport.check(&command)?;
             return Ok(applied);
         }
         state.update_from_clock();
+        let (command, intent) = match state.leave_to_device(command)? {
+            Some(for_transport) => for_transport,
+            None => {
+                drop(state);
+                change.finish(Ok(ChangeResult::LeftToDevice));
+                return Ok(applied);
+            }
+        };
+        state.take_back_moves(&command);
         let earliest_frame = state.earliest_frame;
-        let id = state.transport.command(command, earliest_frame)?;
+        let id = state.transport.command(command.clone(), earliest_frame)?;
         state.waiting_commands.insert(id, change);
+        state.app_queued(id, &command);
+        state.tell_follower(intent);
         drop(state);
         // What a clip needs next depends on where the song is.
         self.stream_queue.wake();
@@ -659,10 +625,12 @@ impl SessionTransport {
         let mut state = self.state.lock();
         let waiting_count = state.waiting_commands.len();
         let finished = state.advance(rendered, earliest_frame);
+        // A command that ended leaves room.
+        let has_restored = state.retry_restore();
         let has_command_ended = state.waiting_commands.len() < waiting_count;
         let recordings = state.recordings.clone();
         drop(state);
-        if has_command_ended {
+        if has_command_ended || has_restored {
             // The song is at another place now, which the clips have to get ready for.
             self.stream_queue.wake();
         }
@@ -709,6 +677,7 @@ impl SessionTransport {
     pub(crate) fn close(&self) {
         let mut state = self.state.lock();
         state.is_closed = true;
+        state.following.close();
         state.update_from_clock();
         let rendered = state.rendered;
         state.follow(rendered);
@@ -738,14 +707,6 @@ impl SessionTransport {
         }
     }
 }
-
-/// Messages from a device that are no older than this keep their distance, however small the buffer
-/// of the sound card is.
-#[cfg(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-))]
-const MIN_MESSAGE_AGE: Duration = Duration::from_millis(10);
 
 /// Returns the whole frames in `time`.
 fn to_samples(time: Duration, sample_rate: SampleRate) -> Samples {
