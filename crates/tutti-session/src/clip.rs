@@ -1,18 +1,23 @@
 //! Clips: recorded sound at a place in the song.
 
+use std::any::Any;
 use std::fmt;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
-use tutti_graph::ChannelMap;
+use tutti_graph::{ChannelMap, Node};
+use tutti_nodes_clip::tutti_dsp_stft::HopOffset;
 use tutti_nodes_clip::{
-    Clip, ClipAudio, ClipError, ClipFade, ClipHandle, ClipInterpolation, ClipMap, ClipReadings,
-    ClipValue, SampleLayout, StreamCapacity, StreamedClip, StreamedClipHandle,
-    StreamedClipReadings,
+    Clip, ClipAudio, ClipError, ClipFade, ClipFeeder, ClipHandle, ClipInterpolation, ClipMap,
+    ClipValue, SampleLayout, StreamCapacity, StreamedClip, StreamedClipHandle, StretchedClip,
+    StretchedClipHandle, StretchedStreamedClip, StretchedStreamedClipHandle, VocoderSettings,
 };
 use tutti_param::{Controls, ParamList};
 use tutti_rt_lock::Mutex;
+use tutti_rt_metrics::Counter;
 use tutti_timeline::tutti_units::{Beat, BeatDuration, Gain, Losses};
 
+use crate::clip_node::{AnyClipHandle, ClipNodeHandle, plan_change};
 use crate::key::{Key, NodeId};
 use crate::output::Event;
 use crate::patch::{BuiltNode, NodeContext, Patch, PlannedNode, RunningNode};
@@ -64,12 +69,13 @@ pub struct ClipConfig {
     pub fade_in: Option<ClipFade>,
     /// The fade at the end, or `None` for none. It needs a [`length`](Self::length).
     pub fade_out: Option<ClipFade>,
-    /// Which part of the sound is heard when, or `None` for the speed of the recording. Where it is
-    /// faster, it is also higher, as with a tape.
+    /// Which part of the sound is heard when, or `None` for the speed of the recording.
     pub map: Option<ClipMap>,
     /// How the sound is computed between its frames, where the [`map`](Self::map) changes its
-    /// speed.
+    /// speed. It has no effect if the pitch is [kept](ClipPitch::Kept).
     pub interpolation: ClipInterpolation,
+    /// How high the clip sounds where the [`map`](Self::map) changes its speed.
+    pub pitch: ClipPitch,
 }
 
 impl ClipConfig {
@@ -87,6 +93,7 @@ impl ClipConfig {
             fade_out: None,
             map: None,
             interpolation: ClipInterpolation::default(),
+            pitch: ClipPitch::default(),
         }
     }
 
@@ -146,6 +153,37 @@ impl ClipConfig {
         self
     }
 
+    /// Sets how high the clip sounds where the [map](Self::map) changes its speed.
+    ///
+    /// # Examples
+    ///
+    /// Sound recorded at 100 beats a minute, which follows the tempo of the song and keeps its
+    /// pitch:
+    ///
+    /// ```
+    /// use tutti_session::tutti_buffers::AudioBuf;
+    /// use tutti_session::tutti_graph::{SampleRate, Seconds};
+    /// use tutti_session::tutti_timeline::tutti_units::{Beat, BeatDuration};
+    /// use tutti_session::tutti_timeline::{SecondsPerBeat, Segment, TimeMap};
+    /// use tutti_session::{ClipConfig, ClipPitch, Sound};
+    ///
+    /// # let sound = Sound::from(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0; 1_000]));
+    /// let one_speed = TimeMap::<Beat>::new([Segment {
+    ///     start: BeatDuration::ZERO,
+    ///     source: Seconds::ZERO,
+    ///     slope: SecondsPerBeat::new(60.0 / 100.0).ok_or("not a speed")?,
+    /// }])?;
+    /// let config = ClipConfig::new(sound, Beat::ZERO)
+    ///     .map(one_speed)
+    ///     .pitch(ClipPitch::Kept);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub const fn pitch(mut self, pitch: ClipPitch) -> Self {
+        self.pitch = pitch;
+        self
+    }
+
     fn to_layout(&self) -> Result<SampleLayout, ClipError> {
         let whole_sound = || SampleLayout::new(self.sound.frames());
         Ok(self.layout.map_or_else(whole_sound, Ok)?)
@@ -183,7 +221,8 @@ impl ClipConfig {
 ///
 /// A patch with another `config` for the same key changes the clip that plays, with a short
 /// crossfade where it sounds. Another sound makes a new node, without a crossfade, if one of the
-/// two is [streamed](crate::Session::stream) or if it has other channels.
+/// two is [streamed](crate::Session::stream) or if it has other channels. So does another
+/// [`pitch`](ClipConfig::pitch).
 ///
 /// # Errors
 ///
@@ -234,81 +273,148 @@ fn plan_clip<Id: NodeId>(
     context: &NodeContext<Id>,
 ) -> Result<PlannedNode, ClipError> {
     let running = running.and_then(RunningNode::downcast::<ClipConfig, ClipControls>);
-    let running = running.map(|(old, controls)| (old, &controls.0));
+    let running = running.filter(|(old, _)| match config.sound.kind() {
+        SoundKind::Loaded(_) => old.channels() == config.channels(),
+        SoundKind::Streamed(_) => old.sound == config.sound,
+    });
+    let running = running.map(|(_, controls)| controls);
     let layout = config.to_layout()?;
+    let (render_config, channels) = (&context.config, config.channels());
+    let transport = context.transport.published();
     match config.sound.kind() {
         SoundKind::Loaded(audio) => {
             let audio = ClipAudio::Float(Arc::clone(audio));
             let value = config.with_settings(ClipValue::new(audio, layout, config.start));
-            if let Some((old, ClipKind::Loaded { handle, .. })) = running
-                && old.channels() == config.channels()
-            {
-                let value = handle.lock().check(value)?;
-                let handle = Arc::clone(handle);
-                return Ok(PlannedNode::Kept(Box::new(move || {
-                    handle.lock().set_checked(value);
-                })));
+            match config.pitch {
+                ClipPitch::FollowsSpeed => {
+                    if let Some(handle) = running.and_then(ClipControls::find_handle) {
+                        return plan_change::<ClipHandle<f32>>(handle, value);
+                    }
+                    let (node, handle) = Clip::new(render_config, channels, transport);
+                    plan_loaded(node, handle, value, context)
+                }
+                ClipPitch::Kept => {
+                    let value = value.into();
+                    if let Some(handle) = running.and_then(ClipControls::find_handle) {
+                        return plan_change::<StretchedClipHandle<f32>>(handle, value);
+                    }
+                    let settings = next_vocoder_settings(context);
+                    let (node, handle) =
+                        StretchedClip::new(render_config, channels, transport, settings);
+                    plan_loaded(node, handle, value, context)
+                }
             }
-            let transport = context.transport.published();
-            let (node, mut handle) = Clip::new(&context.config, config.channels(), transport);
-            handle.set(value)?;
-            let controls = ClipControls(ClipKind::Loaded {
-                readings: handle.readings.clone(),
-                handle: Arc::new(Mutex::new(handle)),
-            });
-            Ok(PlannedNode::New(BuiltNode::new(node, controls)))
         }
         SoundKind::Streamed(sound) => {
             let value = config.with_settings(ClipValue::streamed(layout, config.start));
-            if let Some((old, ClipKind::Streamed(clip))) = running
-                && old.sound == config.sound
-            {
-                let value = clip.handle.lock().check(value)?;
-                let clip = Arc::clone(clip);
-                return Ok(PlannedNode::Kept(Box::new(move || {
-                    clip.handle.lock().set_checked(value);
-                })));
+            let source = ReopeningSource::new(Arc::clone(sound));
+            let capacity = StreamCapacity::default();
+            match config.pitch {
+                ClipPitch::FollowsSpeed => {
+                    if let Some(handle) = running.and_then(ClipControls::find_handle) {
+                        return plan_change::<StreamedClipHandle<f32>>(handle, value);
+                    }
+                    let (node, handle, feeder) =
+                        StreamedClip::new(render_config, channels, transport, source, capacity)?;
+                    plan_streamed(node, handle, feeder, value, id, context)
+                }
+                ClipPitch::Kept => {
+                    let value = value.into();
+                    if let Some(handle) = running.and_then(ClipControls::find_handle) {
+                        return plan_change::<StretchedStreamedClipHandle<f32>>(handle, value);
+                    }
+                    let settings = next_vocoder_settings(context);
+                    let (node, handle, feeder) = StretchedStreamedClip::new(
+                        render_config,
+                        channels,
+                        transport,
+                        source,
+                        settings,
+                        capacity,
+                    )?;
+                    plan_streamed(node, handle, feeder, value, id, context)
+                }
             }
-            let (node, mut handle, feeder) = StreamedClip::new(
-                &context.config,
-                config.channels(),
-                context.transport.published(),
-                ReopeningSource::new(Arc::clone(sound)),
-                StreamCapacity::default(),
-            )?;
-            handle.set(value)?;
-            let status = Arc::new(Mutex::new(StreamStatus::default()));
-            let (id, event_sender) = (id.clone(), Arc::clone(&context.event_sender));
-            let report = move |error| {
-                let clip = id.clone();
-                event_sender.send(&Event::ClipFailed { clip, error });
-            };
-            let transport = Arc::downgrade(&context.transport);
-            let reader = ClipReader::new(feeder, transport, Arc::clone(&status), report);
-            let stream_queue = Arc::clone(&context.stream_queue);
-            let controls = ClipControls(ClipKind::Streamed(Arc::new(StreamedClipControls {
-                readings: handle.readings.clone(),
-                handle: Mutex::new(handle),
-                status,
-                transport: Arc::clone(&context.transport),
-                stream_queue: Arc::clone(&stream_queue),
-            })));
-            let built = BuiltNode::new(node, controls);
-            Ok(PlannedNode::New(
-                built.when_accepted(move || stream_queue.add(reader)),
-            ))
         }
     }
+}
+
+/// Returns settings with which the clips do their work in different blocks.
+fn next_vocoder_settings<Id>(context: &NodeContext<Id>) -> VocoderSettings {
+    let number = context.next_stretched_clip.fetch_add(1, Ordering::Relaxed);
+    VocoderSettings::new(HopOffset::spread(number))
+}
+
+/// Plans a new node whose sound is in memory.
+fn plan_loaded<H: ClipNodeHandle, Id>(
+    node: impl Node<f32> + 'static,
+    mut handle: H,
+    value: H::Value,
+    context: &NodeContext<Id>,
+) -> Result<PlannedNode, ClipError> {
+    let value = handle.check(value)?;
+    handle.set_checked(value);
+    let controls = ClipControls::new(handle, None, context);
+    Ok(PlannedNode::New(BuiltNode::new(node, controls)))
+}
+
+/// Plans a new node whose sound is read while it plays.
+fn plan_streamed<H: ClipNodeHandle, Id: NodeId>(
+    node: impl Node<f32> + 'static,
+    mut handle: H,
+    feeder: ClipFeeder<f32, ReopeningSource>,
+    value: H::Value,
+    id: &Id,
+    context: &NodeContext<Id>,
+) -> Result<PlannedNode, ClipError> {
+    let value = handle.check(value)?;
+    handle.set_checked(value);
+    let status = Arc::new(Mutex::new(StreamStatus::default()));
+    let (id, event_sender) = (id.clone(), Arc::clone(&context.event_sender));
+    let report = move |error| {
+        let clip = id.clone();
+        event_sender.send(&Event::ClipFailed { clip, error });
+    };
+    let transport = Arc::downgrade(&context.transport);
+    let reader = ClipReader::new(feeder, transport, Arc::clone(&status), report);
+    let stream_queue = Arc::clone(&context.stream_queue);
+    let controls = StreamControls {
+        status,
+        stream_queue: Arc::clone(&stream_queue),
+    };
+    let built = BuiltNode::new(node, ClipControls::new(handle, Some(controls), context));
+    let built = built.when_accepted(move || stream_queue.add(reader));
+    Ok(PlannedNode::New(built))
+}
+
+/// How high a clip sounds where its [`map`](ClipConfig::map) changes its speed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ClipPitch {
+    /// Faster is higher, and slower is lower, as with a tape.
+    #[default]
+    FollowsSpeed,
+    /// As high as it was recorded, at a quarter of the speed to four times the speed. The attacks
+    /// of drums and plucked notes stay sharp.
+    ///
+    /// The clip computes ahead of what is heard, for about a tenth of a second. If it has to start
+    /// without that time, because the song jumps or a patch has just added it, it plays its first
+    /// 16 milliseconds at the speed of the recording. A stopped song has the time, and
+    /// [`ClipState::Ready`] says when it is over.
+    ///
+    /// It takes much more computing than the other one.
+    Kept,
 }
 
 /// Whether a clip can play now, from [`ClipControls::state`].
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum ClipState {
-    /// The clip can go on, or start if the song is stopped. A [loaded](crate::Session::load) sound
-    /// always is. While the song plays, this says nothing yet about a clip that starts later.
+    /// The clip can go on, or start if the song is stopped. While the song plays, this says nothing
+    /// yet about a clip that starts later.
     Ready,
-    /// The clip has to read before it can go on. What is not read in time is silent.
+    /// The clip still has to read its sound, which is silent until then, or to compute what it
+    /// needs to keep its [pitch](ClipPitch::Kept).
     Preparing,
     /// The sound cannot be read. The clip is silent from there on, until
     /// [`ClipControls::retry`] succeeds.
@@ -317,42 +423,54 @@ pub enum ClipState {
 
 /// The controls of a [`clip`]. It has no parameters: another [`ClipConfig`] in a patch changes it.
 #[derive(Clone)]
-pub struct ClipControls(ClipKind);
-
-#[derive(Clone)]
-enum ClipKind {
-    Loaded {
-        handle: Arc<Mutex<ClipHandle<f32>>>,
-        /// Those of the handle, which a patch may have locked.
-        readings: ClipReadings,
-    },
-    Streamed(Arc<StreamedClipControls>),
+pub struct ClipControls {
+    handle: Arc<dyn AnyClipHandle>,
+    /// Those of the handle, which a patch may have locked.
+    loss_counters: Arc<[Counter<Losses>]>,
+    transport: Arc<SessionTransport>,
+    /// `None` if the sound is in memory.
+    stream: Option<StreamControls>,
 }
 
-struct StreamedClipControls {
-    handle: Mutex<StreamedClipHandle<f32>>,
-    readings: StreamedClipReadings,
+#[derive(Clone)]
+struct StreamControls {
     status: Arc<Mutex<StreamStatus>>,
-    transport: Arc<SessionTransport>,
     stream_queue: Arc<StreamQueue>,
 }
 
 impl ClipControls {
+    fn new<H: ClipNodeHandle, Id>(
+        handle: H,
+        stream: Option<StreamControls>,
+        context: &NodeContext<Id>,
+    ) -> Self {
+        Self {
+            loss_counters: handle.loss_counters().into(),
+            handle: Arc::new(Mutex::new(handle)),
+            transport: Arc::clone(&context.transport),
+            stream,
+        }
+    }
+
+    /// Returns the handle of the node, if it is one of this kind.
+    fn find_handle<H: ClipNodeHandle>(&self) -> Option<Arc<Mutex<H>>> {
+        let handle: Arc<dyn Any + Send + Sync> = Arc::clone(&self.handle) as _;
+        handle.downcast().ok()
+    }
+
     /// Returns whether the clip can play now, and if not, why.
     ///
-    /// A song that is stopped starts with a [streamed](crate::Session::stream) clip once it is
-    /// ready. After a patch or a command to the transport it is not, until a block has been
-    /// rendered and the sound at the new place is read.
+    /// If all clips of a stopped song are ready, it starts with all of them. After a patch or a
+    /// command to the transport a clip is not ready until a block has been rendered. One that is
+    /// [streamed](crate::Session::stream) or keeps its [pitch](ClipPitch::Kept) takes longer.
     #[must_use]
     pub fn state(&self) -> ClipState {
-        let ClipKind::Streamed(clip) = &self.0 else {
-            return ClipState::Ready;
-        };
-        if let Some(error) = clip.status.lock().error.clone() {
+        let status = self.stream.as_ref().map(|stream| stream.status.lock());
+        if let Some(error) = status.and_then(|status| status.error.clone()) {
             return ClipState::Failed(error);
         }
-        let locates = clip.transport.next_locates();
-        if clip.handle.lock().prepared() == Some(locates) {
+        let locates = self.transport.next_locates();
+        if self.handle.prepared() == Some(locates) {
             ClipState::Ready
         } else {
             ClipState::Preparing
@@ -365,9 +483,9 @@ impl ClipControls {
     ///
     /// It does nothing for a clip that has not failed.
     pub fn retry(&self) {
-        if let ClipKind::Streamed(clip) = &self.0 {
-            clip.status.lock().must_retry = true;
-            clip.stream_queue.wake();
+        if let Some(stream) = &self.stream {
+            stream.status.lock().must_retry = true;
+            stream.stream_queue.wake();
         }
     }
 
@@ -378,12 +496,7 @@ impl ClipControls {
     /// It only grows, until a patch makes a new node.
     #[must_use]
     pub fn losses(&self) -> Losses {
-        match &self.0 {
-            ClipKind::Loaded { readings, .. } => readings.out_of_range.get(),
-            ClipKind::Streamed(clip) => {
-                clip.readings.out_of_range.get() + clip.readings.missing.get()
-            }
-        }
+        self.loss_counters.iter().map(Counter::get).sum()
     }
 }
 

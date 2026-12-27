@@ -146,9 +146,9 @@ pub use tutti_units as units;
 
 #[doc(inline)]
 pub use tutti_session::{
-    Applied, ClipConfig, ClipControls, FeedbackConfig, IntoPatch, Key, NoControls, NodeControls,
-    Patch, Session, SessionBuilder, Sound, Speakers, Task, Uncompared, Values, clip, feedback,
-    node, wire,
+    Applied, ClipConfig, ClipControls, ClipPitch, FeedbackConfig, IntoPatch, Key, NoControls,
+    NodeControls, Patch, Session, SessionBuilder, Sound, Speakers, Task, Uncompared, Values, clip,
+    feedback, node, wire,
 };
 
 #[cfg(all(doctest, feature = "cpal", feature = "nodes"))]

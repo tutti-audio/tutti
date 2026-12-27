@@ -3,6 +3,7 @@ use std::error::Error;
 use std::fmt;
 use std::ops::RangeBounds;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
 
 use tutti_buffers::SignalSpec;
 use tutti_graph::{CommitError, Frame, Generation, Graph, SampleRate};
@@ -673,6 +674,7 @@ impl<Id> SessionState<Id> {
             config,
             transport: Arc::clone(&transport),
             stream_queue,
+            next_stretched_clip: AtomicU32::new(0),
             event_sender: Arc::clone(&output.event_sender),
         };
         Self {

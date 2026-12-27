@@ -2,6 +2,7 @@ use std::any::{Any, TypeId};
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
 
 use tutti_graph::{AddError, Declaration, Graph, Node, NodeKey, PrepareError, RenderConfig};
 use tutti_nodes_clip::ClipError;
@@ -60,6 +61,9 @@ pub(crate) struct NodeContext<Id> {
     pub(crate) config: RenderConfig,
     pub(crate) transport: Arc<SessionTransport>,
     pub(crate) stream_queue: Arc<StreamQueue>,
+    /// The number of the next clip that keeps its pitch, which decides when in a round of blocks it
+    /// does its work.
+    pub(crate) next_stretched_clip: AtomicU32,
     pub(crate) event_sender: Arc<EventSender<Event<Id>>>,
 }
 

@@ -2435,6 +2435,7 @@ dependencies = [
  "tutti-dsp-interpolation",
  "tutti-dsp-sample",
  "tutti-dsp-splice",
+ "tutti-dsp-stft",
  "tutti-dsp-window",
  "tutti-graph-node",
  "tutti-nodes-control",

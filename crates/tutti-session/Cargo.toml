@@ -44,8 +44,9 @@ tutti-buffers = { workspace = true }
 tutti-cpal = { workspace = true, optional = true }
 # The running graph: `Graph`, `Renderer`, and the nodes and wires a patch is made of.
 tutti-graph = { workspace = true }
-# `Clip`, which plays recorded sound at a place in the song.
-tutti-nodes-clip = { workspace = true }
+# `Clip`, which plays recorded sound at a place in the song. `fft` is for clips that keep their
+# pitch.
+tutti-nodes-clip = { workspace = true, features = ["fft"] }
 # The two ends of a `feedback` loop.
 tutti-nodes-feedback = { workspace = true }
 # `control_label`, which finds the input that moves a parameter.

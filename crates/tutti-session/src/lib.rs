@@ -167,6 +167,7 @@
 mod applied;
 mod builder;
 mod clip;
+mod clip_node;
 mod completion;
 mod controls;
 mod driver;
@@ -203,7 +204,7 @@ struct ReadmeDoctests;
 pub use applied::{Applied, ApplyError, ChangeResult, Patched};
 pub use builder::SessionBuilder;
 pub use builder::StartError;
-pub use clip::{ClipConfig, ClipControls, ClipState, clip};
+pub use clip::{ClipConfig, ClipControls, ClipPitch, ClipState, clip};
 pub use controls::{CurrentControls, NodeControls};
 pub use driver::Driver;
 pub use events::Events;
