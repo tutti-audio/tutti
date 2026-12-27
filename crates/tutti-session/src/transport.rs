@@ -13,8 +13,8 @@ use tutti_timeline::tutti_music::MeterMap;
 use tutti_timeline::tutti_tempo::TempoMap;
 use tutti_timeline::tutti_units::{Beat, Bpm, Frame, SampleRate, SampleSpan, Seconds};
 use tutti_timeline::{
-    At, Command, CommandError, CommandId, CommandResult, LoopRegion, Machine, Position, StopMode,
-    Transport,
+    At, Command, CommandError, CommandId, CommandResult, Locates, LoopRegion, Machine, Position,
+    StopMode, Transport,
 };
 
 use crate::applied::{Applied, ChangeResult, PendingChange};
@@ -422,6 +422,22 @@ impl SessionTransport {
     /// Returns what a clip follows.
     pub(crate) fn published(&self) -> PublishedTransport {
         self.state.lock().transport.published()
+    }
+
+    /// Returns the first frame that is not rendered yet.
+    pub(crate) fn rendered(&self) -> Frame {
+        let mut state = self.state.lock();
+        state.update_from_clock();
+        state.rendered
+    }
+
+    /// Returns the count of the places that the song has gone to, once the commands for the next
+    /// block have taken effect.
+    pub(crate) fn next_locates(&self) -> Locates {
+        let mut state = self.state.lock();
+        state.update_from_clock();
+        let next_block = state.earliest_frame + state.transport.latency();
+        state.transport.transport().at(next_block).locates()
     }
 
     fn command(&self, command: Command) -> Result<Applied, CommandError> {

@@ -17,7 +17,7 @@ use crate::controls::AnyControls;
 use crate::input::{InputControls, find_input_controls};
 use crate::key::NodeId;
 use crate::patch::{
-    AddNode, AddToGraph, AnySettings, ChangeNode, NodeContext, Patch, PatchNode, PlannedNode,
+    AddToGraph, AnySettings, ChangeNode, NodeContext, NodeToAdd, Patch, PatchNode, PlannedNode,
     RunningNode, Source, TargetKind,
 };
 use crate::recording::{ActiveRecording, RecordError};
@@ -133,7 +133,7 @@ fn describe_channels(channels: &ChannelMap) -> String {
 
 /// A node with its settings, in the graph or about to be.
 pub(crate) struct GraphNode {
-    main_part: GraphPart,
+    input_part: GraphPart,
     /// What has the outputs, for a node that is two in the graph.
     output_part: Option<GraphPart>,
     settings: Box<dyn AnySettings>,
@@ -176,18 +176,18 @@ impl GraphNode {
         controls.type_id()
     }
 
-    fn parts(&self) -> impl Iterator<Item = &GraphPart> {
-        [Some(&self.main_part), self.output_part.as_ref()]
+    fn graph_parts(&self) -> impl Iterator<Item = &GraphPart> {
+        [Some(&self.input_part), self.output_part.as_ref()]
             .into_iter()
             .flatten()
     }
 
     /// Adds all of the node to `graph`, or nothing.
-    fn add_to(&mut self, graph: &mut Graph<f32>, add: AddNode) -> Result<(), PrepareError> {
-        self.main_part.add_to(graph, add.main_part)?;
+    fn add_to(&mut self, graph: &mut Graph<f32>, add: NodeToAdd) -> Result<(), PrepareError> {
+        self.input_part.add_to(graph, add.input_part)?;
         if let Some((part, add_part)) = self.output_part.as_mut().zip(add.output_part) {
             let added = part.add_to(graph, add_part);
-            added.inspect_err(|_| self.main_part.remove_from(graph))?;
+            added.inspect_err(|_| self.input_part.remove_from(graph))?;
         }
         Ok(())
     }
@@ -198,7 +198,9 @@ impl GraphNode {
 pub(crate) struct PatchPlan<Id> {
     ids: BTreeSet<Id>,
     /// In the order of the patch, which is the order of their sums in the graph.
-    nodes_to_add: Vec<(Id, AddNode)>,
+    nodes_to_add: Vec<(Id, NodeToAdd)>,
+    /// To call once the patch is accepted.
+    pub(crate) when_accepted: Vec<Box<dyn FnOnce()>>,
     new_nodes: BTreeMap<Id, GraphNode>,
     /// The running nodes that get other settings.
     kept_nodes: Vec<KeptNode<Id>>,
@@ -233,6 +235,7 @@ impl<Id: NodeId> PatchPlan<Id> {
         Self {
             ids: BTreeSet::new(),
             nodes_to_add: Vec::new(),
+            when_accepted: Vec::new(),
             new_nodes: BTreeMap::new(),
             kept_nodes: Vec::new(),
             old_settings: Vec::new(),
@@ -374,7 +377,7 @@ impl<Id: NodeId> Nodes<Id> {
                 }
             };
             let node = GraphNode {
-                main_part: GraphPart::new(&mut self.next_key),
+                input_part: GraphPart::new(&mut self.next_key),
                 output_part: built
                     .add
                     .output_part
@@ -395,6 +398,7 @@ impl<Id: NodeId> Nodes<Id> {
                 copy_values(old, node, &plan.running_params);
             }
             plan.nodes_to_add.push((id.clone(), built.add));
+            plan.when_accepted.extend(built.when_accepted);
         }
         // A new node is prepared with its values. A running one, and a parameter shared with it, gets
         // them with the patch.
@@ -667,7 +671,7 @@ fn copy_values(old_node: &GraphNode, new_node: &GraphNode, running_params: &BTre
 }
 
 fn remove_node(graph: &mut Graph<f32>, node: &GraphNode) {
-    for part in node.parts() {
+    for part in node.graph_parts() {
         part.remove_from(graph);
     }
 }
@@ -678,7 +682,7 @@ fn find_output<Id: NodeId>(
     from: &Source<Id>,
     node: &GraphNode,
 ) -> Result<(Port<AudioSource>, ChannelMap), PatchError<Id>> {
-    let GraphPart { key, declaration } = node.output_part.as_ref().unwrap_or(&node.main_part);
+    let GraphPart { key, declaration } = node.output_part.as_ref().unwrap_or(&node.input_part);
     let in_places = declaration.audio_in_places().iter();
     let in_places = in_places.map(|(port, channels)| (AudioSource::from(port), *channels));
     let outputs = declaration.audio_outputs().iter();
@@ -698,7 +702,7 @@ fn find_input<Id: NodeId>(
     index: usize,
     node: &GraphNode,
 ) -> Result<Port<AudioSink>, PatchError<Id>> {
-    let GraphPart { key, declaration } = &node.main_part;
+    let GraphPart { key, declaration } = &node.input_part;
     let in_places = declaration.audio_in_places().iter();
     let in_places = in_places.map(|(port, _)| AudioSink::from(port));
     let inputs = declaration.audio_inputs().iter().map(|(port, _)| port);
@@ -722,7 +726,7 @@ fn find_param_input<Id: NodeId>(
     cell: &ParamCell,
     node: &GraphNode,
 ) -> Result<Port<AudioSink>, PatchError<Id>> {
-    let GraphPart { key, declaration } = &node.main_part;
+    let GraphPart { key, declaration } = &node.input_part;
     if let Some(port) = declaration.find_audio_input(control_label(cell)) {
         return Ok(Port::new(*key, port.into()));
     }
@@ -794,13 +798,14 @@ mod tests {
 
     use super::*;
     use crate::patch::{BuiltNode, NoControls};
+    use crate::{FeedbackConfig, Key, Session, Speakers, wire};
 
     const KEYS: [NodeKey; 2] = [NodeKey::new(1), NodeKey::new(2)];
 
-    fn plan_two_parts(built: BuiltNode) -> (GraphNode, AddNode) {
+    fn plan_two_parts(built: BuiltNode) -> (GraphNode, NodeToAdd) {
         let mut next_key = 1;
         let node = GraphNode {
-            main_part: GraphPart::new(&mut next_key),
+            input_part: GraphPart::new(&mut next_key),
             output_part: Some(GraphPart::new(&mut next_key)),
             settings: Box::new(()),
             controls: built.controls,
@@ -834,5 +839,18 @@ mod tests {
         let (mut node, add) = plan_two_parts(built);
         assert!(node.add_to(&mut graph, add).is_err());
         assert_eq!(are_in(&graph), [false, false]);
+    }
+
+    #[test]
+    fn a_refused_patch_takes_all_parts_away() {
+        let (session, _offline) = Session::builder().offline::<u32>().unwrap();
+        let count = session.graph_node_count();
+        let key = Key::new(1);
+        let new_loop = || crate::feedback(key, FeedbackConfig::new(ChannelMap::MONO));
+        let patch = (new_loop(), wire(key.output(1), Speakers));
+        assert!(session.patch(patch).is_err());
+        assert_eq!(session.graph_node_count(), count);
+        session.patch(new_loop()).unwrap();
+        assert_eq!(session.graph_node_count(), count + 2);
     }
 }

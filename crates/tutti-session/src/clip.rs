@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use tutti_graph::ChannelMap;
 use tutti_nodes_clip::{
-    Clip, ClipAudio, ClipError, ClipFade, ClipHandle, ClipInterpolation, ClipMap, ClipValue,
-    PublishedTransport, SampleLayout, StreamCapacity, StreamedClip, StreamedClipHandle,
+    Clip, ClipAudio, ClipError, ClipFade, ClipHandle, ClipInterpolation, ClipMap, ClipReadings,
+    ClipValue, SampleLayout, StreamCapacity, StreamedClip, StreamedClipHandle,
+    StreamedClipReadings,
 };
 use tutti_param::{Controls, ParamList};
 use tutti_rt_lock::Mutex;
@@ -17,6 +18,7 @@ use crate::output::Event;
 use crate::patch::{BuiltNode, NodeContext, Patch, PlannedNode, RunningNode};
 use crate::sound::{Sound, SoundKind};
 use crate::streaming::{ClipReader, ReopeningSource, StreamError, StreamQueue, StreamStatus};
+use crate::transport::SessionTransport;
 
 /// What a [`clip`] plays, and where in the song.
 ///
@@ -128,6 +130,8 @@ impl ClipConfig {
 
     /// Sets which part of the sound is heard when. A `TimeMap` over beats makes it follow the
     /// tempo, and one over seconds does not.
+    ///
+    /// A [streamed](crate::Session::stream) sound can be at most twice as fast as it was recorded.
     #[must_use]
     pub fn map(mut self, map: impl Into<ClipMap>) -> Self {
         self.map = Some(map.into());
@@ -181,8 +185,12 @@ impl ClipConfig {
 /// crossfade where it sounds. Another sound makes a new node, without a crossfade, if one of the
 /// two is [streamed](crate::Session::stream) or if it has other channels.
 ///
-/// A patch is refused with [`PatchError::Clip`](crate::PatchError::Clip) if the clip cannot play,
-/// for example because the sound has another sample rate than the session.
+/// # Errors
+///
+/// The patch is refused with [`PatchError::Clip`](crate::PatchError::Clip) if the clip is new or
+/// changed and cannot play: for example, because the sound has another sample rate than the
+/// session, or because its [`map`](ClipConfig::map) is too fast at the tempo that the song has now.
+/// If the tempo changes later, the clip stays, and what it cannot play is silent.
 ///
 /// # Examples
 ///
@@ -232,7 +240,7 @@ fn plan_clip<Id: NodeId>(
         SoundKind::Loaded(audio) => {
             let audio = ClipAudio::Float(Arc::clone(audio));
             let value = config.with_settings(ClipValue::new(audio, layout, config.start));
-            if let Some((old, ClipKind::Loaded(handle))) = running
+            if let Some((old, ClipKind::Loaded { handle, .. })) = running
                 && old.channels() == config.channels()
             {
                 let value = handle.lock().check(value)?;
@@ -241,10 +249,13 @@ fn plan_clip<Id: NodeId>(
                     handle.lock().set_checked(value);
                 })));
             }
-            let (node, mut handle) =
-                Clip::new(&context.config, config.channels(), &context.transport);
+            let transport = context.transport.published();
+            let (node, mut handle) = Clip::new(&context.config, config.channels(), transport);
             handle.set(value)?;
-            let controls = ClipControls(ClipKind::Loaded(Arc::new(Mutex::new(handle))));
+            let controls = ClipControls(ClipKind::Loaded {
+                readings: handle.readings.clone(),
+                handle: Arc::new(Mutex::new(handle)),
+            });
             Ok(PlannedNode::New(BuiltNode::new(node, controls)))
         }
         SoundKind::Streamed(sound) => {
@@ -261,7 +272,7 @@ fn plan_clip<Id: NodeId>(
             let (node, mut handle, feeder) = StreamedClip::new(
                 &context.config,
                 config.channels(),
-                &context.transport,
+                context.transport.published(),
                 ReopeningSource::new(Arc::clone(sound)),
                 StreamCapacity::default(),
             )?;
@@ -272,15 +283,20 @@ fn plan_clip<Id: NodeId>(
                 let clip = id.clone();
                 event_sender.send(&Event::ClipFailed { clip, error });
             };
-            let reader = ClipReader::new(feeder, Arc::clone(&status), report);
-            context.stream_queue.add(reader);
+            let transport = Arc::downgrade(&context.transport);
+            let reader = ClipReader::new(feeder, transport, Arc::clone(&status), report);
+            let stream_queue = Arc::clone(&context.stream_queue);
             let controls = ClipControls(ClipKind::Streamed(Arc::new(StreamedClipControls {
+                readings: handle.readings.clone(),
                 handle: Mutex::new(handle),
                 status,
-                transport: context.transport.clone(),
-                stream_queue: Arc::clone(&context.stream_queue),
+                transport: Arc::clone(&context.transport),
+                stream_queue: Arc::clone(&stream_queue),
             })));
-            Ok(PlannedNode::New(BuiltNode::new(node, controls)))
+            let built = BuiltNode::new(node, controls);
+            Ok(PlannedNode::New(
+                built.when_accepted(move || stream_queue.add(reader)),
+            ))
         }
     }
 }
@@ -289,10 +305,10 @@ fn plan_clip<Id: NodeId>(
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum ClipState {
-    /// The sound that comes next is in memory. For a [loaded](crate::Session::load) sound it always
-    /// is.
+    /// The clip can go on, or start if the song is stopped. A [loaded](crate::Session::load) sound
+    /// always is. While the song plays, this says nothing yet about a clip that starts later.
     Ready,
-    /// The sound that comes next is being read. What is not read in time is silent.
+    /// The clip has to read before it can go on. What is not read in time is silent.
     Reading,
     /// The sound cannot be read. The clip is silent from there on, until
     /// [`ClipControls::retry`] succeeds.
@@ -305,14 +321,19 @@ pub struct ClipControls(ClipKind);
 
 #[derive(Clone)]
 enum ClipKind {
-    Loaded(Arc<Mutex<ClipHandle<f32>>>),
+    Loaded {
+        handle: Arc<Mutex<ClipHandle<f32>>>,
+        /// Those of the handle, which a patch may have locked.
+        readings: ClipReadings,
+    },
     Streamed(Arc<StreamedClipControls>),
 }
 
 struct StreamedClipControls {
     handle: Mutex<StreamedClipHandle<f32>>,
+    readings: StreamedClipReadings,
     status: Arc<Mutex<StreamStatus>>,
-    transport: PublishedTransport,
+    transport: Arc<SessionTransport>,
     stream_queue: Arc<StreamQueue>,
 }
 
@@ -320,7 +341,8 @@ impl ClipControls {
     /// Returns whether the clip can play now, and if not, why.
     ///
     /// A song that is stopped starts with a [streamed](crate::Session::stream) clip once it is
-    /// ready. Before the first block, and for a moment after a seek or a patch, it is not.
+    /// ready. After a patch or a command to the transport it is not, until a block has been
+    /// rendered and the sound at the new place is read.
     #[must_use]
     pub fn state(&self) -> ClipState {
         let ClipKind::Streamed(clip) = &self.0 else {
@@ -329,7 +351,7 @@ impl ClipControls {
         if let Some(error) = clip.status.lock().error.clone() {
             return ClipState::Failed(error);
         }
-        let locates = clip.transport.current().locates();
+        let locates = clip.transport.next_locates();
         if clip.handle.lock().prepared() == Some(locates) {
             ClipState::Ready
         } else {
@@ -357,10 +379,9 @@ impl ClipControls {
     #[must_use]
     pub fn losses(&self) -> Losses {
         match &self.0 {
-            ClipKind::Loaded(handle) => handle.lock().readings.out_of_range.get(),
+            ClipKind::Loaded { readings, .. } => readings.out_of_range.get(),
             ClipKind::Streamed(clip) => {
-                let handle = clip.handle.lock();
-                handle.readings.out_of_range.get() + handle.readings.missing.get()
+                clip.readings.out_of_range.get() + clip.readings.missing.get()
             }
         }
     }

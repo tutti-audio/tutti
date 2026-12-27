@@ -190,7 +190,7 @@ impl<Id: NodeId> Driver<Id> {
         let next_read = self
             .stream_reader
             .as_mut()
-            .and_then(|reader| reader.poll(now));
+            .and_then(StreamReader::poll_in_page);
         let next_poll = next_read.map_or(next_poll, |next| next.min(next_poll));
         if self.session_state.worker.poll() {
             return Some(now);

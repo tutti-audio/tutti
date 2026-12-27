@@ -3,10 +3,11 @@
 use crate::support::{TestId, add, add_node, level, level_node, session};
 use tutti_nodes_gain::{Gain, GainControls};
 use tutti_session::tutti_graph::{ChannelMap, Samples};
+use tutti_session::tutti_timeline::At;
 use tutti_session::{
     FeedbackConfig, IntoPatch, Key, NoControls, Offline, PatchError, Speakers, feedback, node, wire,
 };
-use tutti_units::Db;
+use tutti_units::{Beat, Db};
 
 const LOOP: Key<NoControls, TestId> = Key::new(TestId::Other(1));
 const HALF: Key<GainControls, TestId> = Key::new(TestId::Other(3));
@@ -108,4 +109,20 @@ fn a_loop_works_through_any_other_node() {
     for (value, expected) in rounds.into_iter().zip([0.0, 1.0, 1.5, 1.75]) {
         assert!((value - expected).abs() < 1e-3, "{rounds:?}");
     }
+}
+
+#[test]
+fn what_comes_back_can_be_recorded() {
+    let (session, mut offline) = session();
+    session.patch(counting_loop(mono())).unwrap();
+    let beats = Beat::ZERO..Beat::new(1.0);
+    let mut recording = session.record(LOOP, beats).unwrap();
+    session.transport().play(At::NextBlock).unwrap();
+    render(&mut offline, 2 * MAX_BLOCK);
+    let mut recorded = Vec::new();
+    while let Some(block) = recording.try_next() {
+        recorded.append(&mut block.into_vec());
+    }
+    let expected = (0..2 * MAX_BLOCK).map(|frame| (frame / MAX_BLOCK) as f32);
+    assert!(recorded.into_iter().eq(expected));
 }

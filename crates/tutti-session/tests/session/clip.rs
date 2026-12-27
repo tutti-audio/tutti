@@ -2,7 +2,7 @@
 
 use tutti_session::tutti_buffers::AudioBuf;
 use tutti_session::tutti_graph::{SampleRate, Samples};
-use tutti_session::tutti_nodes_clip::{ClipError, ClipFade, Law, SampleLayout};
+use tutti_session::tutti_nodes_clip::{ClipError, ClipFade, ClipInterpolation, Law, SampleLayout};
 use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_session::tutti_timeline::{At, SecondsPerBeat, Segment, StopMode, TimeMap};
 use tutti_session::{
@@ -124,6 +124,23 @@ fn each_part_of_the_configuration_is_heard() {
 }
 
 #[test]
+fn the_interpolation_is_heard() {
+    let values: Vec<f32> = (0..BEAT).map(|frame| (frame as f32 * 1.7).sin()).collect();
+    let sound = Sound::from(AudioBuf::from_mono(SampleRate::HZ_48000, &values));
+    let slower = TimeMap::<Beat>::new([Segment {
+        start: BeatDuration::ZERO,
+        source: Seconds::ZERO,
+        slope: SecondsPerBeat::new(0.35).unwrap(),
+    }]);
+    let config = at(&sound, 0.0).map(slower.unwrap());
+    let [cubic, sinc] = [ClipInterpolation::Cubic, ClipInterpolation::Sinc].map(|interpolation| {
+        let (_session, mut offline) = playing(config.clone().interpolation(interpolation));
+        render(&mut offline, 1_000)
+    });
+    assert_ne!(cubic, sinc);
+}
+
+#[test]
 fn another_configuration_changes_the_clip_without_a_jump() {
     let first = at(&steady(0.5), 0.0);
     let (session, mut offline) = playing(first.clone());
@@ -176,7 +193,7 @@ fn a_sound_with_other_channels_makes_a_new_node() {
     let interleaved: Vec<f32> = left
         .iter()
         .zip(&right)
-        .flat_map(|(l, r)| [*l, *r])
+        .flat_map(|(left, right)| [*left, *right])
         .collect();
     let block = tutti_session::tutti_buffers::Interleaved::new(
         &interleaved,

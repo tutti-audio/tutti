@@ -13,6 +13,9 @@ pub struct FeedbackConfig {
     pub channels: ChannelMap,
     /// How long the sound takes to come back, or `None` for the shortest time: the longest
     /// [block](crate::SessionBuilder::max_block) of the session.
+    ///
+    /// A round takes longer if a node in the circle has latency, or one whose sound is mixed into
+    /// the circle: its latency is added.
     pub delay: Option<Samples>,
 }
 
@@ -37,12 +40,11 @@ impl FeedbackConfig {
     }
 }
 
-/// Makes a patch with one node that lets sound go in a circle: what a wire takes into it comes out
-/// a fixed time later.
+/// Makes a patch with one node that lets sound go in a circle.
 ///
-/// Wires alone cannot form a circle: a patch with one is refused with
-/// [`PatchError::Circle`](crate::PatchError::Circle). With this node in the circle they can. It has
-/// one audio input and one audio output.
+/// Its one audio output plays what its one audio input got a [delay](FeedbackConfig::delay) ago.
+/// Wires can form a circle through this node. Any other circle is refused with
+/// [`PatchError::Circle`](crate::PatchError::Circle).
 ///
 /// Turn the sound down somewhere in the circle, as the example does. If it comes back as loud as it
 /// was, it never ends, and louder it grows without a limit.
@@ -51,6 +53,11 @@ impl FeedbackConfig {
 ///
 /// For a plain echo, a delay such as those of `tutti-nodes-delay` is simpler, as it has its
 /// feedback inside.
+///
+/// # Errors
+///
+/// The patch is refused with [`PatchError::Prepare`](crate::PatchError::Prepare) if the delay is
+/// shorter than the longest block.
 ///
 /// # Examples
 ///
