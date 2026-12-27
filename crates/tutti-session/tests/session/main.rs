@@ -8,6 +8,7 @@ mod input;
 mod load;
 mod output;
 mod patch;
+mod pitch;
 mod recording;
 mod refused;
 mod speakers;
