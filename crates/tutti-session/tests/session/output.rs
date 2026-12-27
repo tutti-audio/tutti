@@ -213,6 +213,7 @@ fn a_page_waits_for_a_click_and_then_plays_the_patch() {
         test.session().output_state(),
         OutputState::WaitingForUser { device, .. } if device.name == "speakers"
     ));
+    test.run(SECOND);
     // An app that waits for them before it asks for the click goes on.
     for change in [applied, playing] {
         assert_eq!(finished_result(change).unwrap(), ChangeResult::NotHeard);
@@ -235,6 +236,46 @@ fn a_page_waits_for_a_click_and_then_plays_the_patch() {
     speakers.render(480);
     test.poll();
     assert_eq!(finished_result(applied).unwrap(), ChangeResult::Applied);
+}
+
+/// The browser needs a moment, for each device that is opened and after the click.
+#[test]
+fn a_page_that_waits_for_a_moment_ends_no_change() {
+    let speakers = device("speakers");
+    let mut test = TestSession::new(&[&speakers]);
+    test.start();
+    speakers.render(480);
+    let transport = test.session().transport();
+    let later = transport.play(At::Frame(Frame::new(10_000_000))).unwrap();
+    // The second time, the change has waited once already.
+    for level in [2.0, 3.0] {
+        test.run(SECOND);
+        speakers.wait_for_user(true);
+        test.session().reopen_output();
+        // The last device fades out.
+        test.run(Duration::from_millis(100));
+        let applied = test.play(level);
+        test.run(Duration::from_millis(300));
+        assert!(matches!(
+            test.session().output_state(),
+            OutputState::WaitingForUser { .. }
+        ));
+        assert!(!applied.is_finished() && !later.is_finished());
+        speakers.wait_for_user(false);
+        test.run(Duration::from_millis(100));
+        assert_eq!(finished_result(applied).unwrap(), ChangeResult::Applied);
+    }
+
+    speakers.wait_for_user(true);
+    test.session().reopen_output();
+    test.run(5 * SECOND);
+    // The function that handles the click polls too, before the browser plays.
+    let clicked = test.play(4.0);
+    test.poll();
+    assert!(!clicked.is_finished());
+    speakers.wait_for_user(false);
+    test.run(Duration::from_millis(100));
+    assert_eq!(finished_result(clicked).unwrap(), ChangeResult::Applied);
 }
 
 /// The driver polls only now and then, so a command and the position look at the device themselves.
@@ -500,10 +541,18 @@ fn changes_on_their_way_to_the_ear_are_lost_with_the_device() {
         // The song does not jump over the sound that nobody hears.
         assert_eq!(transport.position().beat, Beat::ZERO);
         test.poll();
-        assert_eq!(transport.position().beat, Beat::ZERO);
         for change in [applied, playing] {
             assert_eq!(finished_result(change).unwrap(), ChangeResult::NotHeard);
         }
+        // It stands where the next device goes on, and what the user does shows.
+        let position = transport.position();
+        assert_eq!(position.state, PlayState::Playing);
+        assert!(position.beat > Beat::ZERO);
+        transport.seek(Beat::new(100.0), At::NextBlock).unwrap();
+        transport.stop(StopMode::Pause, At::NextBlock).unwrap();
+        let position = transport.position();
+        assert_eq!(position.state, PlayState::Stopped);
+        assert_eq!(position.beat, Beat::new(100.0));
     }
 }
 

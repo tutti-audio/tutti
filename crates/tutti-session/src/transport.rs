@@ -30,10 +30,10 @@ use crate::recording::ActiveRecording;
 /// play that still waits, the play never happens, and ends as [`ChangeResult::Replaced`]. A command
 /// for a beat that is never reached waits for ever.
 ///
-/// While no sound card plays, the song stands still: commands end as [`ChangeResult::NotHeard`],
-/// and take effect all the same. Until a card plays, those that wait for a frame still count as
-/// waiting. An [offline](crate::Offline) session stands still between two calls that render, and
-/// its commands wait for the next one.
+/// While no sound card plays, or a web page waits for the user to click, the song stands still:
+/// commands end as [`ChangeResult::NotHeard`], and take effect all the same. Until a card plays,
+/// those that wait for a frame still count as waiting. An [offline](crate::Offline) session stands
+/// still between two calls that render, and its commands wait for the next one.
 ///
 /// [`At::NextBlock`] is the first frame that no node has rendered. Behind a node with latency,
 /// nodes render ahead of what is heard, so it is heard that much later. Patch first, and play then:
@@ -222,10 +222,10 @@ impl TransportControls {
     /// Returns where the song is in what is heard now: the beat, the bar, the tempo, and whether it
     /// plays.
     ///
-    /// Sound takes some time from the program to the ear. While a device plays that tells how long,
-    /// a command shows here only once it is heard. When a device is lost, the song stands where it
-    /// was heard last, until another one plays. It is cheap enough to read for every frame of a
-    /// user interface.
+    /// Sound takes some time from the program to the ear. While a device plays that tells its
+    /// delay, a command shows here only once it is heard. When a device is lost, the song stands at
+    /// the place where the next one goes on, and commands show at once. It is cheap enough to read
+    /// for every frame of a user interface.
     ///
     /// # Examples
     ///
@@ -364,6 +364,7 @@ impl TransportState {
                 self.output_delay = to_samples(delay.unwrap_or_default(), sample_rate);
                 clock_heard
             } else {
+                // `rendered - output_delay`, or zero.
                 Frame::ZERO + samples_since(Frame::ZERO + self.output_delay, self.rendered)
             };
             // The clock goes back a little when the device has paused, but a song does not.
@@ -499,24 +500,33 @@ impl SessionTransport {
         }
     }
 
-    /// Completes every command, because no device plays. Those for later frames take effect all the
-    /// same when one does.
-    pub(crate) fn complete_all_as_not_heard(&self) {
+    /// Goes on after the sound that was on its way to the ear when the device was lost. A command
+    /// that is given now shows in the position, though no device plays it.
+    pub(crate) fn skip_lost_sound(&self) {
         let mut state = self.state.lock();
+        state.output_delay = Samples::ZERO;
         state.update_from_clock();
-        let rendered = state.rendered;
-        let mut finished = state.advance(rendered, rendered);
-        let reached = std::mem::take(&mut state.reached_changes).into_iter();
-        let waiting = std::mem::take(&mut state.waiting_commands).into_values();
-        let unheard = reached.map(|(_, change)| change).chain(waiting);
-        finished.extend(unheard.map(|change| (change, ChangeResult::NotHeard)));
-        let recordings = state.recordings.clone();
-        drop(state);
-        for recording in recordings {
-            recording.wake_if_ready();
-        }
-        for (change, result) in finished {
-            change.finish(Ok(result));
+    }
+
+    /// Completes the changes that are not heard yet and that `is_over` returns `true` for. Those
+    /// for later frames take effect all the same when a device plays.
+    pub(crate) fn complete_as_not_heard(
+        &self,
+        mut is_over: impl FnMut(&mut PendingChange) -> bool,
+    ) {
+        let mut state_guard = self.state.lock();
+        let state = &mut *state_guard;
+        let reached = state
+            .reached_changes
+            .extract_if(.., |(_, change)| is_over(change));
+        let mut changes: Vec<_> = reached.map(|(_, change)| change).collect();
+        let waiting = state
+            .waiting_commands
+            .extract_if(.., |_, change| is_over(change));
+        changes.extend(waiting.map(|(_, change)| change));
+        drop(state_guard);
+        for change in changes {
+            change.finish(Ok(ChangeResult::NotHeard));
         }
     }
 

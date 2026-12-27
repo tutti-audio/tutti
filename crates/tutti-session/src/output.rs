@@ -286,8 +286,9 @@ pub enum OutputState {
     /// A web page may not play before the user has clicked on it or pressed a key. The first frame
     /// is heard then.
     ///
-    /// A browser takes the first two buffers before that, so a change can already be
-    /// [applied](crate::ChangeResult::Applied) while nothing is heard.
+    /// A change that has waited half a second for that ends as
+    /// [`NotHeard`](crate::ChangeResult::NotHeard), so that an app may wait for it before it shows
+    /// what to click on.
     ///
     /// It is also so for a moment whenever a page opens a device. The other systems never wait.
     #[non_exhaustive]
