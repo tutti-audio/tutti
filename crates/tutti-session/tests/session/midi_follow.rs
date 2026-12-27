@@ -794,6 +794,89 @@ fn a_stopped_session_with_a_full_queue_is_not_polled_all_the_time() {
     assert!(next - now > TICK, "{:?}", next - now);
 }
 
+/// Sets 30 beats per minute and a loop that is long enough at that tempo, and at no tempo of the
+/// device. Then follows the device until it has its tempo.
+fn follow_from_a_short_loop(studio: &mut Studio) -> FollowedDevice {
+    let transport = studio.transport();
+    transport
+        .set_tempo(constant_tempo(30.0), At::NextBlock)
+        .unwrap();
+    studio.run(5 * TICK, None);
+    // 960 frames at 30 beats per minute and 192 at 150, with blocks of 512. Far ahead, where
+    // the song has the tempo of the device only.
+    let short = LoopRegion::new(Beat::new(1_000.0), Beat::new(1_000.01));
+    transport.set_loop(short, At::NextBlock).unwrap();
+    studio.run(5 * TICK, None);
+    let device = studio.follow_clock();
+    let mut clocks = studio.start_clock(30 * TICK);
+    studio.run_until(Some(&mut clocks), |studio| {
+        studio.position().tempo.get() > 100.0
+    });
+    device
+}
+
+#[test]
+fn a_loop_too_short_for_the_tempo_of_the_device_is_given_back_after_the_tempo() {
+    let mut studio = Studio::new();
+    drop(follow_from_a_short_loop(&mut studio));
+    studio.run(30 * TICK, None);
+    assert_eq!(studio.position().tempo.get(), 30.0);
+    studio
+        .transport()
+        .seek(Beat::new(1_000.0), At::NextBlock)
+        .unwrap();
+    studio.run(30 * TICK, None);
+    assert!(studio.position().beat <= Beat::new(1_000.01));
+}
+
+/// The loop that waits for the tempo does not undo what the app gives meanwhile.
+#[test]
+fn a_loop_of_the_app_wins_over_the_one_that_waits_to_be_given_back() {
+    let mut studio = Studio::new();
+    drop(follow_from_a_short_loop(&mut studio));
+    studio.transport().set_loop(None, At::NextBlock).unwrap();
+    studio.run(30 * TICK, None);
+    studio
+        .transport()
+        .seek(Beat::new(1_000.0), At::NextBlock)
+        .unwrap();
+    studio.run(30 * TICK, None);
+    assert!(studio.position().beat > Beat::new(1_000.02));
+}
+
+/// A loop that the app gave while following can be too short at its own tempo. It is refused
+/// for good once that tempo is back, and does not come back at a slower one.
+#[test]
+fn a_loop_too_short_for_the_tempo_of_the_app_is_dropped() {
+    let mut studio = Studio::new();
+    let transport = studio.transport();
+    transport
+        .set_tempo(constant_tempo(300.0), At::NextBlock)
+        .unwrap();
+    transport.play(At::NextBlock).unwrap();
+    studio.run(5 * TICK, None);
+    let device = studio.follow_clock();
+    let mut clocks = studio.start_clock(30 * TICK);
+    studio.run_until(Some(&mut clocks), |studio| {
+        studio.position().tempo.get() < 200.0
+    });
+    // 768 frames at 150 beats per minute and 384 at 300, with blocks of 512. Far ahead, where
+    // the song has the tempo of the device only.
+    let start = Beat::new(1_000.0);
+    let short = LoopRegion::new(start, Beat::new(1_000.04));
+    assert_left_to_device(transport.set_loop(short, At::NextBlock).unwrap());
+    drop(device);
+    studio.run(30 * TICK, None);
+    assert_eq!(studio.position().tempo.get(), 300.0);
+    transport
+        .set_tempo(constant_tempo(60.0), At::NextBlock)
+        .unwrap();
+    studio.run(30 * TICK, None);
+    transport.seek(start, At::NextBlock).unwrap();
+    studio.run(30 * TICK, None);
+    assert!(studio.position().beat > Beat::new(1_000.1));
+}
+
 /// A stop can take back more than it takes room for. A tempo that the app gives into that room is
 /// not undone by the one that waits to be given back.
 #[test]

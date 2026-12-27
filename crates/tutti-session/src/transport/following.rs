@@ -41,8 +41,11 @@ pub(super) struct DeviceFollowing {
 struct Restore {
     /// A tempo map that is not queued, as the queue had no room.
     tempo: Option<TempoMap>,
-    /// A loop that is not queued, as the queue had no room for it.
+    /// A loop that is not queued, as the queue had no room for it, or the loop is too short at
+    /// the tempo of the device.
     loop_region: Option<Option<LoopRegion>>,
+    /// The queued tempo map that has not taken effect.
+    waiting_tempo: Option<CommandId>,
 }
 
 impl DeviceFollowing {
@@ -315,6 +318,7 @@ impl TransportState {
             self.following.restore = Restore {
                 tempo: Some(app.tempo_map.clone()),
                 loop_region: Some(app.loop_region),
+                ..Restore::default()
             };
         }
         self.retry_restore();
@@ -372,6 +376,7 @@ impl TransportState {
             match self.transport.command(command, earliest_frame) {
                 Ok(id) => {
                     following.follower_commands.insert(id);
+                    restore.waiting_tempo = Some(id);
                     has_queued = true;
                 }
                 // The loop waits too.
@@ -389,7 +394,10 @@ impl TransportState {
                     following.follower_commands.insert(id);
                     has_queued = true;
                 }
+                // It can be too short at the tempo of the device, which is in force until the
+                // restored one is. After that a refusal is final.
                 Err(CommandError::Full(_)) => restore.loop_region = Some(region),
+                Err(_) if restore.waiting_tempo.is_some() => restore.loop_region = Some(region),
                 Err(_) => {}
             }
         }
@@ -416,6 +424,10 @@ impl TransportState {
     /// Forgets a command that does not wait any more.
     pub(super) fn forget_command(&mut self, id: CommandId) {
         self.following.follower_commands.remove(&id);
+        let restore = &mut self.following.restore;
+        if restore.waiting_tempo == Some(id) {
+            restore.waiting_tempo = None;
+        }
     }
 
     /// Queues the commands of the follower, which nothing waits for.

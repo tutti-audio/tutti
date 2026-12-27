@@ -214,8 +214,8 @@ impl TransportControls {
 /// A device that the transport follows, from [`TransportControls::follow`].
 ///
 /// Dropping it ends the following, and gives the app's tempo and loop back. The song goes on or
-/// stays stopped, after any start, stop or move that the follower still has waiting. If so many
-/// commands wait that there is no room for more, the tempo and loop come back once there is.
+/// stays stopped, as it is. If so many commands wait that there is no room for more, they come back
+/// once there is.
 ///
 /// Once the session is closed, the handle has no port, no refused port and no error.
 ///
@@ -351,11 +351,6 @@ impl DeviceFollower {
         self
     }
 
-    /// Returns the app's tempo map and loop, with the edits made while following.
-    pub(crate) fn app(&self) -> Option<&AppTransport> {
-        self.follower.app()
-    }
-
     /// Takes what happened on the port. Returns whether the device said something, so that a
     /// step is due.
     ///
@@ -410,6 +405,11 @@ impl DeviceFollower {
     pub(crate) fn intent(&mut self, intent: Intent, transport: &Transport, next_block: Frame) {
         // A stop is the only one that answers commands, and the session gives the app's own.
         self.follower.intent(intent, transport, next_block);
+    }
+
+    /// Returns the app's tempo map and loop, with the edits made while following.
+    pub(crate) fn app(&self) -> Option<&AppTransport> {
+        self.follower.app()
     }
 
     pub(crate) fn status(&self) -> Status {
