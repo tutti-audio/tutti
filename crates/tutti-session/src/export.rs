@@ -100,8 +100,8 @@ pub enum ExportError<Id: fmt::Debug> {
     /// The transport refused to go to the first beat or to play to the last one.
     #[error("the song cannot be played")]
     Transport(#[from] CommandError),
-    /// The app stopped the song during the export, moved it, put it in a loop or played it on in the
-    /// tail, so the file would not have the beats in order.
+    /// The app stopped the song during the export, moved it, put it in a loop or played it on in
+    /// the tail, so the file would not have the beats in order.
     #[error("the song was stopped or moved during the export")]
     Interrupted,
     /// The sound of a clip could not be read.
