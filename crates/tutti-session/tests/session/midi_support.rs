@@ -1,0 +1,139 @@
+//! A MIDI system of the test's, with a keyboard that the test plugs in and plays.
+
+use std::fmt;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use tutti_rt_lock::Mutex;
+use tutti_session::MidiPorts;
+use tutti_session::tutti_midi_connection::tutti_midi_os::custom::{
+    ClientInterface, Context, InputHandle, InputInterface, InputSink, Listing, OpenInput,
+    OpenOutput, OutputHandle,
+};
+use tutti_session::tutti_midi_connection::tutti_midi_os::tutti_ump::Instant as ClientInstant;
+use tutti_session::tutti_midi_connection::tutti_midi_os::tutti_ump::stream::Protocol;
+use tutti_session::tutti_midi_connection::tutti_midi_os::{
+    Arrival, Builder, Error, OsPortIdentity, Port, PortDirection, PortId,
+};
+use tutti_session::tutti_ump::Ump;
+
+/// The MIDI system of a computer with one keyboard. The test plugs it in and plays it.
+#[derive(Clone, Default)]
+pub(crate) struct Keyboard(pub(crate) Arc<Mutex<KeyboardState>>);
+
+#[derive(Default)]
+pub(crate) struct KeyboardState {
+    context: Option<Context>,
+    inputs: Vec<InputSink>,
+    /// The port that another program uses.
+    pub(crate) busy: Option<PortId>,
+}
+
+impl Keyboard {
+    /// Opens the MIDI system, with the keyboard plugged in.
+    pub(crate) fn open(&self) -> MidiPorts {
+        self.open_with(Builder::new())
+    }
+
+    pub(crate) fn open_with(&self, builder: Builder) -> MidiPorts {
+        let system = self.clone();
+        let ports = MidiPorts::open_with(builder.custom(move |context| {
+            system.0.lock().context = Some(context);
+            Ok(system.clone())
+        }));
+        self.plug_in();
+        ports.unwrap()
+    }
+
+    pub(crate) fn plug_in(&self) {
+        self.list(vec![port(1)]);
+    }
+
+    pub(crate) fn unplug(&self) {
+        self.list(Vec::new());
+    }
+
+    pub(crate) fn list(&self, ports: Vec<Port>) {
+        let context = self.0.lock().context.clone();
+        context.unwrap().list(Listing::new(ports));
+    }
+
+    /// Returns what listens to the keyboard.
+    pub(crate) fn inputs(&self) -> Vec<InputSink> {
+        let mut system = self.0.lock();
+        system.inputs.retain(|input| !input.is_closed());
+        system.inputs.clone()
+    }
+
+    pub(crate) fn play(&self, message: impl Into<Ump>) {
+        self.play_ago(Duration::ZERO, message);
+    }
+
+    /// Plays a message that came some time ago.
+    pub(crate) fn play_ago(&self, age: Duration, message: impl Into<Ump>) {
+        let packet = message.into();
+        for input in self.inputs() {
+            let age = u64::try_from(age.as_micros()).unwrap();
+            let at = input.now().as_micros().checked_sub(age).unwrap();
+            input.push(Arrival::new(packet, ClientInstant::from_micros(at)));
+            input.notify();
+        }
+    }
+}
+
+impl fmt::Debug for Keyboard {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Keyboard")
+    }
+}
+
+impl ClientInterface for Keyboard {
+    fn open_input(&self, request: OpenInput<'_>) -> Result<InputHandle, Error> {
+        let mut system = self.0.lock();
+        if system.busy == Some(request.port.id) {
+            return Err(Error::ResourceBusy);
+        }
+        system.inputs.push(request.sink.clone());
+        Ok(OpenKeyboard.into())
+    }
+
+    fn open_output(&self, _: OpenOutput<'_>) -> Result<OutputHandle, Error> {
+        Err(Error::Unsupported("a keyboard takes nothing"))
+    }
+
+    fn close(&self) -> Result<(), Error> {
+        // The context keeps the client alive.
+        let system = std::mem::take(&mut *self.0.lock());
+        drop(system);
+        Ok(())
+    }
+}
+
+#[derive(Debug)]
+struct OpenKeyboard;
+
+impl InputInterface for OpenKeyboard {
+    fn close(&self) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+pub(crate) fn port(number: u64) -> Port {
+    let identity = OsPortIdentity::Other(format!("keyboard {number}"));
+    let port = Port::new(
+        PortId::from(number),
+        identity,
+        "Keyboard",
+        PortDirection::Input,
+    );
+    port.with_protocol(Protocol::Midi2)
+}
+
+pub(crate) fn wait_until(is_done: impl Fn() -> bool) {
+    let start = Instant::now();
+    while !is_done() {
+        // It only guards a hang.
+        assert!(start.elapsed() < Duration::from_secs(30), "it takes long");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}

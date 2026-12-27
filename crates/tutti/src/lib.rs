@@ -146,6 +146,21 @@ pub use tutti_session as session;
 /// [`Session::stream`].
 #[doc(inline)]
 pub use tutti_session::tutti_nodes_stream as files;
+/// The values of following another device, such as [`Following`](sync::Following), for
+/// [`FollowedDevice::status`].
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+#[doc(inline)]
+pub use tutti_session::tutti_sync as sync;
+/// What reads the MIDI Clock and Time Code of a device, with the `Labels` of a time code.
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+#[doc(inline)]
+pub use tutti_session::tutti_sync_midi as midi_sync;
 /// MIDI messages, such as the start of a note, for [`notes`].
 #[doc(inline)]
 pub use tutti_session::tutti_ump as midi;
@@ -168,8 +183,8 @@ pub use tutti_session::{
 ))]
 #[doc(inline)]
 pub use tutti_session::{
-    MidiInputConfig, MidiInputControls, MidiOutputConfig, MidiOutputControls, MidiPorts,
-    midi_input, midi_output,
+    FollowConfig, FollowSource, FollowedDevice, MidiInputConfig, MidiInputControls,
+    MidiOutputConfig, MidiOutputControls, MidiPorts, midi_input, midi_output,
 };
 
 #[cfg(all(doctest, feature = "cpal", feature = "nodes"))]

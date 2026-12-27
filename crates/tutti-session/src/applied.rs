@@ -119,6 +119,9 @@ pub enum ChangeResult {
     /// second for the user to click. The change is made all the same, and is heard when there is
     /// sound, unless a newer one takes its place.
     NotHeard,
+    /// The transport follows another device, which decides this. The tempo and the loop are kept
+    /// for when it follows no more.
+    LeftToDevice,
 }
 
 /// Why a change is never heard.

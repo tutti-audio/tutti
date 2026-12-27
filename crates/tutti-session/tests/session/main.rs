@@ -9,9 +9,13 @@ mod feedback;
 mod input;
 mod load;
 #[cfg(feature = "midi")]
+mod midi_follow;
+#[cfg(feature = "midi")]
 mod midi_input;
 #[cfg(feature = "midi")]
 mod midi_output;
+#[cfg(feature = "midi")]
+mod midi_support;
 mod notes;
 mod output;
 mod patch;

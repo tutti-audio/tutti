@@ -27,9 +27,24 @@ use crate::applied::{Applied, ChangeResult, PendingChange};
     feature = "midi",
     not(all(target_arch = "wasm32", target_os = "unknown"))
 ))]
+use crate::midi_follow::DeviceFollower;
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
 use crate::midi_output::MidiOutputs;
 use crate::recording::ActiveRecording;
 use crate::streaming::StreamQueue;
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+use tutti_midi_connection::InputEvent;
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+use tutti_sync_midi::tutti_sync::{Intent, Status};
 
 /// Plays, stops and moves through the song, from [`Session::transport`](crate::Session::transport).
 ///
@@ -57,6 +72,9 @@ use crate::streaming::StreamQueue;
 /// than a block at the tempo of the song. It gives it, too, when [`Machine::CAPACITY`] commands
 /// wait.
 ///
+/// With the feature `midi`, `follow` hands the transport to another device, which then decides most
+/// of this.
+///
 /// # Examples
 ///
 /// ```
@@ -81,6 +99,14 @@ pub struct TransportControls(Arc<SessionTransport>);
 impl TransportControls {
     pub(crate) const fn new(transport: Arc<SessionTransport>) -> Self {
         Self(transport)
+    }
+
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    pub(crate) fn transport(&self) -> &Arc<SessionTransport> {
+        &self.0
     }
 
     /// Starts to play from the position, if stopped.
@@ -289,6 +315,12 @@ pub(crate) struct SessionTransport {
     midi_outputs: MidiOutputs,
     state: Mutex<TransportState>,
     source: TransportSource,
+    /// An offline session, which has no sound card and follows no device.
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    is_offline: bool,
 }
 
 /// Ends the notes on MIDI devices when it is dropped.
@@ -326,6 +358,17 @@ struct TransportState {
     /// their transports.
     followed: Frame,
     is_closed: bool,
+    /// The device that the transport follows, and the number of that `follow`.
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    follower: Option<(u64, DeviceFollower)>,
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    follow_count: u64,
 }
 
 impl TransportState {
@@ -406,6 +449,105 @@ impl TransportState {
         self.earliest_frame + self.transport.latency()
     }
 
+    /// Returns what of `command` is for the transport, or `None` if the device decides it.
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    fn leave_to_device(&mut self, command: Command) -> Result<Option<Command>, CommandError> {
+        let Some((_, follower)) = &mut self.follower else {
+            return Ok(Some(command));
+        };
+        if matches!(command, Command::Meter { .. }) {
+            return Ok(Some(command));
+        }
+        // A wrong command is refused all the same.
+        let transport = self.transport.transport();
+        Machine::new(transport.clone()).command(command.clone(), self.rendered)?;
+        let (intent, command) = match command {
+            Command::Play { .. } => (Intent::Play, None),
+            // A stop always works, and does not wait for a time that the device may never reach.
+            Command::Stop { mode, .. } => (
+                Intent::Stop,
+                Some(Command::Stop {
+                    at: At::NextBlock,
+                    mode,
+                }),
+            ),
+            Command::Seek { to, .. } => (Intent::Seek(to), None),
+            Command::Loop { region, .. } => (Intent::Loop(region), None),
+            Command::Tempo { map, .. } => (Intent::Tempo(map), None),
+            other => return Ok(Some(other)),
+        };
+        follower.intent(intent, transport, self.earliest_frame);
+        Ok(command)
+    }
+
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    fn follower_with(&mut self, id: u64) -> Option<&mut DeviceFollower> {
+        let follower = self.follower.as_mut().filter(|(current, _)| *current == id);
+        follower.map(|(_, follower)| follower)
+    }
+
+    /// Gives the transport what the follower asks for. Returns whether there was anything.
+    ///
+    /// There is nothing to do while no sound card says what is heard.
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    fn step_follower(&mut self) -> bool {
+        let Some((_, follower)) = &mut self.follower else {
+            return false;
+        };
+        let status = self.output_clock.as_ref().and_then(OutputClock::status);
+        let now = Instant::now();
+        let Some(frame) = status.and_then(|status| status.frame_at(now)) else {
+            return false;
+        };
+        // The follower adds the latency to the first frame that can be reached, as the publisher
+        // does to a command.
+        let latency = self.transport.latency();
+        let commands = follower.step(
+            self.transport.transport(),
+            frame,
+            now,
+            self.earliest_frame,
+            latency,
+        );
+        self.give_commands(commands)
+    }
+
+    /// Gives the app its tempo and loop back, and follows nothing any more.
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    fn unfollow(&mut self) {
+        if let Some((_, follower)) = self.follower.take() {
+            self.give_commands(follower.unfollow());
+        }
+    }
+
+    /// Queues the commands of the follower, which nothing waits for.
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    fn give_commands(&mut self, commands: impl IntoIterator<Item = Command>) -> bool {
+        let mut has_commands = false;
+        for command in commands {
+            has_commands = true;
+            // The follower looks at the transport again at the next step, and corrects what a
+            // full queue left out.
+            let _ = self.transport.command(command, self.earliest_frame);
+        }
+        has_commands
+    }
+
     fn heard_position(&self) -> Position {
         let heard = self.heard;
         let unheard = self
@@ -437,6 +579,11 @@ impl SessionTransport {
             ))]
             midi_outputs: MidiOutputs::default(),
             source: transport.source(),
+            #[cfg(all(
+                feature = "midi",
+                not(all(target_arch = "wasm32", target_os = "unknown"))
+            ))]
+            is_offline: config.mode() == tutti_graph::RenderMode::Offline,
             state: Mutex::new(TransportState {
                 transport,
                 rendered: Frame::ZERO,
@@ -450,6 +597,16 @@ impl SessionTransport {
                 recordings: Vec::new(),
                 followed: Frame::ZERO,
                 is_closed: false,
+                #[cfg(all(
+                    feature = "midi",
+                    not(all(target_arch = "wasm32", target_os = "unknown"))
+                ))]
+                follower: None,
+                #[cfg(all(
+                    feature = "midi",
+                    not(all(target_arch = "wasm32", target_os = "unknown"))
+                ))]
+                follow_count: 0,
             }),
         }
     }
@@ -593,6 +750,18 @@ impl SessionTransport {
             return Ok(applied);
         }
         state.update_from_clock();
+        #[cfg(all(
+            feature = "midi",
+            not(all(target_arch = "wasm32", target_os = "unknown"))
+        ))]
+        let command = match state.leave_to_device(command)? {
+            Some(command) => command,
+            None => {
+                drop(state);
+                change.finish(Ok(ChangeResult::LeftToDevice));
+                return Ok(applied);
+            }
+        };
         let earliest_frame = state.earliest_frame;
         let id = state.transport.command(command, earliest_frame)?;
         state.waiting_commands.insert(id, change);
@@ -600,6 +769,105 @@ impl SessionTransport {
         // What a clip needs next depends on where the song is.
         self.stream_queue.wake();
         Ok(applied)
+    }
+
+    /// Follows a device with `follower` in place of any earlier one, and returns its number.
+    /// Returns `None` if the session follows nothing.
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    pub(crate) fn start_following(&self, follower: DeviceFollower) -> Option<u64> {
+        let mut state = self.state.lock();
+        if state.is_closed || self.is_offline {
+            return None;
+        }
+        state.update_from_clock();
+        state.unfollow();
+        state.follow_count += 1;
+        let id = state.follow_count;
+        state.follower = Some((id, follower));
+        drop(state);
+        self.stream_queue.wake();
+        Some(id)
+    }
+
+    /// Ends the following with the number `id`, unless a newer one has taken its place.
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    pub(crate) fn stop_following(&self, id: u64) {
+        let mut state = self.state.lock();
+        if state.follower_with(id).is_none() {
+            return;
+        }
+        state.update_from_clock();
+        state.unfollow();
+        drop(state);
+        self.stream_queue.wake();
+    }
+
+    /// Takes what happened on the port of the following with the number `id`, and steps at once,
+    /// so that a start is not late.
+    ///
+    /// The port's function calls it, under the lock of the connections. So no connection may be
+    /// made, asked or dropped under the lock of the transport.
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    pub(crate) fn follow_input(&self, id: u64, event: InputEvent) {
+        let mut state = self.state.lock();
+        let Some(follower) = state.follower_with(id) else {
+            return;
+        };
+        if !follower.receive(event) {
+            return;
+        }
+        state.update_from_clock();
+        let has_commands = state.step_follower();
+        drop(state);
+        if has_commands {
+            self.stream_queue.wake();
+        }
+    }
+
+    /// Brings the transport to the device that it follows, if any. Returns whether it follows one.
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    pub(crate) fn poll_follower(&self) -> bool {
+        let mut state = self.state.lock();
+        let Some((_, follower)) = &mut state.follower else {
+            return false;
+        };
+        follower.check_silence(Instant::now());
+        state.update_from_clock();
+        let has_commands = state.step_follower();
+        drop(state);
+        if has_commands {
+            self.stream_queue.wake();
+        }
+        true
+    }
+
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    pub(crate) fn follower_status(&self, id: u64) -> Option<Status> {
+        let mut state = self.state.lock();
+        state.follower_with(id).map(|follower| follower.status())
+    }
+
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    pub(crate) fn is_closed(&self) -> bool {
+        self.state.lock().is_closed
     }
 
     pub(crate) fn set_output_clock(&self, clock: OutputClock) {
@@ -709,6 +977,13 @@ impl SessionTransport {
     pub(crate) fn close(&self) {
         let mut state = self.state.lock();
         state.is_closed = true;
+        #[cfg(all(
+            feature = "midi",
+            not(all(target_arch = "wasm32", target_os = "unknown"))
+        ))]
+        {
+            state.follower = None;
+        }
         state.update_from_clock();
         let rendered = state.rendered;
         state.follow(rendered);
