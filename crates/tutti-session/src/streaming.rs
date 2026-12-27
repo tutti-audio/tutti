@@ -326,7 +326,6 @@ impl ClipReader {
         let mut cx = Context::from_waker(Waker::noop());
         while pin!(missed.notified()).poll(&mut cx).is_ready() {
             self.next_read = now;
-            self.runs_out = now;
         }
     }
 
