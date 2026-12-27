@@ -6,25 +6,13 @@ use std::sync::Arc;
 use tutti_midi_connection::tutti_midi_os::{Error, OsPortIdentity, Port};
 use tutti_midi_connection::web_time::Instant;
 use tutti_midi_connection::{InputConfig, InputConnection, InputEvent, Ports};
-use tutti_sync_midi::tutti_midi1::system::{Common, Message as SystemMessage};
+use tutti_sync_midi::PacketReader;
 use tutti_sync_midi::tutti_sync::tutti_timeline::{Command, Transport};
-use tutti_sync_midi::tutti_sync::{
-    FollowSettings, Follower, Following, Heard, Intent, SourceEvent, Status,
-};
-use tutti_sync_midi::tutti_universal_sysex::mtc::{self, Labels};
-use tutti_sync_midi::tutti_universal_sysex::sample_dump;
-use tutti_sync_midi::tutti_universal_sysex::universal::{NonRealTime, RealTime};
-use tutti_sync_midi::tutti_universal_sysex::{self as universal_sysex, Read, Universal};
-use tutti_sync_midi::{ClockReader, MtcReader};
+use tutti_sync_midi::tutti_sync::{FollowSettings, Follower, Following, Heard, Intent, Status};
+use tutti_sync_midi::tutti_universal_sysex::mtc::Labels;
 use tutti_timeline::tutti_units::{Frame, Samples};
-use tutti_ump::assembler::Step;
-use tutti_ump::sysex7::Assembler;
-use tutti_ump::{Message, Ump};
 
 use crate::transport::{SessionTransport, TransportControls};
-
-/// The longest System Exclusive message that time code is read from: a Full Message has 8 bytes.
-const MAX_SYSTEM_EXCLUSIVE: usize = 16;
 
 /// Which device a transport follows, and how, for [`TransportControls::follow`].
 ///
@@ -146,6 +134,10 @@ impl TransportControls {
     /// [`stop`](Self::stop) always works, at the next block whatever its [`At`], and no start of
     /// the device is followed until the next play. [`set_meter`](Self::set_meter) does what it
     /// always does.
+    ///
+    /// Of a port's 16 groups one is followed, as
+    /// [`PacketReader`](tutti_sync_midi::PacketReader) says. A port that closes has lost the
+    /// device.
     ///
     /// A session follows only while a sound card plays. An [offline](crate::Offline) or closed one
     /// follows nothing, and its handle has no port.
@@ -272,36 +264,23 @@ impl fmt::Debug for FollowedDevice {
 /// Reads what the device sends, and works out what the transport has to do.
 pub(crate) struct DeviceFollower {
     follower: Follower,
-    reader: MessageReader,
+    reader: PacketReader,
     /// The messages and the follower count microseconds from here.
     origin: Instant,
-}
-
-enum MessageReader {
-    Clock(Box<ClockReader>),
-    TimeCode {
-        reader: Box<MtcReader>,
-        /// Joins the packets of a Full Message or a NAK.
-        assembler: Box<Assembler<Box<[u8]>>>,
-    },
+    has_time_code: bool,
 }
 
 impl DeviceFollower {
     fn new(source: FollowSource, settings: FollowSettings) -> Self {
-        let reader = match source {
-            FollowSource::MidiClock => MessageReader::Clock(Box::new(ClockReader::new())),
-            FollowSource::TimeCode { start } => MessageReader::TimeCode {
-                reader: Box::new(MtcReader::new(start)),
-                assembler: Box::new(
-                    Assembler::boxed(MAX_SYSTEM_EXCLUSIVE, 1)
-                        .expect("one short message is a valid capacity"),
-                ),
-            },
+        let (reader, has_time_code) = match source {
+            FollowSource::MidiClock => (PacketReader::midi_clock(), false),
+            FollowSource::TimeCode { start } => (PacketReader::time_code(start), true),
         };
         Self {
             follower: Follower::new(settings),
             reader,
             origin: Instant::now(),
+            has_time_code,
         }
     }
 
@@ -310,60 +289,32 @@ impl DeviceFollower {
     ///
     /// The connection is to one port: of two equal devices it opens one at a time.
     pub(crate) fn receive(&mut self, event: InputEvent) -> bool {
-        let InputEvent::Received { packet, at, .. } = event else {
-            return false;
-        };
-        let at = self.time(at);
-        self.read(packet, at);
-        true
-    }
-
-    fn read(&mut self, packet: Ump, at: tutti_ump::Instant) {
-        let message = packet.decode();
-        let follower = &mut self.follower;
-        match &mut self.reader {
-            MessageReader::Clock(reader) => {
-                if let Ok(Message::System(_, message)) = message {
-                    let events = reader.read(message, at);
-                    events.into_iter().for_each(|event| follower.source(event));
-                }
+        match event {
+            InputEvent::Received { packet, at, .. } => {
+                let at = self.time(at);
+                let events = self.reader.read(packet, at);
+                let has_events = !events.is_empty();
+                events
+                    .into_iter()
+                    .for_each(|event| self.follower.source(event));
+                has_events
             }
-            MessageReader::TimeCode { reader, assembler } => {
-                let events = if let Ok(Message::System(_, message)) = message {
-                    let SystemMessage::Common(Common::QuarterFrame(frame)) = message else {
-                        return;
-                    };
-                    reader.quarter_frame(frame, at)
-                } else {
-                    let Step::Complete(payload) = assembler.push(packet) else {
-                        return;
-                    };
-                    let Read::Universal(addressed) = universal_sysex::read(payload) else {
-                        return;
-                    };
-                    match addressed.message {
-                        Universal::RealTime(RealTime::MidiTimeCode(mtc::Message::FullMessage(
-                            time,
-                        ))) => reader.full_message(time, at),
-                        Universal::NonRealTime(NonRealTime::SampleDump(
-                            sample_dump::Message::Handshake(handshake),
-                        )) => reader.handshake(handshake, at),
-                        _ => return,
-                    }
-                };
-                events.into_iter().for_each(|event| follower.source(event));
+            InputEvent::Closed { .. } => {
+                let now = self.time(Instant::now());
+                let lost = self.reader.on_close(now);
+                let is_lost = lost.is_some();
+                lost.into_iter()
+                    .for_each(|event| self.follower.source(event));
+                is_lost
             }
+            _ => false,
         }
     }
 
     /// Takes a silence that has lasted too long by `now`.
     pub(crate) fn check_silence(&mut self, now: Instant) {
         let now = self.time(now);
-        let event: Option<SourceEvent> = match &mut self.reader {
-            MessageReader::Clock(reader) => reader.on_timeout(now),
-            MessageReader::TimeCode { reader, .. } => reader.on_timeout(now),
-        };
-        if let Some(event) = event {
+        if let Some(event) = self.reader.on_timeout(now) {
             self.follower.source(event);
         }
     }
@@ -401,7 +352,7 @@ impl DeviceFollower {
     /// Returns whether the device sends time code, which says a time, and not a clock, which says
     /// beats.
     pub(crate) fn has_time_code(&self) -> bool {
-        matches!(self.reader, MessageReader::TimeCode { .. })
+        self.has_time_code
     }
 
     fn time(&self, at: Instant) -> tutti_ump::Instant {

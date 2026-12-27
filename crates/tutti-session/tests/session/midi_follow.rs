@@ -432,6 +432,27 @@ fn a_device_that_is_back_is_followed_again() {
     });
 }
 
+/// A port that closed loses the device at once, and what it sends once it is back has no place
+/// in the song until it starts again.
+#[test]
+fn clocks_with_no_start_after_the_port_came_back_are_not_followed() {
+    let mut studio = Studio::new();
+    let device = studio.follow_clock();
+    let mut clocks = studio.start_clock(60 * TICK);
+    studio.run_until(Some(&mut clocks), |_| {
+        device.status().following == Following::Rolling
+    });
+    studio.keyboard.unplug();
+    wait_until(|| device.open_port().is_none());
+    studio.keyboard.plug_in();
+    wait_until(|| device.open_port().is_some());
+    let mut clocks = Sending::clocks();
+    studio.run_until(Some(&mut clocks), |studio| {
+        studio.position().state == PlayState::Stopped
+    });
+    assert_eq!(device.status().following, Following::Armed);
+}
+
 #[test]
 fn the_newest_follow_wins() {
     let mut studio = Studio::new();
