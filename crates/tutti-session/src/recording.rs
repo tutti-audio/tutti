@@ -192,6 +192,9 @@ pub enum RecordError<Id: fmt::Debug> {
         /// The output.
         index: usize,
     },
+    /// The output is for events, and only sound can be recorded.
+    #[error("the output of {0:?} is for events, and only sound can be recorded")]
+    Events(Id),
     /// The end beat is not after the start beat, or one of them is infinite or not a number.
     #[error("the end beat is not after the start beat, or one of them is not finite")]
     EmptyRange,

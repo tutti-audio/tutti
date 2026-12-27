@@ -2232,6 +2232,7 @@ dependencies = [
  "libm",
  "tutti-midi-set",
  "tutti-midi1",
+ "tutti-mpe",
  "tutti-ump",
  "tutti-units",
  "tutti-universal-sysex",
@@ -2437,6 +2438,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-mpe"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=f971c440e8c5b229c47446e01cf4187564dc42ff#f971c440e8c5b229c47446e01cf4187564dc42ff"
+dependencies = [
+ "thiserror 2.0.24",
+ "tutti-midi1",
+ "tutti-ump",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-music"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-units?rev=c0a9542c92841c351a762ac4931d39a9cc3d3a05#c0a9542c92841c351a762ac4931d39a9cc3d3a05"
@@ -2509,6 +2521,15 @@ dependencies = [
  "tutti-rt-lock",
  "tutti-rt-metrics",
  "tutti-rt-seqlock",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-cut"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=f5adee59351615139c9fa71961d74b877c6c27c9#f5adee59351615139c9fa71961d74b877c6c27c9"
+dependencies = [
+ "tutti-buffers",
  "tutti-units",
 ]
 
@@ -2638,6 +2659,32 @@ dependencies = [
  "tutti-rt-seqlock",
  "tutti-ump",
  "tutti-units",
+]
+
+[[package]]
+name = "tutti-nodes-instrument"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=f5adee59351615139c9fa71961d74b877c6c27c9#f5adee59351615139c9fa71961d74b877c6c27c9"
+dependencies = [
+ "arrayvec",
+ "tutti-buffers",
+ "tutti-dsp-analog-filter",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-noise",
+ "tutti-dsp-oscillator",
+ "tutti-dsp-section",
+ "tutti-dsp-spatial",
+ "tutti-dsp-synthesis",
+ "tutti-general-midi",
+ "tutti-graph-node",
+ "tutti-nodes-control",
+ "tutti-nodes-cut",
+ "tutti-param",
+ "tutti-rt-metrics",
+ "tutti-ump",
+ "tutti-units",
+ "tutti-universal-sysex",
+ "tutti-voice-allocation",
 ]
 
 [[package]]
@@ -2957,6 +3004,7 @@ dependencies = [
  "tutti-nodes-filter",
  "tutti-nodes-gain",
  "tutti-nodes-inlet",
+ "tutti-nodes-instrument",
  "tutti-nodes-metronome",
  "tutti-nodes-oscillator",
  "tutti-nodes-spatial",
@@ -2967,6 +3015,7 @@ dependencies = [
  "tutti-rt-metrics",
  "tutti-rt-panic",
  "tutti-timeline",
+ "tutti-ump",
  "tutti-units",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
@@ -3062,6 +3111,20 @@ dependencies = [
  "tutti-music",
  "tutti-ump",
  "tutti-units",
+]
+
+[[package]]
+name = "tutti-voice-allocation"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=f5adee59351615139c9fa71961d74b877c6c27c9#f5adee59351615139c9fa71961d74b877c6c27c9"
+dependencies = [
+ "tutti-general-midi",
+ "tutti-midi-set",
+ "tutti-midi1",
+ "tutti-mpe",
+ "tutti-ump",
+ "tutti-units",
+ "tutti-universal-sysex",
 ]
 
 [[package]]

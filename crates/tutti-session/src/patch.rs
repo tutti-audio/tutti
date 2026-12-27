@@ -304,8 +304,12 @@ impl Controls for NoControls {
     fn list(&self, _: &mut ParamList) {}
 }
 
-/// Describes a wire that carries sound from the output of a node to `to`: the [`Speakers`], the
-/// [`Key`] of a node, or one of its parameters ([`Key::param`]).
+/// Describes a wire from the output of a node to `to`: the [`Speakers`], the [`Key`] of a node, or
+/// one of its parameters ([`Key::param`]).
+///
+/// A wire between two keys carries sound if the first node has a sound output and the second a sound
+/// input. Otherwise it carries events, such as the notes that a synthesizer plays. Where both would
+/// fit, [`Key::event_output`] or [`Key::event_input`] asks for events.
 ///
 /// Wires into one input are summed. The same wire twice is one wire.
 ///
@@ -345,32 +349,37 @@ pub fn wire<Id>(from: impl Into<Source<Id>>, to: impl Into<Target<Id>>) -> Patch
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Speakers;
 
-/// Where a wire starts: an audio output of a node.
+/// Where a wire starts: an output of a node.
 #[derive(Clone, Debug)]
 pub struct Source<Id> {
     pub(crate) id: Id,
-    pub(crate) index: usize,
+    pub(crate) port: PortChoice,
     /// The type of the controls that the key has.
     pub(crate) controls: TypeId,
 }
 
+/// Which input or output of a node a wire names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PortChoice {
+    /// The first one, for sound or for events, whichever fits the other end.
+    First,
+    Audio(usize),
+    Event(usize),
+}
+
 impl<Id> Source<Id> {
-    pub(crate) const fn new(id: Id, index: usize, controls: TypeId) -> Self {
-        Self {
-            id,
-            index,
-            controls,
-        }
+    pub(crate) const fn new(id: Id, port: PortChoice, controls: TypeId) -> Self {
+        Self { id, port, controls }
     }
 }
 
 impl<C: Any, Id: NodeId> From<Key<C, Id>> for Source<Id> {
     fn from(key: Key<C, Id>) -> Self {
-        key.output(0)
+        Self::new(key.id().clone(), PortChoice::First, TypeId::of::<C>())
     }
 }
 
-/// Where a wire ends: the [`Speakers`], an audio input of a node or one of its parameters.
+/// Where a wire ends: the [`Speakers`], an input of a node or one of its parameters.
 #[derive(Debug)]
 pub struct Target<Id>(pub(crate) TargetKind<Id>);
 
@@ -378,13 +387,13 @@ pub struct Target<Id>(pub(crate) TargetKind<Id>);
 pub(crate) enum TargetKind<Id> {
     Speakers,
     /// With the type of the controls that the key has.
-    Input(Id, usize, TypeId),
+    Input(Id, PortChoice, TypeId),
     Param(Id, ParamFinder),
 }
 
 impl<Id> Target<Id> {
-    pub(crate) const fn input(id: Id, index: usize, controls: TypeId) -> Self {
-        Self(TargetKind::Input(id, index, controls))
+    pub(crate) const fn input(id: Id, port: PortChoice, controls: TypeId) -> Self {
+        Self(TargetKind::Input(id, port, controls))
     }
 
     pub(crate) const fn param(id: Id, param: ParamFinder) -> Self {
@@ -400,7 +409,7 @@ impl<Id> From<Speakers> for Target<Id> {
 
 impl<C: Any, Id: NodeId> From<Key<C, Id>> for Target<Id> {
     fn from(key: Key<C, Id>) -> Self {
-        key.input(0)
+        Self::input(key.id().clone(), PortChoice::First, TypeId::of::<C>())
     }
 }
 

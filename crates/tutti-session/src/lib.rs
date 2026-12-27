@@ -102,6 +102,7 @@
 //! * [`clip`] is a node that plays recorded sound at a place in the song. [`Session::load`] reads
 //!   the sound from a file, and [`Session::stream`] reads it while it plays.
 //! * [`feedback`] is a node that lets sound go in a circle, for echoes of any kind.
+//! * [`notes`] is a node that plays the notes that the app sends, such as from keys on the screen.
 //! * [`Uncompared`] is for a setting that cannot be compared.
 //!
 //! To change and save it:
@@ -179,6 +180,7 @@ mod feedback;
 mod input;
 mod key;
 mod nodes;
+mod notes;
 mod offline;
 mod output;
 mod patch;
@@ -217,6 +219,7 @@ pub use feedback::{FeedbackConfig, feedback};
 pub use input::{InputConfig, InputControls, InputState, input};
 pub use key::{Key, NodeId};
 pub use nodes::PatchError;
+pub use notes::{NotesControls, SendError, notes};
 pub use offline::Offline;
 pub use output::{Event, OutputConfig, OutputState};
 pub use patch::{IntoPatch, NoControls, Patch, Source, Speakers, Target, Uncompared, node, wire};
@@ -238,4 +241,5 @@ pub use tutti_nodes_control::TransportSource;
 pub use tutti_nodes_stream;
 pub use tutti_param;
 pub use tutti_timeline;
+pub use tutti_ump;
 pub use values::{NodeValues, SavedValue, SetValueError, Values};
