@@ -559,10 +559,8 @@ impl SessionTransport {
             }
         };
         let earliest_frame = state.earliest_frame;
-        let kind = std::mem::discriminant(&command);
         let id = state.transport.command(command, earliest_frame)?;
         state.waiting_commands.insert(id, change);
-        state.app_decided(kind);
         state.tell_follower(intent);
         drop(state);
         // What a clip needs next depends on where the song is.

@@ -1,7 +1,7 @@
 //! The device that the transport follows.
 
 use std::collections::BTreeSet;
-use std::mem::{self, Discriminant};
+use std::mem;
 use std::sync::Arc;
 
 use tutti_audio_device::OutputClock;
@@ -334,12 +334,6 @@ impl TransportState {
                 Err(error) => matches!(error, CommandError::Full(_)),
             },
         );
-    }
-
-    /// Gives nothing back of the kind of a command that the app has given since.
-    pub(super) fn app_decided(&mut self, kind: Discriminant<Command>) {
-        let restore = &mut self.following.restore;
-        restore.retain(|command| mem::discriminant(command) != kind);
     }
 
     /// Forgets a command that does not wait any more.
