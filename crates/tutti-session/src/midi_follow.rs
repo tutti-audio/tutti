@@ -136,6 +136,9 @@ impl TransportControls {
     /// new map has at the time of the device, unless the app has stopped it. While the time code
     /// runs, the map plays at the speed of the device.
     ///
+    /// What has been played keeps its tempo while the device sets one;
+    /// [`Follower`](tutti_sync_midi::tutti_sync::Follower) says how far that goes.
+    ///
     /// [`stop`](Self::stop) always works, at the next block whatever its [`At`], and no start of
     /// the device is followed until the next play. [`set_meter`](Self::set_meter) does what it
     /// always does.
@@ -193,6 +196,30 @@ impl TransportControls {
 /// Dropping it ends the following, and gives the app's tempo and loop back. The song goes on or
 /// stays stopped, as it is. If so many commands wait that there is no room for more, they come back
 /// once there is.
+///
+/// Once the session is closed, the handle has no port, no refused port and no error.
+///
+/// # Examples
+///
+/// What a settings window shows about the device:
+///
+/// ```no_run
+/// use tutti_session::FollowedDevice;
+/// use tutti_session::tutti_sync::Following;
+///
+/// fn show(device: &FollowedDevice) {
+///     if let Some(error) = device.error() {
+///         println!("MIDI failed: {error}");
+///     } else if let Some((port, error)) = device.refused_ports().first() {
+///         println!("{} cannot be opened: {error}", port.name);
+///     } else if let Some(port) = device.open_port() {
+///         let is_rolling = device.status().following == Following::Rolling;
+///         println!("{}, rolling: {is_rolling}", port.name);
+///     } else {
+///         println!("plug it in");
+///     }
+/// }
+/// ```
 #[must_use = "dropping it ends the following"]
 pub struct FollowedDevice {
     transport: Arc<SessionTransport>,
@@ -206,6 +233,8 @@ impl FollowedDevice {
     ///
     /// It is [`Following::Disarmed`] after a stop, after another `follow`, and in a session that
     /// follows nothing.
+    ///
+    /// [`FollowedDevice`] has an example.
     #[must_use]
     pub fn status(&self) -> Status {
         let status = self.id.and_then(|id| self.transport.follower_status(id));
@@ -219,31 +248,37 @@ impl FollowedDevice {
     }
 
     /// Returns the port that is listened to, or `None` while it is not there.
+    ///
+    /// [`FollowedDevice`] has an example.
     #[must_use]
     pub fn open_port(&self) -> Option<Port> {
-        if self.transport.is_closed() {
-            return None;
-        }
-        self.connection.as_ref()?.open_ports().into_iter().next()
+        self.connection()?.open_ports().into_iter().next()
     }
 
     /// Returns the ports that could not be opened, such as one that another program uses, and why.
     /// They are tried again.
+    ///
+    /// [`FollowedDevice`] has an example.
     #[must_use]
     pub fn refused_ports(&self) -> Vec<(Port, Error)> {
-        let ports = self
-            .connection
-            .as_ref()
-            .map(|connection| connection.refused_ports());
+        let ports = self.connection().map(InputConnection::refused_ports);
         ports.unwrap_or_default()
     }
 
     /// Returns why the whole MIDI system failed, or `None` while it works.
     ///
     /// After a failure, open new [`MidiPorts`](crate::MidiPorts) and follow with them.
+    ///
+    /// [`FollowedDevice`] has an example.
     #[must_use]
     pub fn error(&self) -> Option<Error> {
-        self.connection.as_ref()?.error()
+        self.connection()?.error()
+    }
+
+    /// Returns the connection, unless the session is closed and hears nothing from it.
+    fn connection(&self) -> Option<&InputConnection> {
+        let connection = self.connection.as_ref()?;
+        (!self.transport.is_closed()).then_some(connection)
     }
 }
 

@@ -789,6 +789,17 @@ fn a_closed_session_follows_nothing() {
     assert!(late.open_port().is_none());
 }
 
+#[test]
+fn a_closed_session_reports_no_refused_port() {
+    let studio = Studio::new();
+    studio.keyboard.0.lock().busy = Some(port(1).id);
+    let config = FollowConfig::midi_clock(port(1).identity);
+    let device = studio.transport().follow(&studio.ports, config);
+    wait_until(|| !device.refused_ports().is_empty());
+    drop(studio.driver);
+    assert!(device.refused_ports().is_empty());
+}
+
 #[cfg(feature = "serde")]
 #[test]
 fn what_to_follow_can_be_saved() {
