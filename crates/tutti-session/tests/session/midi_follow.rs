@@ -506,6 +506,19 @@ fn the_tempo_is_given_back_when_the_queue_has_room() {
 }
 
 #[test]
+fn a_stop_that_a_full_queue_refuses_does_not_disarm() {
+    let mut studio = Studio::new();
+    let device = studio.follow_clock();
+    let transport = studio.transport();
+    let at = At::Beat(Beat::new(1_000.0));
+    let meter = || transport.set_meter(MeterMap::default(), at);
+    let waiting: Vec<_> = std::iter::from_fn(|| meter().ok()).collect();
+    assert!(!waiting.is_empty());
+    assert!(transport.stop(StopMode::Pause, At::NextBlock).is_err());
+    assert_eq!(device.status().following, Following::Armed);
+}
+
+#[test]
 fn a_silent_device_stops_the_transport_after_the_freewheel() {
     let mut studio = Studio::new();
     let device = studio.follow_clock();

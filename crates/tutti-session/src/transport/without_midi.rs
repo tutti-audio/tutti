@@ -1,11 +1,15 @@
 //! What stands for MIDI devices in a build that has none, so that the transport is written once.
 
+use std::convert::Infallible;
 use std::mem::Discriminant;
 
 use tutti_graph::RenderMode;
 use tutti_timeline::{Command, CommandError, CommandId};
 
 use super::{SessionTransport, TransportState};
+
+/// There is no follower to tell anything.
+pub(super) type FollowerIntent = Infallible;
 
 /// No device is followed.
 pub(super) struct DeviceFollowing;
@@ -47,7 +51,9 @@ impl TransportState {
     pub(super) fn leave_to_device(
         &mut self,
         command: Command,
-    ) -> Result<Option<Command>, CommandError> {
-        Ok(Some(command))
+    ) -> Result<Option<(Command, Option<FollowerIntent>)>, CommandError> {
+        Ok(Some((command, None)))
     }
+
+    pub(super) fn tell_follower(&mut self, _: Option<FollowerIntent>) {}
 }

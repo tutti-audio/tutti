@@ -29,8 +29,8 @@ use tutti_timeline::tutti_music::MeterMap;
 use tutti_timeline::tutti_tempo::TempoMap;
 use tutti_timeline::tutti_units::{Beat, Bpm, Frame, SampleRate, SampleSpan, Seconds};
 use tutti_timeline::{
-    At, Command, CommandError, CommandId, CommandResult, Locates, LoopRegion, Machine, Position,
-    StopMode, Transport,
+    At, Command, CommandError, CommandId, CommandResult, Locates, LoopRegion, Position, StopMode,
+    Transport,
 };
 
 use crate::applied::{Applied, ChangeResult, PendingChange};
@@ -75,7 +75,8 @@ use without_midi::{DeviceFollowing, MidiOutputs};
 ///
 /// A command gives [`CommandError`] if it can never take effect: a play at a beat, which a stopped
 /// transport does not reach, a beat that is infinite or not a number, or a loop that is shorter
-/// than a block at the tempo of the song. It gives it, too, when [`Machine::CAPACITY`] commands
+/// than a block at the tempo of the song. It gives it, too, when
+/// [`Machine::CAPACITY`](tutti_timeline::Machine::CAPACITY) commands
 /// wait.
 ///
 /// With the feature `midi`, `follow` hands the transport to another device, which then decides most
@@ -541,17 +542,16 @@ impl SessionTransport {
         let (change, applied) = Applied::new();
         let mut state = self.state.lock();
         if state.is_closed {
-            // A wrong command is refused all the same. The queue of the machine is not used, as it
-            // would only fill up. The change is dropped, which ends it as closed.
-            let transport = state.transport.transport().clone();
-            Machine::new(transport).command(command, state.rendered)?;
+            // A wrong command is refused all the same. It is not queued, as the queue would only
+            // fill up. The change is dropped, which ends it as closed.
+            state.transport.check(&command)?;
             return Ok(applied);
         }
         state.update_from_clock();
         // Before the app's command, so that what is given back does not undo it.
         state.retry_restore();
-        let command = match state.leave_to_device(command)? {
-            Some(command) => command,
+        let (command, intent) = match state.leave_to_device(command)? {
+            Some(for_transport) => for_transport,
             None => {
                 drop(state);
                 change.finish(Ok(ChangeResult::LeftToDevice));
@@ -563,6 +563,7 @@ impl SessionTransport {
         let id = state.transport.command(command, earliest_frame)?;
         state.waiting_commands.insert(id, change);
         state.app_decided(kind);
+        state.tell_follower(intent);
         drop(state);
         // What a clip needs next depends on where the song is.
         self.stream_queue.wake();

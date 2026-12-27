@@ -9,11 +9,14 @@ use tutti_audio_device::web_time::Instant;
 use tutti_graph::RenderMode;
 use tutti_midi_connection::InputEvent;
 use tutti_sync_midi::tutti_sync::{AppTransport, Intent, Status};
-use tutti_timeline::{At, Command, CommandError, CommandId, Machine};
+use tutti_timeline::{At, Command, CommandError, CommandId};
 
 use super::{SessionTransport, TransportControls, TransportState};
 use crate::applied::{ChangeResult, PendingChange};
 use crate::midi_follow::DeviceFollower;
+
+/// What a follower is told of a command of the app.
+pub(super) type FollowerIntent = Intent;
 
 /// What the transport follows, if anything.
 ///
@@ -154,44 +157,55 @@ impl SessionTransport {
 
 impl TransportState {
     /// Returns what of `command` is for the transport, or `None` if the device decides it.
+    ///
+    /// With a command comes what [`tell_follower`](Self::tell_follower) is to be given once it
+    /// is queued: a command that the queue refuses changes nothing.
     pub(super) fn leave_to_device(
         &mut self,
         command: Command,
-    ) -> Result<Option<Command>, CommandError> {
-        let Some((_, follower)) = &mut self.following.follower else {
-            return Ok(Some(command));
+    ) -> Result<Option<(Command, Option<FollowerIntent>)>, CommandError> {
+        let Some((_, follower)) = &self.following.follower else {
+            return Ok(Some((command, None)));
         };
         if matches!(command, Command::Meter { .. }) {
-            return Ok(Some(command));
+            return Ok(Some((command, None)));
         }
         // A wrong command is refused all the same.
-        let transport = self.transport.transport();
-        Machine::new(transport.clone()).command(command.clone(), self.rendered)?;
-        let (intent, command) = match command {
-            Command::Play { .. } => (Intent::Play, None),
+        self.transport.check(&command)?;
+        let has_time_code = follower.has_time_code();
+        let intent = match command {
+            Command::Play { .. } => Intent::Play,
             // A stop always works, and does not wait for a time that the device may never reach.
-            Command::Stop { mode, .. } => (
-                Intent::Stop,
-                Some(Command::Stop {
-                    at: At::NextBlock,
-                    mode,
-                }),
-            ),
-            Command::Seek { to, .. } => (Intent::Seek(to), None),
-            Command::Loop { region, .. } => (Intent::Loop(region), None),
+            Command::Stop { mode, .. } => {
+                let at = At::NextBlock;
+                return Ok(Some((Command::Stop { at, mode }, Some(Intent::Stop))));
+            }
+            Command::Seek { to, .. } => Intent::Seek(to),
+            Command::Loop { region, .. } => Intent::Loop(region),
             // With time code the map says which beat a time is, so the transport takes it now.
             // With a clock the device sets the tempo, and the map is only kept.
-            Command::Tempo { map, .. } => {
-                let now = follower.has_time_code().then(|| Command::Tempo {
+            Command::Tempo { map, .. } if has_time_code => {
+                let at = At::NextBlock;
+                let now = Command::Tempo {
                     map: map.clone(),
-                    at: At::NextBlock,
-                });
-                (Intent::Tempo(map), now)
+                    at,
+                };
+                return Ok(Some((now, Some(Intent::Tempo(map)))));
             }
-            other => return Ok(Some(other)),
+            Command::Tempo { map, .. } => Intent::Tempo(map),
+            other => return Ok(Some((other, None))),
         };
-        follower.intent(intent, transport, self.earliest_frame);
-        Ok(command)
+        self.tell_follower(Some(intent));
+        Ok(None)
+    }
+
+    /// Tells the follower, if there is one, what the app wants.
+    pub(super) fn tell_follower(&mut self, intent: Option<FollowerIntent>) {
+        if let Some((_, follower)) = &mut self.following.follower
+            && let Some(intent) = intent
+        {
+            follower.intent(intent, self.transport.transport(), self.earliest_frame);
+        }
     }
 
     fn follower_with(&mut self, id: u64) -> Option<&mut DeviceFollower> {
