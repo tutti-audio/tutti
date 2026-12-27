@@ -227,7 +227,7 @@ impl MessageReceiver {
             InputEvent::Received {
                 port, packet, at, ..
             } => self.play(port, packet, at),
-            InputEvent::Lost { port, losses, .. } => self.lose(port, losses),
+            InputEvent::PacketsLost { port, losses, .. } => self.lose(port, losses),
             InputEvent::Closed { port, .. } => {
                 self.release_notes(port.id);
                 self.notes.retain(|(id, _)| *id != port.id);
