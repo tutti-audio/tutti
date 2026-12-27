@@ -6,9 +6,11 @@ use std::any::Any;
 
 use tutti::buffers::{ChannelMap, Planes};
 use tutti::graph::{Node, Samples};
+use tutti::midi::midi1::{MidiChannel, channel_voice::NoteNumber};
+use tutti::midi::midi2::{ChannelVoice, Velocity};
 use tutti::nodes::{
-    convolution, delay, distortion, dynamics, filter, gain, metronome, modulation, modulator,
-    oscillator, resonator, reverb, spatial, spectral, synthesis,
+    convolution, delay, distortion, dynamics, filter, gain, instrument, metronome, midi,
+    modulation, modulator, oscillator, resonator, reverb, spatial, spectral, synthesis,
 };
 use tutti::param::Controls;
 use tutti::session::Offline;
@@ -16,7 +18,7 @@ use tutti::timeline::At;
 use tutti::units::{
     Amplitude, Bipolar, Db, Feedback, Hz, Mix, Pan, SampleRate, Seconds, Semitones,
 };
-use tutti::{Key, Patch, Session, Speakers, Uncompared, node, wire};
+use tutti::{Key, NotesControls, Patch, Session, Speakers, Uncompared, node, notes, wire};
 
 const MONO: ChannelMap = ChannelMap::MONO;
 
@@ -150,4 +152,38 @@ fn a_metronome_follows_the_transport() {
     assert!(peak(&mut offline) < 0.001);
     let _ = session.transport().play(At::NextBlock);
     assert!(peak(&mut offline) > 0.001);
+}
+
+#[test]
+fn an_app_plays_a_synthesizer_an_octave_higher() {
+    const KEYS: Key<NotesControls> = Key::new(1);
+    const OCTAVE: Key<midi::TransposeControls> = Key::new(2);
+    const SYNTH: Key<instrument::InstrumentControls> = Key::new(3);
+    let (session, mut offline) = Session::builder().offline().unwrap();
+    let synth = node(SYNTH, (), |()| {
+        let (voice, _) = instrument::SynthVoice::new();
+        let voices = instrument::tutti_voice_allocation::VoiceConfig::default();
+        instrument::Instrument::new(voices, instrument::MelodicPatch, voice)
+    });
+    let octave = node(OCTAVE, (), |()| midi::Transpose::new(Semitones::new(12.0)));
+    let wires = [
+        wire(KEYS, OCTAVE),
+        wire(OCTAVE, SYNTH),
+        wire(SYNTH, Speakers),
+    ];
+    session.patch((notes(KEYS), octave, synth, wires)).unwrap();
+    assert_eq!(peak(&mut offline), 0.0);
+
+    // The A of 220 Hz.
+    let pressed = ChannelVoice::note_on(NoteNumber::new(57).unwrap(), Velocity::MAX);
+    let message = tutti::midi::Message::midi2(MidiChannel::MIN, pressed);
+    let keys = session.controls(KEYS).unwrap();
+    keys.now().send(message).unwrap();
+    let mut left = Vec::new();
+    offline.render(Samples::new(48_000), |block| {
+        left.extend_from_slice(block.plane(0));
+    });
+    let waves = left.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0);
+    let count = waves.count();
+    assert!((438..=442).contains(&count), "{count}");
 }

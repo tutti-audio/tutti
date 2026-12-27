@@ -92,9 +92,10 @@ impl<C, Id> Key<C, Id> {
 impl<C: Any, Id: NodeId> Key<C, Id> {
     /// Returns the audio input at `index`, to wire something to it.
     ///
-    /// The key itself stands for input 0, if sound is wired to it. Ports that change the sound in place, and so are an input
-    /// and an output, come first, then the other inputs in the order that the node documents. The
-    /// inputs that move a parameter are not counted: see [`param`](Self::param).
+    /// The key itself stands for input 0, if sound is wired to it. Ports that change the sound in
+    /// place, and so are an input and an output, come first, then the other inputs in the order
+    /// that the node documents. The inputs that move a parameter are not counted: see
+    /// [`param`](Self::param).
     ///
     /// # Examples
     ///
@@ -118,8 +119,8 @@ impl<C: Any, Id: NodeId> Key<C, Id> {
     /// Returns the event input at `index`, to wire the event output of another node to it.
     ///
     /// Events are MIDI messages, such as the start of a note. The key itself stands for input 0,
-    /// unless [`wire`](crate::wire) finds sound at both ends. Ports that change events in place, and
-    /// so are an input and an output, come first.
+    /// unless [`wire`](crate::wire) finds sound at both ends. Ports that change events in place,
+    /// and so are an input and an output, come first.
     ///
     /// # Examples
     ///
@@ -141,8 +142,8 @@ impl<C: Any, Id: NodeId> Key<C, Id> {
 
     /// Returns the audio output at `index`, to wire it to something.
     ///
-    /// The key itself stands for output 0, if it is wired to an input for sound. Ports that change the
-    /// sound in place come first, as for [`input`](Self::input).
+    /// The key itself stands for output 0, if it is wired to an input for sound. Ports that change
+    /// the sound in place come first, as for [`input`](Self::input).
     ///
     /// # Examples
     ///

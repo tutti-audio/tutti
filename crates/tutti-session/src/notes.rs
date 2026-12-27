@@ -20,8 +20,8 @@ const CAPACITY: usize = 256;
 /// Makes a patch with one node that plays the notes that the app sends it, such as from keys on the
 /// screen.
 ///
-/// It has one event output, to [wire](crate::wire) to a synthesizer or to a node that changes notes.
-/// [`NotesControls::send`] plays a note, or sends any other MIDI message.
+/// It has one event output, to [wire](crate::wire) to a synthesizer or to a node that changes
+/// notes. [`NotesControls::send`] plays a note, or sends any other MIDI message.
 ///
 /// The notes that sound when the node or its wire is taken away are ended.
 ///
@@ -88,8 +88,8 @@ impl NotesControls {
     ///
     /// A [`Message`](tutti_ump::Message) is one MIDI message. It can be of MIDI 1.0 or 2.0.
     ///
-    /// Messages wait while the session renders nothing, such as without a sound card, and are played
-    /// together when it goes on.
+    /// Messages wait while the session renders nothing, such as without a sound card, and are
+    /// played together when it goes on.
     ///
     /// # Errors
     ///
@@ -106,7 +106,8 @@ impl NotesControls {
         })
     }
 
-    /// Returns how many messages were played late, or not at all because too many came in one block.
+    /// Returns how many messages were played late, or not at all because too many came in one
+    /// block.
     ///
     /// It only grows.
     #[must_use]

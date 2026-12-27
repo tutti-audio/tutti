@@ -45,6 +45,7 @@ tutti-nodes-filter = { git = "https://github.com/tutti-audio/tutti-nodes", rev =
 tutti-nodes-gain = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "8c347559d3caf4e79080387f6488ad5c7ea61a35", version = "0.1.0" }
 tutti-nodes-inlet = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "8c347559d3caf4e79080387f6488ad5c7ea61a35", version = "0.1.0" }
 tutti-nodes-instrument = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "8c347559d3caf4e79080387f6488ad5c7ea61a35", version = "0.1.0" }
+tutti-nodes-midi = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "8c347559d3caf4e79080387f6488ad5c7ea61a35", version = "0.1.0" }
 tutti-nodes-metronome = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "8c347559d3caf4e79080387f6488ad5c7ea61a35", version = "0.1.0" }
 tutti-nodes-modulation = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "8c347559d3caf4e79080387f6488ad5c7ea61a35", version = "0.1.0" }
 tutti-nodes-modulator = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "8c347559d3caf4e79080387f6488ad5c7ea61a35", version = "0.1.0" }
