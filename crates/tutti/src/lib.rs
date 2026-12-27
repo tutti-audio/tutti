@@ -162,6 +162,12 @@ pub use tutti_session::{
     NodeControls, NotesControls, Patch, Session, SessionBuilder, Sound, Speakers, Task, Uncompared,
     Values, clip, feedback, node, notes, wire,
 };
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+#[doc(inline)]
+pub use tutti_session::{MidiInputConfig, MidiInputControls, MidiPorts, midi_input};
 
 #[cfg(all(doctest, feature = "cpal", feature = "nodes"))]
 #[doc = include_str!("../README.md")]

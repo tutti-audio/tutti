@@ -83,16 +83,16 @@ impl Processor<f32> for NoteCounterProcessor {
     }
 }
 
-fn counter(key: Key<NoControls, TestId>) -> Patch<TestId> {
+pub(crate) fn counter(key: Key<NoControls, TestId>) -> Patch<TestId> {
     node(key, (), |()| (NoteCounter, NoControls))
 }
 
-fn press(note: u8) -> Message {
+pub(crate) fn press(note: u8) -> Message {
     let note = NoteNumber::new(note).unwrap();
     Message::midi2(MidiChannel::MIN, ChannelVoice::note_on(note, Velocity::MAX))
 }
 
-fn release(note: u8) -> Message {
+pub(crate) fn release(note: u8) -> Message {
     let note = NoteNumber::new(note).unwrap();
     let off = ChannelVoice::note_off(note, Velocity::MAX);
     Message::midi2(MidiChannel::MIN, off)

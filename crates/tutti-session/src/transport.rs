@@ -473,6 +473,41 @@ impl SessionTransport {
         self.state.lock().next_open_frame()
     }
 
+    /// Returns the frame to play what a device sent at `at`, so that it is heard `delay` after it
+    /// was played, or `None` if there is no sound card.
+    ///
+    /// `delay` is the caller's, and starts as zero. It is changed no more than it has to be, so
+    /// that messages keep their distance.
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    pub(crate) fn arrival_frame(&self, at: Instant, delay: &mut Samples) -> Option<Frame> {
+        let mut state = self.state.lock();
+        let earliest = state.next_open_frame();
+        let status = state.output_clock.as_ref()?.status()?;
+        let heard = status.frame_at(Instant::now());
+        let Some((heard, heard_then)) = heard.zip(status.frame_at(at)) else {
+            // Nothing is heard yet.
+            return Some(earliest);
+        };
+        let sample_rate = state.transport.transport().sample_rate();
+        let max_age = status
+            .max_callback
+            .max(to_samples(MIN_MESSAGE_AGE, sample_rate));
+        // It grows with how long messages take to get here, up to `max_age`. One that took longer
+        // was stuck, and does not delay those that come after it.
+        let max_delay = samples_since(heard, earliest) + max_age;
+        let needed = samples_since(heard_then, earliest);
+        if needed <= max_delay {
+            *delay = needed.max(*delay);
+        }
+        *delay = (*delay).min(max_delay);
+        // While the sound card stalls, the clock runs on without it.
+        let latest = earliest + max_age;
+        Some((heard_then + *delay).clamp(earliest, latest))
+    }
+
     pub(crate) fn command(&self, command: Command) -> Result<Applied, CommandError> {
         let (change, applied) = Applied::new();
         let mut state = self.state.lock();
@@ -629,6 +664,14 @@ impl SessionTransport {
         }
     }
 }
+
+/// Messages from a device that are no older than this keep their distance, however small the buffer
+/// of the sound card is.
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+const MIN_MESSAGE_AGE: Duration = Duration::from_millis(10);
 
 /// Returns the whole frames in `time`.
 fn to_samples(time: Duration, sample_rate: SampleRate) -> Samples {
