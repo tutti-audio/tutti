@@ -15,6 +15,7 @@ use crate::key::NodeId;
 use crate::output::{Event, OutputConfig, OutputDevices, OutputState};
 use crate::session::SessionState;
 use crate::streaming::StreamReader;
+use crate::transport::SentNotesGuard;
 
 /// Between two looks while a change is on its way to the audio thread.
 const CHANGE_INTERVAL: Duration = Duration::from_millis(2);
@@ -64,11 +65,15 @@ pub struct Driver<Id> {
     config: Arc<Mutex<OutputConfig>>,
     /// Since when a web page waits for the user to click.
     waiting_since: Option<Instant>,
+    /// Whether a device played at the last poll.
+    had_device: bool,
     inputs: InputConnections<Id>,
     max_block: Samples,
     /// Reads for the clips where there is no thread for it.
     stream_reader: Option<StreamReader>,
     session_state: Arc<SessionState<Id>>,
+    /// After the connection, so that nothing is rendered any more.
+    _sent_notes: SentNotesGuard,
 }
 
 impl<Id: NodeId> Driver<Id> {
@@ -90,8 +95,10 @@ impl<Id: NodeId> Driver<Id> {
             inputs: InputConnections::new(input_devices, max_block),
             config,
             waiting_since: None,
+            had_device: false,
             max_block,
             stream_reader: IS_WEB_PAGE.then(|| session_state.stream_reader()),
+            _sent_notes: SentNotesGuard(session_state.shared_transport()),
             session_state,
         }
     }
@@ -161,7 +168,13 @@ impl<Id: NodeId> Driver<Id> {
             OutputState::WaitingForUser { .. } => self.waiting_since.or(Some(now)),
             _ => None,
         };
-        if self.connection.device().is_some() {
+        let has_device = self.connection.device().is_some();
+        if self.had_device && !has_device {
+            self.session_state.transport().release_sent_notes();
+        }
+        self.had_device = has_device;
+        self.session_state.transport().retry_releases();
+        if has_device {
             self.session_state.complete_heard();
             if let Some(since) = self.waiting_since {
                 // An app may wait for a change before it shows what the user has to click on. But a

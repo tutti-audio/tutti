@@ -714,6 +714,10 @@ impl<Id> SessionState<Id> {
         self.controls.lock().current_controls().clone()
     }
 
+    pub(crate) fn shared_transport(&self) -> Arc<SessionTransport> {
+        Arc::clone(&self.transport)
+    }
+
     pub(crate) fn transport(&self) -> &SessionTransport {
         &self.transport
     }

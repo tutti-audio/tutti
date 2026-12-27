@@ -9,11 +9,12 @@ An app says what should be heard, and tutti plays it without a break in the soun
 
 * Play oscillators, filters and effects on the speakers, or render them without a sound card.
 * Connect one to another, and change that while they play.
-* Send notes to synthesizers, from MIDI keyboards or from keys on the screen.
+* Play synthesizers from MIDI keyboards or from keys on the screen, also those that are MIDI
+  devices.
 * Set a parameter from any thread, as from a knob that the user turns.
 * Play, stop, seek and loop a song's beat, for a metronome and for effects that follow its tempo.
 
-It is not finished: MIDI outputs and plugins come next.
+It is not finished: a MIDI clock and plugins come next.
 
 ## Example
 
@@ -61,7 +62,7 @@ tutti = { git = "https://github.com/tutti-audio/tutti" }
 * `cpal`, on by default: playing on a sound card.
 * `nodes`, on by default: the oscillators, filters and effects in `tutti::nodes`.
 * `export`, on by default: writing a song to a sound file.
-* `midi`, on by default: MIDI keyboards and controllers, with `midi_input`.
+* `midi`, on by default: MIDI devices, with `midi_input` and `midi_output`.
 * `wav`, `aiff`, `flac`, `mp3`, `vorbis`, all on by default: reading these sound files.
 * `pipewire`, `pulseaudio`: on Linux, playing through PipeWire or PulseAudio where it runs. Without
   them, the sound goes through ALSA. PipeWire needs `libpipewire-0.3-dev` and `libclang-dev` to build.
