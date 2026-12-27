@@ -282,7 +282,6 @@ impl TransportState {
                 _ => false,
             });
         let mut left = Vec::new();
-        // In the order given, so that what the app gave after a restore wins over it.
         for cancelled in cancelled {
             let id = cancelled.id;
             following.follower_commands.remove(&id);
