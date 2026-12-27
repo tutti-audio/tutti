@@ -2545,6 +2545,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-nodes-feedback"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=f5adee59351615139c9fa71961d74b877c6c27c9#f5adee59351615139c9fa71961d74b877c6c27c9"
+dependencies = [
+ "tutti-buffers",
+ "tutti-graph-node",
+ "tutti-rt-metrics",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-nodes-filter"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-nodes?rev=f5adee59351615139c9fa71961d74b877c6c27c9#f5adee59351615139c9fa71961d74b877c6c27c9"
@@ -2917,7 +2928,9 @@ dependencies = [
  "tutti-graph",
  "tutti-nodes-clip",
  "tutti-nodes-control",
+ "tutti-nodes-feedback",
  "tutti-nodes-filter",
+ "tutti-nodes-gain",
  "tutti-nodes-inlet",
  "tutti-nodes-metronome",
  "tutti-nodes-oscillator",

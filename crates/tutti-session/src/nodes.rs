@@ -17,8 +17,8 @@ use crate::controls::AnyControls;
 use crate::input::{InputControls, find_input_controls};
 use crate::key::NodeId;
 use crate::patch::{
-    AddToGraph, AnySettings, ChangeNode, NodeContext, Patch, PatchNode, PlannedNode, RunningNode,
-    Source, TargetKind,
+    AddNode, AddToGraph, AnySettings, ChangeNode, NodeContext, Patch, PatchNode, PlannedNode,
+    RunningNode, Source, TargetKind,
 };
 use crate::recording::{ActiveRecording, RecordError};
 use crate::speakers::{FIRST_NODE_KEY, SpeakerInputs};
@@ -92,7 +92,8 @@ pub enum PatchError<Id: fmt::Debug> {
         /// The channels that the wire has to have there.
         input: Box<ChannelMap>,
     },
-    /// A wire closes a circle. Sound can go in a circle only through a node with a delay for it.
+    /// A wire closes a circle. Sound can go in a circle only through a
+    /// [`feedback`](crate::feedback()) loop.
     #[error("the wire from {from:?} to {to:?} closes a circle")]
     Circle {
         /// The node where the wire starts.
@@ -132,19 +133,63 @@ fn describe_channels(channels: &ChannelMap) -> String {
 
 /// A node with its settings, in the graph or about to be.
 pub(crate) struct GraphNode {
-    key: NodeKey,
+    main_part: GraphPart,
+    /// What has the outputs, for a node that is two in the graph.
+    output_part: Option<GraphPart>,
     settings: Box<dyn AnySettings>,
     controls: Arc<dyn AnyControls>,
     /// The parameters, each with the value it was built with.
     params: Vec<(NamedParam, f64)>,
-    /// Empty until the node is in the graph.
+}
+
+/// A node of the graph itself.
+struct GraphPart {
+    key: NodeKey,
+    /// Empty until it is in the graph.
     declaration: Declaration,
+}
+
+impl GraphPart {
+    fn new(next_key: &mut u64) -> Self {
+        let key = NodeKey::new(*next_key);
+        *next_key += 1;
+        Self {
+            key,
+            declaration: Declaration::new(),
+        }
+    }
+
+    fn add_to(&mut self, graph: &mut Graph<f32>, add: AddToGraph) -> Result<(), PrepareError> {
+        self.declaration = add(graph, self.key)?;
+        Ok(())
+    }
+
+    fn remove_from(&self, graph: &mut Graph<f32>) {
+        let removed = graph.remove(self.key);
+        removed.expect("the node is in the graph");
+    }
 }
 
 impl GraphNode {
     fn controls_type(&self) -> TypeId {
         let controls: &dyn Any = &*self.controls;
         controls.type_id()
+    }
+
+    fn parts(&self) -> impl Iterator<Item = &GraphPart> {
+        [Some(&self.main_part), self.output_part.as_ref()]
+            .into_iter()
+            .flatten()
+    }
+
+    /// Adds all of the node to `graph`, or nothing.
+    fn add_to(&mut self, graph: &mut Graph<f32>, add: AddNode) -> Result<(), PrepareError> {
+        self.main_part.add_to(graph, add.main_part)?;
+        if let Some((part, add_part)) = self.output_part.as_mut().zip(add.output_part) {
+            let added = part.add_to(graph, add_part);
+            added.inspect_err(|_| self.main_part.remove_from(graph))?;
+        }
+        Ok(())
     }
 }
 
@@ -153,7 +198,7 @@ impl GraphNode {
 pub(crate) struct PatchPlan<Id> {
     ids: BTreeSet<Id>,
     /// In the order of the patch, which is the order of their sums in the graph.
-    nodes_to_add: Vec<(Id, AddToGraph)>,
+    nodes_to_add: Vec<(Id, AddNode)>,
     new_nodes: BTreeMap<Id, GraphNode>,
     /// The running nodes that get other settings.
     kept_nodes: Vec<KeptNode<Id>>,
@@ -329,13 +374,16 @@ impl<Id: NodeId> Nodes<Id> {
                 }
             };
             let node = GraphNode {
-                key: NodeKey::new(self.next_key),
+                main_part: GraphPart::new(&mut self.next_key),
+                output_part: built
+                    .add
+                    .output_part
+                    .is_some()
+                    .then(|| GraphPart::new(&mut self.next_key)),
                 settings: settings.take().expect("they are there"),
                 controls: built.controls,
                 params: Vec::new(),
-                declaration: Declaration::new(),
             };
-            self.next_key += 1;
             let node = plan.new_nodes.entry(id.clone()).or_insert(node);
             node.params = node
                 .controls
@@ -346,7 +394,7 @@ impl<Id: NodeId> Nodes<Id> {
             if let Some(old) = old {
                 copy_values(old, node, &plan.running_params);
             }
-            plan.nodes_to_add.push((id.clone(), built.add_to_graph));
+            plan.nodes_to_add.push((id.clone(), built.add));
         }
         // A new node is prepared with its values. A running one, and a parameter shared with it, gets
         // them with the patch.
@@ -572,11 +620,10 @@ fn add_nodes<Id: NodeId>(
     plan: &mut PatchPlan<Id>,
     added: &mut Vec<Id>,
 ) -> Result<(), PatchError<Id>> {
-    for (id, add_to_graph) in plan.nodes_to_add.drain(..) {
+    for (id, add) in plan.nodes_to_add.drain(..) {
         let node = plan.new_nodes.get_mut(&id).expect("a new node is planned");
-        match add_to_graph(graph, node.key) {
-            Ok(declaration) => node.declaration = declaration,
-            Err(source) => return Err(PatchError::Prepare { id, source }),
+        if let Err(source) = node.add_to(graph, add) {
+            return Err(PatchError::Prepare { id, source });
         }
         added.push(id);
     }
@@ -620,8 +667,9 @@ fn copy_values(old_node: &GraphNode, new_node: &GraphNode, running_params: &BTre
 }
 
 fn remove_node(graph: &mut Graph<f32>, node: &GraphNode) {
-    let removed = graph.remove(node.key);
-    removed.expect("the node is in the graph");
+    for part in node.parts() {
+        part.remove_from(graph);
+    }
 }
 
 /// Returns the audio output that a wire starts at. Ports that are both an input and an output count
@@ -630,7 +678,7 @@ fn find_output<Id: NodeId>(
     from: &Source<Id>,
     node: &GraphNode,
 ) -> Result<(Port<AudioSource>, ChannelMap), PatchError<Id>> {
-    let declaration = &node.declaration;
+    let GraphPart { key, declaration } = node.output_part.as_ref().unwrap_or(&node.main_part);
     let in_places = declaration.audio_in_places().iter();
     let in_places = in_places.map(|(port, channels)| (AudioSource::from(port), *channels));
     let outputs = declaration.audio_outputs().iter();
@@ -641,7 +689,7 @@ fn find_output<Id: NodeId>(
             id: from.id.clone(),
             index: from.index,
         })?;
-    Ok((Port::new(node.key, port), channels))
+    Ok((Port::new(*key, port), channels))
 }
 
 /// Returns the audio input at `index`. An input with a label moves a parameter and is not counted.
@@ -650,7 +698,7 @@ fn find_input<Id: NodeId>(
     index: usize,
     node: &GraphNode,
 ) -> Result<Port<AudioSink>, PatchError<Id>> {
-    let declaration = &node.declaration;
+    let GraphPart { key, declaration } = &node.main_part;
     let in_places = declaration.audio_in_places().iter();
     let in_places = in_places.map(|(port, _)| AudioSink::from(port));
     let inputs = declaration.audio_inputs().iter().map(|(port, _)| port);
@@ -665,7 +713,7 @@ fn find_input<Id: NodeId>(
             id: id.clone(),
             index,
         })?;
-    Ok(Port::new(node.key, port))
+    Ok(Port::new(*key, port))
 }
 
 /// Returns the input that moves the parameter in `cell`.
@@ -674,8 +722,9 @@ fn find_param_input<Id: NodeId>(
     cell: &ParamCell,
     node: &GraphNode,
 ) -> Result<Port<AudioSink>, PatchError<Id>> {
-    if let Some(port) = node.declaration.find_audio_input(control_label(cell)) {
-        return Ok(Port::new(node.key, port.into()));
+    let GraphPart { key, declaration } = &node.main_part;
+    if let Some(port) = declaration.find_audio_input(control_label(cell)) {
+        return Ok(Port::new(*key, port.into()));
     }
     let has_cell = |(param, _): &&(NamedParam, f64)| param.cell().ptr_eq(cell);
     let param = node.params.iter().find(has_cell);
@@ -736,4 +785,54 @@ fn change_wires<Id: NodeId>(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use tutti_graph::Samples;
+    use tutti_nodes_feedback::feedback;
+
+    use super::*;
+    use crate::patch::{BuiltNode, NoControls};
+
+    const KEYS: [NodeKey; 2] = [NodeKey::new(1), NodeKey::new(2)];
+
+    fn plan_two_parts(built: BuiltNode) -> (GraphNode, AddNode) {
+        let mut next_key = 1;
+        let node = GraphNode {
+            main_part: GraphPart::new(&mut next_key),
+            output_part: Some(GraphPart::new(&mut next_key)),
+            settings: Box::new(()),
+            controls: built.controls,
+            params: Vec::new(),
+        };
+        (node, built.add)
+    }
+
+    fn are_in(graph: &Graph<f32>) -> [bool; 2] {
+        KEYS.map(|key| graph.node_metrics(key).is_some())
+    }
+
+    /// A part that stays behind is silent, so an app would not notice it.
+    #[test]
+    fn a_node_of_two_parts_comes_and_goes_whole() {
+        let mut graph = Graph::<f32>::builder().workers(0).build().unwrap().graph;
+        let (send, back) = feedback(ChannelMap::MONO, Samples::new(512));
+        let (mut node, add) = plan_two_parts(BuiltNode::with_two_parts(send, back, NoControls));
+        node.add_to(&mut graph, add).unwrap();
+        assert_eq!(are_in(&graph), [true, true]);
+        remove_node(&mut graph, &node);
+        assert_eq!(are_in(&graph), [false, false]);
+    }
+
+    #[test]
+    fn a_node_whose_second_part_is_refused_leaves_nothing() {
+        let mut graph = Graph::<f32>::builder().workers(0).build().unwrap().graph;
+        let (send, _) = feedback(ChannelMap::MONO, Samples::new(512));
+        let (_, too_short) = feedback(ChannelMap::MONO, Samples::new(1));
+        let built = BuiltNode::with_two_parts(send, too_short, NoControls);
+        let (mut node, add) = plan_two_parts(built);
+        assert!(node.add_to(&mut graph, add).is_err());
+        assert_eq!(are_in(&graph), [false, false]);
+    }
 }

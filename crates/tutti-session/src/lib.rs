@@ -101,6 +101,7 @@
 //! * [`node`] and [`wire`] are its parts. [`Key`] names a node, and [`Speakers`] is where it ends.
 //! * [`clip`] is a node that plays recorded sound at a place in the song. [`Session::load`] reads
 //!   the sound from a file, and [`Session::stream`] reads it while it plays.
+//! * [`feedback`] is a node that lets sound go in a circle, for echoes of any kind.
 //! * [`Uncompared`] is for a setting that cannot be compared.
 //!
 //! To change and save it:
@@ -170,6 +171,7 @@ mod completion;
 mod controls;
 mod driver;
 mod events;
+mod feedback;
 mod input;
 mod key;
 mod nodes;
@@ -205,6 +207,7 @@ pub use clip::{ClipConfig, ClipControls, ClipState, clip};
 pub use controls::{CurrentControls, NodeControls};
 pub use driver::Driver;
 pub use events::Events;
+pub use feedback::{FeedbackConfig, feedback};
 pub use input::{InputConfig, InputControls, InputState, input};
 pub use key::{Key, NodeId};
 pub use nodes::PatchError;

@@ -3,6 +3,7 @@
 mod applied;
 mod clip;
 mod controls;
+mod feedback;
 mod input;
 mod load;
 mod output;

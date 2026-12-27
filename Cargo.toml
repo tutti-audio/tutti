@@ -35,6 +35,7 @@ tutti-cpal = { git = "https://github.com/tutti-audio/tutti-audio-device", rev = 
 tutti-dsp-interpolation = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "484f221aa5d0c4d33af2a37b8ecb395efabda43c", version = "0.1.0" }
 tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "a26d89c72783d0e88dcbfab5800a4da6ff8abe1a", version = "0.1.0" }
 tutti-nodes-clip = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "f5adee59351615139c9fa71961d74b877c6c27c9", version = "0.1.0" }
+tutti-nodes-feedback = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "f5adee59351615139c9fa71961d74b877c6c27c9", version = "0.1.0" }
 tutti-nodes-control = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "f5adee59351615139c9fa71961d74b877c6c27c9", version = "0.1.0" }
 tutti-nodes-convolution = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "f5adee59351615139c9fa71961d74b877c6c27c9", version = "0.1.0" }
 tutti-nodes-delay = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "f5adee59351615139c9fa71961d74b877c6c27c9", version = "0.1.0" }
