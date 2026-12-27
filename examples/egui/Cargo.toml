@@ -1,0 +1,12 @@
+[package]
+name = "tutti-egui-example"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+# Not in the workspace of the repository, so that its crates do not depend on egui's.
+[workspace]
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
+tutti = { path = "../../crates/tutti" }
