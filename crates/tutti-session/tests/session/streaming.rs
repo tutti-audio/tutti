@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
 use tutti_nodes_stream::{ClipSource, MemorySource};
 use tutti_session::tutti_audio_device::TestDevice;
 use tutti_session::tutti_buffers::{AudioBuf, BufferError, InterleavedMut, SignalSpec};
@@ -13,16 +14,16 @@ use tutti_session::tutti_nodes_clip::SampleLayout;
 use tutti_session::tutti_timeline::{At, LoopRegion, StopMode};
 use tutti_session::{
     ClipConfig, ClipControls, ClipState, Driver, Event, Events, Key, NodeControls, Offline, Patch,
-    PatchError, Session, Sound, SourceError, Speakers, StreamError, clip, wire,
+    PatchError, Session, Sound, SourceError, Speakers, StreamError, Uncompared, clip, node, wire,
 };
-use tutti_units::{Beat, Gain, Losses};
+use tutti_units::{Amplitude, Beat, Gain, Hz, Losses};
 
 const CLIP: Key<ClipControls> = Key::new(1);
 
 /// The frames of a beat at 120 beats a minute.
 const BEAT: usize = 24_000;
 
-/// The length of the sound. One of up to about five seconds would be read as a whole.
+/// The length of the sound. One of up to about five seconds has room in the memory of a clip.
 const FRAMES: usize = 16 * BEAT;
 
 /// Longer than anything here takes, even on a busy machine.
@@ -57,6 +58,8 @@ enum Behavior {
     EndsEarly,
     PanicsInRead,
     PanicsInDrop,
+    /// Its error panics when it is dropped.
+    HasPanickingError,
     CannotReadAndPanicsInDrop,
     /// It has another length when it is opened.
     IsShorter,
@@ -101,6 +104,11 @@ impl TestFile {
         self.0.close_count.load(Ordering::SeqCst)
     }
 
+    /// Whether the session has let go of the file, and of what opens it.
+    fn is_unused(&self) -> bool {
+        Arc::strong_count(&self.0) == 1
+    }
+
     fn stream(&self, session: &Session<u32>) -> Sound {
         let file = self.clone();
         session.stream(move || Ok(file.open()?)).unwrap()
@@ -117,8 +125,19 @@ struct TestSource {
 enum DiskError {
     #[error("the disk is gone")]
     Gone,
+    #[error("the disk is gone")]
+    Panicking(PanickingDrop),
     #[error(transparent)]
     Memory(#[from] BufferError),
+}
+
+#[derive(Debug, PartialEq)]
+struct PanickingDrop;
+
+impl Drop for PanickingDrop {
+    fn drop(&mut self) {
+        panic!("a bug in the drop of the error");
+    }
 }
 
 impl Drop for TestSource {
@@ -155,6 +174,7 @@ impl ClipSource<f32> for TestSource {
     fn read(&mut self, out: InterleavedMut<'_, f32>) -> Result<Samples, DiskError> {
         match self.file.behavior() {
             Behavior::CannotRead | Behavior::CannotReadAndPanicsInDrop => Err(DiskError::Gone),
+            Behavior::HasPanickingError => Err(DiskError::Panicking(PanickingDrop)),
             Behavior::EndsEarly => Ok(Samples::ZERO),
             Behavior::PanicsInRead => panic!("a bug in the source"),
             _ => Ok(self.memory.read(out)?),
@@ -265,6 +285,17 @@ fn offline_a_streamed_clip_sounds_as_a_loaded_one() {
         let region = LoopRegion::new(Beat::new(7.0), Beat::new(7.25)).unwrap();
         transport.set_loop(Some(region), At::NextBlock).unwrap();
         transport.seek(Beat::new(7.0), At::NextBlock).unwrap();
+        heard.extend(render(&mut offline, BEAT));
+        transport.set_loop(None, At::NextBlock).unwrap();
+        // Far away, and from there to the place that plays.
+        session.patch(song(at(1_000.0))).unwrap();
+        heard.extend(render(&mut offline, 3 * BEAT));
+        session.patch(song(at(8.0))).unwrap();
+        heard.extend(render(&mut offline, BEAT));
+        // A new clip under the song.
+        session.patch(Patch::new()).unwrap();
+        heard.extend(render(&mut offline, 1_000));
+        session.patch(song(at(6.0))).unwrap();
         heard.extend(render(&mut offline, BEAT));
         transport.stop(StopMode::Pause, At::NextBlock).unwrap();
         heard.extend(render(&mut offline, 1_000));
@@ -404,8 +435,7 @@ fn assert_fails_and_recovers(behavior: Behavior, is_expected: impl Fn(&StreamErr
     let heard = render(&mut offline, 1_000);
     assert_eq!(heard[999], ramp_value(3_999));
     // Once to look at it. What cannot be read is closed, and opened again.
-    let is_kept_open = behavior == Behavior::EndsEarly;
-    assert_eq!(file.open_count(), if is_kept_open { 2 } else { 4 });
+    assert_eq!(file.open_count(), 4);
     assert_eq!(controls.now().state(), ClipState::Ready);
     assert!(events.try_next().is_none());
 }
@@ -436,6 +466,67 @@ fn a_clip_that_fails_says_why_and_can_be_tried_again() {
 }
 
 #[test]
+fn a_failed_clip_that_is_removed_leaves_nothing() {
+    for behavior in [Behavior::CannotRead, Behavior::EndsEarly] {
+        let file = TestFile::new();
+        let mut playing = Playing::new(&file);
+        file.set_behavior(behavior);
+        wait_until(|| {
+            playing.render();
+            matches!(playing.clip.now().state(), ClipState::Failed(_))
+        });
+        assert_eq!(file.open_count(), file.close_count());
+        playing.session.patch(Patch::new()).unwrap();
+        wait_until(|| {
+            playing.render();
+            file.is_unused()
+        });
+    }
+}
+
+#[test]
+fn an_error_that_panics_in_its_drop_does_not_stop_the_reader() {
+    let file = TestFile::new();
+    let mut playing = Playing::new(&file);
+    file.set_behavior(Behavior::HasPanickingError);
+    // Nobody reads the events, so no event has a clone of the error.
+    drop(playing.session.events());
+    let clip = playing.clip.clone();
+    wait_until(|| {
+        playing.render();
+        matches!(clip.now().state(), ClipState::Failed(_))
+    });
+    file.set_behavior(Behavior::Works);
+    let open_count = file.open_count();
+    clip.now().retry();
+    // The state has a clone of the error. If this looked at it now, the last one could end here.
+    wait_until(|| file.open_count() > open_count);
+    playing.wait_until_ready();
+}
+
+#[test]
+fn a_new_clip_in_a_refused_patch_is_not_read() {
+    const SLOW: Key<OscillatorControls> = Key::new(2);
+    let playing = Playing::new(&TestFile::new());
+    let file = TestFile::new();
+    let sound = file.stream(&playing.session);
+    let slow_node = node(SLOW, Uncompared(file.clone()), |file| {
+        // Time for the thread to open the file.
+        let end = Instant::now() + Duration::from_millis(100);
+        while Instant::now() < end && file.0.open_count() == 1 {
+            thread::sleep(Duration::from_millis(1));
+        }
+        let amplitude = Amplitude::new(0.0).unwrap();
+        Oscillator::new(OscillatorWave::Sine, Hz::new(440.0), amplitude)
+    });
+    let config = ClipConfig::new(sound, Beat::ZERO);
+    let patch = (song(config), slow_node, wire(CLIP.output(1), Speakers));
+    assert!(playing.session.patch(patch).is_err());
+    assert_eq!(file.open_count(), 1);
+    assert!(file.is_unused());
+}
+
+#[test]
 fn a_clip_goes_on_where_it_failed() {
     let (session, mut offline) = offline_session();
     let file = TestFile::new();
@@ -462,12 +553,14 @@ fn a_clip_is_read_while_the_device_plays() {
     let mut playing = Playing::new(&TestFile::new());
     playing.wait_until_ready();
     playing.session.transport().play(At::NextBlock).unwrap();
-    // As far as is read ahead, which takes no longer than playing it.
-    let mut heard = Vec::new();
-    for _ in 0..200 {
-        heard.push(playing.render());
+    // Longer than what is read before it starts, no faster than a device plays.
+    let start = Instant::now();
+    for block in 0..2_250 {
+        let value = playing.render();
+        assert!(block < 2 || value > 0.0, "block {block} is silent");
+        let end = start + Duration::from_secs_f64(f64::from(block) * 64.0 / 48_000.0);
+        thread::sleep(end.saturating_duration_since(Instant::now()));
     }
-    assert!(heard.iter().skip(2).all(|value| *value > 0.0), "{heard:?}");
     assert_eq!(playing.clip.now().losses(), Losses::ZERO);
 }
 
@@ -480,6 +573,7 @@ fn a_seek_makes_the_thread_read_at_once() {
         let beat = Beat::new(f64::from(seek % 2) * 5.0);
         let transport = playing.session.transport();
         transport.seek(beat, At::NextBlock).unwrap();
+        assert_eq!(playing.clip.now().state(), ClipState::Reading);
         playing.wait_until_ready();
     }
     // Without that, each would take an eighth of a second or more.

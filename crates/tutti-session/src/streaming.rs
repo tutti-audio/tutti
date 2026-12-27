@@ -2,7 +2,7 @@
 
 use std::error::Error;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::task::Poll;
 use std::thread;
 use std::time::Duration;
@@ -15,11 +15,16 @@ use tutti_nodes_stream::ClipSource;
 use tutti_rt_lock::Mutex;
 use tutti_rt_panic::catch;
 
+use crate::transport::SessionTransport;
 use crate::waitable::Waitable;
 
 /// How long a clip that has all it needs is left alone. It is a quarter of the lookahead, which is
 /// one second.
 const READY_INTERVAL: Duration = Duration::from_millis(250);
+
+/// How long a web page reads before it goes on with its other work. It is a quarter of the time
+/// between two of its pictures.
+const TIME_IN_PAGE: Duration = Duration::from_millis(4);
 
 /// How long to wait for the audio thread to give memory back, which it does in its next block.
 const WAITING_INTERVAL: Duration = Duration::from_millis(10);
@@ -212,10 +217,15 @@ impl ReopeningSource {
         let result =
             result.unwrap_or_else(|panic| Err(StreamError::Panicked(panic.message().to_owned())));
         if result.is_err() {
-            let source = self.source.take();
-            let _ = catch(|| drop(source));
+            self.close();
         }
         result
+    }
+
+    /// Closes the source, so that the next read opens it again.
+    fn close(&mut self) {
+        let source = self.source.take();
+        let _ = catch(|| drop(source));
     }
 }
 
@@ -239,7 +249,12 @@ impl ClipSource<f32> for ReopeningSource {
     }
 
     fn read(&mut self, out: InterleavedMut<'_, f32>) -> Result<Samples, StreamError> {
-        self.with_source(|source| source.read(out))
+        let count = self.with_source(|source| source.read(out))?;
+        if count.is_zero() {
+            // It ended too early. The file may be complete at the next try.
+            self.close();
+        }
+        Ok(count)
     }
 }
 
@@ -253,11 +268,14 @@ pub(crate) struct StreamStatus {
 /// What reads the sound of one clip.
 pub(crate) struct ClipReader {
     feeder: ClipFeeder<f32, ReopeningSource>,
+    /// It has the queue, which has the clips.
+    transport: Weak<SessionTransport>,
     status: Arc<Mutex<StreamStatus>>,
     /// Tells the app that the clip failed.
     report: Box<dyn Fn(StreamError) + Send>,
-    /// When to read again, or `None` after a failure.
-    next_read: Option<Instant>,
+    /// When to look at the clip again.
+    next_read: Instant,
+    has_failed: bool,
     /// When the clip will have played all that is read.
     runs_out: Instant,
 }
@@ -265,41 +283,57 @@ pub(crate) struct ClipReader {
 impl ClipReader {
     pub(crate) fn new(
         feeder: ClipFeeder<f32, ReopeningSource>,
+        transport: Weak<SessionTransport>,
         status: Arc<Mutex<StreamStatus>>,
         report: impl Fn(StreamError) + Send + 'static,
     ) -> Self {
         let now = Instant::now();
         Self {
             feeder,
+            transport,
             status,
             report: Box::new(report),
-            next_read: Some(now),
+            next_read: now,
+            has_failed: false,
             runs_out: now,
         }
     }
 
     /// Makes the next [`read`](Self::read) happen now, after the app changed something.
     fn look_again(&mut self, now: Instant) {
-        if std::mem::take(&mut self.status.lock().must_retry) && self.next_read.is_none() {
-            // The source contains its own panics, after which a retry would be refused.
-            let _ = self.feeder.retry();
-            self.status.lock().error = None;
-            self.next_read = Some(now);
+        self.next_read = now;
+        let mut status = self.status.lock();
+        let must_retry = std::mem::take(&mut status.must_retry) && self.has_failed;
+        if !must_retry {
+            return;
         }
-        if self.next_read.is_some() {
-            self.next_read = Some(now);
-        }
+        let error = status.error.take();
+        drop(status);
+        self.has_failed = false;
+        // The drop of an error is code of the app, so it comes after the lock. The source contains
+        // its own panics, after which a retry would be refused.
+        let _ = catch(|| self.feeder.retry());
+        let _ = catch(|| drop(error));
     }
 
     /// Reads at most one page. Returns whether to call it again at once, or `None` if the node of
     /// the clip is gone.
     fn read(&mut self, now: Instant) -> Option<bool> {
+        if let Some(transport) = self.transport.upgrade() {
+            // A clip that is new or was silent has not said how far the song is.
+            self.feeder.advance_to(transport.rendered());
+        }
         let (within, next_read) = match self.feeder.fill() {
             Ok(Filled::Read { within }) => (within, now),
             Ok(Filled::Waiting { within }) => (within, now + WAITING_INTERVAL),
             Ok(Filled::Ready { within, .. }) => (within, now + READY_INTERVAL),
             Err(FeedError::Detached) => return None,
             Err(FeedError::Faulted) => {
+                // A clip that has failed is looked at only to see whether its node is gone.
+                self.next_read = now + READY_INTERVAL;
+                if self.has_failed {
+                    return Some(false);
+                }
                 let error = match self.feeder.fault() {
                     Some(Fault::Source(error)) => error.clone(),
                     Some(Fault::Panicked(message)) => StreamError::Panicked(message.to_string()),
@@ -309,14 +343,14 @@ impl ClipReader {
                 return Some(false);
             }
         };
-        self.next_read = Some(next_read);
+        self.next_read = next_read;
         let within = Duration::try_from_secs_f64(within.get());
         self.runs_out = now + within.unwrap_or_default();
         Some(next_read == now)
     }
 
     fn fail(&mut self, error: StreamError) {
-        self.next_read = None;
+        self.has_failed = true;
         self.status.lock().error = Some(error.clone());
         // It wakes who waits for the events, which is code of the app.
         let _ = catch(|| (self.report)(error));
@@ -356,13 +390,19 @@ impl StreamQueue {
                 return false;
             }
             changes.new_clips.extend(clip.take());
-            must_start_thread = self.has_thread && !changes.is_thread_running;
-            changes.is_thread_running |= must_start_thread;
+            must_start_thread = self.must_start_thread(changes);
             true
         });
         if must_start_thread {
             self.start_thread();
         }
+    }
+
+    fn must_start_thread(&self, changes: &mut StreamChanges) -> bool {
+        let is_missing = self.has_thread && !changes.is_thread_running;
+        let must_start = is_missing && !changes.new_clips.is_empty();
+        changes.is_thread_running |= must_start;
+        must_start
     }
 
     fn start_thread(self: &Arc<Self>) {
@@ -377,18 +417,30 @@ impl StreamQueue {
             clips = std::mem::take(&mut changes.new_clips);
             false
         });
-        for mut clip in clips {
+        // This can run code of the app, so it comes after the lock.
+        for clip in clips.iter_mut().filter(|clip| !clip.has_failed) {
             clip.fail(StreamError::NoThread);
         }
+        // They wait for the next try.
+        self.changes.update(|changes| {
+            changes.new_clips.append(&mut clips);
+            false
+        });
     }
 
     /// Makes the reader look at all clips, because the song, a clip or the wish of the app has
     /// changed.
-    pub(crate) fn wake(&self) {
+    pub(crate) fn wake(self: &Arc<Self>) {
+        let mut must_start_thread = false;
         self.changes.update(|changes| {
             changes.is_changed = true;
+            // The system may have a thread by now.
+            must_start_thread = !changes.is_closed && self.must_start_thread(changes);
             true
         });
+        if must_start_thread {
+            self.start_thread();
+        }
     }
 
     pub(crate) fn close(&self) {
@@ -442,10 +494,9 @@ impl StreamReader {
     /// after a change.
     pub(crate) fn poll(&mut self, now: Instant) -> Option<Instant> {
         self.take_changes(now);
-        let is_due = |clip: &ClipReader| clip.next_read.is_some_and(|next| next <= now);
         let clips = self.clips.iter().enumerate();
         let most_urgent = clips
-            .filter(|(_, clip)| is_due(clip))
+            .filter(|(_, clip)| clip.next_read <= now)
             .min_by_key(|(_, clip)| clip.runs_out);
         if let Some((index, _)) = most_urgent
             && self.clips[index].read(now).is_none()
@@ -453,7 +504,20 @@ impl StreamReader {
             let removed = self.clips.swap_remove(index);
             drop_clips([removed]);
         }
-        self.clips.iter().filter_map(|clip| clip.next_read).min()
+        self.clips.iter().map(|clip| clip.next_read).min()
+    }
+
+    /// Reads as [`poll`](Self::poll) does, and goes on for as long as a web page has time.
+    pub(crate) fn poll_in_page(&mut self) -> Option<Instant> {
+        let start = Instant::now();
+        let mut now = start;
+        loop {
+            let next_poll = self.poll(now)?;
+            now = Instant::now();
+            if next_poll > now || now.saturating_duration_since(start) >= TIME_IN_PAGE {
+                return Some(next_poll);
+            }
+        }
     }
 
     /// Reads all that the next block needs.
@@ -461,9 +525,6 @@ impl StreamReader {
         let now = Instant::now();
         self.take_changes(now);
         let removed = self.clips.extract_if(.., |clip| {
-            if clip.next_read.is_none() {
-                return false;
-            }
             loop {
                 match clip.read(now) {
                     Some(true) => {}
@@ -607,7 +668,7 @@ mod tests {
             let layout = SampleLayout::new(FRAMES).expect("it is not empty");
             let set = handle.set(ClipValue::streamed(layout, Beat::ZERO));
             set.expect("it can play");
-            let mut clip = ClipReader::new(feeder, Arc::default(), |_| ());
+            let mut clip = ClipReader::new(feeder, Weak::new(), Arc::default(), |_| ());
             clip.runs_out = now + Duration::from_secs(seconds_left);
             queue.add(clip);
             nodes.push((node, handle));

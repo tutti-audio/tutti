@@ -60,7 +60,11 @@ impl<Id: NodeId> Session<Id> {
     /// - One with other settings: the node is built again, and its parameters keep the values they
     ///   have now. A parameter whose first value follows from the settings, and changes with them,
     ///   takes the new one.
+    /// - A [`clip`](crate::clip()) with other settings: the running node is kept and changes,
+    ///   unless its documentation says otherwise.
     /// - One that is not in the patch any more: the node is removed.
+    ///
+    /// The change of such a clip can be heard a moment before the rest of the patch.
     ///
     /// [`Values`] in the patch set the parameters when this returns, as
     /// [`controls`](Self::controls) would. So a node that is kept can be heard with them a moment
@@ -150,6 +154,9 @@ impl<Id: NodeId> Session<Id> {
         }
         drop(node_changes.removed);
         drop(old_controls);
+        for start in plan.when_accepted {
+            start();
+        }
         self.0.output.wake_driver();
         self.0.node_context.stream_queue.wake();
         Ok(Patched { applied, skipped })
@@ -369,7 +376,10 @@ impl<Id> Session<Id> {
     ///
     /// `open` opens the file. It is called once here, to look at the sound, and once for each clip
     /// that plays it, on a thread of the session. A clip keeps about a second of the sound in
-    /// memory. The formats are those of [`load`](Self::load).
+    /// memory, and more for a loop or a seek that is about to come. The formats are those of
+    /// [`load`](Self::load).
+    ///
+    /// One thread reads for all clips. If `open` or a read takes long, the other clips wait for it.
     ///
     /// After a seek, a clip whose sound is not in memory at the new place is silent for the moment
     /// that it takes to read it, and then fades in. The song goes on. A song that is stopped
@@ -388,7 +398,7 @@ impl<Id> Session<Id> {
     ///
     /// # Panics
     ///
-    /// If `open` panics.
+    /// If `open` panics, or the source when it is asked for its length or its format.
     ///
     /// # Examples
     ///
@@ -653,17 +663,17 @@ impl<Id> SessionState<Id> {
         // The empty graph is the first change: the renderer renders nothing before it has one.
         let (first_change, _) = Applied::new();
         let config = *graph.config();
-        let transport = SessionTransport::new(&config, Arc::clone(&stream_queue));
+        let transport = Arc::new(SessionTransport::new(&config, Arc::clone(&stream_queue)));
         let node_context = NodeContext {
             config,
-            transport: transport.published(),
+            transport: Arc::clone(&transport),
             stream_queue,
             event_sender: Arc::clone(&output.event_sender),
         };
         Self {
             node_context,
             nodes: Mutex::new(nodes),
-            transport: Arc::new(transport),
+            transport,
             graph_state: Mutex::new(GraphState {
                 graph,
                 waiting_change: Some(first_change),

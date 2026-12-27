@@ -154,6 +154,8 @@ pub(crate) struct PatchPlan<Id> {
     ids: BTreeSet<Id>,
     /// In the order of the patch, which is the order of their sums in the graph.
     nodes_to_add: Vec<(Id, AddToGraph)>,
+    /// To call once the patch is accepted.
+    pub(crate) when_accepted: Vec<Box<dyn FnOnce()>>,
     new_nodes: BTreeMap<Id, GraphNode>,
     /// The running nodes that get other settings.
     kept_nodes: Vec<KeptNode<Id>>,
@@ -188,6 +190,7 @@ impl<Id: NodeId> PatchPlan<Id> {
         Self {
             ids: BTreeSet::new(),
             nodes_to_add: Vec::new(),
+            when_accepted: Vec::new(),
             new_nodes: BTreeMap::new(),
             kept_nodes: Vec::new(),
             old_settings: Vec::new(),
@@ -347,6 +350,7 @@ impl<Id: NodeId> Nodes<Id> {
                 copy_values(old, node, &plan.running_params);
             }
             plan.nodes_to_add.push((id.clone(), built.add_to_graph));
+            plan.when_accepted.extend(built.when_accepted);
         }
         // A new node is prepared with its values. A running one, and a parameter shared with it, gets
         // them with the patch.

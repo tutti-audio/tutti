@@ -4,7 +4,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use tutti_graph::{AddError, Declaration, Graph, Node, NodeKey, PrepareError, RenderConfig};
-use tutti_nodes_clip::{ClipError, PublishedTransport};
+use tutti_nodes_clip::ClipError;
 use tutti_param::{Controls, Param, ParamCell, ParamList, ParamValue};
 
 use crate::controls::AnyControls;
@@ -12,6 +12,7 @@ use crate::events::EventSender;
 use crate::key::{Key, NodeId};
 use crate::output::Event;
 use crate::streaming::StreamQueue;
+use crate::transport::SessionTransport;
 use crate::values::Values;
 
 /// A description of what should sound: nodes, the wires between them, and the values of their
@@ -57,7 +58,7 @@ type PlanNode<Id> = Box<
 /// What a session gives the nodes that it makes itself.
 pub(crate) struct NodeContext<Id> {
     pub(crate) config: RenderConfig,
-    pub(crate) transport: PublishedTransport,
+    pub(crate) transport: Arc<SessionTransport>,
     pub(crate) stream_queue: Arc<StreamQueue>,
     pub(crate) event_sender: Arc<EventSender<Event<Id>>>,
 }
@@ -89,6 +90,7 @@ pub(crate) type ChangeNode = Box<dyn FnOnce()>;
 pub(crate) struct BuiltNode {
     pub(crate) controls: Arc<dyn AnyControls>,
     pub(crate) add_to_graph: AddToGraph,
+    pub(crate) when_accepted: Option<Box<dyn FnOnce()>>,
 }
 
 pub(crate) type AddToGraph =
@@ -108,7 +110,14 @@ impl BuiltNode {
                     error => unreachable!("the key is new: {error}"),
                 })
             }),
+            when_accepted: None,
         }
+    }
+
+    /// Calls `start` once the session has accepted the patch, outside its locks.
+    pub(crate) fn when_accepted(mut self, start: impl FnOnce() + 'static) -> Self {
+        self.when_accepted = Some(Box::new(start));
+        self
     }
 }
 
