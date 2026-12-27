@@ -104,13 +104,14 @@ impl fmt::Debug for Applied {
 /// How a change ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChangeResult {
-    /// It is heard.
+    /// It is heard. This includes what a sound card had already got when it was lost.
     Applied,
     /// A newer change took its place before it was heard. This is normal while a user drags
     /// something.
     Replaced,
-    /// No sound card plays, or it was lost before it played this. The change is made all the same,
-    /// and is heard when one plays, unless a newer one takes its place.
+    /// No sound card plays, or it was lost before it got this, or a web page waits for the user to
+    /// click. The change is made all the same, and is heard when there is sound, unless a newer one
+    /// takes its place.
     NotHeard,
 }
 

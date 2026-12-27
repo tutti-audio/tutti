@@ -207,13 +207,16 @@ fn a_page_waits_for_a_click_and_then_plays_the_patch() {
     test.run(Duration::from_secs(5));
     assert_eq!(describe_events(&test.take_events()), ["waiting speakers"]);
     // A patch and a command are pending, and still it is not polled all the time.
-    test.session().transport().play(At::NextBlock).unwrap();
+    let playing = test.session().transport().play(At::NextBlock).unwrap();
     assert_eq!(test.poll(), Some(Duration::from_millis(50)));
     assert!(matches!(
         test.session().output_state(),
         OutputState::WaitingForUser { device, .. } if device.name == "speakers"
     ));
-    assert!(!applied.is_finished());
+    // An app that waits for them before it asks for the click goes on.
+    for change in [applied, playing] {
+        assert_eq!(finished_result(change).unwrap(), ChangeResult::NotHeard);
+    }
 
     speakers.wait_for_user(false);
     test.poll();
@@ -223,6 +226,13 @@ fn a_page_waits_for_a_click_and_then_plays_the_patch() {
         OutputState::Running { .. }
     ));
     assert_eq!(last_frame(&speakers), [2.0; 2]);
+    // The command took effect too.
+    speakers.render(4_800);
+    let position = test.session().transport().position();
+    assert_eq!(position.state, PlayState::Playing);
+    let applied = test.play(3.0);
+    test.poll();
+    speakers.render(480);
     test.poll();
     assert_eq!(finished_result(applied).unwrap(), ChangeResult::Applied);
 }
@@ -742,9 +752,9 @@ fn a_device_without_the_rate_of_the_session_plays_the_same() {
             .iter()
             .all(|value| (value - 2.0).abs() < 1e-3)
     );
-    // Half a second is a beat, at whichever rate.
+    // Half a second is a beat, at whichever rate. The place that is heard is known to a frame.
     let beats = transport.position().beat.get() - start.get();
-    assert!((beats - 1.0).abs() < 1e-9, "{beats}");
+    assert!((beats - 1.0).abs() < 2.0 / 24_000.0, "{beats}");
 
     let exact = OutputConfig::default().exact_sample_rate();
     test.session().set_output(exact.clone());

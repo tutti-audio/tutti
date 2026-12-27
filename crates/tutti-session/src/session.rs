@@ -567,17 +567,16 @@ impl<Id> SessionState<Id> {
         }
     }
 
-    /// Completes all changes, because no device plays. They are made all the same, and heard when
-    /// one does.
+    /// Completes all changes that are not heard yet, because no device plays. They are made all the
+    /// same, and heard when one does.
     pub(crate) fn complete_all_as_not_heard(&self) {
-        let applied_change = self.take_applied_change();
+        if let Some(change) = self.take_applied_change() {
+            self.transport.complete_when_heard(change);
+        }
         let graph_state = self.graph_state.lock();
         let sent = graph_state.sent_change.iter().map(|(_, change)| change);
         let changes: Vec<_> = sent.chain(&graph_state.waiting_change).cloned().collect();
         drop(graph_state);
-        if let Some(change) = applied_change {
-            change.finish(Ok(ChangeResult::Applied));
-        }
         for change in changes {
             change.finish(Ok(ChangeResult::NotHeard));
         }

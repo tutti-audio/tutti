@@ -45,10 +45,10 @@ async fn a_started_session_runs_by_itself_and_waits_for_a_click() {
         Some(Event::OutputWaitingForUser { .. })
     ));
 
-    // The browser takes the first buffers before the click. Only the timer of the session finishes
-    // this.
+    // Nothing is heard before the click, and an app that waits for this must not wait for that. Only
+    // the timer of the session finishes it.
     let applied = session.patch(Patch::new()).unwrap().applied;
-    assert_eq!(applied.await.unwrap(), ChangeResult::Applied);
+    assert_eq!(applied.await.unwrap(), ChangeResult::NotHeard);
 
     drop(session);
     let end = poll_fn(|cx| Pin::new(&mut events).poll_next(cx)).await;

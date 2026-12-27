@@ -148,7 +148,12 @@ impl<Id: NodeId> Driver<Id> {
             return None;
         }
         if self.connection.device().is_some() {
-            self.session_state.complete_heard();
+            if matches!(state, OutputState::WaitingForUser { .. }) {
+                // An app may wait for a change before it shows what the user has to click on.
+                self.session_state.complete_all_as_not_heard();
+            } else {
+                self.session_state.complete_heard();
+            }
             // A device that was opened now starts at the next poll, and so has the change from its
             // first frame on.
             self.session_state.send_change();
