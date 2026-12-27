@@ -1,8 +1,11 @@
 //! Loading sound into memory.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::task::{Context, Wake, Waker};
 use std::thread;
 use std::time::Duration;
 
@@ -39,6 +42,7 @@ enum OnRead {
 struct TestSource {
     frames: usize,
     on_read: OnRead,
+    read_frames: Arc<AtomicUsize>,
     /// Set when the source is dropped.
     is_dropped: Arc<AtomicBool>,
 }
@@ -48,6 +52,7 @@ impl TestSource {
         Self {
             frames: 100,
             on_read,
+            read_frames: Arc::default(),
             is_dropped: Arc::default(),
         }
     }
@@ -99,7 +104,9 @@ impl ClipSource<f32> for TestSource {
             OnRead::WaitFor(is_read, waits_for) => {
                 let _ = is_read.send(());
                 let _ = waits_for.recv();
-                Ok(out.frames())
+                let frames = out.frames();
+                self.read_frames.fetch_add(frames.get(), Ordering::SeqCst);
+                Ok(frames)
             }
         }
     }
@@ -225,13 +232,15 @@ fn sounds_are_loaded_four_at_a_time() {
 fn dropping_a_task_stops_the_work() {
     let (session, _offline) = offline_session();
     let (mut source, is_read, go_on) = TestSource::waiting();
-    source.frames = usize::MAX / 1_000;
+    source.frames = 10_000_000;
     let is_dropped = Arc::clone(&source.is_dropped);
+    let read_frames = Arc::clone(&source.read_frames);
     let task = session.load(source);
     is_read.recv_timeout(TIMEOUT).unwrap();
     drop(task);
     drop(go_on);
     wait_until(|| is_dropped.load(Ordering::SeqCst));
+    assert!(read_frames.load(Ordering::SeqCst) < 1_000_000);
 }
 
 #[test]
@@ -259,46 +268,92 @@ fn a_task_ends_with_the_session() {
 }
 
 #[test]
-fn a_source_that_panics_in_its_drop_stops_no_thread() {
-    struct PanicsInDrop(MemorySource<f32>, Arc<AtomicUsize>);
+fn a_sound_that_does_not_fit_into_memory_is_an_error() {
+    let (session, _offline) = offline_session();
+    let mut source = TestSource::new(OnRead::End);
+    source.frames = usize::MAX / 1_000;
+    let error = session.load(source).wait();
+    assert!(matches!(error, Err(LoadError::OutOfMemory(_))), "{error:?}");
+}
 
-    impl Drop for PanicsInDrop {
-        fn drop(&mut self) {
-            self.1.fetch_add(1, Ordering::SeqCst);
-            panic!("a bug in the drop");
-        }
-    }
+#[test]
+fn a_waker_that_panics_stops_no_thread() {
+    struct PanickingWaker;
 
-    impl ClipSource<f32> for PanicsInDrop {
-        type Error = <MemorySource<f32> as ClipSource<f32>>::Error;
-
-        fn spec(&self) -> SignalSpec {
-            self.0.spec()
-        }
-
-        fn frames(&self) -> Samples {
-            self.0.frames()
-        }
-
-        fn position(&self) -> Frame {
-            self.0.position()
-        }
-
-        fn seek(&mut self, frame: Frame) -> Result<(), Self::Error> {
-            self.0.seek(frame)
-        }
-
-        fn read(&mut self, out: InterleavedMut<'_, f32>) -> Result<Samples, Self::Error> {
-            self.0.read(out)
+    impl Wake for PanickingWaker {
+        fn wake(self: Arc<Self>) {
+            panic!("a bug in the executor");
         }
     }
 
     let (session, _offline) = offline_session();
+    let waker = Waker::from(Arc::new(PanickingWaker));
+    // One for each thread.
+    for _ in 0..4 {
+        let (source, is_read, go_on) = TestSource::waiting();
+        let mut task = session.load(source);
+        is_read.recv_timeout(TIMEOUT).unwrap();
+        assert!(
+            Pin::new(&mut task)
+                .poll(&mut Context::from_waker(&waker))
+                .is_pending()
+        );
+        drop(go_on);
+        wait_until(|| task.is_finished());
+    }
+    let last = session.load(MemorySource::new(ramp(10, SampleRate::HZ_48000)));
+    wait_until(|| last.is_finished());
+    assert!(last.wait().is_ok());
+}
+
+/// Counts its drops, and panics in each.
+struct PanicsInDrop(MemorySource<f32>, Arc<AtomicUsize>);
+
+impl PanicsInDrop {
+    fn new(drops: &Arc<AtomicUsize>) -> Self {
+        let source = MemorySource::new(ramp(10, SampleRate::HZ_48000));
+        Self(source, Arc::clone(drops))
+    }
+}
+
+impl Drop for PanicsInDrop {
+    fn drop(&mut self) {
+        self.1.fetch_add(1, Ordering::SeqCst);
+        panic!("a bug in the drop");
+    }
+}
+
+impl ClipSource<f32> for PanicsInDrop {
+    type Error = <MemorySource<f32> as ClipSource<f32>>::Error;
+
+    fn spec(&self) -> SignalSpec {
+        self.0.spec()
+    }
+
+    fn frames(&self) -> Samples {
+        self.0.frames()
+    }
+
+    fn position(&self) -> Frame {
+        self.0.position()
+    }
+
+    fn seek(&mut self, frame: Frame) -> Result<(), Self::Error> {
+        self.0.seek(frame)
+    }
+
+    fn read(&mut self, out: InterleavedMut<'_, f32>) -> Result<Samples, Self::Error> {
+        self.0.read(out)
+    }
+}
+
+#[test]
+fn a_source_that_panics_in_its_drop_stops_no_thread() {
+    let (session, _offline) = offline_session();
     let drops = Arc::default();
     // More than there are threads, and some whose task is gone.
     for is_kept in [true, false].repeat(6) {
-        let source = MemorySource::new(ramp(10, SampleRate::HZ_48000));
-        let task = session.load(PanicsInDrop(source, Arc::clone(&drops)));
+        let task = session.load(PanicsInDrop::new(&drops));
         if is_kept {
             assert!(matches!(task.wait(), Err(LoadError::Panicked(_))));
         }
@@ -306,4 +361,30 @@ fn a_source_that_panics_in_its_drop_stops_no_thread() {
     wait_until(|| drops.load(Ordering::SeqCst) == 12);
     let source = MemorySource::new(ramp(10, SampleRate::HZ_48000));
     assert!(session.load(source).wait().is_ok());
+}
+
+#[test]
+fn a_source_that_panics_in_its_drop_does_not_keep_the_session_open() {
+    let (session, offline) = offline_session();
+    let mut events = session.events();
+    let mut waiting = Vec::new();
+    let mut busy_tasks = Vec::new();
+    for _ in 0..4 {
+        let (source, is_read, go_on) = TestSource::waiting();
+        busy_tasks.push(session.load(source));
+        is_read.recv_timeout(TIMEOUT).unwrap();
+        waiting.push(go_on);
+    }
+    let drops = Arc::default();
+    let queued_tasks = [(); 2].map(|()| session.load(PanicsInDrop::new(&drops)));
+    drop(offline);
+    assert_eq!(drops.load(Ordering::SeqCst), 2);
+    for task in queued_tasks {
+        assert!(matches!(task.wait(), Err(LoadError::Closed)));
+    }
+    assert!(events.wait().is_none());
+
+    let late = session.load(PanicsInDrop::new(&drops));
+    assert_eq!(drops.load(Ordering::SeqCst), 3);
+    assert!(matches!(late.wait(), Err(LoadError::Closed)));
 }

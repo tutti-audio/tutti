@@ -301,15 +301,16 @@ impl<Id> Session<Id> {
     /// Reads all of `source` into memory, on a thread of the session, and converts it to the sample
     /// rate of the session.
     ///
-    /// The sources for files are in `tutti-nodes-stream`, with a feature for each format:
-    /// `WavSource`, `AiffSource`, `FlacSource`, `Mp3Source` and `VorbisSource`. A type of your own
-    /// can be one too.
+    /// The sources for files are in [`tutti_nodes_stream`]: `WavSource`, `AiffSource`,
+    /// `FlacSource`, `Mp3Source` and `VorbisSource`, each with the [feature](crate#crate-features)
+    /// of its format. A type of your own can be one too.
     ///
-    /// The session loads four sounds at a time, in the order of the calls. The memory for a minute
-    /// in stereo at 48 kHz is 23 MB.
+    /// The session loads up to four sounds at the same time, and the others after them, in the
+    /// order of the calls. A minute in stereo at 48 kHz takes 23 MB of memory.
     ///
-    /// In a web page, which has no threads, the session loads between its other work: while it has
-    /// a device, or [`Offline::render`](crate::Offline::render) is called.
+    /// In a web page, which has no threads, the session loads one sound after the other, a part at
+    /// a time between its other work. There, an [offline](SessionBuilder::offline) session loads a
+    /// part at each [`render`](crate::Offline::render), and nothing without it.
     ///
     /// # Errors
     ///
@@ -317,6 +318,20 @@ impl<Id> Session<Id> {
     /// session ends first.
     ///
     /// # Examples
+    ///
+    /// A file:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "wav")] {
+    /// use std::fs::File;
+    /// use tutti_session::Session;
+    /// use tutti_session::tutti_nodes_stream::WavSource;
+    ///
+    /// # let (session, _offline) = Session::builder().offline::<u32>()?;
+    /// let drums = session.load(WavSource::new(File::open("drums.wav")?)?).wait()?;
+    /// # }
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     ///
     /// Any source that is read by position works. This one is in memory already, at another rate:
     ///
@@ -522,6 +537,7 @@ pub struct UnknownNode<Id: fmt::Debug>(pub Id);
 ///
 /// Where several locks are held, they are taken in the order of the fields.
 pub(crate) struct SessionState<Id> {
+    sample_rate: SampleRate,
     /// Held while a patch is made, with code of the app in it.
     nodes: Mutex<Nodes<Id>>,
     graph_state: Mutex<GraphState>,
@@ -558,6 +574,7 @@ impl<Id> SessionState<Id> {
         // The empty graph is the first change: the renderer renders nothing before it has one.
         let (first_change, _) = Applied::new();
         Self {
+            sample_rate: graph.config().sample_rate(),
             nodes: Mutex::new(nodes),
             transport: Arc::new(SessionTransport::new(graph.config())),
             graph_state: Mutex::new(GraphState {
@@ -572,8 +589,8 @@ impl<Id> SessionState<Id> {
         }
     }
 
-    pub(crate) fn sample_rate(&self) -> SampleRate {
-        self.graph_state.lock().graph.config().sample_rate()
+    pub(crate) const fn sample_rate(&self) -> SampleRate {
+        self.sample_rate
     }
 
     pub(crate) fn transport(&self) -> &SessionTransport {

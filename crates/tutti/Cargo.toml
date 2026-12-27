@@ -16,7 +16,7 @@ publish = false
 workspace = true
 
 [features]
-default = ["cpal", "nodes"]
+default = ["cpal", "nodes", "wav", "aiff", "flac", "mp3", "vorbis"]
 # Playing on a sound card. On Linux it needs the ALSA headers (`libasound2-dev`).
 cpal = ["tutti-session/cpal"]
 # The sound systems of Linux desktops, which come before ALSA where they run. PipeWire needs its
@@ -41,6 +41,12 @@ nodes = [
     "dep:tutti-nodes-spectral",
     "dep:tutti-nodes-synthesis",
 ]
+# Reading sound files of these formats.
+wav = ["tutti-session/wav"]
+aiff = ["tutti-session/aiff"]
+flac = ["tutti-session/flac"]
+mp3 = ["tutti-session/mp3"]
+vorbis = ["tutti-session/vorbis"]
 # Playing in a web page, with `cpal`.
 wasm-bindgen = ["tutti-session/wasm-bindgen"]
 # Saving and loading with serde, for the types of all crates here.

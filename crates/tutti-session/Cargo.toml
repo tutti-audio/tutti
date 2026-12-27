@@ -24,6 +24,12 @@ pulseaudio = ["cpal", "tutti-cpal/pulseaudio"]
 # `Serialize` and `Deserialize` for the saved values and `OutputConfig`, and for the types of these
 # crates.
 serde = ["dep:serde", "tutti-audio-device/serde", "tutti-param/serde", "tutti-timeline/serde"]
+# Reading sound files of these formats.
+wav = ["tutti-nodes-stream/wav"]
+aiff = ["tutti-nodes-stream/aiff"]
+flac = ["tutti-nodes-stream/flac"]
+mp3 = ["tutti-nodes-stream/mp3"]
+vorbis = ["tutti-nodes-stream/vorbis"]
 # Playing in a web page, with `cpal`.
 wasm-bindgen = ["tutti-cpal?/wasm-bindgen", "dep:js-sys", "dep:wasm-bindgen-futures"]
 

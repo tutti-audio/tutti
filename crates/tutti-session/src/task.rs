@@ -47,14 +47,14 @@ pub struct Task<T, E> {
 
 impl<T, E> Task<T, E> {
     /// Creates a task, and what the work reports to. If that is dropped before the work is done,
-    /// the task ends with what `closed` returns.
-    pub(crate) fn new(closed: fn() -> E) -> (TaskReporter<T, E>, Self) {
+    /// the task ends with what `closed_error` returns.
+    pub(crate) fn new(closed_error: fn() -> E) -> (TaskReporter<T, E>, Self) {
         let completion = Arc::new(Completion::new());
         let (progress_writer, progress) = gauge(0.0);
         let reporter = TaskReporter {
             completion: Arc::downgrade(&completion),
             progress: progress_writer,
-            closed,
+            closed_error,
         };
         let task = Self {
             completion,
@@ -87,7 +87,8 @@ impl<T, E> Task<T, E> {
     ///
     /// If the work has not ended, and this is called in a web page, which cannot wait. Use the
     /// future there. Or if this is called in the function that
-    /// [finds the devices](crate::SessionBuilder::output_devices).
+    /// [finds the devices](crate::SessionBuilder::output_devices). Or if the result has been taken
+    /// already, by a poll of the future.
     pub fn wait(self) -> Result<T, E> {
         self.completion.wait()
     }
@@ -114,7 +115,7 @@ impl<T, E> fmt::Debug for Task<T, E> {
 pub(crate) struct TaskReporter<T, E> {
     completion: Weak<Completion<Result<T, E>>>,
     progress: GaugeWriter<f32>,
-    closed: fn() -> E,
+    closed_error: fn() -> E,
 }
 
 impl<T, E> TaskReporter<T, E> {
@@ -137,6 +138,6 @@ impl<T, E> TaskReporter<T, E> {
 
 impl<T, E> Drop for TaskReporter<T, E> {
     fn drop(&mut self) {
-        self.finish(Err((self.closed)()));
+        self.finish(Err((self.closed_error)()));
     }
 }

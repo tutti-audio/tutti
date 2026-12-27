@@ -1,5 +1,6 @@
 //! Recorded sound, and how it is loaded.
 
+use std::collections::TryReserveError;
 use std::error::Error;
 use std::fmt;
 use std::ops::ControlFlow;
@@ -55,6 +56,8 @@ impl Sound {
     }
 }
 
+/// The frames are taken as they are. If they do not have the sample rate of the session,
+/// [`load`](crate::Session::load) a `MemorySource` with them instead, which converts them.
 impl From<AudioBuf<f32>> for Sound {
     fn from(audio: AudioBuf<f32>) -> Self {
         Self(Arc::new(audio))
@@ -91,11 +94,15 @@ pub enum LoadError {
     /// The sound cannot be converted to the sample rate of the session.
     #[error("the sound could not be converted")]
     Convert(#[source] ConversionError),
-    /// The code of the source panicked, with this message.
+    /// There is not enough memory for the sound, at the length that the source says.
+    #[error("there is not enough memory for the sound")]
+    OutOfMemory(#[source] TryReserveError),
+    /// The code of the source panicked, with this message. In a web page, a panic ends the program
+    /// instead.
     #[error("the source panicked: {0}")]
     Panicked(String),
-    /// The session ended first, or could not start a thread.
-    #[error("the session is closed")]
+    /// The session ended first, or the system gave it no thread.
+    #[error("the session has ended, or could not start a thread")]
     Closed,
 }
 
@@ -157,8 +164,7 @@ impl<S: ClipSource<f32, Error: Send + Sync>> Loading<S> {
                     SignalSpec::new(source.spec().channels, sample_rate),
                     Origin::Stated,
                 );
-                let conversion = Conversion::new(source, audio).map_err(LoadError::Convert)?;
-                Box::new(conversion)
+                Box::new(convert(source, audio)?)
             }
             Self::Converting(conversion) => conversion,
             Self::Ended => unreachable!("a job is not called after its end"),
@@ -171,6 +177,20 @@ impl<S: ClipSource<f32, Error: Send + Sync>> Loading<S> {
         *self = Self::Converting(conversion);
         Ok(Step::Read(written as f32 / length.max(1) as f32))
     }
+}
+
+/// Returns the conversion of `source` into the empty `audio`, with room for all of it.
+fn convert<S: ClipSource<f32>>(
+    source: S,
+    audio: AudioBuf<f32>,
+) -> Result<Conversion<f32, S, AudioBuf<f32>>, LoadError> {
+    let conversion = Conversion::new(source, audio).map_err(LoadError::Convert)?;
+    // The room is made at once, because a buffer that grows as it is filled ends up to twice as
+    // large. Only the conversion knows the length.
+    let length = conversion.length();
+    let (source, mut audio) = conversion.into_parts();
+    audio.try_reserve(length).map_err(LoadError::OutOfMemory)?;
+    Conversion::new(source, audio).map_err(LoadError::Convert)
 }
 
 fn read_error<S, K>(failure: ConversionFailure<S, K>) -> LoadError

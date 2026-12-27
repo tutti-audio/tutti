@@ -11,7 +11,7 @@ use tutti_rt_panic::catch;
 use crate::completion::IS_WEB_PAGE;
 use crate::waitable::Waitable;
 
-/// One step of some work. It is called again until it breaks, and must not panic.
+/// One step of some work. It is called again until it breaks or panics.
 pub(crate) type Job = Box<dyn FnMut() -> ControlFlow<()> + Send>;
 
 /// How many files are read at a time. The others wait, so that the first ones are ready soon.
@@ -43,23 +43,24 @@ impl Worker {
     /// if no thread can be started.
     pub(crate) fn add(&self, job: Job) {
         let mut job = Some(job);
-        let mut needs_thread = false;
+        let mut must_start_thread = false;
         self.0.update(|queue| {
             if queue.is_closed {
                 return false;
             }
             queue.jobs.extend(job.take());
             let is_busy = queue.idle_count < queue.jobs.len();
-            needs_thread = !IS_WEB_PAGE && is_busy && queue.thread_count < MAX_THREADS;
-            if needs_thread {
+            must_start_thread = !IS_WEB_PAGE && is_busy && queue.thread_count < MAX_THREADS;
+            if must_start_thread {
                 queue.thread_count += 1;
                 queue.idle_count += 1;
             }
             true
         });
-        if needs_thread {
+        if must_start_thread {
             self.start_thread();
         }
+        drop_jobs(job);
     }
 
     fn start_thread(&self) {
@@ -77,8 +78,7 @@ impl Worker {
             }
             false
         });
-        // Their drops can run code of the app, so they come after the lock.
-        drop(abandoned_jobs);
+        drop_jobs(abandoned_jobs);
     }
 
     /// Does one step in a web page. Returns whether there is more to do.
@@ -90,10 +90,10 @@ impl Worker {
         let Some(mut job) = job else {
             return false;
         };
-        if job().is_continue() {
+        if do_step(&mut job).is_continue() {
             self.0.lock().jobs.push_front(job);
         } else {
-            drop(job);
+            drop_jobs([job]);
         }
         !self.0.lock().jobs.is_empty()
     }
@@ -106,7 +106,7 @@ impl Worker {
             jobs = std::mem::take(&mut queue.jobs);
             true
         });
-        drop(jobs);
+        drop_jobs(jobs);
     }
 }
 
@@ -116,11 +116,24 @@ impl Drop for Worker {
     }
 }
 
+/// Does the next step of `job`. It runs code of the app, such as a waker. If that panics, the job
+/// is over, and the others go on.
+fn do_step(job: &mut Job) -> ControlFlow<()> {
+    catch(job).unwrap_or(ControlFlow::Break(()))
+}
+
+/// Drops `jobs`, each for itself: they hold what the app gave, whose drop may panic. Nothing may be
+/// locked.
+fn drop_jobs(jobs: impl IntoIterator<Item = Job>) {
+    for job in jobs {
+        let _ = catch(|| drop(job));
+    }
+}
+
 fn run_jobs(queue: &Waitable<WorkQueue>) {
     while let Some(mut job) = queue.wait(take_job) {
-        while !queue.lock().is_closed && job().is_continue() {}
-        // It can hold what the app gave, whose drop may panic. The thread goes on then.
-        let _ = catch(|| drop(job));
+        while !queue.lock().is_closed && do_step(&mut job).is_continue() {}
+        drop_jobs([job]);
         queue.lock().idle_count += 1;
     }
 }
