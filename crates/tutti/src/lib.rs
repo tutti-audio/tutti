@@ -167,7 +167,10 @@ pub use tutti_session::{
     not(all(target_arch = "wasm32", target_os = "unknown"))
 ))]
 #[doc(inline)]
-pub use tutti_session::{MidiInputConfig, MidiInputControls, MidiPorts, midi_input};
+pub use tutti_session::{
+    MidiInputConfig, MidiInputControls, MidiOutputConfig, MidiOutputControls, MidiPorts,
+    midi_input, midi_output,
+};
 
 #[cfg(all(doctest, feature = "cpal", feature = "nodes"))]
 #[doc = include_str!("../README.md")]

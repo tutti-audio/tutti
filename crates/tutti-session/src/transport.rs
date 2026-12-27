@@ -5,6 +5,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tutti_audio_device::OutputClock;
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+use tutti_audio_device::OutputStatus;
 use tutti_audio_device::web_time::Instant;
 use tutti_graph::{RenderConfig, Samples};
 use tutti_nodes_control::{PublishedTransport, TransportPublisher, TransportSource};
@@ -18,6 +23,11 @@ use tutti_timeline::{
 };
 
 use crate::applied::{Applied, ChangeResult, PendingChange};
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+use crate::midi_output::MidiOutputs;
 use crate::recording::ActiveRecording;
 use crate::streaming::StreamQueue;
 
@@ -272,8 +282,22 @@ impl fmt::Debug for TransportControls {
 /// The transport of a session. Its lock is held only for moments, never while a patch is made.
 pub(crate) struct SessionTransport {
     stream_queue: Arc<StreamQueue>,
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    midi_outputs: MidiOutputs,
     state: Mutex<TransportState>,
     source: TransportSource,
+}
+
+/// Ends the notes on MIDI devices when it is dropped.
+pub(crate) struct SentNotesGuard(pub(crate) Arc<SessionTransport>);
+
+impl Drop for SentNotesGuard {
+    fn drop(&mut self) {
+        self.0.close_midi_outputs();
+    }
 }
 
 struct TransportState {
@@ -407,6 +431,11 @@ impl SessionTransport {
         let transport = TransportPublisher::new(initial_transport);
         Self {
             stream_queue,
+            #[cfg(all(
+                feature = "midi",
+                not(all(target_arch = "wasm32", target_os = "unknown"))
+            ))]
+            midi_outputs: MidiOutputs::default(),
             source: transport.source(),
             state: Mutex::new(TransportState {
                 transport,
@@ -506,6 +535,51 @@ impl SessionTransport {
         // While the sound card stalls, the clock runs on without it.
         let latest = earliest + max_age;
         Some((heard_then + *delay).clamp(earliest, latest))
+    }
+
+    /// Returns what the device has rendered and what is heard now, or `None` without a device.
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    pub(crate) fn output_status(&self) -> Option<OutputStatus> {
+        self.state.lock().output_clock.as_ref()?.status()
+    }
+
+    /// Returns the nodes that send to MIDI devices.
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    pub(crate) fn midi_outputs(&self) -> &MidiOutputs {
+        &self.midi_outputs
+    }
+
+    /// Ends the notes on MIDI devices, because nothing is rendered that could end them.
+    pub(crate) fn release_sent_notes(&self) {
+        #[cfg(all(
+            feature = "midi",
+            not(all(target_arch = "wasm32", target_os = "unknown"))
+        ))]
+        self.midi_outputs.release_all();
+    }
+
+    /// Tries again to end the notes that a MIDI device could not take the ends of.
+    pub(crate) fn retry_releases(&self) {
+        #[cfg(all(
+            feature = "midi",
+            not(all(target_arch = "wasm32", target_os = "unknown"))
+        ))]
+        self.midi_outputs.retry_releases();
+    }
+
+    /// Ends the notes on MIDI devices for the last time, because the driver is gone.
+    fn close_midi_outputs(&self) {
+        #[cfg(all(
+            feature = "midi",
+            not(all(target_arch = "wasm32", target_os = "unknown"))
+        ))]
+        self.midi_outputs.close();
     }
 
     pub(crate) fn command(&self, command: Command) -> Result<Applied, CommandError> {

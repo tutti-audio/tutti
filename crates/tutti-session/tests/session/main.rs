@@ -10,6 +10,8 @@ mod input;
 mod load;
 #[cfg(feature = "midi")]
 mod midi_input;
+#[cfg(feature = "midi")]
+mod midi_output;
 mod notes;
 mod output;
 mod patch;

@@ -16,6 +16,7 @@ use tutti_timeline::tutti_units::Losses;
 use tutti_ump::Ump;
 
 use crate::key::{Key, NodeId};
+use crate::midi_connection::NodeConnection;
 use crate::patch::{BuiltNode, NodeContext, Patch, PlannedNode, RunningNode};
 use crate::transport::SessionTransport;
 
@@ -89,7 +90,7 @@ pub fn midi_input<Id: NodeId>(
     let settings = MidiInputSettings {
         config,
         ports: ports.clone(),
-        connection: Arc::new(Mutex::new(NodeConnection::Waiting)),
+        connection: NodeConnection::new(),
     };
     Patch::with_node(key.id().clone(), settings, plan_node)
 }
@@ -98,26 +99,7 @@ pub fn midi_input<Id: NodeId>(
 struct MidiInputSettings {
     config: InputConfig,
     ports: Ports,
-    connection: SharedConnection,
-}
-
-type SharedConnection = Arc<Mutex<NodeConnection>>;
-
-enum NodeConnection {
-    /// The patch is not accepted yet, or the session is offline.
-    Waiting,
-    Connected(InputConnection),
-    /// The node is gone.
-    Removed,
-}
-
-impl NodeConnection {
-    fn get(&self) -> Option<&InputConnection> {
-        match self {
-            Self::Connected(connection) => Some(connection),
-            Self::Waiting | Self::Removed => None,
-        }
-    }
+    connection: NodeConnection<InputConnection>,
 }
 
 impl PartialEq for MidiInputSettings {
@@ -128,9 +110,7 @@ impl PartialEq for MidiInputSettings {
 
 impl Drop for MidiInputSettings {
     fn drop(&mut self) {
-        let connection = std::mem::replace(&mut *self.connection.lock(), NodeConnection::Removed);
-        // It waits for a message that is being received, so no lock is held.
-        drop(connection);
+        drop(self.connection.remove());
     }
 }
 
@@ -148,9 +128,9 @@ fn plan_node<Id>(
         notes: Vec::new(),
         lost: Losses::default(),
     }));
-    let connection = Arc::clone(&settings.connection);
+    let connection = settings.connection.clone();
     let controls = MidiInputControls {
-        connection: Arc::clone(&connection),
+        connection: connection.clone(),
         receiver: Arc::clone(&receiver),
     };
     let built = BuiltNode::new(inlet, controls);
@@ -161,23 +141,14 @@ fn plan_node<Id>(
     Ok(PlannedNode::New(built.when_accepted(move || {
         let new_connection =
             ports.connect_input(config, move |event| receiver.lock().receive(event));
-        let new_connection = NodeConnection::Connected(new_connection);
-        let mut connection = connection.lock();
-        // Another thread can have removed the node in the meantime.
-        let unused = if matches!(*connection, NodeConnection::Removed) {
-            new_connection
-        } else {
-            std::mem::replace(&mut *connection, new_connection)
-        };
-        drop(connection);
-        drop(unused);
+        connection.set(&Arc::new(new_connection));
     })))
 }
 
 /// The controls of a [`midi_input`]. It has no parameters, and says how the devices are.
 #[derive(Clone)]
 pub struct MidiInputControls {
-    connection: SharedConnection,
+    connection: NodeConnection<InputConnection>,
     receiver: Arc<Mutex<MessageReceiver>>,
 }
 
@@ -185,8 +156,10 @@ impl MidiInputControls {
     /// Returns the ports that the node listens to now.
     #[must_use]
     pub fn open_ports(&self) -> Vec<Port> {
-        let connection = self.connection.lock();
-        let ports = connection.get().map(InputConnection::open_ports);
+        let ports = self
+            .connection
+            .get()
+            .map(|connection| connection.open_ports());
         ports.unwrap_or_default()
     }
 
@@ -194,8 +167,10 @@ impl MidiInputControls {
     /// They are tried again.
     #[must_use]
     pub fn refused_ports(&self) -> Vec<(Port, Error)> {
-        let connection = self.connection.lock();
-        let ports = connection.get().map(InputConnection::refused_ports);
+        let ports = self
+            .connection
+            .get()
+            .map(|connection| connection.refused_ports());
         ports.unwrap_or_default()
     }
 
@@ -204,7 +179,7 @@ impl MidiInputControls {
     /// After a failure, open new [`MidiPorts`](crate::MidiPorts) and patch the node with them.
     #[must_use]
     pub fn error(&self) -> Option<Error> {
-        self.connection.lock().get()?.error()
+        self.connection.get()?.error()
     }
 
     /// Returns how many messages were lost, because too many came or the session had no sound card,

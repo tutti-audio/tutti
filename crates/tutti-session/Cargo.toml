@@ -19,9 +19,9 @@ workspace = true
 cpal = ["dep:tutti-cpal"]
 # Writing a song to a file: `Offline::export`.
 export = ["dep:tutti-export"]
-# MIDI keyboards and controllers: `midi_input`. On Linux it needs the ALSA headers. In a web page it
+# MIDI devices: `midi_input` and `midi_output`. On Linux it needs the ALSA headers. In a web page it
 # adds nothing.
-midi = ["dep:tutti-midi-connection", "dep:tutti-midi-effects"]
+midi = ["dep:tutti-midi-connection", "dep:tutti-midi-effects", "dep:tutti-rt-notify"]
 # The sound systems of Linux desktops, which come before ALSA where they run. PipeWire needs its
 # headers and libclang to build, beside those of ALSA (`libpipewire-0.3-dev`, `libclang-dev`).
 pipewire = ["cpal", "tutti-cpal/pipewire"]
@@ -88,6 +88,8 @@ thiserror = { workspace = true }
 tutti-midi-connection = { workspace = true, optional = true }
 # `SentNotes`, which ends the notes of a device that is gone.
 tutti-midi-effects = { workspace = true, optional = true }
+# Wakes the thread that sends to MIDI devices, from the audio thread.
+tutti-rt-notify = { workspace = true, optional = true }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 # The timer of a web page.
