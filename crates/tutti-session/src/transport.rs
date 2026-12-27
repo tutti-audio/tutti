@@ -1,15 +1,17 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
 use tutti_audio_device::OutputClock;
+use tutti_audio_device::web_time::Instant;
 use tutti_graph::{RenderConfig, Samples};
 use tutti_nodes_control::{TransportPublisher, TransportSource};
 use tutti_rt_lock::Mutex;
 use tutti_timeline::tutti_music::MeterMap;
 use tutti_timeline::tutti_tempo::TempoMap;
-use tutti_timeline::tutti_units::{Beat, Bpm, Frame};
+use tutti_timeline::tutti_units::{Beat, Bpm, Frame, SampleRate, SampleSpan, Seconds};
 use tutti_timeline::{
     At, Command, CommandError, CommandId, CommandResult, LoopRegion, Machine, Position, StopMode,
     Transport,
@@ -28,10 +30,10 @@ use crate::recording::ActiveRecording;
 /// play that still waits, the play never happens, and ends as [`ChangeResult::Replaced`]. A command
 /// for a beat that is never reached waits for ever.
 ///
-/// While no sound card plays, the song stands still: commands end as [`ChangeResult::NotHeard`],
-/// and take effect all the same. Until a card plays, those that wait for a frame still count as
-/// waiting. An [offline](crate::Offline) session stands still between two calls that render, and
-/// its commands wait for the next one.
+/// While no sound card plays, or a web page waits for the user to click, the song stands still:
+/// commands end as [`ChangeResult::NotHeard`], and take effect all the same. Until a card plays,
+/// those that wait for a frame still count as waiting. An [offline](crate::Offline) session stands
+/// still between two calls that render, and its commands wait for the next one.
 ///
 /// [`At::NextBlock`] is the first frame that no node has rendered. Behind a node with latency,
 /// nodes render ahead of what is heard, so it is heard that much later. Patch first, and play then:
@@ -217,10 +219,13 @@ impl TransportControls {
         self.0.command(Command::Meter { map, at })
     }
 
-    /// Returns the position in the song of the next frame that is heard: the beat, the bar, the
-    /// tempo, and whether it plays.
+    /// Returns where the song is in what is heard now: the beat, the bar, the tempo, and whether it
+    /// plays.
     ///
-    /// It is cheap enough to read for every frame of a user interface.
+    /// Sound takes some time from the program to the ear. While a device plays that tells its
+    /// delay, a command shows here only once it is heard. When a device is lost, the song stands at
+    /// the place where the next one goes on, and commands show at once. It is cheap enough to read
+    /// for every frame of a user interface.
     ///
     /// # Examples
     ///
@@ -243,7 +248,7 @@ impl TransportControls {
     pub fn position(&self) -> Position {
         let mut state = self.0.state.lock();
         state.update_from_clock();
-        state.transport.position_at(state.rendered)
+        state.heard_position()
     }
 
     /// Returns what a node takes that follows the transport, such as a metronome or a clip.
@@ -271,28 +276,43 @@ pub(crate) struct SessionTransport {
 
 struct TransportState {
     transport: TransportPublisher,
-    /// The first frame that is not rendered yet: the next one heard.
+    /// The first frame that is not rendered yet.
     rendered: Frame,
+    /// The frame that is heard. What is rendered from there on is still on its way to the ear.
+    heard: Frame,
+    /// How much sound was on its way to the ear when the device was last looked at. It is lost with
+    /// the device.
+    output_delay: Samples,
+    /// The transports of the frames up to `followed` that are not heard yet. `transport` has
+    /// forgotten them.
+    unheard_transports: VecDeque<(Range<Frame>, Transport)>,
     /// The first frame at which a command that is given now can take effect.
     earliest_frame: Frame,
     waiting_commands: BTreeMap<CommandId, PendingChange>,
-    /// The commands that took effect on a frame that may not be rendered yet.
-    reached_commands: Vec<(Frame, PendingChange)>,
-    /// Tells what the device has rendered by now, if the session plays on one. The driver knows it
-    /// only from time to time.
+    /// The changes that took effect, each until the sound before its frame is heard. That sound has
+    /// the change at its end.
+    reached_changes: Vec<(Frame, PendingChange)>,
+    /// Tells what the device has rendered and what is heard by now, if the session plays on one.
+    /// The driver knows it only from time to time.
     output_clock: Option<OutputClock>,
     recordings: Vec<Arc<ActiveRecording>>,
-    /// The recordings know the beats of the frames before this one.
+    /// The recordings know the beats of the frames before this one, and `unheard_transports` has
+    /// their transports.
     followed: Frame,
     is_closed: bool,
 }
 
 impl TransportState {
-    /// Tells the recordings which beats play up to frame `end`. Commands take effect from there on
-    /// only, so what is before it does not change any more.
-    fn follow_recordings(&mut self, end: Frame) {
+    /// Remembers which beats play up to frame `end`, and tells the recordings. Commands take effect
+    /// from there on only, so what is before it does not change any more.
+    fn follow(&mut self, end: Frame) {
         let frames = self.followed..end;
         self.followed = end.max(self.followed);
+        for (span, transport) in self.transport.transport().spans(frames.clone()) {
+            self.unheard_transports.push_back((span, transport.clone()));
+        }
+        let heard = self.heard;
+        self.unheard_transports.retain(|(span, _)| span.end > heard);
         self.recordings.retain(|recording| !recording.is_finished());
         for recording in &self.recordings {
             recording.follow(self.transport.transport(), frames.clone());
@@ -306,7 +326,7 @@ impl TransportState {
         rendered: Frame,
         earliest_frame: Frame,
     ) -> Vec<(PendingChange, ChangeResult)> {
-        self.follow_recordings(rendered);
+        self.follow(rendered);
         self.rendered = rendered;
         self.earliest_frame = earliest_frame;
         self.transport.advance(rendered);
@@ -316,22 +336,53 @@ impl TransportState {
                 continue;
             };
             match command.result {
-                CommandResult::Applied { frame } => self.reached_commands.push((frame, change)),
+                CommandResult::Applied { frame } => {
+                    let end = frame + Samples::new(1);
+                    self.reached_changes.push((end, change));
+                }
                 CommandResult::Cancelled => finished.push((change, ChangeResult::Replaced)),
             }
         }
+        let heard_frame = self.heard;
         let heard = self
-            .reached_commands
-            .extract_if(.., |(frame, _)| *frame < rendered);
+            .reached_changes
+            .extract_if(.., |(end, _)| *end <= heard_frame);
         finished.extend(heard.map(|(_, change)| (change, ChangeResult::Applied)));
         finished
     }
 
     fn update_from_clock(&mut self) {
         if let Some(clock) = &self.output_clock {
+            let clock_heard = clock.heard();
             self.rendered = clock.rendered();
+            // Without a device, the clock counts all that is rendered as heard. The status comes
+            // after `heard`, so that a device that is lost in between is noticed.
+            let heard = if let Some(status) = clock.status() {
+                let end = status.heard_at(status.rendered);
+                let delay = end.map(|end| end.saturating_duration_since(Instant::now()));
+                let sample_rate = self.transport.transport().sample_rate();
+                self.output_delay = to_samples(delay.unwrap_or_default(), sample_rate);
+                clock_heard
+            } else {
+                // `rendered - output_delay`, or zero.
+                Frame::ZERO + samples_since(Frame::ZERO + self.output_delay, self.rendered)
+            };
+            // The clock goes back a little when the device has paused, but a song does not.
+            self.heard = heard.max(self.heard);
             // `transport` adds the latency of the graph.
             self.earliest_frame = clock.earliest_frame(Samples::ZERO);
+        }
+    }
+
+    fn heard_position(&self) -> Position {
+        let heard = self.heard;
+        let unheard = self
+            .unheard_transports
+            .iter()
+            .find(|(span, _)| span.contains(&heard));
+        match unheard {
+            Some((_, transport)) => transport.position_at(heard),
+            None => self.transport.position_at(heard),
         }
     }
 }
@@ -351,9 +402,12 @@ impl SessionTransport {
             state: Mutex::new(TransportState {
                 transport,
                 rendered: Frame::ZERO,
+                heard: Frame::ZERO,
+                output_delay: Samples::ZERO,
+                unheard_transports: VecDeque::new(),
                 earliest_frame: Frame::ZERO,
                 waiting_commands: BTreeMap::new(),
-                reached_commands: Vec::new(),
+                reached_changes: Vec::new(),
                 output_clock: None,
                 recordings: Vec::new(),
                 followed: Frame::ZERO,
@@ -383,13 +437,17 @@ impl SessionTransport {
         self.state.lock().output_clock = Some(clock);
     }
 
-    /// Returns how long it takes until the next command takes effect.
-    pub(crate) fn time_to_next_command(&self) -> Option<Duration> {
+    /// Returns how long it takes until the next command takes effect, or until the next change is
+    /// heard.
+    pub(crate) fn time_to_next_change(&self) -> Option<Duration> {
         let state = self.state.lock();
-        let deadline = state.transport.deadline()?;
+        let deadline = state.transport.deadline();
+        let to_command = deadline.map(|deadline| samples_since(state.rendered, deadline));
+        let reached = state.reached_changes.iter().map(|(frame, _)| *frame).min();
+        let to_heard = reached.map(|frame| samples_since(state.heard, frame));
+        let frames = to_command.into_iter().chain(to_heard).min()?;
         let sample_rate = state.transport.transport().sample_rate();
-        let time = samples_since(state.rendered, deadline).to_seconds(sample_rate);
-        Duration::try_from_secs_f64(time.get()).ok()
+        Duration::try_from_secs_f64(frames.to_seconds(sample_rate).get()).ok()
     }
 
     /// Sets how far a node may be ahead of what is heard.
@@ -404,8 +462,16 @@ impl SessionTransport {
         state.transport.set_latency(latency);
     }
 
-    /// Completes the commands that took effect on what the device has rendered by now.
-    pub(crate) fn complete_applied(&self) {
+    /// Completes `change`, which the renderer has made by now, when what it renders next is heard.
+    pub(crate) fn complete_when_heard(&self, change: PendingChange) {
+        let mut state = self.state.lock();
+        state.update_from_clock();
+        let rendered = state.rendered;
+        state.reached_changes.push((rendered, change));
+    }
+
+    /// Completes the changes that are heard by now.
+    pub(crate) fn complete_heard(&self) {
         let mut state = self.state.lock();
         state.update_from_clock();
         let (rendered, earliest_frame) = (state.rendered, state.earliest_frame);
@@ -413,9 +479,14 @@ impl SessionTransport {
         self.advance(rendered, earliest_frame);
     }
 
-    /// Says that the frames before `rendered` are heard, and that a command given now can take
-    /// effect from `earliest_frame` on. Completes the commands that took effect.
-    pub(crate) fn advance(&self, rendered: Frame, earliest_frame: Frame) {
+    /// Says that all frames before `rendered` are heard, and that a command given now can take
+    /// effect from `earliest_frame` on. Completes the changes that took effect.
+    pub(crate) fn advance_heard(&self, rendered: Frame, earliest_frame: Frame) {
+        self.state.lock().heard = rendered;
+        self.advance(rendered, earliest_frame);
+    }
+
+    fn advance(&self, rendered: Frame, earliest_frame: Frame) {
         let mut state = self.state.lock();
         let finished = state.advance(rendered, earliest_frame);
         let recordings = state.recordings.clone();
@@ -429,24 +500,33 @@ impl SessionTransport {
         }
     }
 
-    /// Completes every command, because no device plays. Those for later frames take effect all the
-    /// same when one does.
-    pub(crate) fn complete_all_as_not_heard(&self) {
+    /// Goes on after the sound that was on its way to the ear when the device was lost. A command
+    /// that is given now shows in the position, though no device plays it.
+    pub(crate) fn skip_lost_sound(&self) {
         let mut state = self.state.lock();
+        state.output_delay = Samples::ZERO;
         state.update_from_clock();
-        let rendered = state.rendered;
-        let mut finished = state.advance(rendered, rendered);
-        let reached = std::mem::take(&mut state.reached_commands).into_iter();
-        let waiting = std::mem::take(&mut state.waiting_commands).into_values();
-        let unheard = reached.map(|(_, change)| change).chain(waiting);
-        finished.extend(unheard.map(|change| (change, ChangeResult::NotHeard)));
-        let recordings = state.recordings.clone();
-        drop(state);
-        for recording in recordings {
-            recording.wake_if_ready();
-        }
-        for (change, result) in finished {
-            change.finish(Ok(result));
+    }
+
+    /// Completes the changes that are not heard yet and that `is_over` returns `true` for. Those
+    /// for later frames take effect all the same when a device plays.
+    pub(crate) fn complete_as_not_heard(
+        &self,
+        mut is_over: impl FnMut(&mut PendingChange) -> bool,
+    ) {
+        let mut state_guard = self.state.lock();
+        let state = &mut *state_guard;
+        let reached = state
+            .reached_changes
+            .extract_if(.., |(_, change)| is_over(change));
+        let mut changes: Vec<_> = reached.map(|(_, change)| change).collect();
+        let waiting = state
+            .waiting_commands
+            .extract_if(.., |_, change| is_over(change));
+        changes.extend(waiting.map(|(_, change)| change));
+        drop(state_guard);
+        for change in changes {
+            change.finish(Ok(ChangeResult::NotHeard));
         }
     }
 
@@ -456,11 +536,11 @@ impl SessionTransport {
         state.is_closed = true;
         state.update_from_clock();
         let rendered = state.rendered;
-        state.follow_recordings(rendered);
+        state.follow(rendered);
         let recordings = std::mem::take(&mut state.recordings);
         let changes = (
             std::mem::take(&mut state.waiting_commands),
-            std::mem::take(&mut state.reached_commands),
+            std::mem::take(&mut state.reached_changes),
         );
         drop(state);
         drop(changes);
@@ -478,10 +558,16 @@ impl SessionTransport {
             // It must not start on a beat that was played before.
             state.update_from_clock();
             let rendered = state.rendered;
-            state.follow_recordings(rendered);
+            state.follow(rendered);
             state.recordings.push(recording);
         }
     }
+}
+
+/// Returns the whole frames in `time`.
+fn to_samples(time: Duration, sample_rate: SampleRate) -> Samples {
+    let span = SampleSpan::from_seconds(Seconds::new(time.as_secs_f64()), sample_rate);
+    span.map_or(Samples::ZERO, SampleSpan::to_samples_floor)
 }
 
 /// Returns how many frames `frame` is after `earlier`, or zero if it is before.

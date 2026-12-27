@@ -526,21 +526,19 @@ impl<Id> SessionState<Id> {
         graph_state.waiting_change.is_some() || graph_state.sent_change.is_some()
     }
 
-    /// Completes the changes that the device plays by now.
-    pub(crate) fn complete_applied(&self) {
-        let applied_change = self.take_applied_change();
-        self.transport.complete_applied();
-        // A change that ends can run code of the app, which may call the session.
-        if let Some(change) = applied_change {
-            change.finish(Ok(ChangeResult::Applied));
+    /// Completes the changes that are heard by now.
+    pub(crate) fn complete_heard(&self) {
+        if let Some(change) = self.take_applied_change() {
+            self.transport.complete_when_heard(change);
         }
+        self.transport.complete_heard();
     }
 
-    /// Completes the changes that are heard in the frames before `rendered`. A command that is
-    /// given now can take effect from `earliest_frame` on.
+    /// Completes the changes that are in the frames before `rendered`, which are all heard. A
+    /// command that is given now can take effect from `earliest_frame` on.
     pub(crate) fn complete_rendered(&self, rendered: Frame, earliest_frame: Frame) {
         let applied_change = self.take_applied_change();
-        self.transport.advance(rendered, earliest_frame);
+        self.transport.advance_heard(rendered, earliest_frame);
         // A change that ends can run code of the app, which may call the session.
         if let Some(change) = applied_change {
             change.finish(Ok(ChangeResult::Applied));
@@ -569,21 +567,23 @@ impl<Id> SessionState<Id> {
         }
     }
 
-    /// Completes all changes, because no device plays. They are made all the same, and heard when
-    /// one does.
-    pub(crate) fn complete_all_as_not_heard(&self) {
-        let applied_change = self.take_applied_change();
-        let graph_state = self.graph_state.lock();
-        let sent = graph_state.sent_change.iter().map(|(_, change)| change);
-        let changes: Vec<_> = sent.chain(&graph_state.waiting_change).cloned().collect();
-        drop(graph_state);
-        if let Some(change) = applied_change {
-            change.finish(Ok(ChangeResult::Applied));
-        }
+    /// Completes the changes that are not heard yet and that `is_over` returns `true` for. They are
+    /// made all the same, and heard when a device plays.
+    pub(crate) fn complete_as_not_heard(
+        &self,
+        mut is_over: impl FnMut(&mut PendingChange) -> bool,
+    ) {
+        let mut graph_state_guard = self.graph_state.lock();
+        let graph_state = &mut *graph_state_guard;
+        let sent = graph_state.sent_change.iter_mut().map(|(_, change)| change);
+        let changes = sent.chain(&mut graph_state.waiting_change);
+        let changes = changes.filter_map(|change| is_over(change).then(|| change.clone()));
+        let changes: Vec<_> = changes.collect();
+        drop(graph_state_guard);
         for change in changes {
             change.finish(Ok(ChangeResult::NotHeard));
         }
-        self.transport.complete_all_as_not_heard();
+        self.transport.complete_as_not_heard(is_over);
     }
 
     /// Frees what the renderer no longer uses.

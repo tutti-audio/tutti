@@ -207,13 +207,17 @@ fn a_page_waits_for_a_click_and_then_plays_the_patch() {
     test.run(Duration::from_secs(5));
     assert_eq!(describe_events(&test.take_events()), ["waiting speakers"]);
     // A patch and a command are pending, and still it is not polled all the time.
-    test.session().transport().play(At::NextBlock).unwrap();
+    let playing = test.session().transport().play(At::NextBlock).unwrap();
     assert_eq!(test.poll(), Some(Duration::from_millis(50)));
     assert!(matches!(
         test.session().output_state(),
         OutputState::WaitingForUser { device, .. } if device.name == "speakers"
     ));
-    assert!(!applied.is_finished());
+    test.run(SECOND);
+    // An app that waits for them before it asks for the click goes on.
+    for change in [applied, playing] {
+        assert_eq!(finished_result(change).unwrap(), ChangeResult::NotHeard);
+    }
 
     speakers.wait_for_user(false);
     test.poll();
@@ -223,8 +227,55 @@ fn a_page_waits_for_a_click_and_then_plays_the_patch() {
         OutputState::Running { .. }
     ));
     assert_eq!(last_frame(&speakers), [2.0; 2]);
+    // The command took effect too.
+    speakers.render(4_800);
+    let position = test.session().transport().position();
+    assert_eq!(position.state, PlayState::Playing);
+    let applied = test.play(3.0);
+    test.poll();
+    speakers.render(480);
     test.poll();
     assert_eq!(finished_result(applied).unwrap(), ChangeResult::Applied);
+}
+
+/// The browser needs a moment, for each device that is opened and after the click.
+#[test]
+fn a_page_that_waits_for_a_moment_ends_no_change() {
+    let speakers = device("speakers");
+    let mut test = TestSession::new(&[&speakers]);
+    test.start();
+    speakers.render(480);
+    let transport = test.session().transport();
+    let later = transport.play(At::Frame(Frame::new(10_000_000))).unwrap();
+    // The second time, the change has waited once already.
+    for level in [2.0, 3.0] {
+        test.run(SECOND);
+        speakers.wait_for_user(true);
+        test.session().reopen_output();
+        // The last device fades out.
+        test.run(Duration::from_millis(100));
+        let applied = test.play(level);
+        test.run(Duration::from_millis(300));
+        assert!(matches!(
+            test.session().output_state(),
+            OutputState::WaitingForUser { .. }
+        ));
+        assert!(!applied.is_finished() && !later.is_finished());
+        speakers.wait_for_user(false);
+        test.run(Duration::from_millis(100));
+        assert_eq!(finished_result(applied).unwrap(), ChangeResult::Applied);
+    }
+
+    speakers.wait_for_user(true);
+    test.session().reopen_output();
+    test.run(5 * SECOND);
+    // The function that handles the click polls too, before the browser plays.
+    let clicked = test.play(4.0);
+    test.poll();
+    assert!(!clicked.is_finished());
+    speakers.wait_for_user(false);
+    test.run(Duration::from_millis(100));
+    assert_eq!(finished_result(clicked).unwrap(), ChangeResult::Applied);
 }
 
 /// The driver polls only now and then, so a command and the position look at the device themselves.
@@ -247,6 +298,81 @@ fn the_transport_follows_the_device_between_two_polls() {
     assert!(!playing.is_finished());
     test.poll();
     assert_eq!(finished_result(playing).unwrap(), ChangeResult::Applied);
+}
+
+/// A change is finished when it is heard, and not before. The position is the one that is heard, so
+/// both agree.
+#[test]
+fn a_change_is_finished_when_it_is_heard() {
+    let speakers = device("speakers").with_latency(SECOND);
+    let mut test = TestSession::new(&[&speakers]);
+    test.start();
+    let patched = test.play(2.0);
+    let transport = test.session().transport();
+    let playing = transport.play(At::NextBlock).unwrap();
+    // The block with both is rendered, and heard a second later.
+    test.poll();
+    speakers.render(480);
+    test.poll();
+    speakers.render(4_800);
+    test.poll();
+    assert_eq!(last_frame(&speakers), [2.0; 2]);
+    speakers.advance(SECOND / 2);
+    let next = test.poll().unwrap();
+    // Not all the time, and not only when it is idle.
+    let next = next.as_millis();
+    assert!((5..20).contains(&next), "it looks again in {next} ms");
+    assert!(!patched.is_finished() && !playing.is_finished());
+    assert_eq!(transport.position().state, PlayState::Stopped);
+
+    speakers.advance(SECOND);
+    test.poll();
+    assert_eq!(finished_result(patched).unwrap(), ChangeResult::Applied);
+    assert_eq!(finished_result(playing).unwrap(), ChangeResult::Applied);
+    assert_eq!(transport.position().state, PlayState::Playing);
+}
+
+/// A second of the song is on its way to the ear, with a jump, a stop and a new start in it.
+#[test]
+fn the_position_is_the_one_that_is_heard() {
+    // Real time passes between two readings, but not as much as this.
+    let assert_beat = |transport: &TransportControls, beat: f64| {
+        let heard = transport.position().beat.get();
+        assert!((beat..beat + 0.1).contains(&heard), "{heard} at {beat}");
+    };
+    let speakers = device("speakers").with_latency(SECOND);
+    let mut test = TestSession::new(&[&speakers]);
+    test.start();
+    let transport = test.session().transport();
+    speakers.render(4_800);
+    // A beat is half a second.
+    let play = Frame::new(24_000);
+    transport.play(At::Frame(play)).unwrap();
+    transport
+        .seek(Beat::new(100.0), At::Frame(Frame::new(36_000)))
+        .unwrap();
+    let stop = At::Frame(Frame::new(48_000));
+    transport.stop(StopMode::Pause, stop).unwrap();
+    transport.play(At::Frame(Frame::new(60_000))).unwrap();
+    for _ in 0..15 {
+        test.poll();
+        speakers.render(4_800);
+    }
+    test.poll();
+    // The clock is at 76,800 frames, so frame 28,800 is heard.
+    assert_beat(&transport, 0.2);
+    speakers.advance(SECOND / 5);
+    test.poll();
+    assert_beat(&transport, 100.1);
+    speakers.advance(SECOND / 5);
+    assert_beat(&transport, 100.5);
+    assert_eq!(transport.position().state, PlayState::Stopped);
+    speakers.advance(SECOND / 5);
+    test.poll();
+    assert_eq!(transport.position().state, PlayState::Stopped);
+    speakers.advance(SECOND / 10);
+    assert_eq!(transport.position().state, PlayState::Playing);
+    assert_beat(&transport, 100.5 + 0.1);
 }
 
 #[test]
@@ -390,6 +516,67 @@ fn changes_that_a_lost_device_played_were_heard() {
     test.poll();
     assert_eq!(finished_result(applied).unwrap(), ChangeResult::Applied);
     assert_eq!(finished_result(playing).unwrap(), ChangeResult::Applied);
+}
+
+/// The device has taken the changes, and is unplugged before they are heard.
+#[test]
+fn changes_on_their_way_to_the_ear_are_lost_with_the_device() {
+    for is_polled_before in [false, true] {
+        let speakers = device("speakers").with_latency(SECOND);
+        let mut test = TestSession::new(&[&speakers]);
+        test.start();
+        speakers.render(4_800);
+        test.poll();
+        let applied = test.play(2.0);
+        let transport = test.session().transport();
+        let playing = transport.play(At::NextBlock).unwrap();
+        test.poll();
+        speakers.render(4_800);
+        assert_eq!(last_frame(&speakers), [2.0; 2]);
+        if is_polled_before {
+            test.poll();
+        }
+        test.set_devices(&[]);
+        speakers.unplug();
+        // The song does not jump over the sound that nobody hears.
+        assert_eq!(transport.position().beat, Beat::ZERO);
+        test.poll();
+        for change in [applied, playing] {
+            assert_eq!(finished_result(change).unwrap(), ChangeResult::NotHeard);
+        }
+        // It stands where the next device goes on, and what the user does shows.
+        let position = transport.position();
+        assert_eq!(position.state, PlayState::Playing);
+        assert!(position.beat > Beat::ZERO);
+        transport.seek(Beat::new(100.0), At::NextBlock).unwrap();
+        transport.stop(StopMode::Pause, At::NextBlock).unwrap();
+        let position = transport.position();
+        assert_eq!(position.state, PlayState::Stopped);
+        assert_eq!(position.beat, Beat::new(100.0));
+    }
+}
+
+/// The user says that the sound takes longer than the device knows.
+#[test]
+fn the_position_does_not_go_back_when_the_delay_grows() {
+    let speakers = device("speakers");
+    let mut test = TestSession::new(&[&speakers]);
+    test.start();
+    let transport = test.session().transport();
+    transport.play(At::NextBlock).unwrap();
+    test.poll();
+    speakers.render(24_000);
+    speakers.render(24_000);
+    let before = transport.position().beat;
+    assert!(before > Beat::new(1.0));
+    let config = OutputConfig::default().latency_offset(Seconds::new(0.5));
+    test.session().set_output(config);
+    test.poll();
+    speakers.render(4_800);
+    let after = transport.position().beat;
+    assert!(after >= before, "{after:?} after {before:?}");
+    // It waits for the sound, and does not go on from where it was.
+    assert!(after < Beat::new(before.get() + 0.1), "{after:?}");
 }
 
 /// What waits is heard on the next device, so it does not end in between.
@@ -667,9 +854,9 @@ fn a_device_without_the_rate_of_the_session_plays_the_same() {
             .iter()
             .all(|value| (value - 2.0).abs() < 1e-3)
     );
-    // Half a second is a beat, at whichever rate.
+    // Half a second is a beat, at whichever rate. The place that is heard is known to a frame.
     let beats = transport.position().beat.get() - start.get();
-    assert!((beats - 1.0).abs() < 1e-9, "{beats}");
+    assert!((beats - 1.0).abs() < 2.0 / 24_000.0, "{beats}");
 
     let exact = OutputConfig::default().exact_sample_rate();
     test.session().set_output(exact.clone());

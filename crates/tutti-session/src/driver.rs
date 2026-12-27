@@ -18,6 +18,8 @@ use crate::session::SessionState;
 const CHANGE_INTERVAL: Duration = Duration::from_millis(2);
 /// Between two looks while nothing is on its way, to free what is no longer used.
 const IDLE_INTERVAL: Duration = Duration::from_millis(50);
+/// How long a change waits for the user to click on a web page.
+const WAITING_CHANGE_LIMIT: Duration = Duration::from_millis(500);
 
 /// Keeps a session running: it opens the sound card, sends the changes to the audio thread and
 /// goes on with another device when one is lost.
@@ -58,6 +60,8 @@ pub struct Driver<Id> {
     /// What the connection was last told. The function that finds the devices reads it too, and
     /// must not see a newer one before that.
     config: Arc<Mutex<OutputConfig>>,
+    /// Since when a web page waits for the user to click.
+    waiting_since: Option<Instant>,
     inputs: InputConnections<Id>,
     max_block: Samples,
     session_state: Arc<SessionState<Id>>,
@@ -81,6 +85,7 @@ impl<Id: NodeId> Driver<Id> {
             connection,
             inputs: InputConnections::new(input_devices, max_block),
             config,
+            waiting_since: None,
             max_block,
             session_state,
         }
@@ -147,13 +152,26 @@ impl<Id: NodeId> Driver<Id> {
         if matches!(state, OutputState::Ended { .. }) {
             return None;
         }
+        self.waiting_since = match state {
+            OutputState::WaitingForUser { .. } => self.waiting_since.or(Some(now)),
+            _ => None,
+        };
         if self.connection.device().is_some() {
-            self.session_state.complete_applied();
+            self.session_state.complete_heard();
+            if let Some(since) = self.waiting_since {
+                // An app may wait for a change before it shows what the user has to click on. But a
+                // page also waits for a moment when it opens a device, and after the click.
+                self.session_state.complete_as_not_heard(|change| {
+                    change.has_waited(since, now, WAITING_CHANGE_LIMIT)
+                });
+            }
             // A device that was opened now starts at the next poll, and so has the change from its
             // first frame on.
             self.session_state.send_change();
         } else if matches!(state, OutputState::Lost { .. }) {
-            self.session_state.complete_all_as_not_heard();
+            self.session_state.complete_heard();
+            self.session_state.complete_as_not_heard(|_| true);
+            self.session_state.transport().skip_lost_sound();
         } else {
             // The last one was closed for another one, which can take long to open.
             self.session_state.output.set_state(OutputState::Opening);
@@ -278,8 +296,8 @@ impl<Id: NodeId> Driver<Id> {
         if self.session_state.is_changing() {
             return CHANGE_INTERVAL;
         }
-        let time_to_command = self.session_state.transport().time_to_next_command();
-        time_to_command.map_or(IDLE_INTERVAL, |time| {
+        let time_to_change = self.session_state.transport().time_to_next_change();
+        time_to_change.map_or(IDLE_INTERVAL, |time| {
             time.clamp(CHANGE_INTERVAL, IDLE_INTERVAL)
         })
     }

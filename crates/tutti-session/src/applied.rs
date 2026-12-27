@@ -3,7 +3,9 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
+use tutti_audio_device::web_time::Instant;
 use tutti_graph::CommitError;
 
 use crate::completion::Completion;
@@ -53,7 +55,11 @@ pub struct Applied(Arc<Completion<AppliedResult>>);
 impl Applied {
     pub(crate) fn new() -> (PendingChange, Self) {
         let completion = Arc::new(Completion::new());
-        (PendingChange(Arc::clone(&completion)), Self(completion))
+        let change = PendingChange {
+            completion: Arc::clone(&completion),
+            waiting_since: None,
+        };
+        (change, Self(completion))
     }
 
     /// Returns whether the change has ended, so that [`wait`](Self::wait) returns at once.
@@ -109,8 +115,9 @@ pub enum ChangeResult {
     /// A newer change took its place before it was heard. This is normal while a user drags
     /// something.
     Replaced,
-    /// No sound card plays, or it was lost before it played this. The change is made all the same,
-    /// and is heard when one plays, unless a newer one takes its place.
+    /// No sound card plays, or it was lost before this was heard, or a web page has waited half a
+    /// second for the user to click. The change is made all the same, and is heard when there is
+    /// sound, unless a newer one takes its place.
     NotHeard,
 }
 
@@ -132,16 +139,34 @@ pub enum ApplyError {
 /// A clone is the same change, and the first one that finishes counts. If one is dropped before,
 /// the change finishes with [`ApplyError::Closed`].
 #[derive(Clone)]
-pub(crate) struct PendingChange(Arc<Completion<AppliedResult>>);
+pub(crate) struct PendingChange {
+    completion: Arc<Completion<AppliedResult>>,
+    /// When the driver first saw that it waits for the user to click on the page.
+    waiting_since: Option<Instant>,
+}
 
 impl PendingChange {
     pub(crate) fn finish(self, result: AppliedResult) {
-        self.0.complete(result);
+        self.completion.complete(result);
+    }
+
+    /// Returns whether it has waited for the user for as long as `limit`, in a page that waits
+    /// since `page_waiting_since`.
+    pub(crate) fn has_waited(
+        &mut self,
+        page_waiting_since: Instant,
+        now: Instant,
+        limit: Duration,
+    ) -> bool {
+        // The page may have waited before, and played in between.
+        let earlier = self.waiting_since.filter(|at| *at >= page_waiting_since);
+        let since = *self.waiting_since.insert(earlier.unwrap_or(now));
+        now.saturating_duration_since(since) >= limit
     }
 }
 
 impl Drop for PendingChange {
     fn drop(&mut self) {
-        self.0.complete(Err(ApplyError::Closed));
+        self.completion.complete(Err(ApplyError::Closed));
     }
 }
