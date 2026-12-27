@@ -61,8 +61,8 @@ pub(crate) struct NodeContext<Id> {
     pub(crate) config: RenderConfig,
     pub(crate) transport: Arc<SessionTransport>,
     pub(crate) stream_queue: Arc<StreamQueue>,
-    /// The number of the next clip that keeps its pitch, which decides when in a round of blocks it
-    /// does its work.
+    /// The number of the next clip that keeps its pitch. Clips with different numbers do their work
+    /// in different blocks, where blocks are short.
     pub(crate) next_stretched_clip: AtomicU32,
     pub(crate) event_sender: Arc<EventSender<Event<Id>>>,
 }

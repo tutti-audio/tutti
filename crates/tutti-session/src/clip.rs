@@ -191,9 +191,11 @@ impl ClipConfig {
 
     /// Adds the length, the gain, the fades and the map to `value`.
     fn with_settings<A>(&self, value: ClipValue<f32, A>) -> ClipValue<f32, A> {
-        let mut value = value
-            .with_gain(self.gain)
-            .with_interpolation(self.interpolation);
+        let mut value = value.with_gain(self.gain);
+        // One that keeps its pitch does not use it, but would start again for another one.
+        if self.pitch == ClipPitch::FollowsSpeed {
+            value = value.with_interpolation(self.interpolation);
+        }
         if let Some(length) = self.length {
             value = value.with_length(length);
         }
@@ -339,7 +341,8 @@ fn plan_clip<Id: NodeId>(
     }
 }
 
-/// Returns settings with which the clips do their work in different blocks.
+/// Returns settings that spread the work of the clips over different blocks, where blocks are
+/// short.
 fn next_vocoder_settings<Id>(context: &NodeContext<Id>) -> VocoderSettings {
     let number = context.next_stretched_clip.fetch_add(1, Ordering::Relaxed);
     VocoderSettings::new(HopOffset::spread(number))
@@ -394,13 +397,15 @@ pub enum ClipPitch {
     /// Faster is higher, and slower is lower, as with a tape.
     #[default]
     FollowsSpeed,
-    /// As high as it was recorded, at a quarter of the speed to four times the speed. The attacks
-    /// of drums and plucked notes stay sharp.
+    /// As high as it was recorded, from a quarter of the speed to four times the speed, or twice
+    /// the speed if the sound is [streamed](crate::Session::stream). The attacks of drums and
+    /// plucked notes stay sharp.
     ///
-    /// The clip computes ahead of what is heard, for about a tenth of a second. If it has to start
-    /// without that time, because the song jumps or a patch has just added it, it plays its first
-    /// 16 milliseconds at the speed of the recording. A stopped song has the time, and
-    /// [`ClipState::Ready`] says when it is over.
+    /// The clip computes ahead of what is heard, by about a tenth of a second at 48,000 frames a
+    /// second. If it has to start without that time, because the song jumps or a patch has just
+    /// added it, it plays at the speed of the recording for that moment. In a loop that is shorter,
+    /// it does so all the time. A stopped song has the time, and [`ClipState::Ready`] says when it
+    /// is over.
     ///
     /// It takes much more computing than the other one.
     Kept,
@@ -460,9 +465,9 @@ impl ClipControls {
 
     /// Returns whether the clip can play now, and if not, why.
     ///
-    /// If all clips of a stopped song are ready, it starts with all of them. After a patch or a
-    /// command to the transport a clip is not ready until a block has been rendered. One that is
-    /// [streamed](crate::Session::stream) or keeps its [pitch](ClipPitch::Kept) takes longer.
+    /// If all clips of a stopped song are ready, it starts with all of them. A clip that is new,
+    /// changed, or has to play from another place is not ready until a block is rendered. One that
+    /// is [streamed](crate::Session::stream) or keeps its [pitch](ClipPitch::Kept) takes longer.
     #[must_use]
     pub fn state(&self) -> ClipState {
         let status = self.stream.as_ref().map(|stream| stream.status.lock());
