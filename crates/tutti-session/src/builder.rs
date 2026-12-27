@@ -136,7 +136,7 @@ impl SessionBuilder {
             renderer,
             ..
         } = self.build_parts(RenderMode::Offline)?;
-        let offline = Offline::new(renderer, Arc::clone(&session_state));
+        let offline = Offline::new(renderer, Arc::clone(&session_state), self.speakers);
         Ok((Session::new(session_state), offline))
     }
 

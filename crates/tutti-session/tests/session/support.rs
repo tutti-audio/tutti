@@ -108,7 +108,7 @@ impl Processor<f32> for AddProcessor {
 }
 
 /// Delays the signal, and says so.
-pub(crate) struct Delay(usize);
+pub(crate) struct Delay(pub(crate) usize);
 
 struct DelayProcessor {
     port: (AudioInput, AudioOutput),

@@ -22,6 +22,16 @@ pub(crate) fn run_in_page<Id: NodeId>(mut driver: Driver<Id>) {
     });
 }
 
+/// Calls `job` between the other work of the page until it breaks.
+#[cfg(feature = "export")]
+pub(crate) fn run_job_in_page(mut job: crate::worker::Job) {
+    spawn_local(async move {
+        while job().is_continue() {
+            sleep(Duration::ZERO).await;
+        }
+    });
+}
+
 async fn sleep(time: Duration) {
     // A timer cuts off what is less than a millisecond, and would be early.
     let milliseconds = time.as_secs_f64() * 1000.0;

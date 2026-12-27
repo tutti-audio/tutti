@@ -44,6 +44,8 @@
 //!
 //! * `cpal`, on by default: playing on a sound card. On Linux it needs the ALSA headers
 //!   (`libasound2-dev` on Debian and Ubuntu).
+//! * `export`, on by default: writing a song to a WAV, AIFF, FLAC, Ogg Vorbis or MP3 file, with
+//!   `Offline::export`.
 //! * `nodes`, on by default: the module `nodes`.
 //! * `wav`, `aiff`, `flac`, `mp3`, `vorbis`, all on by default: reading these sound files, with the
 //!   sources in [`files`].

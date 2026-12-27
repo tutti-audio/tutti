@@ -152,6 +152,7 @@
 //! * `cpal`: the sound cards of the system, for `Session::start`. On Linux it needs the ALSA
 //!   headers. Without it, a session plays only on the devices that
 //!   [`SessionBuilder::output_devices`] gives.
+//! * `export`: writing a song to a file, with `Offline::export`.
 //! * `serde`: saving and loading of [`Values`], [`OutputConfig`] and [`InputConfig`], and of the
 //!   types of `tutti-audio-device`, `tutti-param` and `tutti-timeline`.
 //! * `pipewire`, `pulseaudio`: on Linux, a session plays through PipeWire or PulseAudio where it
@@ -172,6 +173,8 @@ mod completion;
 mod controls;
 mod driver;
 mod events;
+#[cfg(feature = "export")]
+mod export;
 mod feedback;
 mod input;
 mod key;
@@ -208,6 +211,8 @@ pub use clip::{ClipConfig, ClipControls, ClipPitch, ClipState, clip};
 pub use controls::{CurrentControls, NodeControls};
 pub use driver::Driver;
 pub use events::Events;
+#[cfg(feature = "export")]
+pub use export::{ExportConfig, ExportError, ExportTail};
 pub use feedback::{FeedbackConfig, feedback};
 pub use input::{InputConfig, InputControls, InputState, input};
 pub use key::{Key, NodeId};
@@ -225,6 +230,8 @@ pub use tutti_audio_device::{self, ConnectionError, DeviceId, OpenDevice, web_ti
 pub use tutti_buffers;
 #[cfg(feature = "cpal")]
 pub use tutti_cpal;
+#[cfg(feature = "export")]
+pub use tutti_export;
 pub use tutti_graph;
 pub use tutti_nodes_clip;
 pub use tutti_nodes_control::TransportSource;

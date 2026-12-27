@@ -703,6 +703,17 @@ impl<Id> SessionState<Id> {
         self.node_context.config.sample_rate()
     }
 
+    /// Returns the controls of each node in the last patch.
+    #[cfg(feature = "export")]
+    pub(crate) fn all_controls(
+        &self,
+    ) -> std::collections::BTreeMap<Id, Arc<dyn crate::controls::AnyControls>>
+    where
+        Id: NodeId,
+    {
+        self.controls.lock().current_controls().clone()
+    }
+
     pub(crate) fn transport(&self) -> &SessionTransport {
         &self.transport
     }

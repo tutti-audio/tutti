@@ -1,7 +1,8 @@
 use std::fmt;
+use std::ops::Range;
 use std::sync::Arc;
 
-use tutti_graph::{Frame, Planes, Renderer, Samples};
+use tutti_graph::{ChannelMap, Frame, Planes, Renderer, Samples};
 
 use crate::session::SessionState;
 use crate::streaming::StreamReader;
@@ -13,17 +14,24 @@ use crate::streaming::StreamReader;
 pub struct Offline<Id> {
     // Before `session_state`, which holds the graph: the graph waits for its threads when it is dropped,
     // and they end when the renderer is gone.
-    renderer: Renderer<f32>,
+    pub(crate) renderer: Renderer<f32>,
     stream_reader: StreamReader,
-    session_state: Arc<SessionState<Id>>,
+    pub(crate) session_state: Arc<SessionState<Id>>,
+    /// The channels of what it renders.
+    pub(crate) speakers: ChannelMap,
 }
 
 impl<Id> Offline<Id> {
-    pub(crate) fn new(renderer: Renderer<f32>, session_state: Arc<SessionState<Id>>) -> Self {
+    pub(crate) fn new(
+        renderer: Renderer<f32>,
+        session_state: Arc<SessionState<Id>>,
+        speakers: ChannelMap,
+    ) -> Self {
         Self {
             renderer,
             stream_reader: session_state.stream_reader(),
             session_state,
+            speakers,
         }
     }
 
@@ -68,15 +76,26 @@ impl<Id> Offline<Id> {
         let mut frames_left = frames;
         while !frames_left.is_zero() {
             let block_length = frames_left.min(max_block);
-            let frame = Frame::new(self.renderer.frames_rendered());
-            self.session_state
-                .complete_rendered(frame, frame + block_length);
-            self.session_state.send_change();
-            self.stream_reader.read_all();
+            self.start_block(block_length);
             self.renderer
                 .render(block_length, |_, _, planes| output(planes));
             frames_left = frames_left.saturating_sub(block_length);
         }
+        self.finish_blocks();
+    }
+
+    /// Prepares the session for the next block of `length` frames, and returns them.
+    pub(crate) fn start_block(&mut self, length: Samples) -> Range<Frame> {
+        let frame = Frame::new(self.renderer.frames_rendered());
+        let frames = frame..frame + length;
+        self.session_state
+            .complete_rendered(frames.start, frames.end);
+        self.session_state.send_change();
+        self.stream_reader.read_all();
+        frames
+    }
+
+    pub(crate) fn finish_blocks(&mut self) {
         let frame = Frame::new(self.renderer.frames_rendered());
         self.session_state.complete_rendered(frame, frame);
         self.session_state.free_unused();
@@ -94,6 +113,7 @@ impl<Id> Drop for Offline<Id> {
 impl<Id> fmt::Debug for Offline<Id> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Offline")
+            .field("speakers", &self.speakers)
             .field("frames_rendered", &self.renderer.frames_rendered())
             .finish_non_exhaustive()
     }

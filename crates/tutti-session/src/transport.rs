@@ -431,6 +431,29 @@ impl SessionTransport {
         state.rendered
     }
 
+    /// Returns the first frames in `frames`, which are the next to render, in which the song plays.
+    #[cfg(feature = "export")]
+    pub(crate) fn find_playing(&self, frames: Range<Frame>) -> Option<Range<Frame>> {
+        let state = self.state.lock();
+        let spans = state.transport.transport().spans(frames);
+        let is_playing = |(_, transport): &(Range<Frame>, &Transport)| {
+            matches!(
+                transport.playback(),
+                tutti_timeline::Playback::Playing { .. }
+            )
+        };
+        let spans = spans.skip_while(|span| !is_playing(span));
+        let spans = spans.take_while(is_playing).map(|(span, _)| span);
+        spans.reduce(|first, last| first.start..last.end)
+    }
+
+    /// Returns the position on `frame`, which is one of the next to render.
+    #[cfg(feature = "export")]
+    pub(crate) fn position_at(&self, frame: Frame) -> Position {
+        let state = self.state.lock();
+        state.transport.transport().at(frame).position_at(frame)
+    }
+
     /// Returns the count of the places that the song has gone to, once the commands for the next
     /// block have taken effect.
     pub(crate) fn next_locates(&self) -> Locates {
@@ -440,7 +463,7 @@ impl SessionTransport {
         state.transport.transport().at(next_block).locates()
     }
 
-    fn command(&self, command: Command) -> Result<Applied, CommandError> {
+    pub(crate) fn command(&self, command: Command) -> Result<Applied, CommandError> {
         let (change, applied) = Applied::new();
         let mut state = self.state.lock();
         if state.is_closed {
