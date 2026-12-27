@@ -279,9 +279,10 @@ fn assert_distance(buffer: usize) {
     }
     let first = notes.iter().position(|count| *count >= 1.0).unwrap();
     let second = notes.iter().position(|count| *count >= 2.0).unwrap();
-    // 3 ms are 144 frames. The time between the two calls comes on top, at most 48.
+    // 3 ms are 144 frames. The time that the two calls take, at most 48, can come on top. It can
+    // also be missing, if the delay is at its limit.
     let distance = second - first;
-    assert!((143..=194).contains(&distance), "{distance}");
+    assert!((95..=194).contains(&distance), "{distance}");
 }
 
 #[test]

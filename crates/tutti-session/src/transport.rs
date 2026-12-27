@@ -665,7 +665,6 @@ impl SessionTransport {
     }
 }
 
-/// Returns the whole frames in `time`.
 /// Messages from a device that are no older than this keep their distance, however small the buffer
 /// of the sound card is.
 #[cfg(all(
@@ -674,6 +673,7 @@ impl SessionTransport {
 ))]
 const MIN_MESSAGE_AGE: Duration = Duration::from_millis(10);
 
+/// Returns the whole frames in `time`.
 fn to_samples(time: Duration, sample_rate: SampleRate) -> Samples {
     let span = SampleSpan::from_seconds(Seconds::new(time.as_secs_f64()), sample_rate);
     span.map_or(Samples::ZERO, SampleSpan::to_samples_floor)
