@@ -129,11 +129,19 @@ impl TransportControls {
     /// It goes on until the [`FollowedDevice`] is dropped. The newest `follow` of a session wins:
     /// the handle of an earlier one says [`Following::Disarmed`] from then on.
     ///
-    /// Meanwhile the device decides. [`play`](Self::play), [`seek`](Self::seek),
-    /// [`set_loop`](Self::set_loop) and [`set_tempo`](Self::set_tempo) end as
-    /// [`ChangeResult::LeftToDevice`](crate::ChangeResult::LeftToDevice). The tempo and the loop
-    /// are kept, and given back when the following ends. A play arms again after a stop: the song
-    /// starts when the device next does, or at once if it is playing.
+    /// Meanwhile the device decides. [`play`](Self::play), [`seek`](Self::seek) and
+    /// [`set_loop`](Self::set_loop) end as
+    /// [`ChangeResult::LeftToDevice`](crate::ChangeResult::LeftToDevice), and so does
+    /// [`set_tempo`](Self::set_tempo) with MIDI Clock. The tempo and the loop are kept, and given
+    /// back when the following ends. A play arms again after a stop: the song starts when the
+    /// device next does, or at once if it is playing.
+    ///
+    /// With MIDI Time Code, a tempo map says which beat a time of the device is, so
+    /// [`set_tempo`](Self::set_tempo) is heard. It takes effect at the next block whatever its
+    /// [`At`], and ends as it does without following, such as
+    /// [`ChangeResult::Applied`](crate::ChangeResult::Applied). The song moves to the beat that the
+    /// new map has at the time of the device, unless the app has stopped it. While the time code
+    /// runs, the map plays at the speed of the device.
     ///
     /// [`stop`](Self::stop) always works, at the next block whatever its [`At`], and no start of
     /// the device is followed until the next play. [`set_meter`](Self::set_meter) does what it
@@ -397,6 +405,12 @@ impl DeviceFollower {
 
     pub(crate) fn status(&self) -> Status {
         self.follower.status()
+    }
+
+    /// Returns whether the device sends time code, which says a time, and not a clock, which says
+    /// beats.
+    pub(crate) fn has_time_code(&self) -> bool {
+        matches!(self.reader, MessageReader::TimeCode { .. })
     }
 
     fn time(&self, at: Instant) -> tutti_ump::Instant {

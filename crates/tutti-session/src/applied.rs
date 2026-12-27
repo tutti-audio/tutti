@@ -119,8 +119,8 @@ pub enum ChangeResult {
     /// second for the user to click. The change is made all the same, and is heard when there is
     /// sound, unless a newer one takes its place.
     NotHeard,
-    /// The transport follows another device, which decides this. The tempo and the loop are kept
-    /// for when it follows no more.
+    /// The transport follows another device, which decides this. A play or a seek does nothing by
+    /// itself. A loop, or a tempo while it follows MIDI Clock, is kept for when the following ends.
     LeftToDevice,
 }
 

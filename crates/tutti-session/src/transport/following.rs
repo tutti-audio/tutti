@@ -147,7 +147,15 @@ impl TransportState {
             ),
             Command::Seek { to, .. } => (Intent::Seek(to), None),
             Command::Loop { region, .. } => (Intent::Loop(region), None),
-            Command::Tempo { map, .. } => (Intent::Tempo(map), None),
+            // With time code the map says which beat a time is, so the transport takes it now.
+            // With a clock the device sets the tempo, and the map is only kept.
+            Command::Tempo { map, .. } => {
+                let now = follower.has_time_code().then(|| Command::Tempo {
+                    map: map.clone(),
+                    at: At::NextBlock,
+                });
+                (Intent::Tempo(map), now)
+            }
             other => return Ok(Some(other)),
         };
         follower.intent(intent, transport, self.earliest_frame);

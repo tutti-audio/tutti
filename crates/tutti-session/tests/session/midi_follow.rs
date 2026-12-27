@@ -177,6 +177,16 @@ impl Studio {
     }
 }
 
+/// The time code at beat 0 of a song that starts at midnight.
+fn midnight() -> Labels {
+    Labels {
+        hours: 0,
+        minutes: 0,
+        seconds: 0,
+        frames: 0,
+    }
+}
+
 fn constant(tempo: f64) -> TempoMap {
     TempoMap::constant(Bpm::new(tempo).unwrap())
 }
@@ -399,15 +409,35 @@ fn time_code_places_the_song() {
 }
 
 #[test]
+fn a_tempo_is_heard_while_time_code_is_followed() {
+    let mut studio = Studio::new();
+    let device = studio.follow(FollowConfig::time_code(port(1).identity, midnight()));
+    let time = TimeCode::from_frame_count(50, Rate::Fps25);
+    let message = UniversalRealTime::MidiTimeCode(TimeCodeMessage::FullMessage(time));
+    for packet in system_exclusive(Universal::RealTime(message)) {
+        studio.keyboard.play(packet);
+    }
+    studio.run(20 * TICK, None);
+    assert_near(studio.position().beat.get(), 4.0, 0.001);
+
+    // Two seconds are two beats at 60 beats per minute. Its time is never reached.
+    let never = At::Beat(Beat::new(1_000.0));
+    let tempo = studio.transport().set_tempo(constant(60.0), never).unwrap();
+    studio.run(20 * TICK, None);
+    assert!(tempo.is_finished());
+    assert_eq!(tempo.wait().unwrap(), ChangeResult::Applied);
+    assert_eq!(studio.position().tempo.get(), 60.0);
+    assert_near(studio.position().beat.get(), 2.0, 0.001);
+
+    drop(device);
+    studio.run(10 * TICK, None);
+    assert_eq!(studio.position().tempo.get(), 60.0);
+}
+
+#[test]
 fn time_code_rolls_until_a_nak_says_it_stopped() {
     let mut studio = Studio::new();
-    let midnight = Labels {
-        hours: 0,
-        minutes: 0,
-        seconds: 0,
-        frames: 0,
-    };
-    let mut config = FollowConfig::time_code(port(1).identity, midnight);
+    let mut config = FollowConfig::time_code(port(1).identity, midnight());
     config.settings.freewheel = Freewheel::Unlimited;
     let device = studio.follow(config);
     let start = Instant::now();
