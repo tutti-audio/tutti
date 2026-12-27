@@ -12,23 +12,19 @@ use tutti_audio_device::{
 };
 #[cfg(not(feature = "cpal"))]
 use tutti_audio_device::{DeviceError, InputCallback, Reporter, Stream, StreamConfig};
-use tutti_buffers::ChannelCount;
-use tutti_graph::{
-    ChannelMap, Declaration, Node, PrepareContext, PrepareError, Processor, Samples, Seconds,
-};
+use tutti_graph::{Declaration, Node, PrepareContext, PrepareError, Processor, Samples, Seconds};
 #[cfg(not(feature = "cpal"))]
 use tutti_graph::{Float, SampleRate};
 use tutti_nodes_inlet::{FollowReadings, FollowingInlet, InletWriter};
 use tutti_param::{Controls, ParamList};
 use tutti_rt_lock::Mutex;
-use tutti_rt_panic::catch;
 use tutti_timeline::tutti_units::Losses;
 
 use crate::completion::while_finding_devices;
 use crate::controls::AnyControls;
 use crate::events::EventSender;
 use crate::key::{Key, NodeId};
-use crate::output::{Event, sort_devices};
+use crate::output::Event;
 use crate::patch::{Patch, node};
 
 /// Which device an [`input`] records from, and how.
@@ -146,30 +142,22 @@ impl InputConfig {
         self
     }
 
-    fn device_channels(&self) -> Vec<u16> {
-        let channels = self
-            .channels
-            .clone()
-            .filter(|channels| !channels.is_empty());
-        channels.unwrap_or_else(|| vec![0])
-    }
-
-    fn node_channels(&self) -> ChannelMap {
-        let count = self.device_channels().len();
-        match count {
-            1 => ChannelMap::MONO,
-            2 => ChannelMap::STEREO,
-            _ => ChannelMap::Discrete(ChannelCount::try_from(count).unwrap_or(ChannelCount::MONO)),
+    fn to_connection_config(&self) -> ConnectionConfig {
+        let mut config = ConnectionConfig::new().latency_offset(self.latency_offset);
+        if let Some(frames) = self.buffer_size {
+            config = config.buffer_size(frames);
         }
-    }
-
-    fn to_connection_config(&self, max_block: Samples) -> ConnectionConfig {
-        let mut config = ConnectionConfig::new()
-            .buffer_size(self.buffer_size.unwrap_or(max_block))
-            .channels(self.device_channels())
-            .latency_offset(self.latency_offset);
+        if let Some(channels) = &self.channels {
+            config = config.channels(channels.iter().copied());
+        }
         if self.is_sample_rate_exact {
             config = config.exact_sample_rate();
+        }
+        if let Some(device) = &self.device {
+            config = config.device(device.clone());
+        }
+        if !self.has_fallback {
+            config = config.without_fallback();
         }
         config
     }
@@ -346,28 +334,20 @@ impl Node<f32> for InputNode {
         let inlet = self.inlet.get_or_insert_with(|| {
             let mut parts = self.controls.0.lock();
             let max_block = cx.config().max_block().samples();
-            let buffer_size = parts.config.buffer_size.unwrap_or(max_block);
-            // Twice what each side should move at once, for devices with larger buffers.
-            // No device has a second in a buffer, but saved settings can say anything.
-            let second = Seconds::new(1.0).to_samples_ceil(cx.config().sample_rate());
-            let target = (buffer_size.min(second) + max_block) * 2;
-            let capacity = target * 4;
-            let (inlet, writer, readings) = FollowingInlet::new(
-                parts.config.node_channels(),
-                capacity,
-                cx.config().sample_rate(),
-                target,
-            );
-            parts.writer = Some(writer);
-            parts.readings = Some(readings);
-            inlet
+            let made = parts
+                .config
+                .to_connection_config()
+                .input_inlet(max_block, cx.config().sample_rate());
+            parts.writer = Some(made.writer);
+            parts.readings = Some(made.readings);
+            made.inlet
         });
         inlet.prepare(cx)
     }
 }
 
 type ConnectInput =
-    dyn Fn(InletWriter<f32>, ConnectionConfig, InputConfig) -> InputConnection<f32> + Send + Sync;
+    dyn Fn(InletWriter<f32>, Samples, ConnectionConfig) -> InputConnection<f32> + Send + Sync;
 
 /// The devices that inputs can record from.
 #[derive(Clone)]
@@ -379,18 +359,10 @@ impl InputDevices {
         find_devices: impl Fn(Option<&DeviceId>) -> Vec<D> + Send + Sync + 'static,
     ) -> Self {
         let find_devices = Arc::new(find_devices);
-        Self(Arc::new(move |writer, connection_config, config| {
+        Self(Arc::new(move |writer, max_block, connection_config| {
             let find_devices = Arc::clone(&find_devices);
-            InputConnection::new(writer, connection_config, move || {
-                let chosen = config.device.as_ref();
-                // A panic is reported by its message, and the search goes on.
-                let found = catch(|| while_finding_devices(|| find_devices(chosen)));
-                sort_devices(
-                    found.unwrap_or_default(),
-                    chosen,
-                    config.has_fallback,
-                    InputDevice::input_id,
-                )
+            InputConnection::new(writer, max_block, connection_config, move |chosen| {
+                while_finding_devices(|| find_devices(chosen))
             })
         }))
     }
@@ -450,7 +422,6 @@ pub(crate) struct InputConnections<Id> {
 
 struct OpenInput {
     controls: InputControls,
-    config: InputConfig,
     connection: InputConnection<f32>,
     has_ended: bool,
 }
@@ -483,13 +454,12 @@ impl<Id: NodeId> InputConnections<Id> {
                 continue;
             };
             let config = parts.config.clone();
-            let connection_config = config.to_connection_config(self.max_block);
-            let connection = (self.devices.0)(writer, connection_config, config.clone());
+            let connection_config = config.to_connection_config();
+            let connection = (self.devices.0)(writer, self.max_block, connection_config);
             parts.clock = Some(connection.clock());
             drop(parts);
             let open = OpenInput {
                 controls,
-                config,
                 connection,
                 has_ended: false,
             };
@@ -517,18 +487,17 @@ impl OpenInput {
         while let Some(event) = self.connection.next_event() {
             let input = id.clone();
             let state = match event {
-                ConnectionEvent::Running => {
+                ConnectionEvent::Running | ConnectionEvent::WaitingForUser(_) => {
                     let Some(device) = self.connection.device().cloned() else {
                         continue;
                     };
-                    let chosen = &self.config.device;
                     InputState::Running {
-                        is_fallback: chosen.is_some() && *chosen != device.id,
+                        is_fallback: device.is_fallback,
                         device,
                     }
                 }
-                ConnectionEvent::Lost(error) => InputState::Lost { error },
-                ConnectionEvent::Ended(error) => InputState::Ended { error },
+                ConnectionEvent::Lost { error, .. } => InputState::Lost { error },
+                ConnectionEvent::Ended { error, .. } => InputState::Ended { error },
                 ConnectionEvent::NotOpened { name, id, error } => {
                     event_sender.send(&Event::InputNotOpened {
                         input,

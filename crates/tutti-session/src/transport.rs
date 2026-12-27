@@ -21,13 +21,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tutti_audio_device::OutputClock;
-use tutti_audio_device::web_time::Instant;
 use tutti_graph::{RenderConfig, Samples};
 use tutti_nodes_control::{PublishedTransport, TransportPublisher, TransportSource};
 use tutti_rt_lock::Mutex;
 use tutti_timeline::tutti_music::MeterMap;
 use tutti_timeline::tutti_tempo::TempoMap;
-use tutti_timeline::tutti_units::{Beat, Bpm, Frame, SampleRate, SampleSpan, Seconds};
+use tutti_timeline::tutti_units::{Beat, Bpm, Frame};
 use tutti_timeline::{
     At, Command, CommandError, CommandId, CommandResult, Locates, LoopRegion, Position, StopMode,
     Transport,
@@ -329,7 +328,6 @@ struct TransportState {
     heard: Frame,
     /// How much sound was on its way to the ear when the device was last looked at. It is lost with
     /// the device.
-    output_delay: Samples,
     /// The transports of the frames up to `followed` that are not heard yet. `transport` has
     /// forgotten them.
     unheard_transports: VecDeque<(Range<Frame>, Transport)>,
@@ -403,22 +401,8 @@ impl TransportState {
 
     fn update_from_clock(&mut self) {
         if let Some(clock) = &self.output_clock {
-            let clock_heard = clock.heard();
+            self.heard = clock.heard();
             self.rendered = clock.rendered();
-            // Without a device, the clock counts all that is rendered as heard. The status comes
-            // after `heard`, so that a device that is lost in between is noticed.
-            let heard = if let Some(status) = clock.status() {
-                let end = status.heard_at(status.rendered);
-                let delay = end.map(|end| end.saturating_duration_since(Instant::now()));
-                let sample_rate = self.transport.transport().sample_rate();
-                self.output_delay = to_samples(delay.unwrap_or_default(), sample_rate);
-                clock_heard
-            } else {
-                // `rendered - output_delay`, or zero.
-                self.rendered.saturating_sub(self.output_delay)
-            };
-            // The clock goes back a little when the device has paused, but a song does not.
-            self.heard = heard.max(self.heard);
             // `transport` adds the latency of the graph.
             self.earliest_frame = clock.earliest_frame(Samples::ZERO);
         }
@@ -461,7 +445,6 @@ impl SessionTransport {
                 transport,
                 rendered: Frame::ZERO,
                 heard: Frame::ZERO,
-                output_delay: Samples::ZERO,
                 unheard_transports: VecDeque::new(),
                 earliest_frame: Frame::ZERO,
                 waiting_commands: BTreeMap::new(),
@@ -643,12 +626,13 @@ impl SessionTransport {
         }
     }
 
-    /// Goes on after the sound that was on its way to the ear when the device was lost. A command
-    /// that is given now shows in the position, though no device plays it.
-    pub(crate) fn skip_lost_sound(&self) {
+    /// Completes the changes that were heard before the device was lost.
+    pub(crate) fn complete_before_loss(&self, heard: Frame) {
         let mut state = self.state.lock();
-        state.output_delay = Samples::ZERO;
         state.update_from_clock();
+        let (rendered, earliest_frame) = (heard, state.earliest_frame);
+        drop(state);
+        self.advance_heard(rendered, earliest_frame);
     }
 
     /// Completes the changes that are not heard yet and that `is_over` returns `true` for. Those
@@ -706,10 +690,4 @@ impl SessionTransport {
             state.recordings.push(recording);
         }
     }
-}
-
-/// Returns the whole frames in `time`.
-fn to_samples(time: Duration, sample_rate: SampleRate) -> Samples {
-    let span = SampleSpan::from_seconds(Seconds::new(time.as_secs_f64()), sample_rate);
-    span.map_or(Samples::ZERO, SampleSpan::to_samples_floor)
 }

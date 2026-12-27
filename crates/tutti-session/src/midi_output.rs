@@ -7,6 +7,7 @@ use std::sync::{Arc, Weak};
 use std::task::{Context, Wake, Waker};
 use std::thread;
 
+use tutti_audio_device::OutputTiming;
 use tutti_graph::RenderMode;
 use tutti_midi_connection::tutti_midi_os::{Error, Port};
 use tutti_midi_connection::web_time::Instant;
@@ -176,7 +177,7 @@ fn plan_node<Id>(
         reader,
         transport: Arc::clone(&context.transport),
         connection: None,
-        last_time: None,
+        timing: context.transport.output_timing(),
         notes: Record::new(MAX_NOTES),
         can_release_later: false,
         lost: Losses::default(),
@@ -405,8 +406,8 @@ struct MessageSender {
     transport: Arc<SessionTransport>,
     /// Empty before the patch is accepted, and after the node is gone.
     connection: Option<Arc<OutputConnection>>,
-    /// The time of the newest message.
-    last_time: Option<Instant>,
+    /// Says when to send a message, unless the session plays on no device.
+    timing: Option<OutputTiming>,
     /// The notes and pedals that are down on the device.
     notes: Record,
     /// Whether the device is there, but could not take the ends of the notes.
@@ -419,18 +420,15 @@ struct MessageSender {
 
 impl MessageSender {
     fn send_waiting(&mut self) {
-        // One look for all, so that their distance is right.
-        let status = self.transport.output_status();
         while let Pull::Ready(event) = self.reader.pull() {
             // What the device refused may have left a note or a pedal down.
             if self.notes.pending() != 0 {
                 self.release_all();
             }
             // Without a sound card nothing is heard, and nothing has to be on its beat.
-            let heard = status
-                .as_ref()
-                .and_then(|status| status.heard_at(event.frame));
-            let time = self.next_time(heard);
+            let timing = self.timing.as_mut();
+            let heard = timing.and_then(|timing| timing.instant(event.frame));
+            let time = heard.unwrap_or_else(|| self.now());
             let is_sent = self.notes.send(event.event, |packet| {
                 send(self.connection.as_deref(), time, packet).is_ok()
             });
@@ -448,7 +446,7 @@ impl MessageSender {
 
     /// Lets all notes and pedals go, after what was sent before.
     fn release_all(&mut self) {
-        let time = self.next_time(None);
+        let time = self.now();
         let mut result = Ok(());
         self.notes.release(|packet| {
             if result.is_ok() {
@@ -467,13 +465,11 @@ impl MessageSender {
         Some(connection)
     }
 
-    /// Returns when to send a message that is heard at `heard`, or now without that. It is never
-    /// before the one that came last.
-    fn next_time(&mut self, heard: Option<Instant>) -> Instant {
-        let time = heard.unwrap_or_else(Instant::now);
-        let time = self.last_time.map_or(time, |last| last.max(time));
-        self.last_time = Some(time);
-        time
+    /// Returns the time now, not before that of the newest message.
+    fn now(&mut self) -> Instant {
+        self.timing
+            .as_mut()
+            .map_or_else(Instant::now, OutputTiming::now)
     }
 }
 

@@ -9,7 +9,7 @@ use std::time::Duration;
 use tutti_nodes_gain::{Gain, GainControls};
 use tutti_session::tutti_buffers::{AudioBuf, ChannelMap};
 use tutti_session::tutti_export::{self, ExportOptions, WavOptions, WavSampleFormat};
-use tutti_session::tutti_graph::{Frame, SampleRate, Samples, Seconds};
+use tutti_session::tutti_graph::{SampleRate, Samples, Seconds};
 use tutti_session::tutti_nodes_stream::{ClipSource, MemorySource, WavSource};
 use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_session::tutti_timeline::{At, LoopRegion, SecondsPerBeat, Segment, StopMode, TimeMap};
@@ -376,17 +376,6 @@ fn a_command_that_waited_for_its_beat_interrupts_the_export() {
         transport.seek(to, At::Beat(Beat::new(1.0))).unwrap();
     });
     assert!(matches!(moved, Err(ExportError::Interrupted)));
-}
-
-#[test]
-fn a_range_or_latency_in_the_options_is_not_used() {
-    let (_session, offline_plain) = offline(numbered_song());
-    let expected = export_samples(offline_plain, beats(0.0, 1.0));
-    let mut config = beats(0.0, 1.0);
-    let options = &mut config.options;
-    options.latency(Samples::new(100)).range(..Frame::new(10));
-    let (_session, offline) = offline(numbered_song());
-    assert_same(&export_samples(offline, config), &expected);
 }
 
 /// Patches a clip whose sound can be opened again only while the returned flag is set.

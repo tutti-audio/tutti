@@ -3,7 +3,8 @@
 use std::fmt;
 use std::sync::Arc;
 
-use tutti_graph::{Frame, RenderMode, Samples};
+use tutti_audio_device::InputTiming;
+use tutti_graph::{Frame, RenderMode};
 use tutti_midi_connection::tutti_midi_os::{Error, Port, PortId};
 use tutti_midi_connection::web_time::Instant;
 use tutti_midi_connection::{InputConfig, InputConnection, InputEvent, Ports};
@@ -123,8 +124,7 @@ fn plan_node<Id>(
     let receiver = Arc::new(Mutex::new(MessageReceiver {
         writer,
         transport: Arc::clone(&context.transport),
-        delay: Samples::ZERO,
-        last_frame: Frame::ZERO,
+        timing: context.transport.input_timing(),
         notes: Vec::new(),
         lost: Losses::default(),
     }));
@@ -210,10 +210,8 @@ impl fmt::Debug for MidiInputControls {
 struct MessageReceiver {
     writer: EventInletWriter,
     transport: Arc<SessionTransport>,
-    /// How much later than it was played a message is heard.
-    delay: Samples,
-    /// The frame of the newest message in the queue.
-    last_frame: Frame,
+    /// Says when to play a message, unless the session plays on no device.
+    timing: Option<InputTiming>,
     /// The notes and pedals that are down on each open port. There is always room in the queue to
     /// let all of them go.
     notes: Vec<(PortId, Record)>,
@@ -237,15 +235,15 @@ impl MessageReceiver {
     }
 
     fn play(&mut self, port: PortId, packet: Ump, at: Instant) {
-        let frame = self.transport.arrival_frame(at, &mut self.delay);
+        let latency = self.transport.graph_latency();
+        let timing = self.timing.as_mut();
+        let frame = timing.and_then(|timing| timing.frame(at, latency));
         // The message can start one more note, which has to end too.
         let needed = self.count_releases() + 2;
         let Some(frame) = frame.filter(|_| self.writer.remaining_capacity() >= needed) else {
             self.refuse(port, packet);
             return;
         };
-        let frame = frame.max(self.last_frame);
-        self.last_frame = frame;
         let mut notes = self.notes.iter_mut();
         let is_sent = notes.find(|(id, _)| *id == port).is_some_and(|(_, notes)| {
             notes.send(packet, |packet| self.writer.push(frame, packet).is_ok())
@@ -293,7 +291,10 @@ impl MessageReceiver {
     }
 
     fn next_open_frame(&mut self) -> Frame {
-        self.last_frame = self.transport.next_open_frame().max(self.last_frame);
-        self.last_frame
+        let latency = self.transport.graph_latency();
+        match &mut self.timing {
+            Some(timing) => timing.earliest_frame(latency),
+            None => self.transport.next_open_frame(),
+        }
     }
 }
