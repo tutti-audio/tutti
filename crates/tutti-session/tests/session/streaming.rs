@@ -573,7 +573,7 @@ fn a_seek_makes_the_thread_read_at_once() {
         let beat = Beat::new(f64::from(seek % 2) * 5.0);
         let transport = playing.session.transport();
         transport.seek(beat, At::NextBlock).unwrap();
-        assert_eq!(playing.clip.now().state(), ClipState::Reading);
+        assert_eq!(playing.clip.now().state(), ClipState::Preparing);
         playing.wait_until_ready();
     }
     // Without that, each would take an eighth of a second or more.

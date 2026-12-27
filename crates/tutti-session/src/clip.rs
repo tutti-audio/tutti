@@ -309,7 +309,7 @@ pub enum ClipState {
     /// always is. While the song plays, this says nothing yet about a clip that starts later.
     Ready,
     /// The clip has to read before it can go on. What is not read in time is silent.
-    Reading,
+    Preparing,
     /// The sound cannot be read. The clip is silent from there on, until
     /// [`ClipControls::retry`] succeeds.
     Failed(StreamError),
@@ -355,7 +355,7 @@ impl ClipControls {
         if clip.handle.lock().prepared() == Some(locates) {
             ClipState::Ready
         } else {
-            ClipState::Reading
+            ClipState::Preparing
         }
     }
 
