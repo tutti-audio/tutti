@@ -4,7 +4,8 @@ use std::ops::RangeBounds;
 use std::sync::Arc;
 
 use tutti_buffers::SignalSpec;
-use tutti_graph::{CommitError, Frame, Generation, Graph};
+use tutti_graph::{CommitError, Frame, Generation, Graph, SampleRate};
+use tutti_nodes_stream::ClipSource;
 use tutti_rt_lock::Mutex;
 use tutti_timeline::tutti_units::Beat;
 
@@ -20,8 +21,11 @@ use crate::nodes::{Nodes, PatchError, PatchPlan};
 use crate::output::{Event, OutputConfig, OutputState, SessionOutput};
 use crate::patch::{IntoPatch, Source};
 use crate::recording::{ActiveRecording, BeatRange, RecordError, Recording};
+use crate::sound::{LoadError, Sound, load_job};
+use crate::task::Task;
 use crate::transport::{SessionTransport, TransportControls};
 use crate::values::{NodeValues, Values};
+use crate::worker::Worker;
 
 /// A running graph that follows the descriptions an app gives it.
 ///
@@ -293,6 +297,71 @@ impl<Id: NodeId> Session<Id> {
     }
 }
 
+impl<Id> Session<Id> {
+    /// Reads all of `source` into memory, on a thread of the session, and converts it to the sample
+    /// rate of the session.
+    ///
+    /// The sources for files are in [`tutti_nodes_stream`]: `WavSource`, `AiffSource`,
+    /// `FlacSource`, `Mp3Source` and `VorbisSource`, each with the [feature](crate#crate-features)
+    /// of its format. A type of your own can be one too.
+    ///
+    /// The session loads up to four sounds at the same time, and the others after them, in the
+    /// order of the calls. A minute in stereo at 48 kHz takes 23 MB of memory.
+    ///
+    /// In a web page, which has no threads, the session loads one sound after the other, a part at
+    /// a time between its other work. There, an [offline](SessionBuilder::offline) session loads a
+    /// part at each [`render`](crate::Offline::render), and nothing without it.
+    ///
+    /// # Errors
+    ///
+    /// The task ends with a [`LoadError`], if the source cannot be read or converted, or the
+    /// session ends first.
+    ///
+    /// # Examples
+    ///
+    /// A file:
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "wav")] {
+    /// use std::fs::File;
+    /// use tutti_session::Session;
+    /// use tutti_session::tutti_nodes_stream::WavSource;
+    ///
+    /// # let (session, _offline) = Session::builder().offline::<u32>()?;
+    /// let drums = session.load(WavSource::new(File::open("drums.wav")?)?).wait()?;
+    /// # }
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// Any source that is read by position works. This one is in memory already, at another rate:
+    ///
+    /// ```
+    /// use tutti_session::Session;
+    /// use tutti_session::tutti_buffers::AudioBuf;
+    /// use tutti_session::tutti_graph::{SampleRate, Samples};
+    /// use tutti_session::tutti_nodes_stream::MemorySource;
+    ///
+    /// # futures_lite::future::block_on(async {
+    /// let (session, _offline) = Session::builder().offline::<u32>()?;
+    /// let audio = AudioBuf::from_mono(SampleRate::HZ_44100, &[0.0_f32; 441]);
+    /// let sound = session.load(MemorySource::new(audio)).await?;
+    /// assert_eq!(sound.frames(), Samples::new(480));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// # })?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn load<S>(&self, source: S) -> Task<Sound, LoadError>
+    where
+        S: ClipSource<f32, Error: Send + Sync> + Send + 'static,
+    {
+        let (reporter, task) = Task::new(|| LoadError::Closed);
+        let sample_rate = self.0.sample_rate();
+        self.0.worker.add(load_job(source, sample_rate, reporter));
+        self.0.output.wake_driver();
+        task
+    }
+}
+
 #[cfg(feature = "cpal")]
 impl<Id: NodeId> Session<Id> {
     /// Creates a session that plays on the default sound card, until the last handle is dropped. So
@@ -468,6 +537,7 @@ pub struct UnknownNode<Id: fmt::Debug>(pub Id);
 ///
 /// Where several locks are held, they are taken in the order of the fields.
 pub(crate) struct SessionState<Id> {
+    sample_rate: SampleRate,
     /// Held while a patch is made, with code of the app in it.
     nodes: Mutex<Nodes<Id>>,
     graph_state: Mutex<GraphState>,
@@ -475,6 +545,7 @@ pub(crate) struct SessionState<Id> {
     /// The controls of the nodes in the last patch. The lock is held only for moments, so reading
     /// them waits for no patch.
     controls: Mutex<ControlsMap<Id>>,
+    pub(crate) worker: Worker,
     pub(crate) output: SessionOutput<Id>,
 }
 
@@ -503,6 +574,7 @@ impl<Id> SessionState<Id> {
         // The empty graph is the first change: the renderer renders nothing before it has one.
         let (first_change, _) = Applied::new();
         Self {
+            sample_rate: graph.config().sample_rate(),
             nodes: Mutex::new(nodes),
             transport: Arc::new(SessionTransport::new(graph.config())),
             graph_state: Mutex::new(GraphState {
@@ -512,8 +584,13 @@ impl<Id> SessionState<Id> {
                 is_closed: false,
             }),
             controls: Mutex::new(ControlsMap::new()),
+            worker: Worker::new(),
             output,
         }
+    }
+
+    pub(crate) const fn sample_rate(&self) -> SampleRate {
+        self.sample_rate
     }
 
     pub(crate) fn transport(&self) -> &SessionTransport {
@@ -609,6 +686,7 @@ impl<Id> SessionState<Id> {
         drop(graph_state);
         drop(changes);
         self.transport.close();
+        self.worker.close();
         self.output.event_sender.close();
     }
 }

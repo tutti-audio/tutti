@@ -45,6 +45,8 @@
 //! * `cpal`, on by default: playing on a sound card. On Linux it needs the ALSA headers
 //!   (`libasound2-dev` on Debian and Ubuntu).
 //! * `nodes`, on by default: the module `nodes`.
+//! * `wav`, `aiff`, `flac`, `mp3`, `vorbis`, all on by default: reading these sound files, with the
+//!   sources in [`files`].
 //! * `pipewire`, `pulseaudio`: on Linux, playing through PipeWire or PulseAudio where it runs, and
 //!   through ALSA elsewhere. PipeWire needs `libpipewire-0.3-dev` and `libclang-dev` to build.
 //! * `serde`: saving and loading with serde, for the types of all these crates.
@@ -129,6 +131,9 @@ pub use tutti_param as param;
 /// The session: an app says what should be heard, and the running graph follows.
 #[doc(inline)]
 pub use tutti_session as session;
+/// Sound files, and other sources of recorded sound, for [`Session::load`].
+#[doc(inline)]
+pub use tutti_session::tutti_nodes_stream as files;
 /// The transport: play, stop, seek and loop on exact frames.
 #[doc(inline)]
 pub use tutti_timeline as timeline;
@@ -138,8 +143,8 @@ pub use tutti_units as units;
 
 #[doc(inline)]
 pub use tutti_session::{
-    Applied, IntoPatch, Key, NoControls, NodeControls, Patch, Session, SessionBuilder, Speakers,
-    Uncompared, Values, node, wire,
+    Applied, IntoPatch, Key, NoControls, NodeControls, Patch, Session, SessionBuilder, Sound,
+    Speakers, Task, Uncompared, Values, node, wire,
 };
 
 #[cfg(all(doctest, feature = "cpal", feature = "nodes"))]

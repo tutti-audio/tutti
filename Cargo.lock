@@ -172,6 +172,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
+name = "block-buffer"
+version = "0.10.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3078c7629b62d3f0439517fa394996acacc5cbc91c5a20d8c658e77abd503a71"
+dependencies = [
+ "generic-array",
+]
+
+[[package]]
 name = "block2"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -388,10 +397,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "460fbee9c2c2f33933d720630a6a0bac33ba7053db5344fac858d4b8952d77d5"
 
 [[package]]
+name = "crypto-common"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a"
+dependencies = [
+ "generic-array",
+ "typenum",
+]
+
+[[package]]
 name = "dasp_sample"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c87e182de0887fd5361989c677c4e8f5000cd9491d6d563161a8f3a5519fc7f"
+
+[[package]]
+name = "digest"
+version = "0.10.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
+dependencies = [
+ "block-buffer",
+ "crypto-common",
+]
 
 [[package]]
 name = "dispatch2"
@@ -589,6 +618,16 @@ dependencies = [
  "libc",
  "log",
  "windows-link 0.101.0",
+]
+
+[[package]]
+name = "generic-array"
+version = "0.14.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85649ca51fd72272d7821adaf274ad91c288277713d9c18820d8499a7ff69e9a"
+dependencies = [
+ "typenum",
+ "version_check",
 ]
 
 [[package]]
@@ -816,6 +855,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d1525a2a28c7f4fa0fc98bb91ae755d1e2d1505079e05539e35bc876b5d65ae9"
 dependencies = [
  "regex-automata",
+]
+
+[[package]]
+name = "md-5"
+version = "0.10.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf"
+dependencies = [
+ "cfg-if",
+ "digest",
 ]
 
 [[package]]
@@ -1274,8 +1323,10 @@ checksum = "bea0c5a5abf647b38a9b1965cc00189af6a9988721a04e87a71c1721ea2ebff1"
 dependencies = [
  "audioadapter",
  "audioadapter-buffers",
+ "num-complex",
  "num-integer",
  "num-traits",
+ "realfft",
  "visibility",
  "windowfunctions",
 ]
@@ -1717,6 +1768,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-aiff"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=0d07e7d101bc06aefd5004f735cd919679d6a467#0d07e7d101bc06aefd5004f735cd919679d6a467"
+dependencies = [
+ "thiserror 2.0.24",
+ "tutti-audio-file",
+ "tutti-buffers",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-audio-device"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-audio-device?rev=f1f3ebe241a33e08cda9d83d19c70457af60b942#f1f3ebe241a33e08cda9d83d19c70457af60b942"
@@ -1735,6 +1797,15 @@ dependencies = [
  "tutti-rt-seqlock",
  "tutti-units",
  "web-time",
+]
+
+[[package]]
+name = "tutti-audio-file"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=0d07e7d101bc06aefd5004f735cd919679d6a467#0d07e7d101bc06aefd5004f735cd919679d6a467"
+dependencies = [
+ "thiserror 2.0.24",
+ "tutti-buffers",
 ]
 
 [[package]]
@@ -1922,6 +1993,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-dsp-paging"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
+dependencies = [
+ "thiserror 2.0.24",
+ "tutti-buffers",
+ "tutti-dsp-sample",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-dsp-quantization"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
@@ -1964,6 +2046,18 @@ dependencies = [
  "tutti-dsp-lti",
  "tutti-dsp-section",
  "tutti-dsp-stft",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-dsp-sample"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-dsp?rev=484f221aa5d0c4d33af2a37b8ecb395efabda43c#484f221aa5d0c4d33af2a37b8ecb395efabda43c"
+dependencies = [
+ "bytemuck",
+ "thiserror 2.0.24",
+ "tutti-buffers",
+ "tutti-dsp-interpolation",
  "tutti-units",
 ]
 
@@ -2083,6 +2177,18 @@ source = "git+https://github.com/tutti-audio/tutti-buffers?rev=a2f1975955dc30882
 dependencies = [
  "bytemuck",
  "thiserror 2.0.24",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-flac"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=0d07e7d101bc06aefd5004f735cd919679d6a467#0d07e7d101bc06aefd5004f735cd919679d6a467"
+dependencies = [
+ "md-5",
+ "thiserror 2.0.24",
+ "tutti-audio-file",
+ "tutti-buffers",
  "tutti-units",
 ]
 
@@ -2282,6 +2388,18 @@ dependencies = [
  "thiserror 2.0.24",
  "tutti-midi-set",
  "tutti-music",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-mp3"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=0d07e7d101bc06aefd5004f735cd919679d6a467#0d07e7d101bc06aefd5004f735cd919679d6a467"
+dependencies = [
+ "libm",
+ "thiserror 2.0.24",
+ "tutti-audio-file",
+ "tutti-buffers",
  "tutti-units",
 ]
 
@@ -2600,6 +2718,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-nodes-stream"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=5819688b0c107c5d88091c29ab3a37a4b8f14894#5819688b0c107c5d88091c29ab3a37a4b8f14894"
+dependencies = [
+ "bytemuck",
+ "rtrb",
+ "rubato",
+ "thiserror 2.0.24",
+ "tutti-aiff",
+ "tutti-buffers",
+ "tutti-dsp-paging",
+ "tutti-dsp-sample",
+ "tutti-flac",
+ "tutti-mp3",
+ "tutti-rt-panic",
+ "tutti-rt-seqlock",
+ "tutti-units",
+ "tutti-vorbis",
+ "tutti-wav",
+]
+
+[[package]]
 name = "tutti-nodes-synthesis"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-nodes?rev=5819688b0c107c5d88091c29ab3a37a4b8f14894#5819688b0c107c5d88091c29ab3a37a4b8f14894"
@@ -2744,9 +2884,11 @@ dependencies = [
  "tutti-nodes-metronome",
  "tutti-nodes-oscillator",
  "tutti-nodes-spatial",
+ "tutti-nodes-stream",
  "tutti-nodes-tap",
  "tutti-param",
  "tutti-rt-lock",
+ "tutti-rt-metrics",
  "tutti-rt-panic",
  "tutti-timeline",
  "tutti-units",
@@ -2847,6 +2989,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-vorbis"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=0d07e7d101bc06aefd5004f735cd919679d6a467#0d07e7d101bc06aefd5004f735cd919679d6a467"
+dependencies = [
+ "libm",
+ "thiserror 2.0.24",
+ "tutti-audio-file",
+ "tutti-buffers",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-wav"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=0d07e7d101bc06aefd5004f735cd919679d6a467#0d07e7d101bc06aefd5004f735cd919679d6a467"
+dependencies = [
+ "thiserror 2.0.24",
+ "tutti-audio-file",
+ "tutti-buffers",
+ "tutti-units",
+]
+
+[[package]]
+name = "typenum"
+version = "1.20.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
 name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2878,6 +3049,12 @@ name = "version-compare"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d4a1f349e2ec5ca1ec3dcaa1baae4dac542a45b9d7ea1778f88ab1ed96e48c9"
+
+[[package]]
+name = "version_check"
+version = "0.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "visibility"
