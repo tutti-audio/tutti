@@ -247,6 +247,7 @@ fn a_stop_of_the_app_wins_until_it_plays_again() {
     let never = At::Beat(Beat::new(1_000.0));
     let stopped = studio.transport().stop(StopMode::Pause, never).unwrap();
     studio.run(20 * TICK, Some(&mut clocks));
+    assert!(stopped.is_finished());
     assert_eq!(stopped.wait().unwrap(), ChangeResult::Applied);
     assert_eq!(device.status().following, Following::Disarmed);
     studio.keyboard.play(real_time(RealTime::Start));
@@ -353,10 +354,12 @@ fn the_newest_follow_wins() {
     assert_eq!(first.status().following, Following::Disarmed);
     let _clocks = studio.start_clock(50 * TICK);
     assert_eq!(second.status().following, Following::Rolling);
+    // The first one, which still listens, is not heard twice.
+    assert_near(studio.position().tempo.get(), TEMPO, 3.0);
 
     drop(first);
     assert_eq!(second.status().following, Following::Rolling);
-    assert_left_to_device(transport.set_tempo(constant(100.0), At::NextBlock).unwrap());
+    assert_left_to_device(transport.seek(Beat::ZERO, At::NextBlock).unwrap());
     drop(second);
     studio.run(20 * TICK, None);
     assert_eq!(studio.position().tempo.get(), 100.0);
