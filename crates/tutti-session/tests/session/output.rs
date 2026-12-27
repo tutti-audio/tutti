@@ -845,18 +845,27 @@ fn a_device_without_the_rate_of_the_session_plays_the_same() {
 
     let transport = test.session().transport();
     transport.play(At::NextBlock).unwrap();
+    // A reading of the position looks at the real clock twice. If the thread pauses in between, the
+    // position is late by that time.
+    let read_beat = || {
+        let start = Instant::now();
+        (transport.position().beat.get(), start.elapsed())
+    };
     other.render(4_410);
-    let start = transport.position().beat;
-    assert!(start > Beat::new(0.0));
+    let (start, start_delay) = read_beat();
+    assert!(start > 0.0);
     let heard = other.render(22_050).unwrap();
+    let (end, end_delay) = read_beat();
     assert!(
         heard[2_000..]
             .iter()
             .all(|value| (value - 2.0).abs() < 1e-3)
     );
     // Half a second is a beat, at whichever rate. The place that is heard is known to a frame.
-    let beats = transport.position().beat.get() - start.get();
-    assert!((beats - 1.0).abs() < 2.0 / 24_000.0, "{beats}");
+    let delay = start_delay.max(end_delay);
+    let tolerance = (2.0 / 48_000.0 + delay.as_secs_f64()) / 0.5;
+    let beats = end - start;
+    assert!((beats - 1.0).abs() < tolerance, "{beats}, {delay:?}");
 
     let exact = OutputConfig::default().exact_sample_rate();
     test.session().set_output(exact.clone());
