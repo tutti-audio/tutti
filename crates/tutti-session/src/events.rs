@@ -187,6 +187,7 @@ impl<E> EventSender<E> {
                     state.losses += Losses::evicted(1);
                 }
                 state.events.push_back(event.clone());
+                true
             });
         }
     }
@@ -194,7 +195,10 @@ impl<E> EventSender<E> {
     pub(crate) fn close(&self) {
         let queues = self.0.lock().open.take();
         for queue in queues.iter().flatten().filter_map(Weak::upgrade) {
-            queue.update(|state| state.is_closed = true);
+            queue.update(|state| {
+                state.is_closed = true;
+                true
+            });
         }
     }
 }

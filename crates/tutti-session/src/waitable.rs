@@ -26,21 +26,20 @@ impl<T> Waitable<T> {
         }
     }
 
-    /// Locks the value. After a change that somebody can wait for, call [`wake`](Self::wake) when
-    /// the lock is released.
+    /// Locks the value, to look at it. A change that somebody can wait for goes through
+    /// [`update`](Self::update).
     pub(crate) fn lock(&self) -> MutexGuard<'_, T> {
         self.value.lock()
     }
 
-    /// Changes the value, and wakes who waits for it.
-    pub(crate) fn update(&self, change: impl FnOnce(&mut T)) {
-        change(&mut self.lock());
-        self.wake();
-    }
-
-    /// Wakes who waits. The value must not be locked by this thread: an executor may run the task
-    /// here, and that one looks at the value.
-    pub(crate) fn wake(&self) {
+    /// Changes the value, and wakes who waits for it if `change` returns `true`.
+    pub(crate) fn update(&self, change: impl FnOnce(&mut T) -> bool) {
+        // The lock is released here: an executor may run the task in the wake, and that one looks
+        // at the value.
+        let must_wake = change(&mut self.lock());
+        if !must_wake {
+            return;
+        }
         self.changed.notify_all();
         let waker = self.waker.lock().take();
         if let Some(waker) = waker {
@@ -59,13 +58,14 @@ impl<T> Waitable<T> {
         cx: &Context<'_>,
         take_ready: impl FnOnce(&mut T) -> Poll<R>,
     ) -> Poll<R> {
+        // What a waker does in a clone or a drop can be code of the app, so no lock is taken then.
+        let waker = cx.waker().clone();
         let mut value = self.lock();
         if let Poll::Ready(ready) = take_ready(&mut value) {
             return Poll::Ready(ready);
         }
         assert_can_wait();
-        let old_waker = self.waker.lock().replace(cx.waker().clone());
-        // Its drop can run code of the app, which may call the session.
+        let old_waker = self.waker.lock().replace(waker);
         drop(value);
         drop(old_waker);
         Poll::Pending
@@ -148,7 +148,9 @@ mod tests {
         assert_eq!(poll(), Poll::Pending);
         assert_eq!(*looks.lock(), [true]);
         // The second is woken, and dropped then.
-        value.update(|value| *value = Some(7));
+        value.update(|_| false);
+        assert_eq!(looks.lock().len(), 1);
+        value.update(|value| value.replace(7).is_none());
         assert_eq!(*looks.lock(), [true; 3]);
         assert_eq!(value.wait(take), 7);
         assert_eq!(poll(), Poll::Pending);

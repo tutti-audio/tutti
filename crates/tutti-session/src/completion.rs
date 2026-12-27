@@ -62,13 +62,13 @@ impl<T> Completion<T> {
 
     /// Sets the value. The first one stands: a later one is dropped.
     pub(crate) fn complete(&self, value: T) {
-        let mut state = self.0.lock();
-        if !matches!(*state, CompletionState::Waiting) {
-            return;
-        }
-        *state = CompletionState::Completed(value);
-        drop(state);
-        self.0.wake();
+        self.0.update(|state| {
+            let is_first = matches!(state, CompletionState::Waiting);
+            if is_first {
+                *state = CompletionState::Completed(value);
+            }
+            is_first
+        });
     }
 
     pub(crate) fn is_complete(&self) -> bool {

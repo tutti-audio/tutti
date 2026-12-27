@@ -25,6 +25,8 @@ const QUEUE_LENGTH: Seconds = Seconds::new(4.0);
 
 /// How long the devices can take to say when they played and recorded.
 const DELAY_TIMEOUT: Seconds = Seconds::new(1.0);
+/// How far apart the moments are at which the delay is looked for.
+const DELAY_SEARCH_STEP: Seconds = Seconds::new(0.01);
 
 /// The sound of a node from one beat to another, from [`Session::record`](crate::Session::record).
 ///
@@ -249,8 +251,8 @@ impl ActiveRecording {
             is_input: input.is_some(),
             input,
             tap: reader,
-            lost_before_pulled: 0,
-            lost_when_empty: 0,
+            lost_before_pulled: Samples::ZERO,
+            lost_when_empty: Samples::ZERO,
             pulled: PulledSound::new(spec.channels.channels()),
             next: None,
             losses: Losses::ZERO,
@@ -295,12 +297,8 @@ impl ActiveRecording {
 
     /// Wakes the app if there is something to read.
     pub(crate) fn wake_if_ready(&self) {
-        let mut state = self.0.lock();
-        if matches!(state.prepare_next(), NextSound::Nothing) {
-            return;
-        }
-        drop(state);
-        self.0.wake();
+        self.0
+            .update(|state| !matches!(state.prepare_next(), NextSound::Nothing));
     }
 
     /// Ends it, as no more sound comes.
@@ -337,9 +335,9 @@ struct RecordingState {
     input_losses: Losses,
     tap: AudioTapReader<f32>,
     /// How many frames the tap has lost before the pulled sound.
-    lost_before_pulled: u64,
+    lost_before_pulled: Samples,
     /// How many it had lost when it was found empty.
-    lost_when_empty: u64,
+    lost_when_empty: Samples,
     pulled: PulledSound,
     /// The frame that the app gets next, once it is known where to start.
     next: Option<Frame>,
@@ -496,9 +494,13 @@ impl RecordingState {
     /// played without a gap. So this looks for the latest one.
     fn measure_input_delay(&self, output_clock: &OutputClock) -> Option<Samples> {
         let input_clock = self.input.as_ref()?.clock()?;
-        let step = self.sample_rate.get() as u64 / 100;
+        let step = DELAY_SEARCH_STEP.to_samples(self.sample_rate);
         (0..100).find_map(|steps| {
-            let heard = Frame::new(self.followed.get().checked_sub(steps * step)?);
+            let heard = Frame::new(
+                self.followed
+                    .get()
+                    .checked_sub((step * steps).get() as u64)?,
+            );
             let recorded = input_clock.graph_frame_at(output_clock.heard_at(heard)?)?;
             // A frame that is not played yet is a guess.
             let is_played = recorded < self.followed;
@@ -562,7 +564,7 @@ impl RecordingState {
             // The tap has lost so much since the last sound. If it has lost nothing, the sound is
             // still to come.
             let lost = self.lost_when_empty.saturating_sub(self.lost_before_pulled);
-            self.pulled.start() + Samples::saturating_from(lost)
+            self.pulled.start() + lost
         } else {
             self.pulled.start()
         };
@@ -593,6 +595,10 @@ impl RecordingState {
         Some(first)
     }
 
+    fn lost_by_tap(&self) -> Samples {
+        Samples::saturating_from(self.tap.losses().lost)
+    }
+
     /// Drops the sound before `frame`, and pulls what comes then.
     fn skip_to(&mut self, frame: Frame) {
         loop {
@@ -601,7 +607,7 @@ impl RecordingState {
                 return;
             }
             // Read first: what is lost from here on can come after new sound.
-            let lost = self.tap.losses().lost;
+            let lost = self.lost_by_tap();
             let span = match self.tap.pull(self.pulled.buffer.as_planes_mut()) {
                 Pull::Ready(span) => span,
                 Pull::Starved => {
@@ -610,11 +616,11 @@ impl RecordingState {
                 }
                 Pull::Ended => {
                     // No sound comes any more, so all losses count.
-                    self.lost_when_empty = self.tap.losses().lost;
+                    self.lost_when_empty = self.lost_by_tap();
                     return;
                 }
             };
-            self.lost_before_pulled += span.lost.get() as u64;
+            self.lost_before_pulled += span.lost;
             self.pulled.buffer_start = span.start;
             self.pulled.unread = 0..span.frames.get();
         }
