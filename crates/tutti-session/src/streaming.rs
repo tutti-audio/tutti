@@ -331,7 +331,7 @@ impl ClipReader {
         if self.has_failed {
             return;
         }
-        // A notification unparks the thread of the tick only while the listener holds a waker, so
+        // A notification unparks the thread of the tick only while the listener has a waker, so
         // poll until a poll returns `Pending`, which stores one. No task has to be woken.
         let mut cx = Context::from_waker(Waker::noop());
         while pin!(missed.notified()).poll(&mut cx).is_ready() {
