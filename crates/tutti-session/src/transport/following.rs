@@ -299,6 +299,10 @@ impl TransportState {
             }
             left.extend(change);
         }
+        // The follower has them now, with what the app gives from here on. A restore that is too
+        // near to be cancelled is not the newest any more.
+        following.app_tempo = None;
+        following.app_loop = None;
         (app, left)
     }
 
@@ -327,8 +331,8 @@ impl TransportState {
     /// Takes back what the follower has waiting that would undo `command` of the app, which is
     /// about to be queued.
     ///
-    /// Only a command for the next block does so, or for a frame that is no later. One for a beat,
-    /// a bar or a later frame leaves what waits to take effect first.
+    /// Only a command for the next block does so, or for a frame that is no later. The app chose the
+    /// moment of any other.
     pub(super) fn take_back_moves(&mut self, command: &Command) {
         let is_next = match command.at() {
             At::NextBlock => true,

@@ -967,6 +967,36 @@ fn a_second_follow_after_a_latency_drop_takes_back_what_waits() {
     assert!(is_in_a_loop_of_one_beat(&mut studio));
 }
 
+/// The restore is too near to be cancelled at the second follow, and can be again at the third.
+#[test]
+fn a_tempo_given_while_following_wins_over_an_older_restore() {
+    let mut studio = Studio::new();
+    let patch = (
+        level_node(1, 0.0),
+        delay_node(24_000),
+        wire(level(1), DELAY),
+        wire(DELAY, Speakers),
+    );
+    studio.session.patch(patch.into_patch()).unwrap();
+    studio.run(10 * TICK, None);
+    let (first, _) = studio.follow_from_100_to_the_device();
+    drop(first);
+    studio.run(5 * TICK, None);
+    let second = studio.follow_clock();
+    let transport = studio.transport();
+    assert_left_to_device(
+        transport
+            .set_tempo(constant_tempo(90.0), At::NextBlock)
+            .unwrap(),
+    );
+    studio.session.patch(delay_node(0)).unwrap();
+    studio.run(5 * TICK, None);
+    let third = studio.follow_clock();
+    drop((second, third));
+    studio.run(80 * TICK, None);
+    assert_eq!(studio.position().tempo.get(), 90.0);
+}
+
 /// The queue has no room for the restore when the next follower comes.
 #[test]
 fn a_second_follow_keeps_what_could_not_be_given_back_yet() {

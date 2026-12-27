@@ -145,7 +145,8 @@ impl TransportControls {
     ///
     /// When the following ends, what the follower has waiting to start, stop or move the song
     /// still happens. So an app that drops the handle as soon as the device stops gets the stop.
-    /// A play, stop or seek of the app for the next block takes back what would undo it.
+    /// A play, stop or seek of the app for the next block, or for a frame that is no later, takes
+    /// back what would undo it.
     ///
     /// Of a port's 16 groups one is followed, as
     /// [`PacketReader`](tutti_sync_midi::PacketReader) says. A port that closes has lost the
