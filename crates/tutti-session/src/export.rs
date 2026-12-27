@@ -142,9 +142,9 @@ impl<Id: NodeId + Send + Sync> Offline<Id> {
     /// Use a session that has rendered nothing before. In another one, a reverb or an echo can
     /// still sound from what it played, and that is in the file.
     ///
-    /// If the sound of a clip cannot be read, the export fails. It also fails if the app stops the
-    /// song before the last beat, moves it, puts it in a loop that is played, or plays it on in the
-    /// [tail](ExportConfig::tail).
+    /// If the sound of a clip cannot be read, the export fails. It also fails if, before the last
+    /// beat, the app stops the song, moves it, or puts it in a loop that is played, and if it plays
+    /// it on in the [tail](ExportConfig::tail).
     ///
     /// # Exporting what is playing
     ///

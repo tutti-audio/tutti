@@ -353,8 +353,7 @@ fn a_song_that_plays_through_a_late_node_can_be_exported() {
         session.transport().play(At::NextBlock).unwrap();
         offline.render(Samples::new(30_000), |_| {});
         let exported = export_samples(offline, beats(1.0, 2.0));
-        // The last fraction of a second of what was played fades out at the start.
-        assert_same(&exported[2_000..], &expected[2_000..]);
+        assert_same(&exported, &expected);
     }
 }
 
