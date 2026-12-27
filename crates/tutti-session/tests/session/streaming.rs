@@ -1,5 +1,6 @@
 //! Clips whose sound is read while it plays.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
@@ -56,6 +57,8 @@ enum Behavior {
     CannotOpen,
     CannotRead,
     EndsEarly,
+    /// It has a part of what is asked for.
+    EndsEarlyWithSound,
     PanicsInRead,
     PanicsInDrop,
     /// Its error panics when it is dropped.
@@ -176,6 +179,10 @@ impl ClipSource<f32> for TestSource {
             Behavior::CannotRead | Behavior::CannotReadAndPanicsInDrop => Err(DiskError::Gone),
             Behavior::HasPanickingError => Err(DiskError::Panicking(PanickingDrop)),
             Behavior::EndsEarly => Ok(Samples::ZERO),
+            Behavior::EndsEarlyWithSound => {
+                let mut out = out;
+                Ok(self.memory.read(out.slice_mut(..100))?)
+            }
             Behavior::PanicsInRead => panic!("a bug in the source"),
             _ => Ok(self.memory.read(out)?),
         }
@@ -465,6 +472,28 @@ fn a_clip_that_fails_says_why_and_can_be_tried_again() {
     );
 }
 
+/// Such as one that is still being copied.
+#[test]
+fn a_file_that_is_whole_at_the_next_try_is_read() {
+    let file = TestFile::new();
+    let (session, mut offline) = Session::builder().offline().unwrap();
+    let sound = file.stream(&session);
+    file.set_behavior(Behavior::EndsEarlyWithSound);
+    session
+        .patch(song(ClipConfig::new(sound, Beat::ZERO)))
+        .unwrap();
+    session.transport().play(At::NextBlock).unwrap();
+    assert_eq!(render(&mut offline, 1_000)[999], 0.0);
+    let controls = session.controls(CLIP).unwrap();
+    let ended_early = ClipState::Failed(StreamError::EndedEarly);
+    assert_eq!(controls.now().state(), ended_early);
+    file.set_behavior(Behavior::Works);
+    controls.now().retry();
+    assert_eq!(render(&mut offline, 1_000)[999], ramp_value(1_999));
+    // To look at it, and for each try.
+    assert_eq!(file.open_count(), 3);
+}
+
 #[test]
 fn a_failed_clip_that_is_removed_leaves_nothing() {
     for behavior in [Behavior::CannotRead, Behavior::EndsEarly] {
@@ -554,12 +583,10 @@ fn a_clip_is_read_while_the_device_plays() {
     playing.wait_until_ready();
     playing.session.transport().play(At::NextBlock).unwrap();
     // Longer than what is read before it starts, no faster than a device plays.
-    let start = Instant::now();
     for block in 0..2_250 {
         let value = playing.render();
         assert!(block < 2 || value > 0.0, "block {block} is silent");
-        let end = start + Duration::from_secs_f64(f64::from(block) * 64.0 / 48_000.0);
-        thread::sleep(end.saturating_duration_since(Instant::now()));
+        thread::sleep(Duration::from_secs_f64(64.0 / 48_000.0));
     }
     assert_eq!(playing.clip.now().losses(), Losses::ZERO);
 }
@@ -605,4 +632,31 @@ fn a_removed_clip_closes_its_file() {
         playing.render();
         file.close_count() == 2
     });
+}
+
+/// Settings of the app that panic when they are dropped.
+#[derive(PartialEq)]
+struct PanickingSettings;
+
+impl Drop for PanickingSettings {
+    fn drop(&mut self) {
+        panic!("a bug in the app");
+    }
+}
+
+#[test]
+fn a_panic_in_the_drop_of_a_removed_node_does_not_stop_a_new_clip() {
+    const TONE: Key<OscillatorControls> = Key::new(2);
+    let (session, mut offline) = Session::builder().offline().unwrap();
+    let sound = TestFile::new().stream(&session);
+    let tone = node(TONE, PanickingSettings, |_| {
+        let amplitude = Amplitude::new(0.0).unwrap();
+        Oscillator::new(OscillatorWave::Sine, Hz::new(440.0), amplitude)
+    });
+    session.patch(tone).unwrap();
+    let new_clip = song(ClipConfig::new(sound, Beat::ZERO));
+    let patched = catch_unwind(AssertUnwindSafe(|| session.patch(new_clip).map(|_| ())));
+    assert!(patched.is_err());
+    session.transport().play(At::NextBlock).unwrap();
+    assert_eq!(render(&mut offline, 1_000)[999], ramp_value(999));
 }
