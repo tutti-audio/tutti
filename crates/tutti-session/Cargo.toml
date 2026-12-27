@@ -17,8 +17,8 @@ workspace = true
 [features]
 # The sound cards of the system: `Session::start`. On Linux it needs the ALSA headers (`libasound2-dev`).
 cpal = ["dep:tutti-cpal"]
-# The sound systems of Linux desktops, in place of ALSA. PipeWire needs its headers and
-# libclang to build (`libpipewire-0.3-dev`, `libclang-dev`).
+# The sound systems of Linux desktops, which come before ALSA where they run. PipeWire needs its
+# headers and libclang to build, beside those of ALSA (`libpipewire-0.3-dev`, `libclang-dev`).
 pipewire = ["cpal", "tutti-cpal/pipewire"]
 pulseaudio = ["cpal", "tutti-cpal/pulseaudio"]
 # `Serialize` and `Deserialize` for the saved values and `OutputConfig`, and for the types of these
