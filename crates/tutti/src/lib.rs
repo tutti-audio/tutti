@@ -61,8 +61,7 @@ pub use tutti_buffers as buffers;
 pub use tutti_graph as graph;
 /// The nodes that make and change sound, for [`node`].
 ///
-/// Not here yet: notes, meters, plugins, feedback loops, and
-/// reading the signal back.
+/// Not here yet: notes, meters, plugins, and reading the signal back.
 ///
 /// Some names are used twice. [`dynamics::Key`](crate::nodes::dynamics::Key) is the signal that a
 /// compressor listens to, and [`Key`] is the app's name for a node.
@@ -147,8 +146,9 @@ pub use tutti_units as units;
 
 #[doc(inline)]
 pub use tutti_session::{
-    Applied, ClipConfig, ClipControls, IntoPatch, Key, NoControls, NodeControls, Patch, Session,
-    SessionBuilder, Sound, Speakers, Task, Uncompared, Values, clip, node, wire,
+    Applied, ClipConfig, ClipControls, FeedbackConfig, IntoPatch, Key, NoControls, NodeControls,
+    Patch, Session, SessionBuilder, Sound, Speakers, Task, Uncompared, Values, clip, feedback,
+    node, wire,
 };
 
 #[cfg(all(doctest, feature = "cpal", feature = "nodes"))]

@@ -89,8 +89,15 @@ pub(crate) type ChangeNode = Box<dyn FnOnce()>;
 /// A node that is built and not yet in the graph.
 pub(crate) struct BuiltNode {
     pub(crate) controls: Arc<dyn AnyControls>,
-    pub(crate) add_to_graph: AddToGraph,
+    pub(crate) add: NodeToAdd,
     pub(crate) when_accepted: Option<Box<dyn FnOnce()>>,
+}
+
+/// Puts a node into the graph, where it can be two nodes: then the first has the inputs, and the
+/// second the outputs.
+pub(crate) struct NodeToAdd {
+    pub(crate) input_part: AddToGraph,
+    pub(crate) output_part: Option<AddToGraph>,
 }
 
 pub(crate) type AddToGraph =
@@ -104,14 +111,27 @@ impl BuiltNode {
     {
         Self {
             controls: Arc::new(controls),
-            add_to_graph: Box::new(move |graph, key| {
-                graph.add(key, node).map_err(|error| match error {
-                    AddError::Prepare(error, _) => error,
-                    error => unreachable!("the key is new: {error}"),
-                })
-            }),
+            add: NodeToAdd {
+                input_part: add_to_graph(node),
+                output_part: None,
+            },
             when_accepted: None,
         }
+    }
+
+    /// Makes one node of two, which know of each other: `input` takes the sound in, and `output`
+    /// puts it out.
+    pub(crate) fn with_two_parts<C>(
+        input: impl Node<f32> + 'static,
+        output: impl Node<f32> + 'static,
+        controls: C,
+    ) -> Self
+    where
+        C: Controls + Any + Send + Sync,
+    {
+        let mut built = Self::new(input, controls);
+        built.add.output_part = Some(add_to_graph(output));
+        built
     }
 
     /// Calls `start` once the session has accepted the patch, outside its locks.
@@ -119,6 +139,15 @@ impl BuiltNode {
         self.when_accepted = Some(Box::new(start));
         self
     }
+}
+
+fn add_to_graph(node: impl Node<f32> + 'static) -> AddToGraph {
+    Box::new(move |graph, key| {
+        graph.add(key, node).map_err(|error| match error {
+            AddError::Prepare(error, _) => error,
+            error => unreachable!("the key is new: {error}"),
+        })
+    })
 }
 
 /// Describes a node: `build` makes it, and its controls, from `settings`.

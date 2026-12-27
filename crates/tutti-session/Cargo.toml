@@ -46,6 +46,8 @@ tutti-cpal = { workspace = true, optional = true }
 tutti-graph = { workspace = true }
 # `Clip`, which plays recorded sound at a place in the song.
 tutti-nodes-clip = { workspace = true }
+# The two ends of a `feedback` loop.
+tutti-nodes-feedback = { workspace = true }
 # `control_label`, which finds the input that moves a parameter.
 tutti-nodes-control = { workspace = true }
 # The inlet that brings the sound of a microphone into the graph.
@@ -97,6 +99,7 @@ postcard = { workspace = true }
 serde_json = { workspace = true }
 # Real nodes for the tests: the source and the filter of the README.
 tutti-nodes-filter = { workspace = true }
+tutti-nodes-gain = { workspace = true }
 tutti-nodes-oscillator = { workspace = true }
 # A node that follows the transport.
 tutti-nodes-metronome = { workspace = true }

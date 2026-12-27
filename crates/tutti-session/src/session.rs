@@ -652,6 +652,11 @@ impl<Id> Session<Id> {
     pub(crate) fn stream_reader(&self) -> StreamReader {
         self.0.stream_reader()
     }
+
+    /// Returns how many nodes the graph has, with those that the session adds itself.
+    pub(crate) fn graph_node_count(&self) -> usize {
+        self.0.graph_state.lock().graph.topology().nodes().len()
+    }
 }
 
 impl<Id> SessionState<Id> {
