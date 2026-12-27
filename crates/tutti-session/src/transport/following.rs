@@ -331,8 +331,8 @@ impl TransportState {
     /// Takes back what the follower has waiting that would undo `command` of the app, which is
     /// about to be queued.
     ///
-    /// Only a command for the next block does so, or for a frame that is no later. The app chose the
-    /// moment of any other.
+    /// Only a command for the next block does so, or for a frame that is no later. The app chose
+    /// the moment of any other.
     pub(super) fn take_back_moves(&mut self, command: &Command) {
         let is_next = match command.at() {
             At::NextBlock => true,
