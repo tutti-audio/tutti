@@ -106,6 +106,8 @@
 //! * `midi_input` is a node that plays what comes from MIDI keyboards, with the feature `midi`.
 //! * `midi_output` is a node that sends notes to a MIDI device, such as a synthesizer, with the
 //!   feature `midi`.
+//! * `TransportControls::follow` makes the transport follow the MIDI Clock or MIDI Time Code of
+//!   another device, with the feature `midi`.
 //! * [`Uncompared`] is for a setting that cannot be compared.
 //!
 //! To change and save it:
@@ -157,11 +159,11 @@
 //!   headers. Without it, a session plays only on the devices that
 //!   [`SessionBuilder::output_devices`] gives.
 //! * `export`: writing a song to a file, with `Offline::export`.
-//! * `midi`: MIDI devices, with `midi_input` and `midi_output`. On Linux it needs the ALSA headers.
-//!   In a web page it adds nothing.
+//! * `midi`: MIDI devices, with `midi_input`, `midi_output` and `TransportControls::follow`. On
+//!   Linux it needs the ALSA headers. In a web page it adds nothing.
 //! * `serde`: saving and loading of [`Values`], [`OutputConfig`], [`InputConfig`],
-//!   `MidiInputConfig` and `MidiOutputConfig`, and of the types of `tutti-audio-device`,
-//!   `tutti-param` and `tutti-timeline`.
+//!   `MidiInputConfig`, `MidiOutputConfig` and `FollowConfig`, and of the types of
+//!   `tutti-audio-device`, `tutti-param` and `tutti-timeline`.
 //! * `pipewire`, `pulseaudio`: on Linux, a session plays through PipeWire or PulseAudio where it
 //!   runs, and through ALSA elsewhere. With both features, PipeWire comes first. They turn on
 //!   `cpal`. PipeWire needs its headers and libclang to build.
@@ -190,6 +192,11 @@ mod key;
     not(all(target_arch = "wasm32", target_os = "unknown"))
 ))]
 mod midi_connection;
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+mod midi_follow;
 #[cfg(all(
     feature = "midi",
     not(all(target_arch = "wasm32", target_os = "unknown"))
@@ -243,6 +250,11 @@ pub use key::{Key, NodeId};
     feature = "midi",
     not(all(target_arch = "wasm32", target_os = "unknown"))
 ))]
+pub use midi_follow::{FollowConfig, FollowSource, FollowedDevice};
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
 pub use midi_input::{MidiInputControls, midi_input};
 #[cfg(all(
     feature = "midi",
@@ -278,6 +290,11 @@ pub use tutti_nodes_clip;
 pub use tutti_nodes_control::TransportSource;
 pub use tutti_nodes_stream;
 pub use tutti_param;
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+pub use tutti_sync_midi::{self, tutti_sync};
 pub use tutti_timeline;
 pub use tutti_ump;
 pub use values::{NodeValues, SavedValue, SetValueError, Values};

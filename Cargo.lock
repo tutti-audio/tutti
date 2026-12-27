@@ -3194,6 +3194,7 @@ dependencies = [
  "tutti-nodes-inlet",
  "tutti-nodes-instrument",
  "tutti-nodes-metronome",
+ "tutti-nodes-midi",
  "tutti-nodes-oscillator",
  "tutti-nodes-spatial",
  "tutti-nodes-stream",
@@ -3203,6 +3204,8 @@ dependencies = [
  "tutti-rt-metrics",
  "tutti-rt-notify",
  "tutti-rt-panic",
+ "tutti-sync",
+ "tutti-sync-midi",
  "tutti-timeline",
  "tutti-ump",
  "tutti-units",
@@ -3221,6 +3224,28 @@ dependencies = [
  "serde",
  "thiserror 2.0.24",
  "tutti-units",
+]
+
+[[package]]
+name = "tutti-sync"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-sync?rev=a9b986a4cec887a02f6f18bda8e21a902af9ea14#a9b986a4cec887a02f6f18bda8e21a902af9ea14"
+dependencies = [
+ "arrayvec",
+ "serde",
+ "tutti-timeline",
+ "tutti-ump",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-sync-midi"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-sync?rev=a9b986a4cec887a02f6f18bda8e21a902af9ea14#a9b986a4cec887a02f6f18bda8e21a902af9ea14"
+dependencies = [
+ "tutti-midi1",
+ "tutti-sync",
+ "tutti-universal-sysex",
 ]
 
 [[package]]

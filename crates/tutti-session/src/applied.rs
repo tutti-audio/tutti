@@ -109,6 +109,7 @@ impl fmt::Debug for Applied {
 
 /// How a change ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ChangeResult {
     /// It is heard.
     Applied,
@@ -119,6 +120,10 @@ pub enum ChangeResult {
     /// second for the user to click. The change is made all the same, and is heard when there is
     /// sound, unless a newer one takes its place.
     NotHeard,
+    /// The transport follows another device, which decides this. A seek does nothing. A play does
+    /// not start the song by itself, but after a stop it lets the device start it again. A loop, or
+    /// a tempo while the device is followed by MIDI Clock, is kept for when the following ends.
+    LeftToDevice,
 }
 
 /// Why a change is never heard.

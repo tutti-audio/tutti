@@ -19,16 +19,22 @@ workspace = true
 cpal = ["dep:tutti-cpal"]
 # Writing a song to a file: `Offline::export`.
 export = ["dep:tutti-export"]
-# MIDI devices: `midi_input` and `midi_output`. On Linux it needs the ALSA headers. In a web page it
-# adds nothing.
-midi = ["dep:tutti-midi-connection", "dep:tutti-midi-effects", "dep:tutti-rt-notify"]
+# MIDI devices: `midi_input`, `midi_output` and `TransportControls::follow`. On Linux it needs the
+# ALSA headers. In a web page it adds nothing.
+midi = [
+    "dep:tutti-midi-connection",
+    "dep:tutti-midi-effects",
+    "dep:tutti-rt-notify",
+    "dep:tutti-sync",
+    "dep:tutti-sync-midi",
+]
 # The sound systems of Linux desktops, which come before ALSA where they run. PipeWire needs its
 # headers and libclang to build, beside those of ALSA (`libpipewire-0.3-dev`, `libclang-dev`).
 pipewire = ["cpal", "tutti-cpal/pipewire"]
 pulseaudio = ["cpal", "tutti-cpal/pulseaudio"]
 # `Serialize` and `Deserialize` for the saved values and `OutputConfig`, and for the types of these
 # crates.
-serde = ["dep:serde", "tutti-audio-device/serde", "tutti-export?/serde", "tutti-midi-connection?/serde", "tutti-param/serde", "tutti-timeline/serde"]
+serde = ["dep:serde", "tutti-audio-device/serde", "tutti-export?/serde", "tutti-midi-connection?/serde", "tutti-param/serde", "tutti-sync?/serde", "tutti-timeline/serde"]
 # Reading sound files of these formats.
 wav = ["tutti-nodes-stream/wav"]
 aiff = ["tutti-nodes-stream/aiff"]
@@ -90,6 +96,10 @@ tutti-midi-connection = { workspace = true, optional = true }
 tutti-midi-effects = { workspace = true, optional = true }
 # Wakes the thread that sends to MIDI devices, from the audio thread.
 tutti-rt-notify = { workspace = true, optional = true }
+# Only to save the `FollowSettings` that `tutti-sync-midi` uses, with the `serde` feature.
+tutti-sync = { workspace = true, optional = true }
+# Reads the MIDI Clock and Time Code of a device that the transport follows.
+tutti-sync-midi = { workspace = true, optional = true }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 # The timer of a web page.
@@ -123,6 +133,8 @@ tutti-nodes-oscillator = { workspace = true }
 tutti-nodes-instrument = { workspace = true }
 # A node that follows the transport.
 tutti-nodes-metronome = { workspace = true }
+# `ClockOut`, which sends the transport as MIDI Clock.
+tutti-nodes-midi = { workspace = true }
 # `Offset`, which a control input of a test node needs.
 tutti-dsp-interpolation = { workspace = true }
 tutti-units = { workspace = true }
