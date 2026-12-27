@@ -135,6 +135,22 @@ fn assert_distance(buffer: usize) {
     studio.render(30);
     // The clocks of the client and the device start with their first use.
     std::thread::sleep(Duration::from_millis(50));
+    // Both messages have to reach the node before the speakers go on: a buffer between them moves
+    // the clock of these speakers, which are not given their buffers in real time, and so the
+    // frame of the second. A connection made after the node's is told of a message after it.
+    let (arrived, has_arrived) = mpsc::channel();
+    let probe = ports.connect_input(MidiInputConfig::default(), move |event| {
+        if matches!(event, InputEvent::Received { .. }) {
+            // The test may be over.
+            let _ = arrived.send(());
+        }
+    });
+    wait_until(|| probe.open_ports().len() == 1);
+    let wait_for_two = || {
+        for _ in 0..2 {
+            has_arrived.recv_timeout(Duration::from_secs(4)).unwrap();
+        }
+    };
     let mut between = Duration::MAX;
     let mut notes = Vec::new();
     // Again if the machine paused, because old messages come closer together.
@@ -143,9 +159,11 @@ fn assert_distance(buffer: usize) {
         keyboard.play_ago(Duration::from_millis(5), press(60));
         keyboard.play_ago(Duration::from_millis(2), press(64));
         between = start.elapsed();
+        wait_for_two();
         notes = studio.render(30);
         keyboard.play(release(60));
         keyboard.play(release(64));
+        wait_for_two();
         studio.render(30);
     }
     let first = notes.iter().position(|count| *count >= 1.0).unwrap();
