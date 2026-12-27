@@ -100,7 +100,7 @@
 //! * [`Session::patch`] takes the whole description, and refuses one that does not fit together.
 //! * [`node`] and [`wire`] are its parts. [`Key`] names a node, and [`Speakers`] is where it ends.
 //! * [`clip`] is a node that plays recorded sound at a place in the song. [`Session::load`] reads
-//!   the sound from a file.
+//!   the sound from a file, and [`Session::stream`] reads it while it plays.
 //! * [`Uncompared`] is for a setting that cannot be compared.
 //!
 //! To change and save it:
@@ -180,6 +180,7 @@ mod recording;
 mod session;
 mod sound;
 mod speakers;
+mod streaming;
 mod task;
 mod transport;
 mod values;
@@ -200,7 +201,7 @@ struct ReadmeDoctests;
 pub use applied::{Applied, ApplyError, ChangeResult, Patched};
 pub use builder::SessionBuilder;
 pub use builder::StartError;
-pub use clip::{ClipConfig, ClipControls, clip};
+pub use clip::{ClipConfig, ClipControls, ClipState, clip};
 pub use controls::{CurrentControls, NodeControls};
 pub use driver::Driver;
 pub use events::Events;
@@ -213,6 +214,7 @@ pub use patch::{IntoPatch, NoControls, Patch, Source, Speakers, Target, Uncompar
 pub use recording::{RecordError, Recording};
 pub use session::{Session, UnknownNode};
 pub use sound::{LoadError, Sound};
+pub use streaming::{SourceError, StreamError};
 pub use task::Task;
 pub use transport::TransportControls;
 pub use tutti_audio_device::{self, ConnectionError, DeviceId, OpenDevice, web_time};

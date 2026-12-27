@@ -278,7 +278,7 @@ impl<Id: NodeId> Nodes<Id> {
         &mut self,
         patch: &mut Patch<Id>,
         plan: &mut PatchPlan<Id>,
-        context: &NodeContext,
+        context: &NodeContext<Id>,
     ) -> Result<(), PatchError<Id>> {
         for node in &patch.nodes {
             if !plan.ids.insert(node.id.clone()) {

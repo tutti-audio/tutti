@@ -8,7 +8,10 @@ use tutti_nodes_clip::{ClipError, PublishedTransport};
 use tutti_param::{Controls, Param, ParamCell, ParamList, ParamValue};
 
 use crate::controls::AnyControls;
+use crate::events::EventSender;
 use crate::key::{Key, NodeId};
+use crate::output::Event;
+use crate::streaming::StreamQueue;
 use crate::values::Values;
 
 /// A description of what should sound: nodes, the wires between them, and the values of their
@@ -30,7 +33,7 @@ pub(crate) struct PatchNode<Id> {
     /// Leaves with the node that gets them.
     pub(crate) settings: Option<Box<dyn AnySettings>>,
     /// Takes the settings above. It is called only if they are not those of the running node.
-    pub(crate) plan: PlanNode,
+    pub(crate) plan: PlanNode<Id>,
 }
 
 pub(crate) struct PatchWire<Id> {
@@ -42,19 +45,21 @@ pub(crate) struct PatchWire<Id> {
 /// with equal settings is not taken for this one.
 type NodeSettings<S, C, F> = (S, PhantomData<fn() -> (C, F)>);
 
-type PlanNode = Box<
+type PlanNode<Id> = Box<
     dyn Fn(
             &dyn AnySettings,
             Option<RunningNode<'_>>,
-            &NodeContext,
+            &NodeContext<Id>,
         ) -> Result<PlannedNode, ClipError>
         + Send,
 >;
 
 /// What a session gives the nodes that it makes itself.
-pub(crate) struct NodeContext {
+pub(crate) struct NodeContext<Id> {
     pub(crate) config: RenderConfig,
     pub(crate) transport: PublishedTransport,
+    pub(crate) stream_queue: Arc<StreamQueue>,
+    pub(crate) event_sender: Arc<EventSender<Event<Id>>>,
 }
 
 /// The node that runs under the id of a node in a patch.
@@ -178,7 +183,7 @@ where
     let settings = (settings, PhantomData::<fn() -> (C, F)>);
     let plan = move |(settings, _): &NodeSettings<S, C, F>,
                      _: Option<RunningNode<'_>>,
-                     _: &NodeContext| {
+                     _: &NodeContext<Id>| {
         let (node, controls) = build(settings);
         Ok(PlannedNode::New(BuiltNode::new(node, controls)))
     };
@@ -411,13 +416,13 @@ impl<Id> Patch<Id> {
     pub(crate) fn with_node<S, F>(id: Id, settings: S, plan: F) -> Self
     where
         S: PartialEq + Send + 'static,
-        F: Fn(&S, Option<RunningNode<'_>>, &NodeContext) -> Result<PlannedNode, ClipError>
+        F: Fn(&S, Option<RunningNode<'_>>, &NodeContext<Id>) -> Result<PlannedNode, ClipError>
             + Send
             + 'static,
     {
         let plan = move |settings: &dyn AnySettings,
                          running: Option<RunningNode<'_>>,
-                         context: &NodeContext| {
+                         context: &NodeContext<Id>| {
             let settings: &dyn Any = settings;
             let settings = settings.downcast_ref();
             plan(

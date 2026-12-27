@@ -8,11 +8,13 @@ use tutti_audio_device::{ConnectionEvent, GraphOutput, OutputConnection};
 use tutti_graph::{Renderer, Samples};
 use tutti_rt_lock::Mutex;
 
+use crate::completion::IS_WEB_PAGE;
 use crate::completion::assert_not_in_page;
 use crate::input::{InputConnections, InputDevices};
 use crate::key::NodeId;
 use crate::output::{Event, OutputConfig, OutputDevices, OutputState};
 use crate::session::SessionState;
+use crate::streaming::StreamReader;
 
 /// Between two looks while a change is on its way to the audio thread.
 const CHANGE_INTERVAL: Duration = Duration::from_millis(2);
@@ -64,6 +66,8 @@ pub struct Driver<Id> {
     waiting_since: Option<Instant>,
     inputs: InputConnections<Id>,
     max_block: Samples,
+    /// Reads for the clips where there is no thread for it.
+    stream_reader: Option<StreamReader>,
     session_state: Arc<SessionState<Id>>,
 }
 
@@ -87,6 +91,7 @@ impl<Id: NodeId> Driver<Id> {
             config,
             waiting_since: None,
             max_block,
+            stream_reader: IS_WEB_PAGE.then(|| session_state.stream_reader()),
             session_state,
         }
     }
@@ -182,6 +187,11 @@ impl<Id: NodeId> Driver<Id> {
             .inputs
             .poll(self.session_state.inputs(), now, event_sender);
         let next_poll = next_input_poll.map_or(next_poll, |next| next.min(next_poll));
+        let next_read = self
+            .stream_reader
+            .as_mut()
+            .and_then(|reader| reader.poll(now));
+        let next_poll = next_read.map_or(next_poll, |next| next.min(next_poll));
         if self.session_state.worker.poll() {
             return Some(now);
         }

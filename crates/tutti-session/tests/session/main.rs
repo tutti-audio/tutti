@@ -10,6 +10,7 @@ mod patch;
 mod recording;
 mod refused;
 mod speakers;
+mod streaming;
 mod support;
 mod transport;
 mod values;

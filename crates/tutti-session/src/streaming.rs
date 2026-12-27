@@ -1,0 +1,639 @@
+//! Sound that is read from its file while it plays.
+
+use std::error::Error;
+use std::fmt;
+use std::sync::Arc;
+use std::task::Poll;
+use std::thread;
+use std::time::Duration;
+
+use tutti_audio_device::web_time::Instant;
+use tutti_buffers::{InterleavedMut, SignalSpec};
+use tutti_graph::{Frame, SampleRate, Samples};
+use tutti_nodes_clip::{ClipFeeder, Fault, FeedError, Filled};
+use tutti_nodes_stream::ClipSource;
+use tutti_rt_lock::Mutex;
+use tutti_rt_panic::catch;
+
+use crate::waitable::Waitable;
+
+/// How long a clip that has all it needs is left alone. It is a quarter of the lookahead, which is
+/// one second.
+const READY_INTERVAL: Duration = Duration::from_millis(250);
+
+/// How long to wait for the audio thread to give memory back, which it does in its next block.
+const WAITING_INTERVAL: Duration = Duration::from_millis(10);
+
+/// Why a sound cannot be read while it plays.
+#[derive(Clone, Debug, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum StreamError {
+    /// The source could not be opened.
+    #[error("the sound could not be opened")]
+    Open(#[source] SourceError),
+    /// The source could not be read.
+    #[error("the sound could not be read")]
+    Read(#[source] SourceError),
+    /// The source ended before the length that it said.
+    #[error("the sound ended too early")]
+    EndedEarly,
+    /// The sound has another sample rate than the session.
+    /// [`Session::load`](crate::Session::load) converts it.
+    #[error("the sound has {sound} frames a second, and the session {session}")]
+    Rate {
+        /// The rate of the sound.
+        sound: SampleRate,
+        /// The rate of the session.
+        session: SampleRate,
+    },
+    /// The source is not the same as when it was opened first: it has another length, other
+    /// channels or another sample rate.
+    #[error("the sound has changed since it was opened first")]
+    Changed,
+    /// The code of the source panicked, with this message. In a web page, a panic ends the program
+    /// instead.
+    #[error("the source panicked: {0}")]
+    Panicked(String),
+    /// The system gave the session no thread to read with.
+    #[error("the session could not start a thread")]
+    NoThread,
+}
+
+/// An error of what the app opens or reads, such as an `io::Error`.
+///
+/// A clone is the same error. Two are equal if they are clones of one.
+#[derive(Clone)]
+pub struct SourceError(Arc<dyn Error + Send + Sync>);
+
+impl SourceError {
+    fn new(error: impl Into<Box<dyn Error + Send + Sync>>) -> Self {
+        Self(Arc::from(error.into()))
+    }
+
+    /// Returns the error itself, for example to `downcast_ref` it.
+    #[must_use]
+    pub fn as_error(&self) -> &(dyn Error + Send + Sync + 'static) {
+        &*self.0
+    }
+}
+
+impl PartialEq for SourceError {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for SourceError {}
+
+impl fmt::Debug for SourceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.0, f)
+    }
+}
+
+impl fmt::Display for SourceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl Error for SourceError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        self.0.source()
+    }
+}
+
+/// A source of the app, of any type.
+type AnySource = Box<dyn ClipSource<f32, Error = SourceError> + Send>;
+
+/// Gives the errors of a source of the app one type.
+struct AppSource<S>(S);
+
+impl<S: ClipSource<f32, Error: Send + Sync>> ClipSource<f32> for AppSource<S> {
+    type Error = SourceError;
+
+    fn spec(&self) -> SignalSpec {
+        self.0.spec()
+    }
+
+    fn frames(&self) -> Samples {
+        self.0.frames()
+    }
+
+    fn position(&self) -> Frame {
+        self.0.position()
+    }
+
+    fn seek(&mut self, frame: Frame) -> Result<(), SourceError> {
+        self.0.seek(frame).map_err(SourceError::new)
+    }
+
+    fn read(&mut self, out: InterleavedMut<'_, f32>) -> Result<Samples, SourceError> {
+        self.0.read(out).map_err(SourceError::new)
+    }
+}
+
+/// Sound that every clip of it opens for itself.
+pub(crate) struct StreamedSound {
+    open: Box<dyn Fn() -> Result<AnySource, SourceError> + Send + Sync>,
+    spec: SignalSpec,
+    frames: Samples,
+}
+
+impl StreamedSound {
+    /// Opens the source once, to look at it.
+    pub(crate) fn new<S>(
+        open: impl Fn() -> Result<S, Box<dyn Error + Send + Sync>> + Send + Sync + 'static,
+    ) -> Result<Self, StreamError>
+    where
+        S: ClipSource<f32, Error: Send + Sync> + Send + 'static,
+    {
+        let open = move || match open() {
+            Ok(source) => Ok(Box::new(AppSource(source)) as AnySource),
+            Err(error) => Err(SourceError::new(error)),
+        };
+        let source = open().map_err(StreamError::Open)?;
+        Ok(Self {
+            spec: source.spec(),
+            frames: source.frames(),
+            open: Box::new(open),
+        })
+    }
+
+    pub(crate) const fn spec(&self) -> SignalSpec {
+        self.spec
+    }
+
+    pub(crate) const fn frames(&self) -> Samples {
+        self.frames
+    }
+}
+
+/// The source of one clip. It is opened when the first frames are read, and again after an error,
+/// so that a patch opens no file and a [retry](crate::ClipControls::retry) can succeed.
+pub(crate) struct ReopeningSource {
+    sound: Arc<StreamedSound>,
+    source: Option<AnySource>,
+    position: Frame,
+}
+
+impl ReopeningSource {
+    pub(crate) const fn new(sound: Arc<StreamedSound>) -> Self {
+        Self {
+            sound,
+            source: None,
+            position: Frame::ZERO,
+        }
+    }
+
+    /// Calls `body` with the source at the position. After an error the source is closed.
+    fn with_source<R>(
+        &mut self,
+        body: impl FnOnce(&mut AnySource) -> Result<R, SourceError>,
+    ) -> Result<R, StreamError> {
+        // The code of the source is the app's.
+        let result = catch(|| {
+            let source = match &mut self.source {
+                Some(source) => source,
+                None => {
+                    let source = (self.sound.open)().map_err(StreamError::Open)?;
+                    if (source.spec(), source.frames()) != (self.sound.spec, self.sound.frames) {
+                        return Err(StreamError::Changed);
+                    }
+                    let source = self.source.insert(source);
+                    source.seek(self.position).map_err(StreamError::Read)?;
+                    source
+                }
+            };
+            let result = body(source);
+            self.position = source.position();
+            result.map_err(StreamError::Read)
+        });
+        let result =
+            result.unwrap_or_else(|panic| Err(StreamError::Panicked(panic.message().to_owned())));
+        if result.is_err() {
+            let source = self.source.take();
+            let _ = catch(|| drop(source));
+        }
+        result
+    }
+}
+
+impl ClipSource<f32> for ReopeningSource {
+    type Error = StreamError;
+
+    fn spec(&self) -> SignalSpec {
+        self.sound.spec
+    }
+
+    fn frames(&self) -> Samples {
+        self.sound.frames
+    }
+
+    fn position(&self) -> Frame {
+        self.position
+    }
+
+    fn seek(&mut self, frame: Frame) -> Result<(), StreamError> {
+        self.with_source(|source| source.seek(frame))
+    }
+
+    fn read(&mut self, out: InterleavedMut<'_, f32>) -> Result<Samples, StreamError> {
+        self.with_source(|source| source.read(out))
+    }
+}
+
+/// How reading for one clip goes. Its controls share it with what reads.
+#[derive(Default)]
+pub(crate) struct StreamStatus {
+    pub(crate) error: Option<StreamError>,
+    pub(crate) must_retry: bool,
+}
+
+/// What reads the sound of one clip.
+pub(crate) struct ClipReader {
+    feeder: ClipFeeder<f32, ReopeningSource>,
+    status: Arc<Mutex<StreamStatus>>,
+    /// Tells the app that the clip failed.
+    report: Box<dyn Fn(StreamError) + Send>,
+    /// When to read again, or `None` after a failure.
+    next_read: Option<Instant>,
+    /// When the clip will have played all that is read.
+    runs_out: Instant,
+}
+
+impl ClipReader {
+    pub(crate) fn new(
+        feeder: ClipFeeder<f32, ReopeningSource>,
+        status: Arc<Mutex<StreamStatus>>,
+        report: impl Fn(StreamError) + Send + 'static,
+    ) -> Self {
+        let now = Instant::now();
+        Self {
+            feeder,
+            status,
+            report: Box::new(report),
+            next_read: Some(now),
+            runs_out: now,
+        }
+    }
+
+    /// Makes the next [`read`](Self::read) happen now, after the app changed something.
+    fn look_again(&mut self, now: Instant) {
+        if std::mem::take(&mut self.status.lock().must_retry) && self.next_read.is_none() {
+            // The source contains its own panics, after which a retry would be refused.
+            let _ = self.feeder.retry();
+            self.status.lock().error = None;
+            self.next_read = Some(now);
+        }
+        if self.next_read.is_some() {
+            self.next_read = Some(now);
+        }
+    }
+
+    /// Reads at most one page. Returns whether to call it again at once, or `None` if the node of
+    /// the clip is gone.
+    fn read(&mut self, now: Instant) -> Option<bool> {
+        let (within, next_read) = match self.feeder.fill() {
+            Ok(Filled::Read { within }) => (within, now),
+            Ok(Filled::Waiting { within }) => (within, now + WAITING_INTERVAL),
+            Ok(Filled::Ready { within, .. }) => (within, now + READY_INTERVAL),
+            Err(FeedError::Detached) => return None,
+            Err(FeedError::Faulted) => {
+                let error = match self.feeder.fault() {
+                    Some(Fault::Source(error)) => error.clone(),
+                    Some(Fault::Panicked(message)) => StreamError::Panicked(message.to_string()),
+                    _ => StreamError::EndedEarly,
+                };
+                self.fail(error);
+                return Some(false);
+            }
+        };
+        self.next_read = Some(next_read);
+        let within = Duration::try_from_secs_f64(within.get());
+        self.runs_out = now + within.unwrap_or_default();
+        Some(next_read == now)
+    }
+
+    fn fail(&mut self, error: StreamError) {
+        self.next_read = None;
+        self.status.lock().error = Some(error.clone());
+        // It wakes who waits for the events, which is code of the app.
+        let _ = catch(|| (self.report)(error));
+    }
+}
+
+/// Hands clips to what reads them, and tells it to look at them again.
+pub(crate) struct StreamQueue {
+    changes: Waitable<StreamChanges>,
+    /// Whether a thread reads. If not, the driver or the offline renderer does.
+    has_thread: bool,
+}
+
+#[derive(Default)]
+struct StreamChanges {
+    new_clips: Vec<ClipReader>,
+    /// Whether the song or a clip has changed.
+    is_changed: bool,
+    is_thread_running: bool,
+    is_closed: bool,
+}
+
+impl StreamQueue {
+    pub(crate) fn new(has_thread: bool) -> Self {
+        Self {
+            changes: Waitable::new(StreamChanges::default()),
+            has_thread,
+        }
+    }
+
+    /// Reads for `clip` until its node is gone.
+    pub(crate) fn add(self: &Arc<Self>, clip: ClipReader) {
+        let mut clip = Some(clip);
+        let mut must_start_thread = false;
+        self.changes.update(|changes| {
+            if changes.is_closed {
+                return false;
+            }
+            changes.new_clips.extend(clip.take());
+            must_start_thread = self.has_thread && !changes.is_thread_running;
+            changes.is_thread_running |= must_start_thread;
+            true
+        });
+        if must_start_thread {
+            self.start_thread();
+        }
+    }
+
+    fn start_thread(self: &Arc<Self>) {
+        let mut reader = StreamReader::new(Arc::clone(self));
+        let thread = thread::Builder::new().name("tutti-streaming".to_owned());
+        if thread.spawn(move || reader.run()).is_ok() {
+            return;
+        }
+        let mut clips = Vec::new();
+        self.changes.update(|changes| {
+            changes.is_thread_running = false;
+            clips = std::mem::take(&mut changes.new_clips);
+            false
+        });
+        for mut clip in clips {
+            clip.fail(StreamError::NoThread);
+        }
+    }
+
+    /// Makes the reader look at all clips, because the song, a clip or the wish of the app has
+    /// changed.
+    pub(crate) fn wake(&self) {
+        self.changes.update(|changes| {
+            changes.is_changed = true;
+            true
+        });
+    }
+
+    pub(crate) fn close(&self) {
+        let mut clips = Vec::new();
+        self.changes.update(|changes| {
+            changes.is_closed = true;
+            clips = std::mem::take(&mut changes.new_clips);
+            true
+        });
+        drop_clips(clips);
+    }
+}
+
+/// Drops `clips`, each for itself: they hold what the app gave, whose drop may panic.
+fn drop_clips(clips: impl IntoIterator<Item = ClipReader>) {
+    for clip in clips {
+        let _ = catch(|| drop(clip));
+    }
+}
+
+/// Reads the sound of all clips, always for the one that runs out first.
+pub(crate) struct StreamReader {
+    queue: Arc<StreamQueue>,
+    clips: Vec<ClipReader>,
+}
+
+impl StreamReader {
+    pub(crate) const fn new(queue: Arc<StreamQueue>) -> Self {
+        Self {
+            queue,
+            clips: Vec::new(),
+        }
+    }
+
+    fn run(&mut self) {
+        let mut is_closed = false;
+        while !is_closed {
+            let next_poll = self.poll(Instant::now());
+            let has_changed = |changes: &mut StreamChanges| {
+                if changes.is_changed || changes.is_closed || !changes.new_clips.is_empty() {
+                    return Poll::Ready(changes.is_closed);
+                }
+                Poll::Pending
+            };
+            let result = self.queue.changes.wait_until(next_poll, has_changed);
+            is_closed = result.unwrap_or(false);
+        }
+    }
+
+    /// Reads one page for the clip that needs it most. Returns when to call it again, if not only
+    /// after a change.
+    pub(crate) fn poll(&mut self, now: Instant) -> Option<Instant> {
+        self.take_changes(now);
+        let is_due = |clip: &ClipReader| clip.next_read.is_some_and(|next| next <= now);
+        let clips = self.clips.iter().enumerate();
+        let most_urgent = clips
+            .filter(|(_, clip)| is_due(clip))
+            .min_by_key(|(_, clip)| clip.runs_out);
+        if let Some((index, _)) = most_urgent
+            && self.clips[index].read(now).is_none()
+        {
+            let removed = self.clips.swap_remove(index);
+            drop_clips([removed]);
+        }
+        self.clips.iter().filter_map(|clip| clip.next_read).min()
+    }
+
+    /// Reads all that the next block needs.
+    pub(crate) fn read_all(&mut self) {
+        let now = Instant::now();
+        self.take_changes(now);
+        let removed = self.clips.extract_if(.., |clip| {
+            if clip.next_read.is_none() {
+                return false;
+            }
+            loop {
+                match clip.read(now) {
+                    Some(true) => {}
+                    Some(false) => return false,
+                    None => return true,
+                }
+            }
+        });
+        drop_clips(removed);
+    }
+
+    fn take_changes(&mut self, now: Instant) {
+        let mut is_changed = false;
+        self.queue.changes.update(|changes| {
+            is_changed = std::mem::take(&mut changes.is_changed);
+            self.clips.append(&mut changes.new_clips);
+            false
+        });
+        if is_changed {
+            for clip in &mut self.clips {
+                clip.look_again(now);
+            }
+        }
+    }
+}
+
+impl Drop for StreamReader {
+    fn drop(&mut self) {
+        drop_clips(self.clips.drain(..));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use tutti_audio_device::SilentDevice;
+    use tutti_buffers::{AudioBuf, BufferError, ChannelCount};
+    use tutti_graph::RenderConfig;
+    use tutti_nodes_clip::{
+        ClipValue, SampleLayout, StreamCapacity, StreamedClip, TransportPublisher,
+    };
+    use tutti_nodes_stream::MemorySource;
+    use tutti_timeline::tutti_music::MeterMap;
+    use tutti_timeline::tutti_tempo::TempoMap;
+    use tutti_timeline::tutti_units::Beat;
+    use tutti_timeline::tutti_units::Bpm;
+    use tutti_timeline::{Playback, Transport};
+
+    use super::*;
+    use crate::{ClipConfig, Key, Session, Sound, clip};
+
+    const FRAMES: Samples = Samples::new(1_000);
+
+    /// Counts how often it is read, and fails the second time.
+    struct TestSource(MemorySource<f32>, Arc<AtomicUsize>);
+
+    impl ClipSource<f32> for TestSource {
+        type Error = BufferError;
+
+        fn spec(&self) -> SignalSpec {
+            self.0.spec()
+        }
+
+        fn frames(&self) -> Samples {
+            self.0.frames()
+        }
+
+        fn position(&self) -> Frame {
+            self.0.position()
+        }
+
+        fn seek(&mut self, frame: Frame) -> Result<(), BufferError> {
+            self.0.seek(frame)
+        }
+
+        fn read(&mut self, out: InterleavedMut<'_, f32>) -> Result<Samples, BufferError> {
+            if self.1.fetch_add(1, Ordering::SeqCst) == 1 {
+                let mut too_wide = [0.0; 2];
+                let too_wide = InterleavedMut::new(&mut too_wide, ChannelCount::STEREO);
+                return self.0.read(too_wide.expect("one frame"));
+            }
+            self.0.read(out)
+        }
+    }
+
+    fn sound() -> (StreamedSound, Arc<AtomicUsize>) {
+        let read_count = Arc::new(AtomicUsize::new(0));
+        let values: Vec<f32> = (0..1_000_u16).map(f32::from).collect();
+        let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &values);
+        let count = Arc::clone(&read_count);
+        let open = move || {
+            let memory = MemorySource::new(audio.clone());
+            Ok(TestSource(memory, Arc::clone(&count)))
+        };
+        let sound = StreamedSound::new(open).expect("it opens");
+        (sound, read_count)
+    }
+
+    #[test]
+    fn a_source_goes_on_at_its_position_after_an_error() {
+        let mut source = ReopeningSource::new(Arc::new(sound().0));
+        let mut values = [0.0; 10];
+        let mut read = |source: &mut ReopeningSource| {
+            let result = source.read(InterleavedMut::mono(&mut values));
+            result.map(|_| values[0])
+        };
+        assert_eq!(read(&mut source), Ok(0.0));
+        assert!(matches!(read(&mut source), Err(StreamError::Read(_))));
+        assert_eq!(source.position(), Frame::new(10));
+        assert_eq!(read(&mut source), Ok(10.0));
+    }
+
+    #[test]
+    fn the_clip_that_runs_out_first_is_read_first() {
+        let tempo = TempoMap::constant(Bpm::new(120.0).expect("it is a tempo"));
+        let max_block = Samples::new(512);
+        let rate = SampleRate::HZ_48000;
+        let transport = Transport::new(tempo, MeterMap::default(), rate, max_block)
+            .with_playback(Playback::Playing {
+                since: Frame::ZERO,
+                from: Beat::ZERO,
+            })
+            .expect("it can play");
+        let transport = TransportPublisher::new(transport);
+        let now = Instant::now();
+        let queue = Arc::new(StreamQueue::new(false));
+        let mut nodes = Vec::new();
+        let mut read_counts = Vec::new();
+        for seconds_left in [3, 1, 2] {
+            let (sound, read_count) = sound();
+            let channels = sound.spec().channels;
+            let (node, mut handle, feeder) = StreamedClip::new(
+                &RenderConfig::default(),
+                channels,
+                &transport,
+                ReopeningSource::new(Arc::new(sound)),
+                StreamCapacity::default(),
+            )
+            .expect("it can play");
+            let layout = SampleLayout::new(FRAMES).expect("it is not empty");
+            let set = handle.set(ClipValue::streamed(layout, Beat::ZERO));
+            set.expect("it can play");
+            let mut clip = ClipReader::new(feeder, Arc::default(), |_| ());
+            clip.runs_out = now + Duration::from_secs(seconds_left);
+            queue.add(clip);
+            nodes.push((node, handle));
+            read_counts.push(read_count);
+        }
+        let mut reader = StreamReader::new(queue);
+        reader.poll(Instant::now());
+        let read_counts = read_counts.iter().map(|count| count.load(Ordering::SeqCst));
+        assert!(read_counts.eq([0, 1, 0]));
+    }
+
+    #[test]
+    fn the_thread_ends_with_the_session() {
+        let builder = Session::builder().output_devices(|| [SilentDevice]);
+        let (session, driver) = builder.build::<u32>().expect("the graph is built");
+        let (sound, _) = sound();
+        let config = ClipConfig::new(Sound::from_stream(sound), Beat::ZERO);
+        let patched = session.patch(clip(Key::new(1), config));
+        patched.expect("the clip can play");
+        let queue = Arc::downgrade(&session.stream_reader().queue);
+        drop((session, driver));
+        let end = Instant::now() + Duration::from_secs(20);
+        // The thread has the last one.
+        while queue.strong_count() > 0 {
+            assert!(Instant::now() < end, "the thread goes on");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+}

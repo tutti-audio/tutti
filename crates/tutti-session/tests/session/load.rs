@@ -132,7 +132,7 @@ fn a_loaded_sound_has_the_frames_of_the_source() {
     assert_eq!(task.progress(), 1.0);
     let sound = task.wait().unwrap();
     assert_eq!(
-        sound.as_audio().as_planes().plane(0),
+        sound.as_audio().unwrap().as_planes().plane(0),
         audio.as_planes().plane(0)
     );
     assert_eq!(sound.spec(), audio.spec());
@@ -152,7 +152,7 @@ fn a_sound_is_converted_to_the_rate_of_the_session() {
     let sound = session.load(MemorySource::new(level)).wait().unwrap();
     assert_eq!(sound.spec().sample_rate, SampleRate::HZ_48000);
     assert_eq!(sound.frames(), Samples::new(48_000));
-    let middle = sound.as_audio().as_planes().plane(0)[24_000];
+    let middle = sound.as_audio().unwrap().as_planes().plane(0)[24_000];
     assert!((middle - 0.5).abs() < 1e-3, "{middle}");
 }
 

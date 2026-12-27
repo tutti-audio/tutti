@@ -134,7 +134,8 @@ pub use tutti_param as param;
 /// The session: an app says what should be heard, and the running graph follows.
 #[doc(inline)]
 pub use tutti_session as session;
-/// Sound files, and other sources of recorded sound, for [`Session::load`].
+/// Sound files, and other sources of recorded sound, for [`Session::load`] and
+/// [`Session::stream`].
 #[doc(inline)]
 pub use tutti_session::tutti_nodes_stream as files;
 /// The transport: play, stop, seek and loop on exact frames.
