@@ -845,17 +845,16 @@ fn a_device_without_the_rate_of_the_session_plays_the_same() {
 
     let transport = test.session().transport();
     transport.play(At::NextBlock).unwrap();
-    // The place that is heard goes on in real time after a block, so a reading is late by up to the
-    // time since the call. A short block takes little.
+    // A reading of the position looks at the real clock twice. If the thread pauses in between, the
+    // position is late by that time.
     let read_beat = || {
-        let call = Instant::now();
-        other.render(10);
-        (transport.position().beat.get(), call.elapsed())
+        let start = Instant::now();
+        (transport.position().beat.get(), start.elapsed())
     };
-    other.render(4_400);
+    other.render(4_410);
     let (start, start_delay) = read_beat();
     assert!(start > 0.0);
-    let heard = other.render(22_040).unwrap();
+    let heard = other.render(22_050).unwrap();
     let (end, end_delay) = read_beat();
     assert!(
         heard[2_000..]
