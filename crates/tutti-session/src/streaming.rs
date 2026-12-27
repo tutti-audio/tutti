@@ -284,8 +284,8 @@ pub(crate) struct ClipReader {
     has_failed: bool,
     /// When the clip will have played all that is read.
     runs_out: Instant,
-    /// Says that the node had frames silent, because they were not read yet. Set once the clip is
-    /// added to what reads it.
+    /// Says that the node left frames silent, because they were not read yet or its source failed.
+    /// Set once the clip is added to what reads it.
     missed: Option<Listener>,
 }
 
@@ -331,8 +331,8 @@ impl ClipReader {
         if self.has_failed {
             return;
         }
-        // No task has to be woken: a notification unparks the thread of the tick by itself, while
-        // a future is pending. So it is asked until one is.
+        // A notification unparks the thread of the tick only while the listener holds a waker, so
+        // poll until a poll returns `Pending`, which stores one. No task has to be woken.
         let mut cx = Context::from_waker(Waker::noop());
         while pin!(missed.notified()).poll(&mut cx).is_ready() {
             let soonest = self
@@ -413,7 +413,7 @@ pub(crate) struct StreamQueue {
     changes: Waitable<StreamChanges>,
     /// Whether a thread reads. If not, the driver or the offline renderer does.
     has_thread: bool,
-    /// Carries what the audio thread says to what reads.
+    /// The notifiers by which the nodes of clips tell the reader of missed frames.
     notifiers: Notifiers,
     /// Wakes the thread that reads, which takes it. `None` where no thread can start.
     tick: Mutex<Option<Tick>>,
@@ -441,8 +441,7 @@ impl StreamQueue {
 
     /// Reads for `clip` until its node is gone.
     pub(crate) fn add(self: &Arc<Self>, clip: ClipReader) {
-        // Offline, all is read before each block, and no node misses a frame. Nothing would forget
-        // the notifiers of clips that are gone either.
+        // Offline, all is read before each block, and no node misses a frame.
         let mut clip = Some(if self.has_thread || IS_WEB_PAGE {
             clip.listen(&self.notifiers)
         } else {
