@@ -1189,7 +1189,7 @@ fn a_port_that_cannot_be_opened_is_reported() {
     studio.keyboard.0.lock().busy = Some(port(1).id);
     let config = FollowConfig::midi_clock(port(1).identity);
     let device = studio.transport().follow(&studio.ports, config);
-    wait_until(|| !device.refused_ports().is_empty());
+    wait_until(|| !device.ports_not_opened().is_empty());
     assert!(device.open_port().is_none());
     assert!(device.error().is_none());
     studio.run(5 * TICK, None);
@@ -1315,9 +1315,9 @@ fn a_closed_session_reports_no_refused_port() {
     studio.keyboard.0.lock().busy = Some(port(1).id);
     let config = FollowConfig::midi_clock(port(1).identity);
     let device = studio.transport().follow(&studio.ports, config);
-    wait_until(|| !device.refused_ports().is_empty());
+    wait_until(|| !device.ports_not_opened().is_empty());
     drop(studio.driver);
-    assert!(device.refused_ports().is_empty());
+    assert!(device.ports_not_opened().is_empty());
 }
 
 #[test]

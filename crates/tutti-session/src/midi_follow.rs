@@ -220,7 +220,7 @@ impl TransportControls {
 /// fn show(device: &FollowedDevice) {
 ///     if let Some(error) = device.error() {
 ///         println!("MIDI failed: {error}");
-///     } else if let Some((port, error)) = device.refused_ports().first() {
+///     } else if let Some((port, error)) = device.ports_not_opened().first() {
 ///         println!("{} cannot be opened: {error}", port.name);
 ///     } else if let Some(port) = device.open_port() {
 ///         let is_rolling = device.status().following == Following::Rolling;
@@ -270,8 +270,8 @@ impl FollowedDevice {
     ///
     /// [`FollowedDevice`] has an example.
     #[must_use]
-    pub fn refused_ports(&self) -> Vec<(Port, Error)> {
-        let ports = self.connection().map(InputConnection::refused_ports);
+    pub fn ports_not_opened(&self) -> Vec<(Port, Error)> {
+        let ports = self.connection().map(InputConnection::ports_not_opened);
         ports.unwrap_or_default()
     }
 

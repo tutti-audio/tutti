@@ -276,11 +276,11 @@ impl MidiOutputControls {
     ///
     /// There is more than one only for equal devices. They are tried again.
     #[must_use]
-    pub fn refused_ports(&self) -> Vec<(Port, Error)> {
+    pub fn ports_not_opened(&self) -> Vec<(Port, Error)> {
         let ports = self
             .connection
             .get()
-            .map(|connection| connection.refused_ports());
+            .map(|connection| connection.ports_not_opened());
         ports.unwrap_or_default()
     }
 

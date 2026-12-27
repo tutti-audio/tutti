@@ -316,19 +316,19 @@ fn a_keyboard_that_another_program_uses_is_reported() {
     let studio = Studio::new();
     let patch = one_keyboard(&ports, MidiInputConfig::default());
     studio.session.patch(patch).unwrap();
-    let refused_ports = || studio.controls().refused_ports();
-    wait_until(|| !refused_ports().is_empty());
+    let ports_not_opened = || studio.controls().ports_not_opened();
+    wait_until(|| !ports_not_opened().is_empty());
     // Another one that opens does not hide it.
     keyboard.list(vec![port(1), port(2)]);
     wait_until(|| studio.controls().open_ports() == [port(2)]);
     assert!(matches!(
-        &refused_ports()[..],
+        &ports_not_opened()[..],
         [(refused, Error::ResourceBusy)] if *refused == port(1)
     ));
     assert!(studio.controls().error().is_none());
     keyboard.0.lock().busy = None;
     wait_until(|| studio.controls().open_ports().len() == 2);
-    assert!(refused_ports().is_empty());
+    assert!(ports_not_opened().is_empty());
 }
 
 #[test]
