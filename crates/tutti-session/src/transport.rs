@@ -13,12 +13,13 @@ use tutti_timeline::tutti_music::MeterMap;
 use tutti_timeline::tutti_tempo::TempoMap;
 use tutti_timeline::tutti_units::{Beat, Bpm, Frame, SampleRate, SampleSpan, Seconds};
 use tutti_timeline::{
-    At, Command, CommandError, CommandId, CommandResult, LoopRegion, Machine, Position, StopMode,
-    Transport,
+    At, Command, CommandError, CommandId, CommandResult, Locates, LoopRegion, Machine, Position,
+    StopMode, Transport,
 };
 
 use crate::applied::{Applied, ChangeResult, PendingChange};
 use crate::recording::ActiveRecording;
+use crate::streaming::StreamQueue;
 
 /// Plays, stops and moves through the song, from [`Session::transport`](crate::Session::transport).
 ///
@@ -270,6 +271,7 @@ impl fmt::Debug for TransportControls {
 
 /// The transport of a session. Its lock is held only for moments, never while a patch is made.
 pub(crate) struct SessionTransport {
+    stream_queue: Arc<StreamQueue>,
     state: Mutex<TransportState>,
     source: TransportSource,
 }
@@ -388,7 +390,7 @@ impl TransportState {
 }
 
 impl SessionTransport {
-    pub(crate) fn new(config: &RenderConfig) -> Self {
+    pub(crate) fn new(config: &RenderConfig, stream_queue: Arc<StreamQueue>) -> Self {
         let tempo = TempoMap::constant(Bpm::new(120.0).expect("120 is a tempo"));
         let initial_transport = Transport::new(
             tempo,
@@ -398,6 +400,7 @@ impl SessionTransport {
         );
         let transport = TransportPublisher::new(initial_transport);
         Self {
+            stream_queue,
             source: transport.source(),
             state: Mutex::new(TransportState {
                 transport,
@@ -421,6 +424,22 @@ impl SessionTransport {
         self.state.lock().transport.published()
     }
 
+    /// Returns the first frame that is not rendered yet.
+    pub(crate) fn rendered(&self) -> Frame {
+        let mut state = self.state.lock();
+        state.update_from_clock();
+        state.rendered
+    }
+
+    /// Returns the count of the places that the song has gone to, once the commands for the next
+    /// block have taken effect.
+    pub(crate) fn next_locates(&self) -> Locates {
+        let mut state = self.state.lock();
+        state.update_from_clock();
+        let next_block = state.earliest_frame + state.transport.latency();
+        state.transport.transport().at(next_block).locates()
+    }
+
     fn command(&self, command: Command) -> Result<Applied, CommandError> {
         let (change, applied) = Applied::new();
         let mut state = self.state.lock();
@@ -435,6 +454,9 @@ impl SessionTransport {
         let earliest_frame = state.earliest_frame;
         let id = state.transport.command(command, earliest_frame)?;
         state.waiting_commands.insert(id, change);
+        drop(state);
+        // What a clip needs next depends on where the song is.
+        self.stream_queue.wake();
         Ok(applied)
     }
 
@@ -493,9 +515,15 @@ impl SessionTransport {
 
     fn advance(&self, rendered: Frame, earliest_frame: Frame) {
         let mut state = self.state.lock();
+        let waiting_count = state.waiting_commands.len();
         let finished = state.advance(rendered, earliest_frame);
+        let has_command_ended = state.waiting_commands.len() < waiting_count;
         let recordings = state.recordings.clone();
         drop(state);
+        if has_command_ended {
+            // The song is at another place now, which the clips have to get ready for.
+            self.stream_queue.wake();
+        }
         for recording in recordings {
             recording.wake_if_ready();
         }

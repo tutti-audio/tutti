@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::error::Error;
 use std::fmt;
 use std::ops::RangeBounds;
 use std::sync::Arc;
@@ -22,6 +23,7 @@ use crate::output::{Event, OutputConfig, OutputState, SessionOutput};
 use crate::patch::{IntoPatch, NodeContext, Source};
 use crate::recording::{ActiveRecording, BeatRange, RecordError, Recording};
 use crate::sound::{LoadError, Sound, load_job};
+use crate::streaming::{StreamError, StreamQueue, StreamReader, StreamedSound};
 use crate::task::Task;
 use crate::transport::{SessionTransport, TransportControls};
 use crate::values::{NodeValues, Values};
@@ -146,6 +148,10 @@ impl<Id: NodeId> Session<Id> {
         drop(graph_state);
         let skipped = nodes.skipped_values(&plan);
         drop(nodes);
+        // First, because the code of the app below may panic.
+        for start in std::mem::take(&mut plan.when_accepted) {
+            start();
+        }
         // The end of a change, and a drop of what the app gave, can run code that calls the session.
         if let Some((change, result)) = ended_change {
             change.finish(result);
@@ -153,6 +159,7 @@ impl<Id: NodeId> Session<Id> {
         drop(node_changes.removed);
         drop(old_controls);
         self.0.output.wake_driver();
+        self.0.node_context.stream_queue.wake();
         Ok(Patched { applied, skipped })
     }
 
@@ -364,6 +371,73 @@ impl<Id> Session<Id> {
         self.0.output.wake_driver();
         task
     }
+
+    /// Returns sound that is read from its file while it plays, for recordings that are too long to
+    /// [`load`](Self::load).
+    ///
+    /// `open` opens the file. It is called once here, to look at the sound, and once for each clip
+    /// that plays it, on a thread of the session. A clip keeps about a second of the sound in
+    /// memory, and more for a loop or a seek that is about to come. The formats are those of
+    /// [`load`](Self::load).
+    ///
+    /// One thread reads for all clips. If `open` or a read takes long, the other clips wait for it.
+    ///
+    /// After a seek, a clip whose sound is not in memory at the new place is silent for the moment
+    /// that it takes to read it, and then fades in. The song goes on. A song that is stopped
+    /// reads ahead, so it starts with all clips once each one is
+    /// [ready](crate::ClipState::Ready). [`Offline`](crate::Offline) reads first and misses
+    /// nothing.
+    ///
+    /// If a file cannot be read later, [`Event::ClipFailed`] says so.
+    ///
+    /// In a web page, which has no threads, the sound is read between the other work of the page.
+    ///
+    /// # Errors
+    ///
+    /// [`StreamError`], if the sound cannot be opened, or has another sample rate than the session.
+    /// [`load`](Self::load) converts it.
+    ///
+    /// # Panics
+    ///
+    /// If `open` panics, or the source when it is asked for its length or its format.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # #[cfg(feature = "flac")] {
+    /// use std::fs::File;
+    /// use tutti_session::tutti_nodes_stream::FlacSource;
+    /// use tutti_session::tutti_timeline::tutti_units::Beat;
+    /// use tutti_session::{ClipConfig, ClipControls, Key, Session, Speakers, clip, wire};
+    ///
+    /// const PIANO: Key<ClipControls> = Key::new(1);
+    ///
+    /// # let (session, _offline) = Session::builder().offline()?;
+    /// let piano = session.stream(|| Ok(FlacSource::new(File::open("piano.flac")?)?))?;
+    /// session.patch((
+    ///     clip(PIANO, ClipConfig::new(piano, Beat::ZERO)),
+    ///     wire(PIANO, Speakers),
+    /// ))?;
+    /// # }
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn stream<S>(
+        &self,
+        open: impl Fn() -> Result<S, Box<dyn Error + Send + Sync>> + Send + Sync + 'static,
+    ) -> Result<Sound, StreamError>
+    where
+        S: ClipSource<f32, Error: Send + Sync> + Send + 'static,
+    {
+        let sound = StreamedSound::new(open)?;
+        let (rate, session) = (sound.spec().sample_rate, self.0.sample_rate());
+        if rate != session {
+            return Err(StreamError::Rate {
+                sound: rate,
+                session,
+            });
+        }
+        Ok(Sound::from_stream(sound))
+    }
 }
 
 #[cfg(feature = "cpal")]
@@ -541,7 +615,7 @@ pub struct UnknownNode<Id: fmt::Debug>(pub Id);
 ///
 /// Where several locks are held, they are taken in the order of the fields.
 pub(crate) struct SessionState<Id> {
-    node_context: NodeContext,
+    node_context: NodeContext<Id>,
     /// Held while a patch is made, with code of the app in it.
     nodes: Mutex<Nodes<Id>>,
     graph_state: Mutex<GraphState>,
@@ -573,20 +647,34 @@ impl<Id: NodeId> SessionState<Id> {
     }
 }
 
+#[cfg(test)]
+impl<Id> Session<Id> {
+    pub(crate) fn stream_reader(&self) -> StreamReader {
+        self.0.stream_reader()
+    }
+}
+
 impl<Id> SessionState<Id> {
-    pub(crate) fn new(graph: Graph<f32>, nodes: Nodes<Id>, output: SessionOutput<Id>) -> Self {
+    pub(crate) fn new(
+        graph: Graph<f32>,
+        nodes: Nodes<Id>,
+        output: SessionOutput<Id>,
+        stream_queue: Arc<StreamQueue>,
+    ) -> Self {
         // The empty graph is the first change: the renderer renders nothing before it has one.
         let (first_change, _) = Applied::new();
         let config = *graph.config();
-        let transport = SessionTransport::new(&config);
+        let transport = Arc::new(SessionTransport::new(&config, Arc::clone(&stream_queue)));
         let node_context = NodeContext {
             config,
-            transport: transport.published(),
+            transport: Arc::clone(&transport),
+            stream_queue,
+            event_sender: Arc::clone(&output.event_sender),
         };
         Self {
             node_context,
             nodes: Mutex::new(nodes),
-            transport: Arc::new(transport),
+            transport,
             graph_state: Mutex::new(GraphState {
                 graph,
                 waiting_change: Some(first_change),
@@ -597,6 +685,11 @@ impl<Id> SessionState<Id> {
             worker: Worker::new(),
             output,
         }
+    }
+
+    /// Returns what reads the sound of clips, for a session without a thread for it.
+    pub(crate) fn stream_reader(&self) -> StreamReader {
+        StreamReader::new(Arc::clone(&self.node_context.stream_queue))
     }
 
     pub(crate) const fn sample_rate(&self) -> SampleRate {
@@ -697,6 +790,7 @@ impl<Id> SessionState<Id> {
         drop(changes);
         self.transport.close();
         self.worker.close();
+        self.node_context.stream_queue.close();
         self.output.event_sender.close();
     }
 }

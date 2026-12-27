@@ -16,6 +16,7 @@ use tutti_rt_panic::catch;
 use crate::completion::while_finding_devices;
 use crate::events::EventSender;
 use crate::input::InputState;
+use crate::streaming::StreamError;
 
 /// Which device a session plays on, and how, for
 /// [`SessionBuilder::output`](crate::SessionBuilder::output) and
@@ -378,6 +379,15 @@ pub enum Event<Id = u32> {
     /// The system reported something about the device, which plays on. For example, the sound moved
     /// to another device, or the audio thread got no priority.
     OutputNotice(DeviceError),
+    /// The sound of a [`clip`](crate::clip()) could not be read. The clip is silent from there on,
+    /// until [`ClipControls::retry`](crate::ClipControls::retry) succeeds.
+    #[non_exhaustive]
+    ClipFailed {
+        /// The node.
+        clip: Id,
+        /// Why.
+        error: StreamError,
+    },
     /// Another device records for an [`input`](crate::input) from now on, or none does.
     #[non_exhaustive]
     InputChanged {
@@ -411,7 +421,7 @@ pub enum Event<Id = u32> {
 
 /// What a session and its driver share about the output.
 pub(crate) struct SessionOutput<Id> {
-    pub(crate) event_sender: EventSender<Event<Id>>,
+    pub(crate) event_sender: Arc<EventSender<Event<Id>>>,
     state: Mutex<OutputState>,
     /// What the app wants. The driver takes it over at its next poll.
     config: Mutex<OutputConfig>,
@@ -424,7 +434,7 @@ pub(crate) struct SessionOutput<Id> {
 impl<Id> SessionOutput<Id> {
     pub(crate) fn new(state: OutputState, config: OutputConfig) -> Self {
         Self {
-            event_sender: EventSender::new(),
+            event_sender: Arc::new(EventSender::new()),
             state: Mutex::new(state),
             config: Mutex::new(config.without_invalid_offset()),
             must_reopen: AtomicBool::new(false),

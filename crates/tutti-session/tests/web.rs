@@ -8,12 +8,17 @@
 
 use std::future::poll_fn;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use futures_core::Stream;
 use tutti_session::tutti_buffers::AudioBuf;
 use tutti_session::tutti_graph::{SampleRate, Samples};
 use tutti_session::tutti_nodes_stream::MemorySource;
-use tutti_session::{ChangeResult, Event, LoadError, OutputState, Patch, Session};
+use tutti_session::tutti_timeline::tutti_units::Beat;
+use tutti_session::{
+    ChangeResult, ClipConfig, ClipControls, ClipState, Event, Key, LoadError, OutputState, Patch,
+    Session, StreamError, clip,
+};
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 
 wasm_bindgen_test_configure!(run_in_browser);
@@ -77,4 +82,39 @@ async fn a_page_loads_sounds() {
     let late_task = load(441_000);
     drop(session);
     assert!(matches!(late_task.await, Err(LoadError::Closed)));
+}
+
+/// Nothing plays before a click, so only a failure can be seen here: it shows that the timer reads.
+#[wasm_bindgen_test]
+async fn a_page_reads_streamed_sounds() {
+    const CLIP: Key<ClipControls> = Key::new(1);
+
+    let session = Session::builder().start::<u32>().unwrap();
+    let mut events = session.events();
+    let rate = session.load(MemorySource::new(AudioBuf::from_mono(
+        SampleRate::HZ_44100,
+        &[0.0],
+    )));
+    let rate = rate.await.unwrap().spec().sample_rate;
+    let open_count = AtomicUsize::new(0);
+    let open = move || {
+        if open_count.fetch_add(1, Ordering::Relaxed) > 0 {
+            return Err("the file is gone".into());
+        }
+        Ok(MemorySource::new(AudioBuf::from_mono(rate, &[0.0; 100])))
+    };
+    let sound = session.stream(open).unwrap();
+    session
+        .patch(clip(CLIP, ClipConfig::new(sound, Beat::ZERO)))
+        .unwrap();
+    loop {
+        let event = poll_fn(|cx| Pin::new(&mut events).poll_next(cx)).await;
+        if let Event::ClipFailed { clip, error, .. } = event.unwrap() {
+            assert_eq!(clip, 1);
+            assert!(matches!(error, StreamError::Open(_)));
+            break;
+        }
+    }
+    let state = session.controls(CLIP).unwrap().now().state();
+    assert!(matches!(state, ClipState::Failed(_)));
 }

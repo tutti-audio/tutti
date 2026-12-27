@@ -22,11 +22,11 @@ that chaos with Rust's expressive type system.
 * Play oscillators, filters and effects on the speakers, or render them without a sound card.
 * Add, remove and rewire them while the sound goes on without a break.
 * Turn a knob from any thread, and hear it at once.
-* Load sound files, and play them at a place in the song.
+* Play sound files at a place in the song, from memory or from the disk.
 * Play, stop, seek and loop a song's beat.
 
-**It is not finished.** Notes and plugins cannot be played with it yet, and clips only from
-memory. Most of their parts are written, in repositories of their own ([below](#the-parts)).
+**It is not finished.** Notes and plugins cannot be played with it yet. Most of their
+parts are written, in repositories of their own ([below](#the-parts)).
 
 ## Example
 

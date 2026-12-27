@@ -11,10 +11,15 @@ use tutti_graph::{SampleRate, Samples};
 use tutti_nodes_stream::{Cause, ClipSource, Conversion, ConversionError, ConversionFailure};
 use tutti_rt_panic::catch;
 
+use crate::streaming::StreamedSound;
 use crate::task::TaskReporter;
 use crate::worker::Job;
 
-/// Recorded sound in memory. [`Session::load`](crate::Session::load) makes one from a file.
+/// Recorded sound that clips can play.
+///
+/// [`Session::load`](crate::Session::load) reads a file into memory.
+/// [`Session::stream`](crate::Session::stream) leaves it on the disk, and it is read while it
+/// plays.
 ///
 /// A clone is the same sound and takes no more memory. Two are equal if they are clones of one, so
 /// comparing them does not look at the frames.
@@ -34,29 +39,49 @@ use crate::worker::Job;
 /// assert_eq!(click, click.clone());
 /// ```
 #[derive(Clone)]
-pub struct Sound(Arc<AudioBuf<f32>>);
+pub struct Sound(SoundKind);
+
+#[derive(Clone)]
+pub(crate) enum SoundKind {
+    Loaded(Arc<AudioBuf<f32>>),
+    Streamed(Arc<StreamedSound>),
+}
 
 impl Sound {
     /// Returns the length in frames.
     #[must_use]
     pub fn frames(&self) -> Samples {
-        self.0.frames()
+        match &self.0 {
+            SoundKind::Loaded(audio) => audio.frames(),
+            SoundKind::Streamed(sound) => sound.frames(),
+        }
     }
 
     /// Returns the channels and the sample rate.
     #[must_use]
     pub fn spec(&self) -> SignalSpec {
-        self.0.spec()
+        match &self.0 {
+            SoundKind::Loaded(audio) => audio.spec(),
+            SoundKind::Streamed(sound) => sound.spec(),
+        }
     }
 
-    pub(crate) fn to_shared_audio(&self) -> Arc<AudioBuf<f32>> {
-        Arc::clone(&self.0)
+    pub(crate) fn from_stream(sound: StreamedSound) -> Self {
+        Self(SoundKind::Streamed(Arc::new(sound)))
     }
 
-    /// Returns the frames, for example to draw them.
-    #[must_use]
-    pub fn as_audio(&self) -> &AudioBuf<f32> {
+    pub(crate) const fn kind(&self) -> &SoundKind {
         &self.0
+    }
+
+    /// Returns the frames, for example to draw them, or `None` for sound that is read while it
+    /// plays.
+    #[must_use]
+    pub fn as_audio(&self) -> Option<&AudioBuf<f32>> {
+        match &self.0 {
+            SoundKind::Loaded(audio) => Some(audio),
+            SoundKind::Streamed(_) => None,
+        }
     }
 }
 
@@ -64,13 +89,17 @@ impl Sound {
 /// [`load`](crate::Session::load) a `MemorySource` with them instead, which converts them.
 impl From<AudioBuf<f32>> for Sound {
     fn from(audio: AudioBuf<f32>) -> Self {
-        Self(Arc::new(audio))
+        Self(SoundKind::Loaded(Arc::new(audio)))
     }
 }
 
 impl PartialEq for Sound {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        match (&self.0, &other.0) {
+            (SoundKind::Loaded(audio), SoundKind::Loaded(other)) => Arc::ptr_eq(audio, other),
+            (SoundKind::Streamed(sound), SoundKind::Streamed(other)) => Arc::ptr_eq(sound, other),
+            _ => false,
+        }
     }
 }
 
@@ -81,6 +110,7 @@ impl fmt::Debug for Sound {
         f.debug_struct("Sound")
             .field("frames", &self.frames())
             .field("spec", &self.spec())
+            .field("is_streamed", &self.as_audio().is_none())
             .finish()
     }
 }

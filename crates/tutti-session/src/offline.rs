@@ -4,6 +4,7 @@ use std::sync::Arc;
 use tutti_graph::{Frame, Planes, Renderer, Samples};
 
 use crate::session::SessionState;
+use crate::streaming::StreamReader;
 
 /// The sound of a session that plays on no device, from
 /// [`SessionBuilder::offline`](crate::SessionBuilder::offline).
@@ -13,13 +14,15 @@ pub struct Offline<Id> {
     // Before `session_state`, which holds the graph: the graph waits for its threads when it is dropped,
     // and they end when the renderer is gone.
     renderer: Renderer<f32>,
+    stream_reader: StreamReader,
     session_state: Arc<SessionState<Id>>,
 }
 
 impl<Id> Offline<Id> {
-    pub(crate) const fn new(renderer: Renderer<f32>, session_state: Arc<SessionState<Id>>) -> Self {
+    pub(crate) fn new(renderer: Renderer<f32>, session_state: Arc<SessionState<Id>>) -> Self {
         Self {
             renderer,
+            stream_reader: session_state.stream_reader(),
             session_state,
         }
     }
@@ -30,6 +33,10 @@ impl<Id> Offline<Id> {
     /// that has to say goodbye, such as a plugin with notes that still sound, one block of the old
     /// sound comes first. If that is the last block of the call, it delays the next patch by a
     /// block.
+    ///
+    /// Before each block, it reads what [streamed](crate::Session::stream) clips need for it. If a
+    /// file cannot be read, the clip is silent from there on, and
+    /// [`Event::ClipFailed`](crate::Event::ClipFailed) says so.
     ///
     /// # Examples
     ///
@@ -65,6 +72,7 @@ impl<Id> Offline<Id> {
             self.session_state
                 .complete_rendered(frame, frame + block_length);
             self.session_state.send_change();
+            self.stream_reader.read_all();
             self.renderer
                 .render(block_length, |_, _, planes| output(planes));
             frames_left = frames_left.saturating_sub(block_length);

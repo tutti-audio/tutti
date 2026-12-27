@@ -4,6 +4,7 @@ use std::sync::Arc;
 use tutti_audio_device::{GraphOutput, InputDevice, OutputDevice};
 use tutti_graph::{ChannelMap, Graph, GraphBuildError, MaxBlock, RenderMode, Renderer, SampleRate};
 
+use crate::completion::IS_WEB_PAGE;
 use crate::driver::Driver;
 use crate::input::InputDevices;
 use crate::key::NodeId;
@@ -12,6 +13,7 @@ use crate::offline::Offline;
 use crate::output::{OutputConfig, OutputDevices, OutputState, SessionOutput};
 use crate::session::{Session, SessionState};
 use crate::speakers::add_speakers;
+use crate::streaming::StreamQueue;
 
 /// The settings of a [`Session`], from [`Session::builder`].
 #[derive(Clone)]
@@ -155,7 +157,12 @@ impl SessionBuilder {
             OutputState::Offline
         };
         let output = SessionOutput::new(output_state, self.output.clone());
-        let session_state = SessionState::new(graph, Nodes::new(speaker_inputs), output);
+        let session_state = SessionState::new(
+            graph,
+            Nodes::new(speaker_inputs),
+            output,
+            Arc::new(StreamQueue::new(is_for_device && !IS_WEB_PAGE)),
+        );
         Ok(SessionParts {
             session_state: Arc::new(session_state),
             renderer: graph_parts.renderer,

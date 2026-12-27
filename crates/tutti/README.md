@@ -12,7 +12,7 @@ An app says what should be heard, and tutti plays it without a break in the soun
 * Set a parameter from any thread, as from a knob that the user turns.
 * Play, stop, seek and loop a song's beat, for a metronome and for effects that follow its tempo.
 
-It is not finished: clips that are read from disk while they play, notes and plugins come next.
+It is not finished: notes and plugins come next.
 
 ## Example
 
