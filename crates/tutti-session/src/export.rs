@@ -22,7 +22,6 @@ use crate::key::NodeId;
 use crate::offline::Offline;
 use crate::streaming::StreamError;
 use crate::task::{Task, TaskReporter};
-use crate::transport::samples_since;
 use crate::worker::{Job, Worker};
 
 /// How long a step of the work takes at most, so that a web page stays responsive.
@@ -450,7 +449,7 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
         } else {
             Stage::Playing(jumps)
         };
-        let to_offset = |frame| samples_since(frames.start, frame).get();
+        let to_offset = |frame: Frame| frame.saturating_samples_since(frames.start).get();
         Ok(Some(to_offset(playing.start)..to_offset(playing.end)))
     }
 

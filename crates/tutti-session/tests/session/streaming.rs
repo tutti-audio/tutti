@@ -27,6 +27,9 @@ const BEAT: usize = 24_000;
 /// The length of the sound. One of up to about five seconds has room in the memory of a clip.
 const FRAMES: usize = 16 * BEAT;
 
+/// How long a slow source takes for a read.
+const SLOW_READ: Duration = Duration::from_millis(100);
+
 /// Longer than anything here takes, even on a busy machine.
 const TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -66,6 +69,8 @@ enum Behavior {
     CannotReadAndPanicsInDrop,
     /// It has another length when it is opened.
     IsShorter,
+    /// Each read takes this long.
+    ReadsSlowly,
 }
 
 impl TestFile {
@@ -184,6 +189,10 @@ impl ClipSource<f32> for TestSource {
                 Ok(self.memory.read(out.slice_mut(..100))?)
             }
             Behavior::PanicsInRead => panic!("a bug in the source"),
+            Behavior::ReadsSlowly => {
+                thread::sleep(SLOW_READ);
+                Ok(self.memory.read(out)?)
+            }
             _ => Ok(self.memory.read(out)?),
         }
     }
@@ -237,6 +246,11 @@ struct Playing {
 impl Playing {
     /// Hands `file` over at beat 0, and does not start the song.
     fn new(file: &TestFile) -> Self {
+        Self::with_sound(file).0
+    }
+
+    /// As [`new`](Self::new), and returns the sound, for a patch that leaves the clip as it is.
+    fn with_sound(file: &TestFile) -> (Self, Sound) {
         let device = TestDevice::new("speakers");
         let output = device.clone();
         let builder = Session::builder().output_devices(move || [output.clone()]);
@@ -246,14 +260,15 @@ impl Playing {
         }
         let sound = file.stream(&session);
         session
-            .patch(song(ClipConfig::new(sound, Beat::ZERO)))
+            .patch(song(ClipConfig::new(sound.clone(), Beat::ZERO)))
             .unwrap();
-        Self {
+        let playing = Self {
             clip: session.controls(CLIP).unwrap(),
             session,
             driver,
             device,
-        }
+        };
+        (playing, sound)
     }
 
     /// Plays a block. Returns its last value.
@@ -591,6 +606,41 @@ fn a_clip_is_read_while_the_device_plays() {
     assert_eq!(playing.clip.now().losses(), Losses::ZERO);
 }
 
+/// One thread reads for all clips. A clip whose source is slow is behind, and says so in every
+/// block. That does not make it more urgent than a clip that has read ahead.
+#[test]
+fn a_clip_beside_a_slow_source_is_not_starved() {
+    const SLOW: Key<ClipControls> = Key::new(2);
+    let slow_file = TestFile::new();
+    let (mut playing, sound) = Playing::with_sound(&TestFile::new());
+    let slow = slow_file.stream(&playing.session);
+    slow_file.set_behavior(Behavior::ReadsSlowly);
+    playing.wait_until_ready();
+    playing.session.transport().play(At::NextBlock).unwrap();
+    for _ in 0..3 {
+        playing.render();
+    }
+    // It comes in while the song plays, so it is behind from its first block on.
+    let patch = (
+        song(ClipConfig::new(sound, Beat::ZERO)),
+        clip(SLOW, ClipConfig::new(slow, Beat::ZERO)),
+        wire(SLOW, Speakers),
+    );
+    playing.session.patch(patch).unwrap();
+    let slow = playing.session.controls(SLOW).unwrap();
+    // Two seconds and a half, no faster than a sound card would ask for them.
+    for _ in 0..250 {
+        playing.driver.poll(Instant::now());
+        playing.device.render(480).unwrap();
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(slow.now().losses().lost > 0, "the slow one was behind");
+    // A read for the slow one can be in the way of one for this: a few blocks, not a part of the
+    // song.
+    let lost = playing.clip.now().losses().lost;
+    assert!(lost < 6_000, "{lost} frames lost");
+}
+
 #[test]
 fn a_seek_makes_the_thread_read_at_once() {
     let mut playing = Playing::new(&TestFile::new());
@@ -606,6 +656,34 @@ fn a_seek_makes_the_thread_read_at_once() {
     // Without that, each would take an eighth of a second or more.
     let time = start.elapsed();
     assert!(time < Duration::from_secs(2), "{time:?}");
+}
+
+/// A clip that has all it needs is looked at again a quarter of a second later. A node that runs
+/// out before that says so.
+#[test]
+fn a_clip_that_ran_out_is_read_at_once() {
+    let mut playing = Playing::new(&TestFile::new());
+    playing.wait_until_ready();
+    playing.session.transport().play(At::NextBlock).unwrap();
+    let mut waited = Duration::ZERO;
+    for _ in 0..5 {
+        playing.render();
+        // So that the thread has read what it wants to, and waits.
+        thread::sleep(Duration::from_millis(30));
+        // 1.1 seconds at once, more than is read ahead. The driver is not polled, which would
+        // wake the thread for other reasons.
+        for _ in 0..11 {
+            playing.device.render(4_800).unwrap();
+        }
+        let start = Instant::now();
+        wait_until(|| {
+            let frames = playing.device.render(64).unwrap();
+            frames[frames.len() - 2] > 0.0
+        });
+        waited += start.elapsed();
+    }
+    // Without that, most would take a fifth of a second.
+    assert!(waited < Duration::from_millis(400), "{waited:?}");
 }
 
 #[test]

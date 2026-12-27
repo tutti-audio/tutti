@@ -15,7 +15,6 @@ use tutti_timeline::tutti_units::{Beat, Losses, Seconds};
 use tutti_timeline::{Playback, Transport};
 
 use crate::input::InputControls;
-use crate::transport::samples_since;
 use crate::waitable::Waitable;
 
 /// The most frames that a recording gives at once.
@@ -377,7 +376,7 @@ impl PulledSound {
 
     /// Drops what is before `frame`.
     fn skip_to(&mut self, frame: Frame) {
-        let skipped = samples_since(self.start(), frame).get();
+        let skipped = frame.saturating_samples_since(self.start()).get();
         self.unread.start = self
             .unread
             .start
@@ -562,7 +561,9 @@ impl RecordingState {
             return NextSound::Ended;
         }
         // The song may have stopped at the first frame that is not known yet.
-        let readable = samples_since(next, end.unwrap_or(self.followed + moved_by));
+        let readable = end
+            .unwrap_or(self.followed + moved_by)
+            .saturating_samples_since(next);
         let next_sound = if self.pulled.unread.is_empty() {
             // The tap has lost so much since the last sound. If it has lost nothing, the sound is
             // still to come.
@@ -571,7 +572,7 @@ impl RecordingState {
         } else {
             self.pulled.start()
         };
-        let missing = samples_since(next, next_sound);
+        let missing = next_sound.saturating_samples_since(next);
         if missing.is_zero() && self.pulled.unread.is_empty() {
             return nothing;
         }

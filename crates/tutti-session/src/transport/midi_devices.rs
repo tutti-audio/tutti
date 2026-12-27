@@ -7,7 +7,7 @@ use tutti_audio_device::web_time::Instant;
 use tutti_graph::Samples;
 use tutti_timeline::tutti_units::Frame;
 
-use super::{SessionTransport, samples_since, to_samples};
+use super::{SessionTransport, to_samples};
 use crate::midi_output::MidiOutputs;
 
 /// Messages from a device that are no older than this keep their distance, however small the buffer
@@ -35,8 +35,8 @@ impl SessionTransport {
             .max(to_samples(MIN_MESSAGE_AGE, sample_rate));
         // It grows with how long messages take to get here, up to `max_age`. One that took longer
         // was stuck, and does not delay those that come after it.
-        let max_delay = samples_since(heard, earliest) + max_age;
-        let needed = samples_since(heard_then, earliest);
+        let max_delay = earliest.saturating_samples_since(heard) + max_age;
+        let needed = earliest.saturating_samples_since(heard_then);
         if needed <= max_delay {
             *delay = needed.max(*delay);
         }

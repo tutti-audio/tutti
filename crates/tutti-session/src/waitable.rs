@@ -3,7 +3,6 @@
 use std::sync::MutexGuard;
 use std::task::{Context, Poll, Waker};
 
-use tutti_audio_device::web_time::Instant;
 use tutti_rt_lock::{Condvar, Mutex};
 
 use crate::completion::{assert_can_block, assert_can_wait};
@@ -77,34 +76,14 @@ impl<T> Waitable<T> {
     /// # Panics
     ///
     /// If it has to wait where a thread cannot.
-    pub(crate) fn wait<R>(&self, take_ready: impl FnMut(&mut T) -> Poll<R>) -> R {
-        let ready = self.wait_until(None, take_ready);
-        ready.expect("it waits as long as it takes")
-    }
-
-    /// Blocks until `take_ready` finds something in the value, or until `deadline`, and then
-    /// returns `None`. Without a deadline it waits as long as it takes.
-    pub(crate) fn wait_until<R>(
-        &self,
-        deadline: Option<Instant>,
-        mut take_ready: impl FnMut(&mut T) -> Poll<R>,
-    ) -> Option<R> {
+    pub(crate) fn wait<R>(&self, mut take_ready: impl FnMut(&mut T) -> Poll<R>) -> R {
         let mut value = self.lock();
         loop {
             if let Poll::Ready(ready) = take_ready(&mut value) {
-                return Some(ready);
+                return ready;
             }
             assert_can_block();
-            value = match deadline {
-                None => self.changed.wait(value),
-                Some(deadline) => {
-                    let timeout = deadline.saturating_duration_since(Instant::now());
-                    if timeout.is_zero() {
-                        return None;
-                    }
-                    self.changed.wait_timeout(value, timeout).0
-                }
-            };
+            value = self.changed.wait(value);
         }
     }
 
