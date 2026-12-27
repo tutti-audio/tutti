@@ -122,7 +122,11 @@ impl NotesControls {
     /// Returns how many messages were played late, or not at all because too many came in one block
     /// or too many notes sounded.
     ///
-    /// It only grows.
+    /// It only grows. See [`notes`] for an example.
+    ///
+    /// # Panics
+    ///
+    /// As [`send`](Self::send).
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.writer.lock().losses()

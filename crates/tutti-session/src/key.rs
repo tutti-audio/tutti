@@ -118,22 +118,22 @@ impl<C: Any, Id: NodeId> Key<C, Id> {
 
     /// Returns the event input at `index`, to wire the event output of another node to it.
     ///
-    /// Events are MIDI messages, such as the start of a note. The key itself stands for input 0,
-    /// unless [`wire`](crate::wire) finds sound at both ends. Ports that change events in place,
-    /// and so are an input and an output, come first.
+    /// Events are MIDI messages, such as the start of a note. The key itself stands for input 0 of
+    /// a wire that comes from a node without sound, such as [`notes`](crate::notes()). Ports that
+    /// change events in place, and so are an input and an output, come first.
     ///
     /// # Examples
     ///
-    /// A synthesizer that also has an input for sound:
+    /// Two synthesizers play the same notes, which one hands on to the other:
     ///
     /// ```
-    /// use tutti_session::{Key, NoControls, NotesControls, wire};
+    /// use tutti_session::{Key, NoControls, wire};
     ///
-    /// const NOTES: Key<NotesControls> = Key::new(1);
-    /// const VOCODER: Key<NoControls> = Key::new(2);
+    /// const ARPEGGIO: Key<NoControls> = Key::new(1);
+    /// const BASS: Key<NoControls> = Key::new(2);
     ///
-    /// let played = wire(NOTES, VOCODER.event_input(0));
-    /// # let _: tutti_session::Patch = played;
+    /// let same_notes = wire(ARPEGGIO, BASS.event_input(0));
+    /// # let _: tutti_session::Patch = same_notes;
     /// ```
     pub fn event_input(&self, index: usize) -> Target<Id> {
         let port = PortChoice::Event(index);
@@ -162,7 +162,7 @@ impl<C: Any, Id: NodeId> Key<C, Id> {
 
     /// Returns the event output at `index`, to wire it to the event input of another node.
     ///
-    /// The key itself stands for output 0, unless [`wire`](crate::wire) finds sound at both ends.
+    /// The key itself stands for output 0, unless the node has an output for sound.
     /// Ports that change events in place come first, as for [`event_input`](Self::event_input).
     pub fn event_output(&self, index: usize) -> Source<Id> {
         let port = PortChoice::Event(index);
