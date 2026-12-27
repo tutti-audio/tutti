@@ -6,6 +6,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use tutti_session::tutti_audio_device::TestDevice;
+use tutti_session::tutti_buffers::AudioBuf;
+use tutti_session::tutti_graph::SampleRate;
 use tutti_session::tutti_midi_connection::tutti_midi_os::PortId;
 use tutti_session::tutti_sync::{Following, Freewheel};
 use tutti_session::tutti_sync_midi::tutti_midi1::U7;
@@ -29,8 +31,8 @@ use tutti_session::tutti_timeline::{At, LoopRegion, PlayState, Position, StopMod
 use tutti_session::tutti_ump::sysex7::{Packets, Payload};
 use tutti_session::tutti_ump::{Group, Message, Ump};
 use tutti_session::{
-    Applied, ChangeResult, Driver, FollowConfig, FollowedDevice, IntoPatch, MidiPorts, Session,
-    Speakers, TransportControls, wire,
+    Applied, ChangeResult, ClipConfig, ClipControls, Driver, FollowConfig, FollowedDevice,
+    IntoPatch, Key, MidiPorts, Session, Sound, Speakers, TransportControls, clip, wire,
 };
 
 use crate::midi_support::{Keyboard, port, wait_until};
@@ -48,10 +50,12 @@ const QUARTER_FRAME_PERIOD: Duration = Duration::from_millis(10);
 
 /// What the keyboard sends by itself while the studio runs.
 struct Sending {
-    /// When the first message is due.
-    first: Instant,
+    /// When the last message that was sent was due.
+    last: Instant,
     next: Instant,
     period: Duration,
+    /// By which part of itself the period gets shorter from one message to the next.
+    faster: f64,
     /// How far the song goes from one message to the next.
     beats: f64,
     /// How many were sent.
@@ -63,9 +67,10 @@ impl Sending {
     fn new(period: Duration, beats: f64, packet: fn(u64) -> Ump) -> Self {
         let now = Instant::now();
         Self {
-            first: now,
+            last: now,
             next: now,
             period,
+            faster: 0.0,
             beats,
             count: 0,
             packet,
@@ -77,6 +82,14 @@ impl Sending {
         Self::new(CLOCK_PERIOD, 1.0 / 24.0, |_| {
             real_time(RealTime::TimingClock)
         })
+    }
+
+    /// Clocks of a device that gets faster, by 4 % in three seconds.
+    fn quickening_clocks() -> Self {
+        Self {
+            faster: 0.000_2,
+            ..Self::clocks()
+        }
     }
 
     /// Time code from midnight at 25 frames a second, which is 2 beats a second in a session.
@@ -95,19 +108,22 @@ impl Sending {
         while self.next <= now {
             keyboard.play_ago(now - self.next, (self.packet)(self.count));
             self.count += 1;
+            self.last = self.next;
+            self.period = self.period.mul_f64(1.0 - self.faster);
             self.next += self.period;
         }
     }
 
     /// Returns the beat of the device at `at`.
     fn beat_at(&self, at: Instant) -> f64 {
-        let messages = (at - self.first).as_secs_f64() / self.period.as_secs_f64();
-        messages * self.beats
+        let since = at.saturating_duration_since(self.last);
+        let messages = since.as_secs_f64() / self.period.as_secs_f64();
+        ((self.count - 1) as f64 + messages) * self.beats
     }
 
     /// Returns how long ago the last message was due.
     fn silence(&self) -> Duration {
-        (self.next - self.period).elapsed()
+        self.last.elapsed()
     }
 }
 
@@ -134,6 +150,8 @@ struct Studio {
     /// The speakers have rendered this much since `epoch`.
     rendered: Duration,
     epoch: Instant,
+    /// What the speakers have played.
+    heard: Vec<f32>,
 }
 
 impl Studio {
@@ -154,6 +172,7 @@ impl Studio {
             speakers,
             rendered: Duration::ZERO,
             epoch: Instant::now(),
+            heard: Vec::new(),
         };
         studio.run(5 * TICK, None);
         studio
@@ -185,7 +204,12 @@ impl Studio {
             for _ in 0..3 {
                 self.driver.poll(Instant::now()).unwrap();
             }
-            self.speakers.render(BUFFER).unwrap();
+            match self.speakers.render(BUFFER) {
+                // The left channel of two.
+                Some(played) => self.heard.extend(played.into_iter().step_by(2)),
+                // The clock of speakers that are gone goes on all the same.
+                None => self.speakers.advance(TICK),
+            }
             self.rendered += TICK;
         }
         self.driver.poll(Instant::now()).unwrap();
@@ -218,6 +242,10 @@ impl Studio {
     }
 
     /// Asserts that what is heard is on the beat that the device is at.
+    ///
+    /// The bound is 0.08 beat, 32 ms at 150 beats per minute. The follower takes away what a
+    /// start or a pause leaves by changing the tempo a little, which takes seconds, and the
+    /// position is that of speakers that are given 10 ms at a time.
     #[track_caller]
     fn assert_on_beat(&mut self, sending: &mut Sending) {
         loop {
@@ -228,10 +256,38 @@ impl Studio {
             let after = Instant::now();
             // After a pause, what is heard is not rendered yet: look again.
             if after - before < TICK / 2 {
-                let range = sending.beat_at(before) - 0.3..=sending.beat_at(after) + 0.3;
+                let range = sending.beat_at(before) - 0.08..=sending.beat_at(after) + 0.08;
                 assert!(range.contains(&beat), "{beat} is not in {range:?}");
                 return;
             }
+        }
+    }
+
+    /// Puts a clip on beat 4 that plays at the speed of its recording, and goes up by the same
+    /// step from each frame to the next.
+    fn patch_ramp(&mut self) {
+        let values: Vec<f32> = (0..480_000)
+            .map(|frame| (frame + 1) as f32 * STEP)
+            .collect();
+        let sound = Sound::from(AudioBuf::from_mono(SampleRate::HZ_48000, &values));
+        let config = ClipConfig::new(sound, Beat::new(4.0));
+        let patch = (clip(CLIP, config), wire(CLIP, Speakers));
+        self.session.patch(patch.into_patch()).unwrap();
+        self.run(10 * TICK, None);
+    }
+
+    /// Plays on until two seconds of the ramp are heard, and asserts that it never jumps.
+    #[track_caller]
+    fn assert_ramp_without_jumps(&mut self, sending: &mut Sending) {
+        let first = |heard: &[f32]| heard.iter().position(|value| *value != 0.0);
+        self.run_until(Some(sending), |studio| {
+            first(&studio.heard).is_some_and(|first| studio.heard.len() - first > 96_000)
+        });
+        // The clip fades in.
+        let ramp = &self.heard[first(&self.heard).unwrap() + 1_000..];
+        for (frame, pair) in ramp.windows(2).enumerate() {
+            let step = (pair[1] - pair[0]) / STEP;
+            assert!((0.9..1.1).contains(&step), "{step} steps at frame {frame}");
         }
     }
 
@@ -243,6 +299,10 @@ impl Studio {
         clocks
     }
 }
+
+const CLIP: Key<ClipControls, TestId> = Key::new(TestId::Other(100));
+/// What the ramp goes up from one frame to the next.
+const STEP: f32 = 1.0 / 1_048_576.0;
 
 /// The time code at beat 0 of a song that starts at midnight.
 fn midnight() -> Labels {
@@ -798,6 +858,57 @@ fn a_closed_session_reports_no_refused_port() {
     wait_until(|| !device.refused_ports().is_empty());
     drop(studio.driver);
     assert!(device.refused_ports().is_empty());
+}
+
+#[test]
+fn a_clip_has_no_jump_under_a_steady_clock() {
+    let mut studio = Studio::new();
+    studio.patch_ramp();
+    let _device = studio.follow_clock();
+    let mut clocks = studio.start_clock(10 * TICK);
+    studio.assert_ramp_without_jumps(&mut clocks);
+}
+
+#[test]
+fn a_clip_has_no_jump_under_a_clock_that_gets_faster() {
+    let mut studio = Studio::new();
+    studio.patch_ramp();
+    let device = studio.follow_clock();
+    studio.keyboard.play(real_time(RealTime::Start));
+    let mut clocks = Sending::quickening_clocks();
+    studio.assert_ramp_without_jumps(&mut clocks);
+    assert_eq!(device.status().following, Following::Rolling);
+    assert!(studio.position().tempo.get() > TEMPO + 3.0);
+    studio.assert_on_beat(&mut clocks);
+}
+
+#[test]
+fn a_clip_has_no_jump_under_time_code() {
+    let mut studio = Studio::new();
+    studio.patch_ramp();
+    let _device = studio.follow(FollowConfig::time_code(port(1).identity, midnight()));
+    let mut quarter_frames = Sending::quarter_frames();
+    studio.assert_ramp_without_jumps(&mut quarter_frames);
+}
+
+#[test]
+fn the_device_is_followed_again_after_the_sound_card_was_lost() {
+    let mut studio = Studio::new();
+    let device = studio.follow_clock();
+    let mut clocks = studio.start_clock(60 * TICK);
+    studio.run_until(Some(&mut clocks), |_| {
+        device.status().following == Following::Rolling
+    });
+    studio.speakers.unplug();
+    studio.run(100 * TICK, Some(&mut clocks));
+    studio.speakers.plug_in();
+    let played = studio.heard.len();
+    studio.run_until(Some(&mut clocks), |studio| studio.heard.len() > played);
+    // Time to find the place again.
+    studio.run(150 * TICK, Some(&mut clocks));
+    assert_eq!(device.status().following, Following::Rolling);
+    assert_eq!(studio.position().state, PlayState::Playing);
+    studio.assert_on_beat(&mut clocks);
 }
 
 #[cfg(feature = "serde")]
