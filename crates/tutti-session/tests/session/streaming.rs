@@ -608,6 +608,34 @@ fn a_seek_makes_the_thread_read_at_once() {
     assert!(time < Duration::from_secs(2), "{time:?}");
 }
 
+/// A clip that has all it needs is looked at again a quarter of a second later. A node that runs
+/// out before that says so.
+#[test]
+fn a_clip_that_ran_out_is_read_at_once() {
+    let mut playing = Playing::new(&TestFile::new());
+    playing.wait_until_ready();
+    playing.session.transport().play(At::NextBlock).unwrap();
+    let mut waited = Duration::ZERO;
+    for _ in 0..5 {
+        playing.render();
+        // So that the thread has read what it wants to, and waits.
+        thread::sleep(Duration::from_millis(30));
+        // 1.1 seconds at once, more than is read ahead. The driver is not polled, which would
+        // wake the thread for other reasons.
+        for _ in 0..11 {
+            playing.device.render(4_800).unwrap();
+        }
+        let start = Instant::now();
+        wait_until(|| {
+            let frames = playing.device.render(64).unwrap();
+            frames[frames.len() - 2] > 0.0
+        });
+        waited += start.elapsed();
+    }
+    // Without that, most would take a fifth of a second.
+    assert!(waited < Duration::from_millis(400), "{waited:?}");
+}
+
 #[test]
 fn a_closed_session_closes_the_files() {
     let file = TestFile::new();

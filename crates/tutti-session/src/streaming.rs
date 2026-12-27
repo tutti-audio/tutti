@@ -2,19 +2,22 @@
 
 use std::error::Error;
 use std::fmt;
+use std::pin::pin;
 use std::sync::{Arc, Weak};
-use std::task::Poll;
-use std::thread;
+use std::task::{Context, Poll, Wake, Waker};
+use std::thread::{self, Thread};
 use std::time::Duration;
 
 use tutti_audio_device::web_time::Instant;
 use tutti_buffers::{InterleavedMut, SignalSpec};
 use tutti_graph::{Frame, SampleRate, Samples};
+use tutti_nodes_clip::tutti_rt_notify::{Listener, Notifiers, Tick};
 use tutti_nodes_clip::{ClipFeeder, Fault, FeedError, Filled};
 use tutti_nodes_stream::ClipSource;
 use tutti_rt_lock::Mutex;
 use tutti_rt_panic::catch;
 
+use crate::completion::IS_WEB_PAGE;
 use crate::transport::SessionTransport;
 use crate::waitable::Waitable;
 
@@ -279,6 +282,9 @@ pub(crate) struct ClipReader {
     has_failed: bool,
     /// When the clip will have played all that is read.
     runs_out: Instant,
+    /// Says that the node had frames silent, because they were not read yet. Set once the clip is
+    /// added to what reads it.
+    missed: Option<Listener>,
 }
 
 impl ClipReader {
@@ -297,7 +303,30 @@ impl ClipReader {
             next_read: now,
             has_failed: false,
             runs_out: now,
+            missed: None,
         }
+    }
+
+    /// Makes the node of the clip tell `notifiers` of frames that it had to leave silent.
+    fn listen(mut self, notifiers: &Notifiers) -> Self {
+        let (notifier, listener) = notifiers.notifier();
+        self.feeder = self.feeder.with_notify(notifier);
+        self.missed = Some(listener);
+        self
+    }
+
+    /// Returns whether the node has missed frames since the last call, and then makes the next
+    /// [`read`](Self::read) happen at `now`. If not, the next miss wakes the task of `cx`.
+    fn take_missed(&mut self, cx: &mut Context<'_>, now: Instant) -> bool {
+        let is_missed = self
+            .missed
+            .as_mut()
+            .is_some_and(|missed| pin!(missed.notified()).poll(cx).is_ready());
+        if is_missed {
+            self.next_read = now;
+            self.runs_out = now;
+        }
+        is_missed
     }
 
     /// Forgets that there was no thread, now that there is one.
@@ -370,6 +399,10 @@ pub(crate) struct StreamQueue {
     changes: Waitable<StreamChanges>,
     /// Whether a thread reads. If not, the driver or the offline renderer does.
     has_thread: bool,
+    /// Carries what the audio thread says to what reads.
+    notifiers: Notifiers,
+    /// Wakes the thread that reads, which takes it. `None` where no thread can start.
+    tick: Mutex<Option<Tick>>,
 }
 
 #[derive(Default)]
@@ -383,15 +416,24 @@ struct StreamChanges {
 
 impl StreamQueue {
     pub(crate) fn new(has_thread: bool) -> Self {
+        let (notifiers, tick) = Notifiers::new();
         Self {
             changes: Waitable::new(StreamChanges::default()),
             has_thread,
+            notifiers,
+            tick: Mutex::new(tick),
         }
     }
 
     /// Reads for `clip` until its node is gone.
     pub(crate) fn add(self: &Arc<Self>, clip: ClipReader) {
-        let mut clip = Some(clip);
+        // Offline, all is read before each block, and no node misses a frame. Nothing would forget
+        // the notifiers of clips that are gone either.
+        let mut clip = Some(if self.has_thread || IS_WEB_PAGE {
+            clip.listen(&self.notifiers)
+        } else {
+            clip
+        });
         let mut must_start_thread = false;
         self.changes.update(|changes| {
             if changes.is_closed {
@@ -469,6 +511,15 @@ fn drop_clips(clips: impl IntoIterator<Item = ClipReader>) {
     }
 }
 
+/// Ends the wait of the thread that reads.
+struct Unpark(Thread);
+
+impl Wake for Unpark {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
 /// Reads the sound of all clips, always for the one that runs out first.
 pub(crate) struct StreamReader {
     queue: Arc<StreamQueue>,
@@ -484,8 +535,10 @@ impl StreamReader {
     }
 
     fn run(&mut self) {
-        let mut is_closed = false;
-        while !is_closed {
+        let mut tick = self.queue.tick.lock().take();
+        let waker = Waker::from(Arc::new(Unpark(thread::current())));
+        let mut cx = Context::from_waker(&waker);
+        loop {
             let next_poll = self.poll(Instant::now());
             let has_changed = |changes: &mut StreamChanges| {
                 if changes.is_changed || changes.is_closed || !changes.new_clips.is_empty() {
@@ -493,15 +546,47 @@ impl StreamReader {
                 }
                 Poll::Pending
             };
-            let result = self.queue.changes.wait_until(next_poll, has_changed);
-            is_closed = result.unwrap_or(false);
+            // Both this and `take_missed` store the waker, so that what comes from now on ends the
+            // wait below. `poll` can have left a clip without one.
+            match self.queue.changes.poll(&cx, has_changed) {
+                Poll::Ready(true) => return,
+                Poll::Ready(false) => continue,
+                Poll::Pending => {}
+            }
+            if self.take_missed(&mut cx, Instant::now()) {
+                continue;
+            }
+            let timeout = next_poll.map_or(Duration::MAX, |next_poll| {
+                next_poll.saturating_duration_since(Instant::now())
+            });
+            match &mut tick {
+                // It returns `false` only once the queue is gone, and this has a part of it.
+                Some(tick) => {
+                    let _ = tick.run_once(timeout);
+                }
+                None => thread::park_timeout(timeout),
+            }
         }
+    }
+
+    /// Makes the clips whose nodes have missed frames due at `now`, and returns whether there
+    /// was one.
+    fn take_missed(&mut self, cx: &mut Context<'_>, now: Instant) -> bool {
+        let mut is_missed = false;
+        for clip in &mut self.clips {
+            is_missed |= clip.take_missed(cx, now);
+        }
+        is_missed
     }
 
     /// Reads one page for the clip that needs it most. Returns when to call it again, if not only
     /// after a change.
     pub(crate) fn poll(&mut self, now: Instant) -> Option<Instant> {
         self.take_changes(now);
+        // In a web page no thread runs a tick, and this forgets the notifiers of clips that are
+        // gone. Elsewhere it does nothing.
+        self.queue.notifiers.tick();
+        self.take_missed(&mut Context::from_waker(Waker::noop()), now);
         let clips = self.clips.iter().enumerate();
         let most_urgent = clips
             .filter(|(_, clip)| clip.next_read <= now)
