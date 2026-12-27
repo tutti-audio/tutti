@@ -7,13 +7,13 @@ use tutti_graph::{Frame, RenderMode, Samples};
 use tutti_midi_connection::tutti_midi_os::{Error, Port, PortId};
 use tutti_midi_connection::web_time::Instant;
 use tutti_midi_connection::{InputConfig, InputConnection, InputEvent, Ports};
-use tutti_midi_effects::SentNotes;
 use tutti_nodes_clip::ClipError;
 use tutti_nodes_inlet::{EventInlet, EventInletWriter};
 use tutti_param::{Controls, ParamList};
 use tutti_rt_lock::Mutex;
 use tutti_timeline::tutti_units::Losses;
 use tutti_ump::Ump;
+use tutti_ump::sender::Record;
 
 use crate::key::{Key, NodeId};
 use crate::midi_connection::NodeConnection;
@@ -216,14 +216,14 @@ struct MessageReceiver {
     last_frame: Frame,
     /// The notes and pedals that are down on each open port. There is always room in the queue to
     /// let all of them go.
-    notes: Vec<(PortId, SentNotes)>,
+    notes: Vec<(PortId, Record)>,
     lost: Losses,
 }
 
 impl MessageReceiver {
     fn receive(&mut self, event: InputEvent) {
         match event {
-            InputEvent::Opened(port) => self.notes.push((port.id, SentNotes::new(MAX_NOTES))),
+            InputEvent::Opened(port) => self.notes.push((port.id, Record::new(MAX_NOTES))),
             InputEvent::Received {
                 port, packet, at, ..
             } => self.play(port, packet, at),
@@ -258,7 +258,7 @@ impl MessageReceiver {
     fn count_releases(&self) -> usize {
         let mut count = 0;
         for (_, notes) in &self.notes {
-            notes.releases(|_| {
+            notes.for_each_release(|_| {
                 count += 1;
                 true
             });
@@ -277,8 +277,8 @@ impl MessageReceiver {
         let mut notes = self.notes.iter_mut();
         if let Some((_, notes)) = notes.find(|(id, _)| *id == port) {
             // It fails only if the node is gone, which ends the notes too.
-            notes.releases(|packet| self.writer.push(frame, packet).is_ok());
-            *notes = SentNotes::new(MAX_NOTES);
+            notes.for_each_release(|packet| self.writer.push(frame, packet).is_ok());
+            *notes = Record::new(MAX_NOTES);
         }
     }
 

@@ -11,13 +11,13 @@ use tutti_graph::RenderMode;
 use tutti_midi_connection::tutti_midi_os::{Error, Port};
 use tutti_midi_connection::web_time::Instant;
 use tutti_midi_connection::{OutputConfig, OutputConnection, OutputEvent, Ports};
-use tutti_midi_effects::SentNotes;
 use tutti_nodes_clip::ClipError;
 use tutti_nodes_tap::{EventTap, EventTapReader, Pull};
 use tutti_param::{Controls, ParamList};
 use tutti_rt_lock::Mutex;
 use tutti_rt_notify::{Listener, Notifiers, Tick};
 use tutti_timeline::tutti_units::Losses;
+use tutti_ump::sender::Record;
 use tutti_ump::{Message, Ump};
 
 use crate::key::{Key, NodeId};
@@ -177,7 +177,7 @@ fn plan_node<Id>(
         transport: Arc::clone(&context.transport),
         connection: None,
         last_time: None,
-        notes: SentNotes::new(MAX_NOTES),
+        notes: Record::new(MAX_NOTES),
         must_release: false,
         can_release_later: false,
         lost: Losses::default(),
@@ -409,7 +409,7 @@ struct MessageSender {
     /// The time of the newest message.
     last_time: Option<Instant>,
     /// The notes and pedals that are down on the device.
-    notes: SentNotes,
+    notes: Record,
     /// Whether the end of a note may not have been sent.
     must_release: bool,
     /// Whether the device is there, but could not take the ends of the notes.
@@ -460,7 +460,7 @@ impl MessageSender {
     fn release_all(&mut self) {
         let time = self.next_time(None);
         let mut result = Ok(());
-        self.notes.releases(|packet| {
+        self.notes.for_each_release(|packet| {
             if result.is_ok() {
                 result = send(self.connection.as_deref(), time, packet);
             }
@@ -469,7 +469,7 @@ impl MessageSender {
         self.must_release = result.is_err();
         self.can_release_later = matches!(result, Err(TrySendError::Full(())));
         if result.is_ok() {
-            self.notes = SentNotes::new(MAX_NOTES);
+            self.notes = Record::new(MAX_NOTES);
         }
     }
 
