@@ -100,8 +100,8 @@ pub enum ExportError<Id: fmt::Debug> {
     /// The transport refused to go to the first beat or to play to the last one.
     #[error("the song cannot be played")]
     Transport(#[from] CommandError),
-    /// The app stopped the song, moved it or put it in a loop during the export, so the file does
-    /// not have the beats in order.
+    /// The app stopped the song during the export, moved it, put it in a loop or played it on in the
+    /// tail, so the file would not have the beats in order.
     #[error("the song was stopped or moved during the export")]
     Interrupted,
     /// The sound of a clip could not be read.
@@ -143,7 +143,8 @@ impl<Id: NodeId + Send + Sync> Offline<Id> {
     /// still sound from what it played, and that is in the file.
     ///
     /// If the sound of a clip cannot be read, the export fails. It also fails if the app stops the
-    /// song meanwhile, or moves it.
+    /// song before the last beat, moves it, puts it in a loop that is played, or plays it on in the
+    /// [tail](ExportConfig::tail).
     ///
     /// # Exporting what is playing
     ///
@@ -318,6 +319,8 @@ struct RunningExport<Id, W> {
 
 /// How far an export is.
 enum Stage {
+    /// The song has been told to go to the first beat. Until it is there, it can still play.
+    Seeking(Applied),
     /// The song stands on the first beat until the clips are ready, or for this many frames.
     Preparing(Samples),
     /// The song has been told to play.
@@ -355,9 +358,11 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
                 at,
             },
         ];
-        for command in to_start {
-            offline.session_state.transport().command(command)?;
-        }
+        let transport = offline.session_state.transport();
+        let [stop_loop, stop, seek] = to_start.map(|command| transport.command(command));
+        stop_loop?;
+        stop?;
+        let seek = seek?;
         // The graph makes up for the latency of its nodes, and only the range is written.
         options.latency(Samples::ZERO).range(..);
         let sample_rate = offline.renderer.config().sample_rate();
@@ -365,7 +370,7 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
         Ok(Self {
             offline,
             beats,
-            stage: Stage::Preparing(MAX_PREPARATION.to_samples(sample_rate)),
+            stage: Stage::Seeking(seek),
             file: SongFile {
                 exporter: options.create(writer, spec)?,
                 tail: RunningTail::new(tail, spec),
@@ -387,11 +392,18 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
             }
         });
         written?;
-        if let Stage::Preparing(frames_left) = &mut self.stage {
-            *frames_left = frames_left.saturating_sub(max_block);
-            if frames_left.is_zero() || !self.is_preparing() {
-                self.stage = Stage::Starting(self.play()?);
+        match &mut self.stage {
+            Stage::Seeking(seek) if seek.is_finished() => {
+                let sample_rate = self.offline.renderer.config().sample_rate();
+                self.stage = Stage::Preparing(MAX_PREPARATION.to_samples(sample_rate));
             }
+            Stage::Preparing(frames_left) => {
+                *frames_left = frames_left.saturating_sub(max_block);
+                if frames_left.is_zero() || !self.is_preparing() {
+                    self.stage = Stage::Starting(self.play()?);
+                }
+            }
+            _ => {}
         }
         Ok(matches!(self.stage, Stage::Ringing) && self.file.tail.is_finished())
     }
@@ -408,7 +420,7 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
             beats / beats_per_second * sample_rate.get()
         };
         let jumps = match (&self.stage, &playing) {
-            (Stage::Preparing(_), None) => return Ok(None),
+            (Stage::Seeking(_), _) | (Stage::Preparing(_), None) => return Ok(None),
             // Another command took the place of `play` if it has ended by now.
             (Stage::Starting(play), None) if !play.is_finished() => return Ok(None),
             (Stage::Starting(_), Some(playing)) => {
@@ -481,7 +493,7 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
     fn progress(&self) -> f32 {
         let transport = self.offline.session_state.transport();
         match self.stage {
-            Stage::Preparing(_) | Stage::Starting(_) => 0.0,
+            Stage::Seeking(_) | Stage::Preparing(_) | Stage::Starting(_) => 0.0,
             Stage::Playing(_) => {
                 let (start, end) = (self.beats.start.get(), self.beats.end.get());
                 let beat = transport.position_at(transport.rendered()).beat.get();

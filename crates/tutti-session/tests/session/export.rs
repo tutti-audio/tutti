@@ -114,20 +114,22 @@ fn a_file_has_exactly_what_is_played_in_its_beats() {
     }
 }
 
+/// The numbered song through a node with this latency.
+fn late_song(latency: usize) -> impl IntoPatch<u32> {
+    const LATE: Key<NoControls> = Key::new(3);
+    let late = node(LATE, latency, |latency| (Delay(*latency), NoControls));
+    let config = ClipConfig::new(Sound::from(numbered()), Beat::ZERO);
+    (
+        clip(CLIP, config),
+        late,
+        wire(CLIP, LATE),
+        wire(LATE, Speakers),
+    )
+}
+
 #[test]
 fn the_latency_of_a_node_is_not_in_the_file() {
-    const LATE: Key<NoControls> = Key::new(3);
-    let late_song = || {
-        let late = node(LATE, 777_usize, |latency| (Delay(*latency), NoControls));
-        let config = ClipConfig::new(Sound::from(numbered()), Beat::ZERO);
-        (
-            clip(CLIP, config),
-            late,
-            wire(CLIP, LATE),
-            wire(LATE, Speakers),
-        )
-    };
-    let (_session, offline_late) = offline(late_song());
+    let (_session, offline_late) = offline(late_song(777));
     let late = export_samples(offline_late, beats(1.0, 2.0));
     let (_session, offline_direct) = offline(numbered_song());
     assert_same(&late, &export_samples(offline_direct, beats(1.0, 2.0)));
@@ -320,6 +322,40 @@ fn a_song_that_the_app_moves_before_it_plays_is_no_whole_file() {
         transport.seek(Beat::new(1.5), At::NextBlock).unwrap();
     });
     assert!(matches!(moved, Err(ExportError::Interrupted)));
+}
+
+#[test]
+fn a_song_that_plays_on_in_the_tail_is_no_whole_file() {
+    let (session, offline) = offline(numbered_song());
+    let mut write_count = 0;
+    let file = TestFile(Cursor::new(Vec::new()), move || {
+        write_count += 1;
+        // The beat before has 47 blocks.
+        if write_count == 60 {
+            session.transport().play(At::NextBlock).unwrap();
+        }
+        Ok(())
+    });
+    let tail = ExportTail::Length(Seconds::new(1.0));
+    let result = offline.export(beats(0.0, 1.0).tail(tail), file).wait();
+    assert!(matches!(result, Err(ExportError::Interrupted)));
+}
+
+/// With latency, the commands of the export take effect later, and the song plays until then.
+#[test]
+fn a_song_that_plays_through_a_late_node_can_be_exported() {
+    let expected = {
+        let (_session, offline) = offline(late_song(0));
+        export_samples(offline, beats(1.0, 2.0))
+    };
+    for latency in [100, 513, 5_000] {
+        let (session, mut offline) = offline(late_song(latency));
+        session.transport().play(At::NextBlock).unwrap();
+        offline.render(Samples::new(30_000), |_| {});
+        let exported = export_samples(offline, beats(1.0, 2.0));
+        // The last fraction of a second of what was played fades out at the start.
+        assert_same(&exported[2_000..], &expected[2_000..]);
+    }
 }
 
 /// These were asked for before the export, and take effect while it runs.
