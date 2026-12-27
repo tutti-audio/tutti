@@ -307,9 +307,9 @@ impl Controls for NoControls {
 /// Describes a wire from the output of a node to `to`: the [`Speakers`], the [`Key`] of a node, or
 /// one of its parameters ([`Key::param`]).
 ///
-/// A wire between two keys carries sound if the first node has a sound output and the second a
-/// sound input. Otherwise it carries events, such as the notes that a synthesizer plays. Where both
-/// would fit, [`Key::event_output`] or [`Key::event_input`] asks for events.
+/// A wire between two keys carries sound. If the first node has only events to give, such as
+/// [`notes`](crate::notes()), it carries those. For the events of a node that has sound too, start
+/// the wire at its [`Key::event_output`] or end it at a [`Key::event_input`].
 ///
 /// Wires into one input are summed. The same wire twice is one wire.
 ///

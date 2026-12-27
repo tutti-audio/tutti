@@ -17,13 +17,15 @@ use crate::transport::SessionTransport;
 /// How many messages can wait for the next block.
 const CAPACITY: usize = 256;
 
-/// Makes a patch with one node that plays the notes that the app sends it, such as from keys on the
-/// screen.
+/// Makes a patch with one node that plays the notes that the app sends it.
 ///
-/// It has one event output, to [wire](crate::wire) to a synthesizer or to a node that changes
-/// notes. [`NotesControls::send`] plays a note, or sends any other MIDI message.
+/// The notes can come from keys on the screen, for example. The node has one event output, to
+/// [wire](crate::wire) to a synthesizer or to a node that changes notes. [`NotesControls::send`]
+/// plays a note, or sends any other MIDI message.
 ///
-/// The notes that sound when the node or its wire is taken away are ended.
+/// The notes that sound when the node or its wire is taken away are ended. No more than 128 notes
+/// can sound at once: the ones after them are not played, and count as
+/// [lost](NotesControls::losses).
 ///
 /// # Examples
 ///
@@ -93,8 +95,19 @@ impl NotesControls {
     ///
     /// # Errors
     ///
-    /// Returns [`SendError::Full`] if 256 messages wait already, and [`SendError::Removed`] if the
-    /// node is no longer in the session.
+    /// Returns [`SendError::Full`] if 256 messages wait already. If the message was to end a note,
+    /// send it again, or the note sounds on.
+    ///
+    /// Returns [`SendError::Removed`] if the node is no longer in the session. That is known only
+    /// when the session has rendered since, and until then a message is accepted and not played.
+    ///
+    /// # Panics
+    ///
+    /// In a debug build, on the audio thread, because it can wait for another thread.
+    ///
+    /// # Examples
+    ///
+    /// See [`notes`].
     pub fn send(&self, message: impl Into<Ump>) -> Result<(), SendError> {
         let message = message.into();
         // The frame is read under the lock, so that the frames in the queue are in order.
@@ -106,8 +119,8 @@ impl NotesControls {
         })
     }
 
-    /// Returns how many messages were played late, or not at all because too many came in one
-    /// block.
+    /// Returns how many messages were played late, or not at all because too many came in one block
+    /// or too many notes sounded.
     ///
     /// It only grows.
     #[must_use]

@@ -524,6 +524,9 @@ impl<Id: NodeId> Nodes<Id> {
             return Err(RecordError::WrongControls(id.clone()));
         }
         let index = match source.port {
+            PortChoice::First if has_only_events(id, node) => {
+                return Err(RecordError::Events(id.clone()));
+            }
             PortChoice::First => 0,
             PortChoice::Audio(index) => index,
             PortChoice::Event(_) => return Err(RecordError::Events(id.clone())),
@@ -717,7 +720,7 @@ fn remove_node(graph: &mut Graph<f32>, node: &GraphNode) {
 }
 
 /// Returns the wire from `node` to the input `to_port` of `target`. If neither end says what it
-/// carries, that is sound if both have it, and else events.
+/// carries, that is sound, unless the node has only events to give.
 fn find_wire<Id: NodeId>(
     from: &Source<Id>,
     node: &GraphNode,
@@ -734,10 +737,8 @@ fn find_wire<Id: NodeId>(
         Ok(Wire::event(output, find_event_input(to, input, target)?))
     };
     match (from.port, to_port) {
-        // Without either, the error is about sound.
-        (PortChoice::First, PortChoice::First) => {
-            audio(0, 0).or_else(|e| event(0, 0).map_err(|_: PatchError<Id>| e))
-        }
+        (PortChoice::First, PortChoice::First) if has_only_events(&from.id, node) => event(0, 0),
+        (PortChoice::First, PortChoice::First) => audio(0, 0),
         (PortChoice::First, PortChoice::Audio(input)) => audio(0, input),
         (PortChoice::Audio(output), PortChoice::First) => audio(output, 0),
         (PortChoice::Audio(output), PortChoice::Audio(input)) => audio(output, input),
@@ -750,6 +751,11 @@ fn find_wire<Id: NodeId>(
             to: Some(to.clone()),
         }),
     }
+}
+
+/// Returns whether `node` gives events and no sound.
+fn has_only_events<Id: NodeId>(id: &Id, node: &GraphNode) -> bool {
+    find_audio_output(id, 0, node).is_err() && find_event_output(id, 0, node).is_ok()
 }
 
 /// Returns the audio output that a wire starts at, which ends at the node `to` or, with `None`, at

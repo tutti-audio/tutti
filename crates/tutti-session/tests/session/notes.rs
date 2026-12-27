@@ -258,7 +258,7 @@ fn wires_that_do_not_fit_are_refused() {
         session.patch((nodes, wire)).unwrap_err()
     };
     for (wire, message) in [
-        (wire(NOTES, add(1)), "Other(10) has no audio output 0"),
+        (wire(NOTES, add(1)), "Add(1) has no event input 0"),
         (wire(NOTES, Speakers), "Other(10) has no audio output 0"),
         (wire(level(1), NOTES), "Other(10) has no audio input 0"),
         (
@@ -312,4 +312,19 @@ fn events_cannot_be_recorded() {
     session.patch(one_counter()).unwrap();
     let error = session.record(FIRST.event_output(0), Beat::ZERO..);
     assert_eq!(error.unwrap_err(), RecordError::Events(*FIRST.id()));
+    let error = session.record(NOTES, Beat::ZERO..);
+    assert_eq!(error.unwrap_err(), RecordError::Events(*NOTES.id()));
+}
+
+#[test]
+fn notes_beyond_128_that_sound_are_counted() {
+    let (session, mut offline) = session();
+    session.patch(one_counter()).unwrap();
+    let keys = session.controls(NOTES).unwrap();
+    for count in 1..=129_u64 {
+        keys.now().send(press(60)).unwrap();
+        offline.render(Samples::new(64), |_| {});
+        let lost = count.saturating_sub(128);
+        assert_eq!(keys.now().losses().total(), lost, "note {count}");
+    }
 }
