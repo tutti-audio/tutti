@@ -341,8 +341,8 @@ impl ClipControls {
     /// Returns whether the clip can play now, and if not, why.
     ///
     /// A song that is stopped starts with a [streamed](crate::Session::stream) clip once it is
-    /// ready. After a patch or a command to the transport it is not, until a block has been
-    /// rendered and the sound at the new place is read.
+    /// ready. One that is new, changed, or has to play from another place is not, until a block has
+    /// been rendered and the sound there is read.
     #[must_use]
     pub fn state(&self) -> ClipState {
         let ClipKind::Streamed(clip) = &self.0 else {

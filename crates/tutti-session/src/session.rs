@@ -148,15 +148,16 @@ impl<Id: NodeId> Session<Id> {
         drop(graph_state);
         let skipped = nodes.skipped_values(&plan);
         drop(nodes);
+        // First, because the code of the app below may panic.
+        for start in std::mem::take(&mut plan.when_accepted) {
+            start();
+        }
         // The end of a change, and a drop of what the app gave, can run code that calls the session.
         if let Some((change, result)) = ended_change {
             change.finish(result);
         }
         drop(node_changes.removed);
         drop(old_controls);
-        for start in plan.when_accepted {
-            start();
-        }
         self.0.output.wake_driver();
         self.0.node_context.stream_queue.wake();
         Ok(Patched { applied, skipped })
