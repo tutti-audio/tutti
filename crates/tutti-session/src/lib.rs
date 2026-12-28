@@ -251,7 +251,7 @@ pub use key::{Key, NodeId};
     feature = "midi",
     not(all(target_arch = "wasm32", target_os = "unknown"))
 ))]
-pub use midi_follow::{FollowConfig, FollowSource, FollowedDevice};
+pub use midi_follow::{FollowConfig, FollowedDevice};
 #[cfg(all(
     feature = "midi",
     not(all(target_arch = "wasm32", target_os = "unknown"))
@@ -310,6 +310,11 @@ pub use tutti_param;
     not(all(target_arch = "wasm32", target_os = "unknown"))
 ))]
 pub use tutti_sync_midi::{self, tutti_sync};
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+pub use tutti_sync_midi::{FollowSource, FollowerLosses, MachineControl, tutti_sync::AppTransport};
 pub use tutti_timeline;
 pub use tutti_ump;
 pub use values::{NodeValues, SavedValue, SetValueError, Values};

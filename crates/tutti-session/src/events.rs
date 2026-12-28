@@ -78,6 +78,23 @@ pub enum Event<Id = u32> {
     ///
     /// [`FollowedDevice::state`](crate::FollowedDevice::state) says where the connection is.
     FollowedDevice(crate::MidiInputEvent),
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    /// What happened to the connection of the output on which the followed device is sent
+    /// [`MachineControl`](crate::MachineControl) commands, such as that there is no port for it.
+    ///
+    /// [`FollowedDevice::control_state`](crate::FollowedDevice::control_state) says where the
+    /// connection is.
+    ControlledDevice(crate::MidiOutputEvent),
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    /// A tempo map or a loop of the app, which a `follow` took, could not be given back when the
+    /// following ended. The error has the command, so the app can give it again.
+    RestoreRefused(tutti_timeline::CommandError),
     /// The background work of a node failed, such as reading the file of a
     /// [`clip`](crate::clip()), or a node reported an error while it played.
     ///

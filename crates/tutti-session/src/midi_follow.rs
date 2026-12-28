@@ -3,36 +3,41 @@
 use std::fmt;
 use std::sync::Arc;
 
-use tutti_midi_connection::tutti_midi_os::tutti_midi_time::Clock;
 use tutti_midi_connection::tutti_midi_os::{Error, Port, SavedPort};
-use tutti_midi_connection::web_time::Instant;
 use tutti_midi_connection::{
-    ConnectionState as MidiState, InputConfig, InputConnection, InputEvent, Ports,
+    ConnectionState as MidiState, InputConfig, InputConnection, OutputConfig, OutputConnection,
+    Ports,
 };
-use tutti_sync_midi::tutti_sync::tutti_timeline::{Command, Transport};
-use tutti_sync_midi::tutti_sync::{
-    AppTransport, FollowSettings, Follower, Following, Heard, Intent, Status,
-};
+use tutti_sync_midi::tutti_sync::{AppTransport, Status};
 use tutti_sync_midi::tutti_universal_sysex::mtc::Labels;
-use tutti_sync_midi::{MIDI_CLOCK_FOLLOW, PacketReader, TIME_CODE_FOLLOW};
-use tutti_timeline::tutti_units::{Frame, Losses, Samples};
+use tutti_sync_midi::{FollowConfig as FollowerConfig, FollowerLosses};
+use tutti_timeline::tutti_units::Losses;
 
-use crate::transport::{SessionTransport, TransportControls};
+use crate::transport::{LossesOfFollow, SessionTransport, TransportControls, disarmed};
 
 /// Which device a transport follows, and how, for [`TransportControls::follow`].
 ///
+/// An app saves it as it is, with the feature `serde`.
+///
 /// # Examples
+///
+/// Following a tape machine, rolling on for as long as its time code is away, and asking it to
+/// play when the app does:
 ///
 /// ```no_run
 /// use tutti_session::tutti_sync::Freewheel;
-/// use tutti_session::{FollowConfig, MidiPorts};
+/// use tutti_session::tutti_sync_midi::tutti_universal_sysex::Recipient;
+/// use tutti_session::tutti_sync_midi::tutti_universal_sysex::mtc::Labels;
+/// use tutti_session::tutti_ump::Group;
+/// use tutti_session::{FollowConfig, MachineControl, MidiPorts};
 ///
 /// # fn choose(ports: &MidiPorts) -> Result<(), Box<dyn std::error::Error>> {
 /// let mut list = ports.list().into_iter();
-/// let port = list.find(|port| port.direction.is_input() && port.name.contains("Drum"));
-/// let mut config = FollowConfig::midi_clock(&port.ok_or("plug it in")?);
-/// // Roll on for as long as the clock is away.
-/// config.settings.freewheel = Freewheel::Unlimited;
+/// let port = list.find(|port| port.direction.is_input() && port.name.contains("Tape"));
+/// let start = Labels { hours: 1, minutes: 0, seconds: 0, frames: 0 };
+/// let mut config = FollowConfig::time_code(&port.ok_or("plug it in")?, start);
+/// config.follow.settings.freewheel = Freewheel::Unlimited;
+/// config.follow.control = Some(MachineControl::new(Recipient::AllCall, Group::MIN));
 /// # Ok(())
 /// # }
 /// ```
@@ -48,75 +53,67 @@ pub struct FollowConfig {
     /// is `false` unless it is set.
     #[cfg_attr(feature = "serde", serde(default))]
     pub accepts_same_name: bool,
-    /// What the device sends.
-    pub source: FollowSource,
-    /// The delay of the input, and what a silent device means.
-    pub settings: FollowSettings,
+    /// What the device sends, how it is followed, and whom the app's plays, stops and moves are
+    /// sent to as MIDI Machine Control: see [`tutti_sync_midi::FollowConfig`].
+    pub follow: FollowerConfig,
+    /// The port on which the device is sent MIDI Machine Control, if
+    /// [`follow.control`](tutti_sync_midi::FollowConfig::control) says to whom.
+    ///
+    /// `None` is the output of the same identity as [`port`](Self::port), or else the one output
+    /// of its name. If there is none, or there are several of that name, nothing is sent:
+    /// the connection says [`Missing`](crate::MidiOutputEvent::Missing), in
+    /// [`Event::ControlledDevice`](crate::Event::ControlledDevice), and
+    /// [`FollowedDevice::control_state`] is lost until such a port comes.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub control_output: Option<OutputConfig>,
 }
 
 impl FollowConfig {
     /// Creates the configuration to follow the MIDI Clock of a port, with
-    /// [`MIDI_CLOCK_FOLLOW`].
+    /// [`MIDI_CLOCK_FOLLOW`](tutti_sync_midi::MIDI_CLOCK_FOLLOW).
     ///
     /// [`TransportControls::follow`] has an example.
     #[must_use]
     pub fn midi_clock(port: impl Into<SavedPort>) -> Self {
-        Self {
-            port: port.into(),
-            accepts_same_name: false,
-            source: FollowSource::MidiClock,
-            settings: MIDI_CLOCK_FOLLOW,
-        }
+        Self::new(port.into(), FollowerConfig::midi_clock())
     }
 
     /// Creates the configuration to follow the MIDI Time Code of a port, with
-    /// [`TIME_CODE_FOLLOW`]. `start` is the time code at beat 0.
+    /// [`TIME_CODE_FOLLOW`](tutti_sync_midi::TIME_CODE_FOLLOW). `start` is the time code at
+    /// beat 0.
     ///
-    /// # Examples
-    ///
-    /// A tape whose song starts at one hour:
-    ///
-    /// ```no_run
-    /// use tutti_session::FollowConfig;
-    /// use tutti_session::tutti_sync_midi::tutti_universal_sysex::mtc::Labels;
-    /// # use tutti_session::tutti_midi_connection::tutti_midi_os::SavedPort;
-    ///
-    /// # fn choose(port: SavedPort) {
-    /// let start = Labels { hours: 1, minutes: 0, seconds: 0, frames: 0 };
-    /// let config = FollowConfig::time_code(port, start);
-    /// # }
-    /// ```
+    /// The [type's example](Self#examples) uses it.
     #[must_use]
     pub fn time_code(port: impl Into<SavedPort>, start: Labels) -> Self {
+        Self::new(port.into(), FollowerConfig::time_code(start))
+    }
+
+    fn new(port: SavedPort, follow: FollowerConfig) -> Self {
         Self {
-            port: port.into(),
+            port,
             accepts_same_name: false,
-            source: FollowSource::TimeCode { start },
-            settings: TIME_CODE_FOLLOW,
+            follow,
+            control_output: None,
         }
     }
-}
 
-/// What the device that a transport follows sends.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[non_exhaustive]
-pub enum FollowSource {
-    /// MIDI Clock, with Start, Stop, Continue and Song Position Pointer. It states beats.
-    MidiClock,
-    /// MIDI Time Code: Quarter Frames, Full Messages, and the NAK that says the time code stopped.
-    /// It states a time.
-    TimeCode {
-        /// The time code at beat 0.
-        start: Labels,
-    },
+    /// Returns the output to connect, if the device is to be sent anything.
+    fn output(&self) -> Option<OutputConfig> {
+        self.follow.control?;
+        let same = || {
+            let mut output = OutputConfig::port(self.port.clone());
+            output.accepts_same_name = true;
+            output
+        };
+        Some(self.control_output.clone().unwrap_or_else(same))
+    }
 }
 
 impl TransportControls {
     /// Follows another device: the transport plays, stops and moves with it, at its tempo or speed.
     ///
     /// It goes on until the [`FollowedDevice`] is dropped. The newest `follow` of a session wins:
-    /// the handle of an earlier one says [`Following::Disarmed`] from then on.
+    /// the handle of an earlier one says [`Following::Disarmed`](tutti_sync_midi::tutti_sync::Following::Disarmed) from then on.
     ///
     /// Meanwhile the device decides. [`play`](Self::play), [`seek`](Self::seek) and
     /// [`set_loop`](Self::set_loop) end as
@@ -141,6 +138,14 @@ impl TransportControls {
     /// [`stop`](Self::stop) always works, at the next block whatever its [`At`]. No start of the
     /// device is followed until the next play. [`set_meter`](Self::set_meter) does what it always
     /// does.
+    ///
+    /// If [`follow.control`](tutti_sync_midi::FollowConfig::control) says to whom, the device is
+    /// also asked to do what the app's [`play`](Self::play), [`stop`](Self::stop) and
+    /// [`seek`](Self::seek) say, by MIDI Machine Control, or by a Song Position Pointer for a
+    /// move with MIDI Clock. See [`tutti_sync_midi::DeviceFollower`]. The session sends it on
+    /// [`control_output`](FollowConfig::control_output) from the driver, which a command wakes.
+    /// What the port does not take is tried again for as long as the device is followed; what is
+    /// still to be sent when the following ends is tried once more.
     ///
     /// When the following ends, what the follower has waiting to start, stop or move the song
     /// still happens. So an app that drops the handle as soon as the device stops gets the stop.
@@ -196,15 +201,31 @@ impl TransportControls {
     /// [`At`]: tutti_timeline::At
     pub fn follow(&self, ports: &Ports, config: FollowConfig) -> FollowedDevice {
         let transport = Arc::clone(self.session_transport());
-        let follower = DeviceFollower::new(config.source, config.settings);
-        let id = transport.start_following(follower);
-        // Made first, so that a panic of `connect_input` stops following.
         let mut device = FollowedDevice {
             transport,
-            id,
+            id: None,
             connection: None,
+            control: None,
+            losses: Arc::default(),
         };
-        device.connection = id.map(|id| {
+        if !device.transport.can_follow() {
+            return device;
+        }
+        device.control = config.output().map(|output| {
+            let receiver = Arc::clone(&device.transport);
+            let tell = move |event| receiver.controlled_event(event);
+            Arc::new(ports.connect_output(output, tell))
+        });
+        device.id = device.transport.start_following(
+            config.follow,
+            device.control.clone(),
+            Arc::clone(&device.losses),
+        );
+        if device.id.is_none() {
+            device.control = None;
+        }
+        // Made after the id, so that a panic of `connect_input` stops following.
+        device.connection = device.id.map(|id| {
             let receiver = Arc::clone(&device.transport);
             let mut input = InputConfig::port(config.port);
             input.accepts_same_name = config.accepts_same_name;
@@ -220,7 +241,10 @@ impl TransportControls {
 /// stays stopped, as it is. If so many commands wait that there is no room for more, they come back
 /// once there is.
 ///
-/// [`Event::FollowedDevice`](crate::Event::FollowedDevice) tells what happens to its connection.
+/// [`Event::FollowedDevice`](crate::Event::FollowedDevice) tells what happens to its connection,
+/// and [`Event::ControlledDevice`](crate::Event::ControlledDevice) to the one for commands. A tempo
+/// map or loop that could not be given back comes as
+/// [`Event::RestoreRefused`](crate::Event::RestoreRefused).
 ///
 /// Once the session is closed, the handle has no port, no refused port and no state.
 ///
@@ -251,25 +275,84 @@ pub struct FollowedDevice {
     /// `None` if the session follows nothing.
     id: Option<u64>,
     connection: Option<InputConnection>,
+    /// The output to the device, which the session holds too for as long as it sends.
+    control: Option<Arc<OutputConnection>>,
+    losses: Arc<LossesOfFollow>,
 }
 
 impl FollowedDevice {
     /// Returns where the transport is with the device.
     ///
-    /// It is [`Following::Disarmed`] after a stop, after another `follow`, and in a session that
+    /// It is [`Following::Disarmed`](tutti_sync_midi::tutti_sync::Following::Disarmed) after a stop, after another `follow`, and in a session that
     /// follows nothing.
     ///
     /// [`FollowedDevice`] has an example.
     #[must_use]
     pub fn status(&self) -> Status {
         let status = self.id.and_then(|id| self.transport.follower_status(id));
-        status.unwrap_or(Status {
-            following: Following::Disarmed,
-            error: None,
-            tempo: None,
-            speed: None,
-            slips: 0,
-        })
+        status.unwrap_or_else(disarmed)
+    }
+
+    /// Returns the tempo map and loop of the app, with what it gave while following: what comes
+    /// back when the following ends, and what an app saves meanwhile. [`tempo`] and
+    /// [`loop_region`] of the transport are those of the device then.
+    ///
+    /// It is `None` after another `follow`, and in a session that follows nothing: what the
+    /// transport says is then the app's, or the newer handle has it.
+    ///
+    /// [`tempo`]: TransportControls::tempo
+    /// [`loop_region`]: TransportControls::loop_region
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
+    /// use tutti_session::{FollowedDevice, TransportControls};
+    ///
+    /// fn tempo_to_save(device: &FollowedDevice, transport: &TransportControls) -> TempoMap {
+    ///     let app = device.app_transport();
+    ///     app.map_or_else(|| transport.tempo(), |app| app.tempo_map)
+    /// }
+    /// ```
+    #[must_use]
+    pub fn app_transport(&self) -> Option<AppTransport> {
+        self.transport.follower_app_transport(self.id?)
+    }
+
+    /// Returns what the follower of the session lost since this `follow`: the commands that the
+    /// transport's queue had no room for, and the messages for the device that were dropped, such
+    /// as a move to a beat that MIDI Clock cannot state. It only grows.
+    ///
+    /// [`losses`](Self::losses) counts what the input lost.
+    #[must_use]
+    pub fn follower_losses(&self) -> FollowerLosses {
+        let losses = self
+            .id
+            .map(|id| self.transport.follower_losses(id, &self.losses));
+        losses.unwrap_or_default()
+    }
+
+    /// Returns the port on which the device is sent commands, or `None` while it is not there or
+    /// [`follow.control`](tutti_sync_midi::FollowConfig::control) says to send none.
+    #[must_use]
+    pub fn open_control_port(&self) -> Option<Port> {
+        self.control()?.open_port()
+    }
+
+    /// Returns the ports for commands that could not be opened, and why. They are tried again.
+    #[must_use]
+    pub fn control_ports_not_opened(&self) -> Vec<(Port, Error)> {
+        let ports = self.control().map(OutputConnection::ports_not_opened);
+        ports.unwrap_or_default()
+    }
+
+    /// Returns where the connection for commands is, as [`state`](Self::state) does for the
+    /// input. It is `None` if the device is sent none.
+    #[must_use]
+    pub fn control_state(&self) -> Option<MidiState> {
+        let state = self.control.as_ref()?.state();
+        let is_over = self.transport.is_closed() && !matches!(state, MidiState::Ended(_));
+        (!is_over).then_some(state)
     }
 
     /// Returns the port that is listened to, or `None` while it is not there.
@@ -316,6 +399,11 @@ impl FollowedDevice {
         let connection = self.connection.as_ref()?;
         (!self.transport.is_closed()).then_some(connection)
     }
+
+    fn control(&self) -> Option<&OutputConnection> {
+        let control = self.control.as_deref()?;
+        (!self.transport.is_closed()).then_some(control)
+    }
 }
 
 impl Drop for FollowedDevice {
@@ -335,106 +423,5 @@ impl fmt::Debug for FollowedDevice {
             .field("open_port", &self.open_port())
             .field("state", &self.state())
             .finish_non_exhaustive()
-    }
-}
-
-/// Reads what the device sends, and works out what the transport has to do.
-pub(crate) struct DeviceFollower {
-    follower: Follower,
-    reader: PacketReader,
-    /// The time of the messages and of the follower.
-    clock: Clock,
-    has_time_code: bool,
-}
-
-impl DeviceFollower {
-    fn new(source: FollowSource, settings: FollowSettings) -> Self {
-        let (reader, has_time_code) = match source {
-            FollowSource::MidiClock => (PacketReader::midi_clock(), false),
-            FollowSource::TimeCode { start } => (PacketReader::time_code(start), true),
-        };
-        Self {
-            follower: Follower::new(settings),
-            reader,
-            clock: Clock::new(),
-            has_time_code,
-        }
-    }
-
-    /// Tells the follower the app's tempo map and loop, which the transport may not have yet.
-    pub(crate) fn with_app(mut self, app: AppTransport) -> Self {
-        self.follower = self.follower.with_app(app);
-        self
-    }
-
-    /// Takes what happened on the port. Returns whether the device said something, so that a
-    /// step is due.
-    ///
-    /// The connection is to one port: of two equal devices it opens one at a time.
-    pub(crate) fn receive(&mut self, event: InputEvent) -> bool {
-        match event {
-            InputEvent::Received { packet, at, .. } => {
-                let at = self.clock.to_instant(at);
-                let events = self.reader.receive(packet, at);
-                let has_events = !events.is_empty();
-                events
-                    .into_iter()
-                    .for_each(|event| self.follower.source(event));
-                has_events
-            }
-            InputEvent::Closed { .. } => {
-                let now = self.clock.now();
-                let lost = self.reader.on_close(now);
-                let is_lost = lost.is_some();
-                lost.into_iter()
-                    .for_each(|event| self.follower.source(event));
-                is_lost
-            }
-            _ => false,
-        }
-    }
-
-    /// Takes a silence that has lasted too long by `now`.
-    pub(crate) fn check_silence(&mut self, now: Instant) {
-        let now = self.clock.to_instant(now);
-        if let Some(event) = self.reader.on_timeout(now) {
-            self.follower.source(event);
-        }
-    }
-
-    /// Returns the commands for the transport, when `frame` is heard at `now`. See
-    /// [`Follower::step`].
-    pub(crate) fn step(
-        &mut self,
-        transport: &Transport,
-        frame: Frame,
-        now: Instant,
-        next_block: Frame,
-        latency: Samples,
-    ) -> impl IntoIterator<Item = Command> + use<> {
-        let at = self.clock.to_instant(now);
-        let heard = Heard { frame, at };
-        self.follower.step(transport, heard, next_block, latency)
-    }
-
-    /// Takes what the app wants. See [`Follower::intent`].
-    pub(crate) fn intent(&mut self, intent: Intent, transport: &Transport, next_block: Frame) {
-        // A stop is the only one that answers commands, and the session gives the app's own.
-        self.follower.intent(intent, transport, next_block);
-    }
-
-    /// Returns the app's tempo map and loop, with the edits made while following.
-    pub(crate) fn app(&self) -> Option<&AppTransport> {
-        self.follower.app()
-    }
-
-    pub(crate) fn status(&self) -> Status {
-        self.follower.status()
-    }
-
-    /// Returns whether the device sends time code, which says a time, and not a clock, which says
-    /// beats.
-    pub(crate) fn has_time_code(&self) -> bool {
-        self.has_time_code
     }
 }

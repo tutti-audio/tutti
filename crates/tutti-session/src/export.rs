@@ -134,8 +134,10 @@ impl<Id: NodeId + Send + Sync> Offline<Id> {
     /// exported. Build the description from the new session if a node follows [its
     /// transport](crate::TransportControls::source).
     ///
-    /// A session without a sound card renders nothing, so it still has the old tempo after a
-    /// [`set_tempo`](crate::TransportControls::set_tempo), and the same goes for the meter.
+    /// They are those of the next block, also in a session without a sound card, which renders
+    /// nothing. A change that waits for a later beat or bar is not in them. While the other
+    /// follows a device, its tempo is that of the device, and the app's own is in
+    /// `FollowedDevice::app_transport`, with the feature `midi`.
     ///
     /// # Samples that are too loud
     ///

@@ -1,5 +1,10 @@
 //! The transport: commands on exact frames, the position, and nodes that follow it.
 
+use std::time::Instant;
+
+use tutti_session::Session;
+use tutti_session::tutti_audio_device::TestDevice;
+
 use crate::support::{DELAY, SPEAKERS, TestId, delay_node, session};
 use tutti_nodes_control::{SyncedTransport, TransportReadings};
 use tutti_session::NoControls;
@@ -307,12 +312,14 @@ fn the_song_is_returned_once_it_has_taken_effect() {
     transport.set_tempo(tempo.clone(), At::NextBlock).unwrap();
     transport.set_meter(meter.clone(), At::NextBlock).unwrap();
     transport.set_loop(region, At::NextBlock).unwrap();
-    // Nothing is rendered, so they wait.
-    assert_eq!(
+    // They are for the next block, so they are in it before anything is rendered.
+    assert_ne!(
         (transport.tempo(), transport.meter()),
         first_tempo_and_meter
     );
-    assert_eq!(transport.loop_region(), None);
+    assert_eq!(transport.tempo(), tempo);
+    assert_eq!(transport.meter(), meter);
+    assert_eq!(transport.loop_region(), region);
     render(&mut offline, 64);
     assert_eq!(transport.tempo(), tempo);
     assert_eq!(transport.meter(), meter);
@@ -328,4 +335,29 @@ fn the_song_is_returned_once_it_has_taken_effect() {
     assert_eq!(transport.tempo(), tempo);
     render(&mut offline, 2 * BEAT as usize);
     assert_eq!(transport.tempo(), later_tempo);
+}
+
+/// A computer without a sound card renders nothing, and an app there still saves its song and
+/// exports it.
+#[test]
+fn the_song_is_returned_without_a_sound_card() {
+    let builder = Session::builder().output_devices(Vec::<TestDevice>::new);
+    let (session, mut driver) = builder.build::<TestId>().unwrap();
+    driver.poll(Instant::now()).unwrap();
+    let transport = session.transport();
+    let tempo = TempoMap::constant(Bpm::new(90.0).unwrap());
+    let region = LoopRegion::new(Beat::ZERO, Beat::new(6.0));
+    transport.set_tempo(tempo.clone(), At::NextBlock).unwrap();
+    transport.set_loop(region, At::NextBlock).unwrap();
+    driver.poll(Instant::now()).unwrap();
+    assert_eq!(transport.tempo(), tempo);
+    assert_eq!(transport.loop_region(), region);
+
+    // A second of the copy that is exported is a beat and a half of the song.
+    let (export, mut offline) = crate::support::session();
+    let to = export.transport();
+    to.set_tempo(transport.tempo(), At::NextBlock).unwrap();
+    to.play(At::NextBlock).unwrap();
+    render(&mut offline, 48_000);
+    assert_eq!(to.position().beat, Beat::new(1.5));
 }

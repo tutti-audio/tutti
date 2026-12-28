@@ -10,6 +10,7 @@ use tutti_session::tutti_audio_device::TestDevice;
 use tutti_session::tutti_buffers::AudioBuf;
 use tutti_session::tutti_graph::{Frame, SampleRate};
 use tutti_session::tutti_midi_connection::tutti_midi_os::PortId;
+use tutti_session::tutti_midi_connection::tutti_midi_os::SavedPort;
 use tutti_session::tutti_sync::{Following, Freewheel};
 use tutti_session::tutti_sync_midi::tutti_midi1::system::{
     Common, Message as SystemMessage, RealTime,
@@ -28,15 +29,18 @@ use tutti_session::tutti_sync_midi::tutti_universal_sysex::{Addressed, Recipient
 use tutti_session::tutti_timeline::tutti_music::MeterMap;
 use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_session::tutti_timeline::tutti_units::{Beat, Bpm};
-use tutti_session::tutti_timeline::{At, LoopRegion, PlayState, Position, StopMode};
+use tutti_session::tutti_timeline::{At, Command, LoopRegion, PlayState, Position, StopMode};
 use tutti_session::tutti_ump::sysex7::{Packets, Payload};
 use tutti_session::tutti_ump::{Group, Message, Ump};
+use tutti_units::Losses;
+
 use tutti_session::{
-    Applied, ChangeResult, ClipConfig, ClipControls, ClipSound, Driver, FollowConfig,
-    FollowedDevice, IntoPatch, Key, MidiPorts, Session, Speakers, TransportControls, clip, wire,
+    Applied, ChangeResult, ClipConfig, ClipControls, ClipSound, Driver, Event, FollowConfig,
+    FollowedDevice, IntoPatch, Key, MachineControl, MidiOutputConfig, MidiOutputEvent, MidiPorts,
+    Session, Speakers, TransportControls, clip, wire,
 };
 
-use crate::midi_support::{Keyboard, port, wait_until};
+use crate::midi_support::{Keyboard, output_port, port, wait_until};
 use crate::support::{DELAY, SPEAKERS, TestId, delay_node, level, level_node, session};
 
 /// The frames of a device's buffer in these tests: 10 ms.
@@ -1257,7 +1261,7 @@ fn a_tempo_is_heard_while_time_code_is_followed() {
 fn time_code_rolls_until_a_nak_says_it_stopped() {
     let mut studio = Studio::new();
     let mut config = FollowConfig::time_code(&port(1), midnight());
-    config.settings.freewheel = Freewheel::Unlimited;
+    config.follow.settings.freewheel = Freewheel::Unlimited;
     let device = studio.follow(config);
     let mut quarter_frames = Sending::quarter_frames();
     studio.run(100 * TICK, Some(&mut quarter_frames));
@@ -1375,6 +1379,242 @@ fn the_device_is_followed_again_after_the_sound_card_was_lost() {
     studio.assert_on_beat(&mut clocks);
 }
 
+/// MIDI Machine Control of all devices: Deferred Play and Stop, each in one packet.
+const DEFERRED_PLAY: [u32; 4] = [0x3004_7F7F, 0x0603_0000, 0, 0];
+const STOP: [u32; 4] = [0x3004_7F7F, 0x0601_0000, 0, 0];
+
+/// What to follow the clock of the keyboard with, and to send it commands.
+fn controlling() -> FollowConfig {
+    let mut config = FollowConfig::midi_clock(&port(1));
+    config.follow.control = Some(MachineControl::new(Recipient::AllCall, Group::MIN));
+    config
+}
+
+/// What the outputs of the keyboard were sent.
+fn sent(studio: &Studio) -> Vec<Ump> {
+    let received = studio.keyboard.received();
+    received.into_iter().map(|(_, packet)| packet).collect()
+}
+
+#[track_caller]
+fn run_until_sent(studio: &mut Studio, words: &[[u32; 4]]) {
+    let packets: Vec<_> = words.iter().map(|words| Ump::masked(*words)).collect();
+    studio.run_until(None, |studio| sent(studio).len() >= packets.len());
+    assert_eq!(sent(studio), packets);
+}
+
+/// Follows the keyboard, which has an output, as `config` says, and waits until both are open.
+fn follow_and_control(studio: &mut Studio, config: FollowConfig) -> FollowedDevice {
+    studio.keyboard.list(vec![port(1), output_port(1)]);
+    let device = studio.follow(config);
+    wait_until(|| device.open_control_port().is_some());
+    device
+}
+
+#[test]
+fn the_device_is_asked_to_play_stop_and_locate() {
+    let mut studio = Studio::new();
+    let _device = follow_and_control(&mut studio, controlling());
+    let transport = studio.transport();
+    assert_left_to_device(transport.play(At::NextBlock).unwrap());
+    run_until_sent(&mut studio, &[DEFERRED_PLAY]);
+    drop(transport.stop(StopMode::Pause, At::NextBlock).unwrap());
+    run_until_sent(&mut studio, &[DEFERRED_PLAY, STOP]);
+    // Beat 4 is 16 sixteenths: a Song Position Pointer.
+    assert_left_to_device(transport.seek(Beat::new(4.0), At::NextBlock).unwrap());
+    let pointer = [0x10F2_1000, 0, 0, 0];
+    run_until_sent(&mut studio, &[DEFERRED_PLAY, STOP, pointer]);
+}
+
+/// With time code the device is told the time that the app's tempo map has at the beat.
+#[test]
+fn the_device_is_told_where_to_go_in_time_code() {
+    let mut studio = Studio::new();
+    let mut config = FollowConfig::time_code(&port(1), midnight());
+    config.follow.control = controlling().follow.control;
+    let _device = follow_and_control(&mut studio, config);
+    // The rate of the device is read from its time code.
+    let mut quarter_frames = Sending::quarter_frames();
+    studio.run(30 * TICK, Some(&mut quarter_frames));
+    drop(
+        studio
+            .transport()
+            .stop(StopMode::Pause, At::NextBlock)
+            .unwrap(),
+    );
+    let seek = studio.transport().seek(Beat::new(4.0), At::NextBlock);
+    assert_left_to_device(seek.unwrap());
+    // Locate to 00:00:02:00 at 25 frames a second: beat 4 at the app's 120 beats per minute.
+    let locate = [
+        [0x3016_7F7F, 0x0644_0601, 0, 0],
+        [0x3035_2000, 0x0200_0000, 0, 0],
+    ];
+    run_until_sent(&mut studio, &[STOP, locate[0], locate[1]]);
+}
+
+#[test]
+fn the_port_for_commands_can_be_chosen() {
+    let mut studio = Studio::new();
+    studio
+        .keyboard
+        .list(vec![port(1), output_port(1), output_port(2)]);
+    let mut config = controlling();
+    config.control_output = Some(MidiOutputConfig::port(&output_port(2)));
+    let device = studio.follow(config);
+    wait_until(|| device.open_control_port().is_some());
+    assert_left_to_device(studio.transport().play(At::NextBlock).unwrap());
+    studio.run_until(None, |studio| !studio.keyboard.received().is_empty());
+    let play = (PortId::from(102), Ump::masked(DEFERRED_PLAY));
+    assert_eq!(studio.keyboard.received(), [play]);
+}
+
+#[test]
+fn a_device_with_no_output_says_that_the_port_for_commands_is_missing() {
+    let mut studio = Studio::new();
+    let mut events = studio.session.events();
+    let device = studio.follow(controlling());
+    let start = Instant::now();
+    let mut is_missing = false;
+    while !is_missing {
+        // It only guards a hang.
+        assert!(start.elapsed() < Duration::from_secs(30), "it takes long");
+        is_missing = std::iter::from_fn(|| events.try_next())
+            .any(|event| matches!(event, Event::ControlledDevice(MidiOutputEvent::Missing)));
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(device.open_control_port().is_none());
+    assert!(matches!(
+        device.control_state(),
+        Some(MidiConnectionState::Lost(_))
+    ));
+}
+
+/// An app may drop the handle as soon as it has given its stop.
+#[test]
+fn what_is_due_when_the_handle_is_dropped_is_still_sent() {
+    let mut studio = Studio::new();
+    let device = follow_and_control(&mut studio, controlling());
+    drop(
+        studio
+            .transport()
+            .stop(StopMode::Pause, At::NextBlock)
+            .unwrap(),
+    );
+    drop(device);
+    run_until_sent(&mut studio, &[STOP]);
+}
+
+#[test]
+fn what_is_due_when_the_driver_ends_is_still_sent() {
+    let mut studio = Studio::new();
+    let device = follow_and_control(&mut studio, controlling());
+    drop(
+        studio
+            .transport()
+            .stop(StopMode::Pause, At::NextBlock)
+            .unwrap(),
+    );
+    let Studio {
+        driver,
+        keyboard,
+        session: _session,
+        ports: _ports,
+        ..
+    } = studio;
+    drop(driver);
+    drop(device);
+    wait_until(|| !keyboard.received().is_empty());
+    let stop = (PortId::from(101), Ump::masked(STOP));
+    assert_eq!(keyboard.received(), [stop]);
+}
+
+#[test]
+fn a_loop_that_cannot_be_given_back_is_an_event() {
+    let mut studio = Studio::new();
+    let transport = studio.transport();
+    transport
+        .set_tempo(constant_tempo(300.0), At::NextBlock)
+        .unwrap();
+    transport.play(At::NextBlock).unwrap();
+    studio.run(5 * TICK, None);
+    let mut events = studio.session.events();
+    let device = studio.follow_clock();
+    let mut clocks = studio.start_clock(30 * TICK);
+    studio.run_until(Some(&mut clocks), |studio| {
+        studio.position().tempo.get() < 200.0
+    });
+    // Long enough at the tempo of the device, and too short at the app's 300 beats per minute.
+    let short = LoopRegion::new(Beat::new(1_000.0), Beat::new(1_000.04));
+    assert_left_to_device(transport.set_loop(short, At::NextBlock).unwrap());
+    drop(device);
+    let mut refused = None;
+    let start = Instant::now();
+    while refused.is_none() {
+        assert!(start.elapsed() < Duration::from_secs(4), "it takes long");
+        studio.run(TICK, None);
+        refused = std::iter::from_fn(|| events.try_next()).find_map(|event| match event {
+            Event::RestoreRefused(error) => Some(error),
+            _ => None,
+        });
+    }
+    let command = refused.unwrap().into_command();
+    assert!(matches!(command, Command::Loop { region, .. } if region == short));
+}
+
+/// A move that MIDI Clock cannot state is counted, by the handle of the follow that was asked.
+#[test]
+fn the_losses_of_the_follower_are_those_of_one_follow() {
+    let mut studio = Studio::new();
+    let first = follow_and_control(&mut studio, controlling());
+    let transport = studio.transport();
+    // Past the last sixteenth that a Song Position Pointer has.
+    let far = Beat::new(5_000.0);
+    assert_left_to_device(transport.seek(far, At::NextBlock).unwrap());
+    assert_eq!(first.follower_losses().messages, Losses::refused(1));
+    let second = studio.follow(controlling());
+    assert_eq!(second.follower_losses().messages, Losses::ZERO);
+    assert_left_to_device(transport.seek(far, At::NextBlock).unwrap());
+    assert_left_to_device(transport.seek(far, At::NextBlock).unwrap());
+    assert_eq!(second.follower_losses().messages, Losses::refused(2));
+    assert_eq!(first.follower_losses().messages, Losses::refused(1));
+}
+
+#[test]
+fn the_handle_has_the_tempo_of_the_app_while_following() {
+    let mut studio = Studio::new();
+    let (device, mut clocks) = studio.follow_from_100_to_the_device();
+    let transport = studio.transport();
+    let saved = device.app_transport().unwrap();
+    assert_eq!(saved.tempo_map, constant_tempo(100.0));
+    assert_eq!(saved.loop_region, one_beat_loop());
+    assert_ne!(transport.tempo(), constant_tempo(100.0));
+
+    let tempo = transport.set_tempo(constant_tempo(90.0), At::NextBlock);
+    assert_left_to_device(tempo.unwrap());
+    studio.run(5 * TICK, Some(&mut clocks));
+    let saved = device.app_transport().unwrap();
+    assert_eq!(saved.tempo_map, constant_tempo(90.0));
+
+    let newer = studio.follow_clock();
+    assert!(device.app_transport().is_none());
+    assert_eq!(
+        newer.app_transport().unwrap().tempo_map,
+        constant_tempo(90.0)
+    );
+}
+
+/// The saved form with everything set.
+#[cfg(feature = "serde")]
+#[test]
+fn what_to_control_can_be_saved() {
+    let mut config = controlling();
+    config.control_output = Some(MidiOutputConfig::port(SavedPort::from(&output_port(2))));
+    let saved = serde_json::to_string(&config).unwrap();
+    assert!(saved.contains(r#""control":{"to":"#), "{saved}");
+    let loaded: FollowConfig = serde_json::from_str(&saved).unwrap();
+    assert_eq!(loaded, config);
+}
+
 #[cfg(feature = "serde")]
 #[test]
 fn what_to_follow_can_be_saved() {
@@ -1385,7 +1625,7 @@ fn what_to_follow_can_be_saved() {
         frames: 4,
     };
     let mut config = FollowConfig::time_code(&port(1), start);
-    config.settings.freewheel = Freewheel::Unlimited;
+    config.follow.settings.freewheel = Freewheel::Unlimited;
     for config in [config, FollowConfig::midi_clock(&port(2))] {
         let saved = serde_json::to_string(&config).unwrap();
         let loaded: FollowConfig = serde_json::from_str(&saved).unwrap();
@@ -1405,17 +1645,18 @@ fn what_to_follow_is_saved_in_this_form() {
     };
     let time_code = FollowConfig::time_code(&port(1), start);
     let mut clock = FollowConfig::midi_clock(&port(2));
-    clock.settings.freewheel = Freewheel::Unlimited;
+    clock.follow.settings.freewheel = Freewheel::Unlimited;
     let time_code_saved = concat!(
         r#"{"port":{"identity":{"Other":"keyboard 1"},"name":"Keyboard"},"#,
         r#""accepts_same_name":false,"#,
-        r#""source":{"TimeCode":{"start":{"hours":1,"minutes":2,"seconds":3,"frames":4}}},"#,
-        r#""settings":{"offset":0.0,"freewheel":{"For":0.25}}}"#,
+        r#""follow":{"source":{"TimeCode":{"start":{"hours":1,"minutes":2,"seconds":3,"frames":4}}},"#,
+        r#""settings":{"offset":0.0,"freewheel":{"For":0.25}}},"control_output":null}"#,
     );
     let clock_saved = concat!(
         r#"{"port":{"identity":{"Other":"keyboard 2"},"name":"Keyboard"},"#,
-        r#""accepts_same_name":false,"source":"MidiClock","#,
-        r#""settings":{"offset":0.0,"freewheel":"Unlimited"}}"#,
+        r#""accepts_same_name":false,"#,
+        r#""follow":{"source":"MidiClock","settings":{"offset":0.0,"freewheel":"Unlimited"}},"#,
+        r#""control_output":null}"#,
     );
     for (config, saved) in [(time_code, time_code_saved), (clock, clock_saved)] {
         assert_eq!(serde_json::to_string(&config).unwrap(), saved);

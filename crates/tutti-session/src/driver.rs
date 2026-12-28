@@ -26,8 +26,6 @@ const NODE_WORK_TIME: Duration = Duration::from_millis(4);
 const CHANGE_INTERVAL: Duration = Duration::from_millis(2);
 /// Between two looks while nothing is on its way, to free what is no longer used.
 const IDLE_INTERVAL: Duration = Duration::from_millis(50);
-/// Between two looks while the transport follows a device.
-const FOLLOW_INTERVAL: Duration = Duration::from_millis(10);
 /// How long a change waits for the user to click on a web page.
 const WAITING_CHANGE_LIMIT: Duration = Duration::from_millis(500);
 
@@ -122,6 +120,9 @@ impl<Id: NodeId> Driver<Id> {
         assert_not_in_page("start the session with `SessionBuilder::start`");
         self.session_state
             .output
+            .set_driver_thread(thread::current());
+        self.session_state
+            .transport()
             .set_driver_thread(thread::current());
         while let Some(next_poll) = self.poll(Instant::now()) {
             // A patch wakes the thread before that.
@@ -224,12 +225,22 @@ impl<Id: NodeId> Driver<Id> {
             return Some(now);
         }
         let next_poll = next_poll.min(now + self.poll_delay());
-        let next_poll = if self.session_state.transport().poll_follower() {
-            next_poll.min(now + FOLLOW_INTERVAL)
-        } else {
-            next_poll
-        };
-        Some(next_poll)
+        let next_follow = self.poll_follower(now);
+        Some(next_follow.map_or(next_poll, |next| next.min(next_poll)))
+    }
+
+    /// Returns when to look at the followed device again at the latest, if one is followed.
+    fn poll_follower(&self, now: Instant) -> Option<Instant> {
+        let poll = self.session_state.transport().poll_follower(now);
+        #[cfg(all(
+            feature = "midi",
+            not(all(target_arch = "wasm32", target_os = "unknown"))
+        ))]
+        for error in poll.refused {
+            let event = Event::RestoreRefused(error);
+            self.session_state.output.event_sender.send(&event);
+        }
+        poll.next
     }
 
     fn all_sessions_dropped(&self) -> bool {
@@ -291,6 +302,10 @@ impl<Id> Drop for Driver<Id> {
             self.session_state.output.set_state(None);
         }
         self.session_state.output.set_devices(&[]);
+        // What is to be sent to the followed device, such as the stop that the app gave just
+        // before it dropped the session.
+        let now = Instant::now();
+        self.session_state.transport().poll_follower(now);
         self.session_state.close();
     }
 }

@@ -46,6 +46,11 @@ use following::DeviceFollowing;
     feature = "midi",
     not(all(target_arch = "wasm32", target_os = "unknown"))
 ))]
+pub(crate) use following::{LossesOfFollow, disarmed};
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
 use midi_devices::SessionMidi;
 #[cfg(not(all(
     feature = "midi",
@@ -256,55 +261,55 @@ impl TransportControls {
         self.0.command(Command::Meter { map, at })
     }
 
-    /// Returns the tempo of the whole song, as it is now.
+    /// Returns the tempo of the whole song, as it is at the next block that is rendered.
     ///
     /// Use it to give another session the same song, or to show the tempo at every beat. The tempo
     /// of the beat that is heard is in [`position`](Self::position).
     ///
-    /// A change that has not taken effect is not in it: one that is timed for later, or one given
-    /// while nothing renders, such as on a computer without a sound card.
+    /// A change for [`At::NextBlock`] is in it at once, also while nothing renders, such as on a
+    /// computer without a sound card. One that waits for a later frame, beat or bar is not.
+    ///
+    /// While the transport follows a device, it is the tempo that the device sets. The app's own
+    /// is in [`FollowedDevice::app_transport`](crate::FollowedDevice::app_transport): that is
+    /// what an app saves.
     ///
     /// # Examples
-    ///
-    /// A tempo is here once the sound of its frame is made:
     ///
     /// ```
     /// use tutti_session::tutti_timeline::At;
     /// use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
     /// use tutti_session::tutti_timeline::tutti_units::Bpm;
     /// # use tutti_session::Session;
-    /// # use tutti_session::tutti_graph::Samples;
-    /// # let (session, mut offline) = Session::builder().offline::<u32>()?;
+    /// # let (session, _offline) = Session::builder().offline::<u32>()?;
     /// # let transport = session.transport();
     ///
     /// let slow = TempoMap::constant(Bpm::new(60.0).unwrap());
     /// transport.set_tempo(slow.clone(), At::NextBlock)?;
-    /// assert_ne!(transport.tempo(), slow);
-    /// offline.render(Samples::new(64), |_| {});
     /// assert_eq!(transport.tempo(), slow);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     #[must_use]
     pub fn tempo(&self) -> TempoMap {
-        let state = self.0.state.lock();
-        state.transport.transport().tempo_map().clone()
+        self.0.read_next(|transport| transport.tempo_map().clone())
     }
 
-    /// Returns the time signatures of the whole song, as they are now.
+    /// Returns the time signatures of the whole song, as they are at the next block that is
+    /// rendered.
     ///
     /// It is used like [`tempo`](Self::tempo), which has an example.
     #[must_use]
     pub fn meter(&self) -> MeterMap {
-        let state = self.0.state.lock();
-        state.transport.transport().meter_map().clone()
+        self.0.read_next(|transport| transport.meter_map().clone())
     }
 
-    /// Returns the loop, if one is set now.
+    /// Returns the loop, if one is set at the next block that is rendered.
     ///
-    /// As with [`tempo`](Self::tempo), a change that has not taken effect is not in it.
+    /// As with [`tempo`](Self::tempo), a change that waits for later is not in it, and while the
+    /// transport follows a device the app's own loop is in
+    /// [`FollowedDevice::app_transport`](crate::FollowedDevice::app_transport).
     #[must_use]
     pub fn loop_region(&self) -> Option<LoopRegion> {
-        self.0.state.lock().transport.transport().loop_region()
+        self.0.read_next(Transport::loop_region)
     }
 
     /// Returns where the song is in what is heard now: the beat, the bar, the tempo, and whether it
@@ -420,7 +425,6 @@ impl TransportState {
         let mut finished = Vec::new();
         let ended: Vec<_> = self.transport.finished().to_vec();
         for command in ended {
-            self.forget_command(command.id);
             let Some(change) = self.waiting_commands.remove(&command.id) else {
                 continue;
             };
@@ -537,6 +541,15 @@ impl SessionTransport {
         position.unwrap_or_else(|| state.transport.transport().position_at(frame))
     }
 
+    /// Reads the transport as it is at the first frame that a command given now reaches, with
+    /// the changes that are queued for it. It is the same with and without a sound card.
+    fn read_next<R>(&self, read: impl FnOnce(&Transport) -> R) -> R {
+        let mut state = self.state.lock();
+        state.update_from_clock();
+        let from = state.earliest_frame + state.transport.latency();
+        read(state.transport.transport().at(from))
+    }
+
     /// Returns the first frame of the graph's outputs that an event sent now can still reach.
     pub(crate) fn next_open_frame(&self) -> Frame {
         self.state.lock().next_open_frame()
@@ -562,21 +575,22 @@ impl SessionTransport {
             return Ok(applied);
         }
         state.update_from_clock();
-        let (command, intent) = match state.leave_to_device(command)? {
-            Some(for_transport) => for_transport,
-            None => {
-                drop(state);
-                change.finish(Ok(ChangeResult::LeftToDevice));
-                return Ok(applied);
+        let id = state.queue(command)?;
+        let left = match id {
+            Some(id) => {
+                state.waiting_commands.insert(id, change);
+                None
             }
+            None => Some(change),
         };
-        state.take_back_moves(&command);
-        let earliest_frame = state.earliest_frame;
-        let id = state.transport.command(command.clone(), earliest_frame)?;
-        state.waiting_commands.insert(id, change);
-        state.app_queued(id, &command);
-        state.give_follower_intent(intent);
+        let has_outgoing = state.has_outgoing();
         drop(state);
+        if has_outgoing {
+            self.wake_driver();
+        }
+        if let Some(change) = left {
+            change.finish(Ok(ChangeResult::LeftToDevice));
+        }
         Ok(applied)
     }
 
@@ -665,8 +679,6 @@ impl SessionTransport {
     fn advance(&self, rendered: Frame, earliest_frame: Frame) {
         let mut state = self.state.lock();
         let finished = state.advance(rendered, earliest_frame);
-        // A command that ended leaves room.
-        state.retry_restore();
         let recordings = state.recordings.clone();
         drop(state);
         for recording in recordings {
@@ -717,17 +729,19 @@ impl SessionTransport {
     pub(crate) fn close(&self) {
         let mut state = self.state.lock();
         state.is_closed = true;
-        state.following.close();
         state.update_from_clock();
         let rendered = state.rendered;
         state.follow(rendered);
         let recordings = std::mem::take(&mut state.recordings);
-        let changes = (
+        // Dropped without the lock: a change runs code of the app as it ends, and a connection
+        // waits for its functions.
+        let closed = (
             std::mem::take(&mut state.waiting_commands),
             std::mem::take(&mut state.reached_changes),
+            state.following.close(),
         );
         drop(state);
-        drop(changes);
+        drop(closed);
         for recording in recordings {
             recording.close();
         }
