@@ -30,9 +30,9 @@ midi = [
 # headers and libclang to build, beside those of ALSA (`libpipewire-0.3-dev`, `libclang-dev`).
 pipewire = ["cpal", "tutti-cpal/pipewire"]
 pulseaudio = ["cpal", "tutti-cpal/pulseaudio"]
-# `Serialize` and `Deserialize` for the saved values and `OutputConfig`, and for the types of these
+# `Serialize` and `Deserialize` for the saved values and the configs, and for the types of these
 # crates.
-serde = ["dep:serde", "tutti-audio-device/serde", "tutti-export?/serde", "tutti-midi-connection?/serde", "tutti-param/serde", "tutti-sync-midi?/serde", "tutti-timeline/serde"]
+serde = ["dep:serde", "tutti-audio-device/serde", "tutti-buffers/serde", "tutti-export?/serde", "tutti-midi-connection?/serde", "tutti-param/serde", "tutti-sync-midi?/serde", "tutti-timeline/serde"]
 # Reading sound files of these formats.
 wav = ["tutti-nodes-stream/wav"]
 aiff = ["tutti-nodes-stream/aiff"]

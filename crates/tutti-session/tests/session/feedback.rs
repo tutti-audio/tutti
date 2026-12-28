@@ -29,6 +29,21 @@ fn render(offline: &mut Offline<TestId>, frames: usize) -> Vec<f32> {
     heard
 }
 
+#[cfg(feature = "serde")]
+#[test]
+fn the_config_of_a_loop_can_be_saved() {
+    for config in [mono(), mono().delay(Samples::new(DELAY))] {
+        let saved = serde_json::to_string(&config).unwrap();
+        let loaded: FeedbackConfig = serde_json::from_str(&saved).unwrap();
+        assert_eq!(loaded, config);
+    }
+    // A config from a later version with a field of its own, and without a delay.
+    let channels = serde_json::to_string(&ChannelMap::MONO).unwrap();
+    let text = format!(r#"{{"channels":{channels},"damping":1}}"#);
+    let loaded: FeedbackConfig = serde_json::from_str(&text).unwrap();
+    assert_eq!(loaded, mono());
+}
+
 /// Counts the rounds: it plays 1 until the sound has come back, then 2, and so on.
 fn counting_loop(config: FeedbackConfig) -> impl IntoPatch<TestId> {
     (

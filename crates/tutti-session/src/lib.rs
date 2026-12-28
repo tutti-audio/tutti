@@ -162,8 +162,8 @@
 //! * `export`: writing a song to a file, with `Offline::export`.
 //! * `midi`: MIDI devices, with `midi_input`, `midi_output` and `TransportControls::follow`. On
 //!   Linux it needs the ALSA headers. In a web page it adds nothing.
-//! * `serde`: saving and loading of [`Values`], [`ConnectionConfig`], `MidiInputConfig`,
-//!   `MidiOutputConfig` and `FollowConfig`, and of the types of
+//! * `serde`: saving and loading of [`Values`], [`ConnectionConfig`], [`FeedbackConfig`],
+//!   `MidiInputConfig`, `MidiOutputConfig` and `FollowConfig`, and of the types of
 //!   `tutti-audio-device`, `tutti-param` and `tutti-timeline`.
 //! * `pipewire`, `pulseaudio`: on Linux, a session plays through PipeWire or PulseAudio where it
 //!   runs, and through ALSA elsewhere. With both features, PipeWire comes first. They turn on
