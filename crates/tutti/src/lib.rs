@@ -46,6 +46,8 @@
 //!   (`libasound2-dev` on Debian and Ubuntu).
 //! * `export`, on by default: writing a song to a WAV, AIFF, FLAC, Ogg Vorbis or MP3 file, with
 //!   `Offline::export`.
+//! * `midi`, on by default: MIDI devices, with `midi_input`, `midi_output` and
+//!   `TransportControls::follow`. On Linux it needs the ALSA headers.
 //! * `nodes`, on by default: the module `nodes`.
 //! * `wav`, `aiff`, `flac`, `mp3`, `vorbis`, all on by default: reading these sound files, with the
 //!   sources in [`files`].
@@ -173,10 +175,14 @@ pub use tutti_units as units;
 
 #[doc(inline)]
 pub use tutti_session::{
-    Applied, ClipConfig, ClipControls, ClipPitch, ClipSound, FeedbackConfig, IntoPatch, Key,
-    NoControls, NodeControls, NotesControls, Patch, Session, SessionBuilder, Speakers, Task,
-    Uncompared, Values, clip, feedback, node, notes, wire,
+    Applied, ClipConfig, ClipControls, ClipPitch, ClipSound, ConnectionConfig, ConnectionState,
+    Event, Events, FeedbackConfig, InputControls, IntoPatch, Key, NoControls, NodeControls,
+    NotesControls, Offline, Patch, Recording, Session, SessionBuilder, Speakers, Task, Uncompared,
+    Values, clip, feedback, input, node, notes, wire,
 };
+#[cfg(feature = "export")]
+#[doc(inline)]
+pub use tutti_session::{ExportConfig, ExportTail};
 #[cfg(all(
     feature = "midi",
     not(all(target_arch = "wasm32", target_os = "unknown"))
