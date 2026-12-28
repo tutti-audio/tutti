@@ -20,6 +20,29 @@ fn an_empty_session_is_silent() {
 }
 
 #[test]
+fn a_refused_patch_takes_back_only_its_own_changes() {
+    let (session, mut offline) = session();
+    let play = |id, value| (level_node(id, value), wire(level(id), Speakers));
+    // Nothing is rendered in between: the first of these is on its way, and the second waits in the
+    // graph.
+    session.patch(play(1, 1.0)).unwrap();
+    let second = session.patch(play(2, 2.0)).unwrap();
+    let circle = (
+        play(3, 4.0),
+        add_node(1, 0.0),
+        add_node(2, 0.0),
+        [wire(add(1), add(2)), wire(add(2), add(1))],
+    );
+    assert!(session.patch(circle).is_err());
+    let mut heard = 0.0;
+    for _ in 0..3 {
+        heard = render_value(&mut offline);
+    }
+    assert_eq!(heard, 2.0);
+    assert!(second.applied.is_finished());
+}
+
+#[test]
 fn wires_carry_sound_through_nodes_and_sum() {
     let (session, mut offline) = session();
     let patch = (
