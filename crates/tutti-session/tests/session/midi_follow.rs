@@ -1664,3 +1664,20 @@ fn what_to_follow_is_saved_in_this_form() {
         assert_eq!(loaded, config);
     }
 }
+
+/// The user asks to try again: both ports are opened anew, and the device is followed as before.
+#[test]
+fn reopening_the_followed_device_opens_both_ports_again() {
+    let mut studio = Studio::new();
+    let device = follow_and_control(&mut studio, controlling());
+    let (input, output) = (port(1).id, output_port(1).id);
+    device.reopen();
+    wait_until(|| studio.keyboard.openings(input) == 2 && studio.keyboard.openings(output) == 2);
+    wait_until(|| device.open_port().is_some() && device.open_control_port().is_some());
+    assert_left_to_device(studio.transport().play(At::NextBlock).unwrap());
+    run_until_sent(&mut studio, &[DEFERRED_PLAY]);
+    let mut clocks = studio.start_clock(30 * TICK);
+    studio.run_until(Some(&mut clocks), |_| {
+        device.status().following == Following::Rolling
+    });
+}

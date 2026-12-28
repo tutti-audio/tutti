@@ -33,6 +33,8 @@ pub(crate) struct KeyboardState {
     pub(crate) busy: Option<PortId>,
     /// What its outputs were sent, with the port.
     received: Vec<(PortId, Ump)>,
+    /// Each time one of its ports was opened.
+    opened: Vec<PortId>,
 }
 
 impl Keyboard {
@@ -76,6 +78,16 @@ impl Keyboard {
         self.0.lock().received.clone()
     }
 
+    /// Returns how many times the port was opened.
+    pub(crate) fn openings(&self, port: PortId) -> usize {
+        let system = self.0.lock();
+        system
+            .opened
+            .iter()
+            .filter(|opened| **opened == port)
+            .count()
+    }
+
     pub(crate) fn play(&self, message: impl Into<Ump>) {
         self.play_ago(Duration::ZERO, message);
     }
@@ -105,10 +117,12 @@ impl ClientInterface for Keyboard {
             return Err(Error::ResourceBusy);
         }
         system.inputs.push(request.sink.clone());
+        system.opened.push(request.port.id);
         Ok(OpenKeyboard.into())
     }
 
     fn open_output(&self, request: OpenOutput<'_>) -> Result<OutputHandle, Error> {
+        self.0.lock().opened.push(request.port.id);
         Ok(KeyboardOutput(self.clone(), request.port.id).into())
     }
 

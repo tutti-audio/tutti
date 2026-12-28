@@ -281,6 +281,20 @@ pub struct FollowedDevice {
 }
 
 impl FollowedDevice {
+    /// Closes the port of the device, and the one for commands, and opens them again, also one
+    /// that did not open before. Call it when the user asks to try again.
+    ///
+    /// The call does not wait. As the port closes, the device is lost, and it is followed again
+    /// once it starts, as after it was unplugged.
+    pub fn reopen(&self) {
+        if let Some(connection) = self.connection() {
+            connection.reopen();
+        }
+        if let Some(control) = self.control() {
+            control.reopen();
+        }
+    }
+
     /// Returns where the transport is with the device.
     ///
     /// It is [`Following::Disarmed`](tutti_sync_midi::tutti_sync::Following::Disarmed) after a stop, after another `follow`, and in a session that
