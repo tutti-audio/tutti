@@ -2475,7 +2475,7 @@ dependencies = [
 [[package]]
 name = "tutti-midi-connection"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi?rev=281e5fdb88eb18f656f0a48aa01286760347b6e0#281e5fdb88eb18f656f0a48aa01286760347b6e0"
+source = "git+https://github.com/tutti-audio/tutti-midi?rev=13c9c04e952c748605dc5b9b5dcd2972eb6bac86#13c9c04e952c748605dc5b9b5dcd2972eb6bac86"
 dependencies = [
  "serde",
  "tutti-midi-os",
@@ -2532,7 +2532,7 @@ dependencies = [
 [[package]]
 name = "tutti-midi-os"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi?rev=281e5fdb88eb18f656f0a48aa01286760347b6e0#281e5fdb88eb18f656f0a48aa01286760347b6e0"
+source = "git+https://github.com/tutti-audio/tutti-midi?rev=13c9c04e952c748605dc5b9b5dcd2972eb6bac86#13c9c04e952c748605dc5b9b5dcd2972eb6bac86"
 dependencies = [
  "crossbeam-queue",
  "js-sys",
@@ -2595,7 +2595,7 @@ dependencies = [
 [[package]]
 name = "tutti-midi-time"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-midi?rev=281e5fdb88eb18f656f0a48aa01286760347b6e0#281e5fdb88eb18f656f0a48aa01286760347b6e0"
+source = "git+https://github.com/tutti-audio/tutti-midi?rev=13c9c04e952c748605dc5b9b5dcd2972eb6bac86#13c9c04e952c748605dc5b9b5dcd2972eb6bac86"
 dependencies = [
  "tutti-ump",
  "web-time",

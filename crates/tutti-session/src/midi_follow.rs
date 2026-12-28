@@ -4,7 +4,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use tutti_midi_connection::tutti_midi_os::tutti_midi_time::Clock;
-use tutti_midi_connection::tutti_midi_os::{Error, OsPortIdentity, Port};
+use tutti_midi_connection::tutti_midi_os::{Error, Port, SavedPort};
 use tutti_midi_connection::web_time::Instant;
 use tutti_midi_connection::{
     ConnectionState as MidiState, InputConfig, InputConnection, InputEvent, Ports,
@@ -30,7 +30,7 @@ use crate::transport::{SessionTransport, TransportControls};
 /// # fn choose(ports: &MidiPorts) -> Result<(), Box<dyn std::error::Error>> {
 /// let mut list = ports.list().into_iter();
 /// let port = list.find(|port| port.direction.is_input() && port.name.contains("Drum"));
-/// let mut config = FollowConfig::midi_clock(port.ok_or("plug it in")?.identity);
+/// let mut config = FollowConfig::midi_clock(&port.ok_or("plug it in")?);
 /// // Roll on for as long as the clock is away.
 /// config.settings.freewheel = Freewheel::Unlimited;
 /// # Ok(())
@@ -40,8 +40,9 @@ use crate::transport::{SessionTransport, TransportControls};
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct FollowConfig {
-    /// The port that the device sends on.
-    pub port: OsPortIdentity,
+    /// The port that the device sends on, by its [identity](SavedPort::identity): no other port of
+    /// its name takes its place.
+    pub port: SavedPort,
     /// What the device sends.
     pub source: FollowSource,
     /// The delay of the input, and what a silent device means.
@@ -54,9 +55,9 @@ impl FollowConfig {
     ///
     /// [`TransportControls::follow`] has an example.
     #[must_use]
-    pub const fn midi_clock(port: OsPortIdentity) -> Self {
+    pub fn midi_clock(port: impl Into<SavedPort>) -> Self {
         Self {
-            port,
+            port: port.into(),
             source: FollowSource::MidiClock,
             settings: MIDI_CLOCK_FOLLOW,
         }
@@ -72,17 +73,17 @@ impl FollowConfig {
     /// ```no_run
     /// use tutti_session::FollowConfig;
     /// use tutti_session::tutti_sync_midi::tutti_universal_sysex::mtc::Labels;
-    /// # use tutti_session::tutti_midi_connection::tutti_midi_os::OsPortIdentity;
+    /// # use tutti_session::tutti_midi_connection::tutti_midi_os::SavedPort;
     ///
-    /// # fn choose(port: OsPortIdentity) {
+    /// # fn choose(port: SavedPort) {
     /// let start = Labels { hours: 1, minutes: 0, seconds: 0, frames: 0 };
     /// let config = FollowConfig::time_code(port, start);
     /// # }
     /// ```
     #[must_use]
-    pub const fn time_code(port: OsPortIdentity, start: Labels) -> Self {
+    pub fn time_code(port: impl Into<SavedPort>, start: Labels) -> Self {
         Self {
-            port,
+            port: port.into(),
             source: FollowSource::TimeCode { start },
             settings: TIME_CODE_FOLLOW,
         }
@@ -158,9 +159,9 @@ impl TransportControls {
     ///
     /// # fn start(session: &Session, ports: &MidiPorts) -> Result<(), Box<dyn std::error::Error>> {
     /// let mut list = ports.list().into_iter();
-    /// // An app lets the user choose, and saves the identity.
+    /// // An app lets the user choose, and saves the port.
     /// let port = list.find(|port| port.direction.is_input() && port.name.contains("Drum"));
-    /// let config = FollowConfig::midi_clock(port.ok_or("plug it in")?.identity);
+    /// let config = FollowConfig::midi_clock(&port.ok_or("plug it in")?);
     /// let device = session.transport().follow(ports, config);
     /// println!("{:?}", device.status().following);
     /// // Later the app decides the tempo again.

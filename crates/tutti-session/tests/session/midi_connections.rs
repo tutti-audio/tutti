@@ -4,7 +4,9 @@ use std::time::Duration;
 
 use tutti_session::tutti_audio_device::TestDevice;
 use tutti_session::tutti_midi_connection::tutti_midi_os::testing::TestSystem;
-use tutti_session::tutti_midi_connection::tutti_midi_os::{OsPortIdentity, PortDirection};
+use tutti_session::tutti_midi_connection::tutti_midi_os::{
+    OsPortIdentity, PortDirection, SavedPort,
+};
 use tutti_session::web_time::Instant;
 use tutti_session::{
     Driver, Events, FollowConfig, Key, MidiConnectionState, MidiInputConfig, MidiInputControls,
@@ -20,8 +22,9 @@ type Event = tutti_session::Event<TestId>;
 const KEYBOARD: Key<MidiInputControls, TestId> = Key::new(TestId::Other(20));
 const SYNTH: Key<MidiOutputControls, TestId> = Key::new(TestId::Other(21));
 
-fn identity(name: &str) -> OsPortIdentity {
-    OsPortIdentity::Other(name.to_owned())
+/// The port that the test system makes of a device of that name, as an app saves it.
+fn saved(name: &str) -> SavedPort {
+    SavedPort::new(OsPortIdentity::Other(name.to_owned()), name)
 }
 
 struct Studio {
@@ -83,7 +86,7 @@ impl Studio {
 #[test]
 fn a_midi_input_says_what_happens_to_it() {
     let mut studio = Studio::new();
-    let config = MidiInputConfig::port(identity("Keys"));
+    let config = MidiInputConfig::port(saved("Keys"));
     let patch = midi_input(KEYBOARD, &studio.ports, config.clone());
     studio.session.patch(patch).unwrap();
     let controls = studio.input();
@@ -138,7 +141,7 @@ fn another_midi_config_goes_to_the_connection() {
     let first = studio.system.plug_in("first", PortDirection::Output);
     let second = studio.system.plug_in("second", PortDirection::Output);
     let patch = |studio: &Studio, name: &str| {
-        let config = MidiOutputConfig::port(identity(name));
+        let config = MidiOutputConfig::port(saved(name));
         let patch = midi_output(SYNTH, &studio.ports, config);
         studio.session.patch(patch).unwrap();
     };
@@ -165,10 +168,7 @@ fn another_midi_config_goes_to_the_connection() {
             } if port.name == "second"
         )
     });
-    assert_eq!(
-        controls.config(),
-        MidiOutputConfig::port(identity("second"))
-    );
+    assert_eq!(controls.config(), MidiOutputConfig::port(saved("second")));
     assert_eq!(
         controls.open_port().map(|port| port.name),
         Some("second".to_owned())
@@ -186,7 +186,7 @@ fn an_input_takes_another_config_and_stays() {
     let first = studio.system.plug_in("first", PortDirection::Input);
     studio.system.plug_in("second", PortDirection::Input);
     let patch = |studio: &Studio, name: &str| {
-        let config = MidiInputConfig::port(identity(name));
+        let config = MidiInputConfig::port(saved(name));
         let patch = midi_input(KEYBOARD, &studio.ports, config);
         studio.session.patch(patch).unwrap();
     };
@@ -210,7 +210,7 @@ fn there_is_no_midi_state_offline() {
     let system = TestSystem::new();
     let ports = MidiPorts::open_with(system.builder()).unwrap();
     let (session, _offline) = Session::builder().offline::<TestId>().unwrap();
-    let synth = midi_output(SYNTH, &ports, MidiOutputConfig::port(identity("Synth")));
+    let synth = midi_output(SYNTH, &ports, MidiOutputConfig::port(saved("Synth")));
     let keys = midi_input(KEYBOARD, &ports, MidiInputConfig::default());
     session.patch((synth, keys)).unwrap();
     assert!(session.controls(SYNTH).unwrap().now().state().is_none());
@@ -220,7 +220,7 @@ fn there_is_no_midi_state_offline() {
 #[test]
 fn a_followed_device_says_what_happens_to_it() {
     let mut studio = Studio::new();
-    let config = FollowConfig::midi_clock(identity("Clock"));
+    let config = FollowConfig::midi_clock(saved("Clock"));
     let device = studio.session.transport().follow(&studio.ports, config);
     studio.event(|event| matches!(event, Event::FollowedDevice(MidiInputEvent::Missing)));
     assert!(matches!(

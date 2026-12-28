@@ -74,7 +74,7 @@ impl Synthesizer {
     }
 
     fn config() -> MidiOutputConfig {
-        MidiOutputConfig::port(Self::port().identity)
+        MidiOutputConfig::port(&Self::port())
     }
 
     fn plug_in(&self) {

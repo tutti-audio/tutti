@@ -360,12 +360,12 @@ fn the_connection_lasts_as_long_as_the_node() {
     // The same keyboard by its identity: the port stays open, and so does the note.
     let held = studio.controls();
     let port = ports.list().remove(0);
-    let by_identity = MidiInputConfig::port(port.identity);
+    let by_identity = MidiInputConfig::port(&port);
     studio.patch(&ports, by_identity.clone());
     assert_eq!(held.config(), by_identity);
     assert_eq!(studio.count_notes(), 1.0);
     // Another one: the keyboard is closed, and its note let go.
-    let other = MidiInputConfig::port(crate::midi_support::port(2).identity);
+    let other = MidiInputConfig::port(&crate::midi_support::port(2));
     let patch = one_keyboard(&ports, other);
     studio.session.patch(patch).unwrap();
     wait_until(|| keyboard.inputs().is_empty());

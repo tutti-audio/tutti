@@ -74,9 +74,9 @@ const CAPACITY: usize = 1024;
 ///
 /// # fn start(session: &Session, ports: &MidiPorts) -> Result<(), Box<dyn std::error::Error>> {
 /// let mut list = ports.list().into_iter();
-/// // An app lets the user choose, and saves the identity.
+/// // An app lets the user choose, and saves the port.
 /// let port = list.find(|port| port.direction.is_output() && port.name.contains("Synth"));
-/// let config = MidiOutputConfig::port(port.ok_or("plug it in")?.identity);
+/// let config = MidiOutputConfig::port(&port.ok_or("plug it in")?);
 /// session.patch((
 ///     midi_input(KEYBOARD, ports, MidiInputConfig::default()),
 ///     midi_output(SYNTH, ports, config),

@@ -193,7 +193,7 @@ impl Studio {
 
     /// Follows the clock of the keyboard, and waits until it is listened to.
     fn follow_clock(&mut self) -> FollowedDevice {
-        self.follow(FollowConfig::midi_clock(port(1).identity))
+        self.follow(FollowConfig::midi_clock(&port(1)))
     }
 
     fn follow(&mut self, config: FollowConfig) -> FollowedDevice {
@@ -1125,7 +1125,7 @@ fn the_newest_follow_wins() {
 #[test]
 fn a_message_reaches_the_transport_before_the_driver_is_polled() {
     let mut studio = Studio::new();
-    let _device = studio.follow(FollowConfig::time_code(port(1).identity, midnight()));
+    let _device = studio.follow(FollowConfig::time_code(&port(1), midnight()));
     studio.run(10 * TICK, None);
     let time = TimeCode::from_frame_count(50, Rate::Fps25);
     let message = UniversalRealTime::MidiTimeCode(TimeCodeMessage::FullMessage(time));
@@ -1188,7 +1188,7 @@ fn one_of_two_equal_devices_is_followed() {
 fn a_port_that_cannot_be_opened_is_reported() {
     let mut studio = Studio::new();
     studio.keyboard.0.lock().busy = Some(port(1).id);
-    let config = FollowConfig::midi_clock(port(1).identity);
+    let config = FollowConfig::midi_clock(&port(1));
     let device = studio.transport().follow(&studio.ports, config);
     wait_until(|| !device.ports_not_opened().is_empty());
     assert!(device.open_port().is_none());
@@ -1208,7 +1208,7 @@ fn time_code_places_the_song() {
         seconds: 1,
         frames: 0,
     };
-    let _device = studio.follow(FollowConfig::time_code(port(1).identity, start));
+    let _device = studio.follow(FollowConfig::time_code(&port(1), start));
     // Three seconds, so two seconds into the song: four beats at 120 beats per minute.
     let time = TimeCode::from_frame_count(75, Rate::Fps25);
     let message = UniversalRealTime::MidiTimeCode(TimeCodeMessage::FullMessage(time));
@@ -1224,7 +1224,7 @@ fn time_code_places_the_song() {
 #[test]
 fn a_tempo_is_heard_while_time_code_is_followed() {
     let mut studio = Studio::new();
-    let device = studio.follow(FollowConfig::time_code(port(1).identity, midnight()));
+    let device = studio.follow(FollowConfig::time_code(&port(1), midnight()));
     let time = TimeCode::from_frame_count(50, Rate::Fps25);
     let message = UniversalRealTime::MidiTimeCode(TimeCodeMessage::FullMessage(time));
     for packet in system_exclusive(Universal::RealTime(message)) {
@@ -1256,7 +1256,7 @@ fn a_tempo_is_heard_while_time_code_is_followed() {
 #[test]
 fn time_code_rolls_until_a_nak_says_it_stopped() {
     let mut studio = Studio::new();
-    let mut config = FollowConfig::time_code(port(1).identity, midnight());
+    let mut config = FollowConfig::time_code(&port(1), midnight());
     config.settings.freewheel = Freewheel::Unlimited;
     let device = studio.follow(config);
     let mut quarter_frames = Sending::quarter_frames();
@@ -1283,7 +1283,7 @@ fn an_offline_session_follows_nothing() {
     let keyboard = Keyboard::default();
     let ports = keyboard.open();
     let (session, mut offline) = session();
-    let config = FollowConfig::midi_clock(port(1).identity);
+    let config = FollowConfig::midi_clock(&port(1));
     let device = session.transport().follow(&ports, config);
     assert_eq!(device.status().following, Following::Disarmed);
     assert!(device.open_port().is_none());
@@ -1307,7 +1307,7 @@ fn a_closed_session_follows_nothing() {
     drop(driver);
     assert!(device.open_port().is_none());
     assert_eq!(device.status().following, Following::Disarmed);
-    let config = FollowConfig::midi_clock(port(1).identity);
+    let config = FollowConfig::midi_clock(&port(1));
     let late = session.transport().follow(&ports, config);
     assert_eq!(late.status().following, Following::Disarmed);
     assert!(late.open_port().is_none());
@@ -1317,7 +1317,7 @@ fn a_closed_session_follows_nothing() {
 fn a_closed_session_reports_no_refused_port() {
     let studio = Studio::new();
     studio.keyboard.0.lock().busy = Some(port(1).id);
-    let config = FollowConfig::midi_clock(port(1).identity);
+    let config = FollowConfig::midi_clock(&port(1));
     let device = studio.transport().follow(&studio.ports, config);
     wait_until(|| !device.ports_not_opened().is_empty());
     drop(studio.driver);
@@ -1350,7 +1350,7 @@ fn a_clip_has_no_jump_under_a_clock_that_gets_faster() {
 fn a_clip_has_no_jump_under_time_code() {
     let mut studio = Studio::new();
     studio.patch_ramp();
-    let _device = studio.follow(FollowConfig::time_code(port(1).identity, midnight()));
+    let _device = studio.follow(FollowConfig::time_code(&port(1), midnight()));
     let mut quarter_frames = Sending::quarter_frames();
     studio.assert_ramp_without_jumps(&mut quarter_frames);
 }
@@ -1384,9 +1384,9 @@ fn what_to_follow_can_be_saved() {
         seconds: 3,
         frames: 4,
     };
-    let mut config = FollowConfig::time_code(port(1).identity, start);
+    let mut config = FollowConfig::time_code(&port(1), start);
     config.settings.freewheel = Freewheel::Unlimited;
-    for config in [config, FollowConfig::midi_clock(port(2).identity)] {
+    for config in [config, FollowConfig::midi_clock(&port(2))] {
         let saved = serde_json::to_string(&config).unwrap();
         let loaded: FollowConfig = serde_json::from_str(&saved).unwrap();
         assert_eq!(loaded, config);
@@ -1396,23 +1396,23 @@ fn what_to_follow_can_be_saved() {
 /// The saved form of what to follow, which an app has in its files.
 #[cfg(feature = "serde")]
 #[test]
-fn what_to_follow_is_saved_as_before() {
+fn what_to_follow_is_saved_in_this_form() {
     let start = Labels {
         hours: 1,
         minutes: 2,
         seconds: 3,
         frames: 4,
     };
-    let time_code = FollowConfig::time_code(port(1).identity, start);
-    let mut clock = FollowConfig::midi_clock(port(2).identity);
+    let time_code = FollowConfig::time_code(&port(1), start);
+    let mut clock = FollowConfig::midi_clock(&port(2));
     clock.settings.freewheel = Freewheel::Unlimited;
     let time_code_saved = concat!(
-        r#"{"port":{"Other":"keyboard 1"},"#,
+        r#"{"port":{"identity":{"Other":"keyboard 1"},"name":"Keyboard"},"#,
         r#""source":{"TimeCode":{"start":{"hours":1,"minutes":2,"seconds":3,"frames":4}}},"#,
         r#""settings":{"offset":0.0,"freewheel":{"For":0.25}}}"#,
     );
     let clock_saved = concat!(
-        r#"{"port":{"Other":"keyboard 2"},"source":"MidiClock","#,
+        r#"{"port":{"identity":{"Other":"keyboard 2"},"name":"Keyboard"},"source":"MidiClock","#,
         r#""settings":{"offset":0.0,"freewheel":"Unlimited"}}"#,
     );
     for (config, saved) in [(time_code, time_code_saved), (clock, clock_saved)] {
