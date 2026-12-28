@@ -1,5 +1,6 @@
 //! The handles to controls that an app keeps.
 
+use crate::TestSample;
 use std::sync::Arc;
 
 use crate::support::{Level, LevelControls, TestId, level, level_node, render_value, session};
@@ -7,7 +8,7 @@ use tutti_param::{Controls, ParamList};
 use tutti_session::{IntoPatch, Key, Patch, Session, Speakers, Uncompared, node, wire};
 use tutti_units::Gain;
 
-fn play(value: f64) -> impl IntoPatch<TestId> {
+fn play(value: f64) -> impl IntoPatch<TestId, TestSample> {
     (level_node(1, value), wire(level(1), Speakers))
 }
 
@@ -121,7 +122,7 @@ fn old_controls_are_dropped() {
 
 /// Sends when it is dropped, after it made a patch.
 #[derive(Clone)]
-struct PatchesOnDrop(Session<TestId>, std::sync::mpsc::Sender<()>);
+struct PatchesOnDrop(Session<TestId, TestSample>, std::sync::mpsc::Sender<()>);
 
 impl Drop for PatchesOnDrop {
     fn drop(&mut self) {
@@ -141,7 +142,7 @@ fn what_a_patch_leaves_may_use_the_session_when_it_is_dropped() {
     const KEY: Key<PatchesOnDrop, TestId> = Key::new(TestId::Other(1));
     let (session, _offline) = session();
     let (sender, receiver) = std::sync::mpsc::channel();
-    let uses = |session: &Session<TestId>, sender: &std::sync::mpsc::Sender<()>| {
+    let uses = |session: &Session<TestId, TestSample>, sender: &std::sync::mpsc::Sender<()>| {
         let settings = Uncompared(PatchesOnDrop(session.clone(), sender.clone()));
         node(KEY, settings, |uses| (Level::new(1.0).0, uses.0.clone()))
     };
@@ -201,7 +202,7 @@ fn what_a_panic_leaves_may_use_the_session_when_it_is_dropped() {
         let (sender, receiver) = std::sync::mpsc::channel();
         let uses = || Uncompared(PatchesOnDrop(session.clone(), sender.clone()));
         let later = || node(LATER, uses(), |uses| (Level::new(1.0).0, uses.0.clone()));
-        let panics = |patch: Patch<TestId>| {
+        let panics = |patch: Patch<TestId, TestSample>| {
             let patched = catch_unwind(AssertUnwindSafe(|| session.patch(patch).is_ok()));
             assert!(patched.is_err(), "no panic");
             assert!(receiver.try_iter().count() > 0, "nothing is dropped");
@@ -251,7 +252,7 @@ fn what_a_function_of_a_wire_holds_may_use_the_session_when_it_is_dropped() {
 /// Dropped inside a patch, it must find nothing locked.
 #[test]
 fn old_controls_may_use_the_session_when_they_are_dropped() {
-    struct Uses(Session<TestId>);
+    struct Uses(Session<TestId, TestSample>);
     impl Controls for Uses {
         fn list(&self, _: &mut ParamList) {}
     }
@@ -264,7 +265,7 @@ fn old_controls_may_use_the_session_when_they_are_dropped() {
     }
     const KEY: Key<Uses, TestId> = Key::new(TestId::Other(1));
     let (session, _offline) = session();
-    let uses = |session: &Session<TestId>| {
+    let uses = |session: &Session<TestId, TestSample>| {
         node(KEY, Uncompared(session.clone()), |session| {
             (Level::new(1.0).0, Uses(session.0.clone()))
         })

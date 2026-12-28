@@ -1,5 +1,6 @@
 //! Saving the values of a node, and setting them with a patch.
 
+use crate::TestSample;
 use crate::support::{
     Level, LevelControls, TestId, add, add_node, level, level_node, render_value, session,
 };
@@ -159,11 +160,11 @@ fn a_refused_patch_keeps_no_value_in_a_shared_parameter() {
 /// A node that says the value it was prepared with.
 struct Prepared(Param<Gain>);
 
-impl Node<f32> for Prepared {
+impl Node<TestSample> for Prepared {
     fn prepare(
         &mut self,
         _: &mut PrepareContext<'_>,
-    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+    ) -> Result<(Declaration, Box<dyn Processor<TestSample>>), PrepareError> {
         Err(PrepareError::Failed(self.0.load().get().to_string().into()))
     }
 }
@@ -252,17 +253,17 @@ struct Strip;
 
 struct StripProcessor;
 
-impl Node<f32> for Strip {
+impl Node<TestSample> for Strip {
     fn prepare(
         &mut self,
         _: &mut PrepareContext<'_>,
-    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+    ) -> Result<(Declaration, Box<dyn Processor<TestSample>>), PrepareError> {
         Ok((Declaration::new(), Box::new(StripProcessor)))
     }
 }
 
-impl Processor<f32> for StripProcessor {
-    fn process(&mut self, _: &mut tutti_session::tutti_graph::Io<'_, '_, f32>) {}
+impl Processor<TestSample> for StripProcessor {
+    fn process(&mut self, _: &mut tutti_session::tutti_graph::Io<'_, '_, TestSample>) {}
 }
 
 const STRIP: Key<StripControls, TestId> = Key::new(TestId::Other(1));
@@ -281,7 +282,13 @@ fn strip() -> StripControls {
 }
 
 /// Patches a strip with `saved`. Returns the session, and what it saves of the strip.
-fn patch_strip(saved: NodeValues) -> (Session<TestId>, NodeValues, Vec<SetValueError<TestId>>) {
+fn patch_strip(
+    saved: NodeValues,
+) -> (
+    Session<TestId, TestSample>,
+    NodeValues,
+    Vec<SetValueError<TestId>>,
+) {
     let (session, _offline) = session();
     let node = node(STRIP, (), |()| (Strip, strip()));
     let skipped = session

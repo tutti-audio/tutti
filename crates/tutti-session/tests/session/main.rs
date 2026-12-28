@@ -1,4 +1,7 @@
 //! The session through its public API, rendered offline and on a sound card for tests.
+//!
+//! The modules that measure sound are built a second time, with `f64` sessions, by
+//! `tests/session_f64.rs`.
 
 mod applied;
 mod clip;
@@ -7,6 +10,7 @@ mod controls;
 #[cfg(feature = "export")]
 mod export;
 mod feedback;
+mod generic_function;
 mod input;
 mod load;
 #[cfg(feature = "midi")]
@@ -30,3 +34,6 @@ mod streaming;
 mod support;
 mod transport;
 mod values;
+
+/// The sample type of the sessions of these tests.
+pub(crate) type TestSample = f32;

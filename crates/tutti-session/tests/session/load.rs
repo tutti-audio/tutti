@@ -1,5 +1,8 @@
 //! Loading sound into memory.
 
+use crate::TestSample;
+use crate::support::mono_sound;
+use crate::support::session_builder;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -19,15 +22,15 @@ use tutti_session::{ClipSound, LoadError, Offline, Session, Task};
 /// Longer than anything here takes, even on a busy machine.
 const TIMEOUT: Duration = Duration::from_secs(20);
 
-fn offline_session() -> (Session<u32>, Offline<u32>) {
-    Session::builder().offline().unwrap()
+fn offline_session() -> (Session<u32, TestSample>, Offline<u32, TestSample>) {
+    session_builder().offline().unwrap()
 }
 
-fn ramp(frames: u16, sample_rate: SampleRate) -> AudioBuf<f32> {
+fn ramp(frames: u16, sample_rate: SampleRate) -> AudioBuf<TestSample> {
     let values: Vec<f32> = (0..frames)
         .map(|frame| f32::from(frame) / 65_536.0)
         .collect();
-    AudioBuf::from_mono(sample_rate, &values)
+    mono_sound(sample_rate, &values)
 }
 
 /// What a [`TestSource`] does when it is read.
@@ -78,7 +81,7 @@ impl Drop for TestSource {
 #[error("the disk is gone")]
 struct DiskError;
 
-impl ClipSource<f32> for TestSource {
+impl ClipSource<TestSample> for TestSource {
     type Error = DiskError;
 
     fn spec(&self) -> SignalSpec {
@@ -97,7 +100,7 @@ impl ClipSource<f32> for TestSource {
         Ok(())
     }
 
-    fn read(&mut self, out: InterleavedMut<'_, f32>) -> Result<Samples, DiskError> {
+    fn read(&mut self, out: InterleavedMut<'_, TestSample>) -> Result<Samples, DiskError> {
         match &self.on_read {
             OnRead::Fail => Err(DiskError),
             OnRead::End => Ok(Samples::ZERO),
@@ -150,7 +153,7 @@ fn a_task_can_be_awaited() {
 #[test]
 fn a_sound_is_converted_to_the_rate_of_the_session() {
     let (session, _offline) = offline_session();
-    let level = AudioBuf::from_mono(SampleRate::HZ_44100, &[0.5; 44_100]);
+    let level = mono_sound(SampleRate::HZ_44100, &[0.5; 44_100]);
     let sound = session.load(MemorySource::new(level)).wait().unwrap();
     assert_eq!(sound.sample_rate(), SampleRate::HZ_48000);
     assert_eq!(sound.frames(), Samples::new(48_000));
@@ -249,7 +252,7 @@ fn dropping_a_task_stops_the_work() {
 fn a_task_ends_with_the_session() {
     let (session, offline) = offline_session();
     let mut waiting = Vec::new();
-    let mut tasks: Vec<Task<ClipSound, LoadError>> = Vec::new();
+    let mut tasks: Vec<Task<ClipSound<TestSample>, LoadError>> = Vec::new();
     // Four that are read, and one that waits for them.
     for _ in 0..5 {
         let (mut source, is_read, go_on) = TestSource::waiting();
@@ -309,7 +312,7 @@ fn a_waker_that_panics_stops_no_thread() {
 }
 
 /// Counts its drops, and panics in each.
-struct PanicsInDrop(MemorySource<f32>, Arc<AtomicUsize>);
+struct PanicsInDrop(MemorySource<TestSample>, Arc<AtomicUsize>);
 
 impl PanicsInDrop {
     fn new(drops: &Arc<AtomicUsize>) -> Self {
@@ -325,8 +328,8 @@ impl Drop for PanicsInDrop {
     }
 }
 
-impl ClipSource<f32> for PanicsInDrop {
-    type Error = <MemorySource<f32> as ClipSource<f32>>::Error;
+impl ClipSource<TestSample> for PanicsInDrop {
+    type Error = <MemorySource<TestSample> as ClipSource<TestSample>>::Error;
 
     fn spec(&self) -> SignalSpec {
         self.0.spec()
@@ -344,7 +347,7 @@ impl ClipSource<f32> for PanicsInDrop {
         self.0.seek(frame)
     }
 
-    fn read(&mut self, out: InterleavedMut<'_, f32>) -> Result<Samples, Self::Error> {
+    fn read(&mut self, out: InterleavedMut<'_, TestSample>) -> Result<Samples, Self::Error> {
         self.0.read(out)
     }
 }

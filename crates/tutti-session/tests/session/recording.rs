@@ -1,5 +1,8 @@
 //! Recording a node from one beat to another. A node that puts out the beat says what was recorded.
 
+use crate::TestSample;
+use crate::support::as_f32;
+use crate::support::session_builder;
 use std::pin::pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,7 +27,7 @@ use crate::transport::{BEAT, BEATS, beats};
 const BEAT_FRAMES: usize = BEAT as usize;
 
 /// A session that puts out the beat it is at.
-fn beat_session() -> (Session<TestId>, Offline<TestId>) {
+fn beat_session() -> (Session<TestId, TestSample>, Offline<TestId, TestSample>) {
     let (session, offline) = session();
     let source = session.transport().source();
     let patch = (beats(source), wire(BEATS, Speakers));
@@ -32,13 +35,16 @@ fn beat_session() -> (Session<TestId>, Offline<TestId>) {
     (session, offline)
 }
 
-fn render(offline: &mut Offline<TestId>, frames: usize) {
+fn render(offline: &mut Offline<TestId, TestSample>, frames: usize) {
     offline.render(Samples::new(frames), |_| {});
 }
 
-fn read_all(recording: &mut Recording) -> Vec<f32> {
+fn read_all(recording: &mut Recording<TestSample>) -> Vec<f32> {
     let blocks = std::iter::from_fn(|| recording.try_next());
-    blocks.flat_map(|block| block.into_vec()).collect()
+    blocks
+        .flat_map(|block| block.into_vec())
+        .map(as_f32)
+        .collect()
 }
 
 /// Checks that `samples` are the beats from `start` on, frame by frame.
@@ -533,7 +539,8 @@ fn a_loss_is_distinguished_from_a_change_of_latency() {
             render(&mut offline, 9 * BEAT_FRAMES);
             let mut samples = Vec::new();
             while samples.len() < 4 * BEAT_FRAMES {
-                samples.append(&mut recording.try_next().unwrap().into_vec());
+                let block = recording.try_next().unwrap().into_vec();
+                samples.extend(block.into_iter().map(as_f32));
             }
             session.patch(patch(new_latency)).unwrap();
             // Four beats have room now.
@@ -563,7 +570,7 @@ fn an_open_recording_starts_after_a_jump_that_came_too_soon() {
     for reads_at_once in [false, true] {
         let device = TestDevice::new("speakers");
         let plugged_in = device.clone();
-        let builder = Session::builder().speakers(ChannelMap::MONO);
+        let builder = session_builder().speakers(ChannelMap::MONO);
         let builder = builder.output_devices(move || [plugged_in.clone()]);
         let (session, mut driver) = builder.build::<TestId>().unwrap();
         let source = session.transport().source();
@@ -719,9 +726,9 @@ fn the_same_sound_can_be_recorded_twice() {
 /// The app reads on another thread than the driver, which does all the rest.
 #[test]
 fn it_records_while_a_device_plays() {
-    let builder = Session::builder().speakers(ChannelMap::MONO);
+    let builder = session_builder().speakers(ChannelMap::MONO);
     let builder = builder.output_devices(|| [SilentDevice]);
-    let session: Session<TestId> = builder.start().unwrap();
+    let session: Session<TestId, TestSample> = builder.start().unwrap();
     let source = session.transport().source();
     let patch = session
         .patch((beats(source), wire(BEATS, Speakers)))
@@ -741,7 +748,7 @@ fn it_records_while_a_device_plays() {
     loop {
         match blocks.recv_timeout(Duration::from_secs(20)) {
             Ok(block) => {
-                samples.extend(block.into_vec());
+                samples.extend(block.into_vec().into_iter().map(as_f32));
                 assert!(samples.len() <= BEAT_FRAMES / 2, "it does not end");
             }
             Err(error) => {
@@ -770,7 +777,7 @@ fn it_records_while_a_device_plays() {
 fn it_has_everything_that_was_played_when_the_driver_ends() {
     let device = TestDevice::new("speakers");
     let plugged_in = device.clone();
-    let builder = Session::builder().speakers(ChannelMap::MONO);
+    let builder = session_builder().speakers(ChannelMap::MONO);
     let builder = builder.output_devices(move || [plugged_in.clone()]);
     let (session, mut driver) = builder.build::<TestId>().unwrap();
     let source = session.transport().source();
@@ -809,7 +816,7 @@ fn it_has_everything_that_was_played_when_the_driver_ends() {
 fn a_beat_that_was_just_played_does_not_start_it() {
     let device = TestDevice::new("speakers");
     let plugged_in = device.clone();
-    let builder = Session::builder().speakers(ChannelMap::MONO);
+    let builder = session_builder().speakers(ChannelMap::MONO);
     let builder = builder.output_devices(move || [plugged_in.clone()]);
     let (session, mut driver) = builder.build::<TestId>().unwrap();
     let source = session.transport().source();
@@ -841,7 +848,7 @@ fn a_beat_that_was_just_played_does_not_start_it() {
 fn a_task_is_woken_when_the_device_is_lost() {
     let device = TestDevice::new("speakers");
     let plugged_in = device.clone();
-    let builder = Session::builder().speakers(ChannelMap::MONO);
+    let builder = session_builder().speakers(ChannelMap::MONO);
     let builder = builder.output_devices(move || [plugged_in.clone()]);
     let (session, mut driver) = builder.build::<TestId>().unwrap();
     let source = session.transport().source();
