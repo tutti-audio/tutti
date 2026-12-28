@@ -561,6 +561,22 @@ fn a_clip_that_fails_can_be_tried_again() {
     }
 }
 
+/// Its node is not called any more, so the frames that stay silent are not counted one by one.
+#[test]
+fn a_clip_that_failed_before_it_loaded_anything_counts_no_further_losses() {
+    for behavior in [
+        Behavior::CannotOpen,
+        Behavior::CannotRead,
+        Behavior::EndsEarly,
+    ] {
+        let mut failed = assert_fails(behavior, &|_| true);
+        let lost = failed.controls.now().losses();
+        assert_eq!(lost.not_loaded, Samples::new(1_000));
+        assert_eq!(render(&mut failed.offline, 4_000), [0.0; 4_000]);
+        assert_eq!(failed.controls.now().losses(), lost);
+    }
+}
+
 /// Such as one that is still being copied.
 #[test]
 fn a_file_that_is_whole_at_the_next_try_is_read() {
