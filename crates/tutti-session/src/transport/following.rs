@@ -200,7 +200,7 @@ impl SessionTransport {
             };
             let clock = following.clock;
             // A packet says when it came, and the follower steps at that time.
-            let news_at = match event {
+            let step_at = match event {
                 InputEvent::Received { packet, at, .. } => {
                     follower.receive(packet, clock.to_instant(at)).then_some(at)
                 }
@@ -210,7 +210,7 @@ impl SessionTransport {
                 }
                 _ => None,
             };
-            if let Some(at) = news_at {
+            if let Some(at) = step_at {
                 state.update_from_clock();
                 state.step_follower(at);
             }
@@ -320,21 +320,21 @@ impl TransportState {
     /// Returns where the next block is, how far the graph is ahead of it, and what is heard.
     ///
     /// Nothing is heard while no sound card says so, and the follower then takes no step.
-    fn heard(&self, now: Instant) -> Option<Heard> {
+    fn heard(&self, at: Instant) -> Option<Heard> {
         let status = self.output_clock.as_ref().and_then(OutputClock::status);
-        let frame = status.and_then(|status| status.frame_at(now))?;
-        let at = self.following.clock.to_instant(now);
+        let frame = status.and_then(|status| status.frame_at(at))?;
+        let at = self.following.clock.to_instant(at);
         Some(Heard { frame, at })
     }
 
     /// Gives `change` the machine that the follower works on, and publishes what it changed.
-    /// `now` is the time at which to say what is heard.
+    /// `at` is the time at which to say what is heard: the present, or when a packet came.
     fn with_machine<R>(
         &mut self,
-        now: Instant,
+        at: Instant,
         change: impl FnOnce(&mut Machine, &RenderPosition) -> R,
     ) -> R {
-        let heard = self.heard(now);
+        let heard = self.heard(at);
         let next_block = self.earliest_frame;
         self.transport.update(next_block, |machine, from| {
             let latency = from.saturating_samples_since(next_block);
@@ -346,11 +346,11 @@ impl TransportState {
     /// Calls `change` with the follower, if there is one.
     fn with_follower<R>(
         &mut self,
-        now: Instant,
+        at: Instant,
         change: impl FnOnce(&mut DeviceFollower, &mut Machine, &RenderPosition) -> R,
     ) -> Option<R> {
         let mut follower = self.following.follower.take()?;
-        let result = self.with_machine(now, |machine, position| {
+        let result = self.with_machine(at, |machine, position| {
             change(&mut follower, machine, position)
         });
         self.following.follower = Some(follower);
@@ -395,10 +395,10 @@ impl TransportState {
             .collect()
     }
 
-    fn step_follower(&mut self, now: Instant) {
-        let ump_now = self.following.clock.to_instant(now);
-        let polled = self.with_follower(now, |follower, machine, position| {
-            follower.poll(machine, position, ump_now)
+    fn step_follower(&mut self, at: Instant) {
+        let ump_at = self.following.clock.to_instant(at);
+        let polled = self.with_follower(at, |follower, machine, position| {
+            follower.poll(machine, position, ump_at)
         });
         self.following
             .refused

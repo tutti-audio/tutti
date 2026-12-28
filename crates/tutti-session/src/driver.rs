@@ -136,6 +136,9 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
     /// Does what there is to do at `now`, and returns when to call it again. Returns `None` when it
     /// is over: the last [`Session`](crate::Session) is dropped, or the sound can never come back.
     ///
+    /// `now` must be the present, as `Instant::now()` gives it. With a time ahead of it, a device
+    /// that the transport follows seems to have stopped sending.
+    ///
     /// It can be called earlier, and a patch made in the meantime is then heard earlier. Opening
     /// and closing a device blocks, on some systems for seconds. Nothing is heard then in any case.
     ///

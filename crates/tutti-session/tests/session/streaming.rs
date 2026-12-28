@@ -1054,17 +1054,20 @@ fn a_clip_beside_a_slow_source_is_not_starved() {
 fn a_seek_makes_the_thread_read_at_once() {
     let mut playing = Playing::new(&TestFile::new());
     playing.wait_until_ready();
-    let start = Instant::now();
+    let mut times = Vec::new();
     for seek in 0..24 {
         let beat = Beat::new(f64::from(seek % 2) * 5.0);
         let transport = playing.session.transport();
         transport.seek(beat, At::NextBlock).unwrap();
         assert!(!playing.clip.now().is_ready());
+        let start = Instant::now();
         playing.wait_until_ready();
+        times.push(start.elapsed());
     }
-    // Without that, each would take an eighth of a second or more.
-    let time = start.elapsed();
-    assert!(time < Duration::from_secs(2), "{time:?}");
+    // Without that, about half of them would take an eighth of a second or more. The three slowest
+    // do not count: the machine can have halted the test in them.
+    times.sort();
+    assert!(times[20] < Duration::from_millis(80), "{times:?}");
 }
 
 /// A clip that has all it needs is looked at again a quarter of a second later. A node that runs
