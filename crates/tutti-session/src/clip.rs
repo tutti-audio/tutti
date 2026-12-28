@@ -16,7 +16,8 @@ use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, Runnin
 /// channels, and for another kind of [`pitch`](ClipConfig::pitch).
 ///
 /// What the app set through the controls, such as [cues](ClipControls::set_cues), stays until a
-/// patch gives another value, on a new node too. So a patch with a streamed sound that has no
+/// patch gives another value, on a new node too. That holds for what another thread sets while a
+/// patch runs as well, unless the patch builds the clip again. So a patch with a streamed sound that has no
 /// [room](crate::StreamCapacity::cues) for the cues is refused.
 ///
 /// Frames of a streamed sound that are not read in time are silent, and
@@ -70,71 +71,22 @@ fn plan_clip(
     if let Some((old, controls)) =
         running.and_then(RunningNode::downcast::<ClipConfig, ClipControls>)
     {
-        config = keep_set_values(old, controls.config(), config);
-        match controls.check(&config) {
+        // What the clip has with what this patch changes, so that what was set through its
+        // controls stays.
+        let mut changed = controls.config();
+        changed.apply_changes(old, &config);
+        match controls.check(&changed) {
             Ok(()) => {
-                let controls = controls.clone();
-                // It is refused only for what has changed since the check, such as the tempo.
-                let change = move || controls.set(config).is_ok();
+                let (controls, old) = (controls.clone(), old.clone());
+                // In one step with a `set` from another thread. It is refused only for what has
+                // changed since the check, such as the tempo.
+                let change = move || controls.set_changes(&old, &config).is_ok();
                 return Ok(PlannedNode::Kept(Box::new(change)));
             }
-            Err(ClipError::NeedsNewNode) => {}
+            Err(ClipError::NeedsNewNode) => config = changed,
             Err(error) => return Err(error.into()),
         }
     }
     let (node, controls) = Clip::new(context.transport.source(), config)?;
     Ok(PlannedNode::New(BuiltNode::new(node, controls)))
-}
-
-/// Writes [`keep_set_values`] for `fields`, which are all that [`ClipConfig`] has. A test checks
-/// that: the config is `non_exhaustive`, so the compiler cannot.
-macro_rules! keep_set_values {
-    ($($field:ident),*) => {
-        /// Returns the config of the clip after a patch with `config` that follows one with
-        /// `old`. What the patch did not change stays as the clip `running` has it, which can be
-        /// what the app set through its controls.
-        fn keep_set_values(old: &ClipConfig, running: ClipConfig, mut config: ClipConfig) -> ClipConfig {
-            $(
-                if config.$field == old.$field {
-                    config.$field = running.$field;
-                }
-            )*
-            config
-        }
-
-        #[cfg(test)]
-        const KEPT_FIELDS: &[&str] = &[$(stringify!($field)),*];
-    };
-}
-
-keep_set_values!(
-    sound, start, length, layout, gain, fade_in, fade_out, map, pitch, cues
-);
-
-#[cfg(test)]
-mod tests {
-    use tutti_buffers::AudioBuf;
-    use tutti_graph::SampleRate;
-    use tutti_nodes_clip::{ClipConfig, ClipSound};
-    use tutti_timeline::tutti_units::Beat;
-
-    use super::KEPT_FIELDS;
-
-    /// A field that is not kept goes back to what the patch says, over what the app set.
-    #[test]
-    fn every_field_of_a_config_is_kept() {
-        let sound = ClipSound::from(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5]));
-        let printed = format!("{:#?}", ClipConfig::new(sound, Beat::ZERO));
-        // The fields are the lines one step in.
-        let mut fields: Vec<&str> = printed
-            .lines()
-            .filter_map(|line| line.strip_prefix("    "))
-            .filter(|line| !line.starts_with(' '))
-            .filter_map(|line| Some(line.split_once(':')?.0))
-            .collect();
-        let mut kept = KEPT_FIELDS.to_vec();
-        fields.sort_unstable();
-        kept.sort_unstable();
-        assert_eq!(fields, kept);
-    }
 }

@@ -12,6 +12,7 @@ use tutti_session::{
 use tutti_units::{Beat, BeatDuration, Bpm, Gain, Seconds};
 
 use std::sync::Arc;
+use std::thread;
 
 use crate::support::Delay;
 use tutti_rt_lock::Mutex;
@@ -345,4 +346,27 @@ fn a_change_that_the_clip_refused_after_all_is_asked_for_again() {
             source: ClipError::Speed { .. },
         }
     ));
+}
+
+/// What another thread sets while a patch runs is there after it, beside what the patch changes.
+/// Here it is set as the same patch builds another node, after it has planned the clip.
+#[test]
+fn what_is_set_while_a_patch_runs_stays() {
+    const OTHER: Key<NoControls> = Key::new(2);
+    let (session, _offline) = Session::builder().offline().unwrap();
+    let sound = steady(0.5);
+    session.patch(song(at(&sound, 0.0))).unwrap();
+    let controls = session.controls(CLIP).unwrap().now().clone();
+    let setter = node(OTHER, Uncompared(controls.clone()), |controls| {
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let louder = controls.0.config().with_gain(Gain::new(2.0));
+                controls.0.set(louder).unwrap();
+            });
+        });
+        (Delay(0), NoControls)
+    });
+    session.patch((song(at(&sound, 1.0)), setter)).unwrap();
+    assert_eq!(controls.config().gain, Gain::new(2.0));
+    assert_eq!(controls.config().start, Beat::new(1.0));
 }
