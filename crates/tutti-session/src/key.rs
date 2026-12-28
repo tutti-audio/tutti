@@ -12,9 +12,9 @@ use crate::patch::{ParamFinder, PortChoice, Source, Target};
 /// Every type with these traits has it.
 ///
 /// The session numbers each node from the [`Hash`] of its id, and the graph adds up the wires into
-/// one input in the order of those numbers. So a patch sounds the same in every session, whatever
-/// was patched before. An id has to hash the same as long as it is equal. Two ids that get one
-/// number are refused, with [`PatchError::SameNodeKey`](crate::PatchError::SameNodeKey).
+/// one input in the order of those numbers. So a patch sounds the same in every session of a
+/// program, whatever was patched before. Equal ids have to hash the same; a running node keeps the
+/// number it was added under. Two ids that get one number are refused, with [`PatchError::SameNodeKey`](crate::PatchError::SameNodeKey).
 pub trait NodeId: Clone + Ord + Hash + fmt::Debug + Send + Sync + 'static {}
 
 impl<Id: Clone + Ord + Hash + fmt::Debug + Send + Sync + 'static> NodeId for Id {}

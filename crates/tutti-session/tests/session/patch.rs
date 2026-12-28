@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::support::{
-    Add, AllPorts, Level, TestId, add, add_node, level, level_node, render_value, session,
+    Add, AllPorts, Level, Salted, TestId, add, add_node, level, level_node, render_value, session,
 };
 use tutti_param::{Controls, Param};
 use tutti_rt_lock::Mutex;
@@ -416,4 +416,26 @@ fn another_kind_of_node_starts_with_its_own_values() {
     });
     session.patch(other).unwrap();
     assert_eq!(session.controls(key).unwrap().now().level.load().get(), 2.0);
+}
+
+#[test]
+fn a_kept_node_has_its_number_when_an_equal_id_hashes_another_way() {
+    let (session, _offline) = Session::builder().offline().unwrap();
+    let silent = |name, salt| {
+        let key: Key<NoControls, Salted> = Key::new(Salted { name, salt });
+        node(key, (), |()| (Numbered(Keys::default()), NoControls))
+    };
+    session.patch(silent(1, 10)).unwrap();
+    session.patch(silent(1, 20)).unwrap();
+    // The new node would get the number that the kept one has had from the start.
+    let refused = session.patch((silent(1, 20), silent(2, 10))).unwrap_err();
+    assert!(
+        matches!(
+            &refused,
+            PatchError::SameNodeKey { first, second } if first.name == 1 && second.name == 2
+        ),
+        "{refused:?}"
+    );
+    // And the number that the hash of the kept one now gives is free.
+    session.patch((silent(1, 20), silent(2, 20))).unwrap();
 }

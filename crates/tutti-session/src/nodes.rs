@@ -297,6 +297,17 @@ impl<Id: NodeId> PatchPlan<Id> {
         }
     }
 
+    /// Gives `key` to the node `id` of the patch, unless another node of the patch has it.
+    fn take_key(&mut self, key: NodeKey, id: &Id) -> Result<(), PatchError<Id>> {
+        match self.keys.insert(key, id.clone()) {
+            None => Ok(()),
+            Some(first) => Err(PatchError::SameNodeKey {
+                first,
+                second: id.clone(),
+            }),
+        }
+    }
+
     /// Sets the saved values of the patch on `nodes`. Leaves out the parameters that
     /// `is_allowed` refuses.
     fn set_values(
@@ -389,13 +400,6 @@ impl<Id: NodeId> Nodes<Id> {
             if !plan.ids.insert(node.id.clone()) {
                 return Err(PatchError::DuplicateId(node.id.clone()));
             }
-            let key = find_node_key(&node.id);
-            if let Some(first) = plan.keys.insert(key, node.id.clone()) {
-                return Err(PatchError::SameNodeKey {
-                    first,
-                    second: node.id.clone(),
-                });
-            }
         }
         for wire in &patch.wires {
             let to = match &wire.to.0 {
@@ -417,7 +421,13 @@ impl<Id: NodeId> Nodes<Id> {
         {
             let new_settings = settings.as_deref().expect("a patch is planned once");
             let old = self.nodes.get(id);
-            if old.is_some_and(|old| old.settings.is_equal(new_settings)) {
+            // A running node has the number that it was added under, which the hash of an equal id
+            // need not give again.
+            let running_key = old.map(|old| old.input_part.key);
+            if let Some(old) = old
+                && old.settings.is_equal(new_settings)
+            {
+                plan.take_key(old.input_part.key, id)?;
                 continue;
             }
             let running = old.map(|old| RunningNode {
@@ -435,6 +445,7 @@ impl<Id: NodeId> Nodes<Id> {
             let built = match planned {
                 PlannedNode::New(built) => built,
                 PlannedNode::Kept(change) => {
+                    plan.take_key(running_key.expect("only a running node is kept"), id)?;
                     plan.kept_nodes.push(KeptNode {
                         id: id.clone(),
                         settings: settings.take().expect("they are there"),
@@ -444,6 +455,7 @@ impl<Id: NodeId> Nodes<Id> {
                 }
             };
             let key = find_node_key(id);
+            plan.take_key(key, id)?;
             let node = GraphNode {
                 input_part: GraphPart::new(key),
                 output_part: built

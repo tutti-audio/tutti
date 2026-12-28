@@ -1,6 +1,8 @@
 //! A node that puts out a number, one that adds a number, and a session to render them.
 
+use std::cmp::Ordering as IdOrdering;
 use std::collections::VecDeque;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -303,4 +305,37 @@ pub(crate) fn play_once(config: &ClipConfig) {
     session.patch(patch).unwrap();
     session.transport().play(At::NextBlock).unwrap();
     offline.render(Samples::new(64), |_| {});
+}
+
+/// An id that is ordered, and so equal, by its name alone, but hashes by its salt.
+#[derive(Clone, Debug)]
+pub(crate) struct Salted {
+    pub(crate) name: u32,
+    pub(crate) salt: u32,
+}
+
+impl PartialEq for Salted {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+    }
+}
+
+impl Eq for Salted {}
+
+impl PartialOrd for Salted {
+    fn partial_cmp(&self, other: &Self) -> Option<IdOrdering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Salted {
+    fn cmp(&self, other: &Self) -> IdOrdering {
+        self.name.cmp(&other.name)
+    }
+}
+
+impl Hash for Salted {
+    fn hash<H: Hasher>(&self, hasher: &mut H) {
+        self.salt.hash(hasher);
+    }
 }

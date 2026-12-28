@@ -2,7 +2,7 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -20,6 +20,8 @@ use tutti_session::{
     StreamError, Uncompared, VocoderSettings, WorkError, clip, node, wire,
 };
 use tutti_units::{Amplitude, Beat, Gain, Hz};
+
+use crate::support::Salted;
 
 const CLIP: Key<ClipControls> = Key::new(1);
 
@@ -1004,4 +1006,131 @@ fn a_panic_in_the_drop_of_a_removed_node_does_not_stop_a_new_clip() {
     assert!(patched.is_err());
     session.transport().play(At::NextBlock).unwrap();
     assert_eq!(render(&mut offline, 1_000)[999], ramp_value(999));
+}
+
+/// The clip is found by the number it was added under, so its failures are still told after a
+/// patch that names it with an equal id of another hash.
+#[test]
+fn a_clip_that_is_kept_under_another_hash_still_says_that_it_failed() {
+    let device = TestDevice::new("speakers");
+    let output = device.clone();
+    let builder = Session::builder().output_devices(move || [output.clone()]);
+    let (session, mut driver): (Session<Salted>, Driver<Salted>) = builder.build().unwrap();
+    for _ in 0..3 {
+        driver.poll(Instant::now());
+    }
+    let file = TestFile::new();
+    let opened = file.clone();
+    let sound: ClipSound = session.stream(move || opened.open()).unwrap();
+    let song = |salt| {
+        let key: Key<ClipControls, Salted> = Key::new(Salted { name: 1, salt });
+        let config = ClipConfig::new(sound.clone(), Beat::ZERO);
+        (clip(key.clone(), config), wire(key, Speakers))
+    };
+    file.set_behavior(Behavior::CannotRead);
+    let mut events = session.events();
+    session.patch(song(10)).unwrap();
+    session.patch(song(20)).unwrap();
+    // The threads of the session tell of it by the number of the node.
+    let mut told = None;
+    wait_until(|| {
+        driver.poll(Instant::now());
+        device.render(64).unwrap();
+        told = events
+            .try_next()
+            .filter(|e| matches!(e, Event::ClipFailed { .. }));
+        told.is_some()
+    });
+    assert!(
+        matches!(&told, Some(Event::ClipFailed { clip, .. }) if clip.name == 1),
+        "{told:?}"
+    );
+}
+
+/// A source whose first read waits until the test lets it fail.
+struct LateSource {
+    memory: MemorySource<f32>,
+    state: Arc<LateState>,
+}
+
+#[derive(Default)]
+struct LateState {
+    is_reading: AtomicBool,
+    may_fail: AtomicBool,
+    is_dropped: AtomicBool,
+}
+
+impl Drop for LateSource {
+    fn drop(&mut self) {
+        self.state.is_dropped.store(true, Ordering::SeqCst);
+    }
+}
+
+impl ClipSource<f32> for LateSource {
+    type Error = DiskError;
+
+    fn spec(&self) -> SignalSpec {
+        self.memory.spec()
+    }
+
+    fn frames(&self) -> Samples {
+        self.memory.frames()
+    }
+
+    fn position(&self) -> Frame {
+        self.memory.position()
+    }
+
+    fn seek(&mut self, frame: Frame) -> Result<(), DiskError> {
+        Ok(self.memory.seek(frame)?)
+    }
+
+    fn read(&mut self, _: InterleavedMut<'_, f32>) -> Result<Samples, DiskError> {
+        self.state.is_reading.store(true, Ordering::SeqCst);
+        wait_until(|| self.state.may_fail.load(Ordering::SeqCst));
+        Err(DiskError::Gone)
+    }
+}
+
+/// An error of a clip that a patch has replaced is not told as one of the new clip, which has the
+/// same key.
+#[test]
+fn a_late_error_of_a_replaced_clip_is_not_told() {
+    let good = TestFile::new();
+    let (mut playing, good_sound) = Playing::with_sound(&good);
+    playing.wait_until_ready();
+    let state = Arc::new(LateState::default());
+    let shared = Arc::clone(&state);
+    let audio = ramp();
+    let late = playing
+        .session
+        .stream(move || {
+            Ok::<_, DiskError>(LateSource {
+                memory: MemorySource::new(audio.clone()),
+                state: Arc::clone(&shared),
+            })
+        })
+        .unwrap();
+    let mut events = playing.session.events();
+    while events.try_next().is_some() {}
+    playing
+        .session
+        .patch(song(ClipConfig::new(late, Beat::ZERO)))
+        .unwrap();
+    wait_until(|| {
+        playing.render();
+        state.is_reading.load(Ordering::SeqCst)
+    });
+    playing
+        .session
+        .patch(song(ClipConfig::new(good_sound, Beat::ZERO)))
+        .unwrap();
+    state.may_fail.store(true, Ordering::SeqCst);
+    // The thread lets go of the source after it has told of the error.
+    wait_until(|| {
+        playing.render();
+        state.is_dropped.load(Ordering::SeqCst)
+    });
+    let told = events.try_next();
+    assert!(told.is_none(), "{told:?}");
 }

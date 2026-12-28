@@ -747,9 +747,13 @@ impl<Id> SessionState<Id> {
         Id: NodeId,
     {
         let clip = key.and_then(|key| self.nodes.lock().find_clip(key));
-        match clip {
-            Some((clip, _)) => self.send_clip_failed(clip, error),
-            None => drop_error(error),
+        // The error may be of the node that had the key before this one, so the clip is asked
+        // what is wrong with it now.
+        drop_error(error);
+        if let Some((clip, controls)) = clip
+            && let Some(fault) = controls.fault()
+        {
+            self.send_clip_failed(clip, fault);
         }
     }
 
