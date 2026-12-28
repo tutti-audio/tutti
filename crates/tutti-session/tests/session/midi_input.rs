@@ -3,6 +3,7 @@
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use tutti_session::MidiConnectionState;
 use tutti_session::tutti_audio_device::TestDevice;
 use tutti_session::tutti_graph::ChannelMap;
 use tutti_session::tutti_midi_connection::InputEvent;
@@ -313,9 +314,20 @@ fn the_connection_lasts_as_long_as_the_node() {
     studio.patch(&ports, MidiInputConfig::default());
     assert_eq!(studio.count_notes(), 1.0);
 
+    // The same keyboard by its identity: the port stays open, and so does the note.
+    let held = studio.controls();
     let port = ports.list().remove(0);
-    studio.patch(&ports, MidiInputConfig::port(port.identity));
+    let by_identity = MidiInputConfig::port(port.identity);
+    studio.patch(&ports, by_identity.clone());
+    assert_eq!(held.config(), by_identity);
+    assert_eq!(studio.count_notes(), 1.0);
+    // Another one: the keyboard is closed, and its note let go.
+    let other = MidiInputConfig::port(crate::midi_support::port(2).identity);
+    let patch = one_keyboard(&ports, other);
+    studio.session.patch(patch).unwrap();
+    wait_until(|| keyboard.inputs().is_empty());
     assert_eq!(studio.count_notes(), 0.0);
+    studio.patch(&ports, by_identity);
     wait_until(|| keyboard.inputs().len() == 1);
     keyboard.play(press(60));
     assert_eq!(studio.count_notes(), 1.0);
@@ -364,7 +376,10 @@ fn a_keyboard_that_another_program_uses_is_reported() {
         &ports_not_opened()[..],
         [(refused, Error::ResourceBusy)] if *refused == port(1)
     ));
-    assert!(studio.controls().error().is_none());
+    assert!(!matches!(
+        studio.controls().state(),
+        Some(MidiConnectionState::Ended(_))
+    ));
     keyboard.0.lock().busy = None;
     wait_until(|| studio.controls().open_ports().len() == 2);
     assert!(ports_not_opened().is_empty());

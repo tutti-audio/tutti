@@ -127,6 +127,8 @@ tutti-nodes-oscillator = { workspace = true }
 tutti-nodes-instrument = { workspace = true }
 # A node that follows the transport.
 tutti-nodes-metronome = { workspace = true }
+# `TestSystem`, MIDI ports that the tests control.
+tutti-midi-os = { workspace = true, features = ["test-system"] }
 # `ClockOut`, which sends the transport as MIDI Clock.
 tutti-nodes-midi = { workspace = true }
 # `Offset`, which a control input of a test node needs.

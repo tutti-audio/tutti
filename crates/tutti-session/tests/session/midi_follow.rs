@@ -5,6 +5,7 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
+use tutti_session::MidiConnectionState;
 use tutti_session::tutti_audio_device::TestDevice;
 use tutti_session::tutti_buffers::AudioBuf;
 use tutti_session::tutti_graph::{Frame, SampleRate};
@@ -1191,7 +1192,10 @@ fn a_port_that_cannot_be_opened_is_reported() {
     let device = studio.transport().follow(&studio.ports, config);
     wait_until(|| !device.ports_not_opened().is_empty());
     assert!(device.open_port().is_none());
-    assert!(device.error().is_none());
+    assert!(!matches!(
+        device.state(),
+        Some(MidiConnectionState::Ended(_))
+    ));
     studio.run(5 * TICK, None);
 }
 

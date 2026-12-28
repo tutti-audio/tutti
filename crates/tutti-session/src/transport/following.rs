@@ -112,16 +112,37 @@ impl SessionTransport {
     ///
     /// The port's function calls it, under the lock of the connections. So no connection may be
     /// made, asked or dropped under the lock of the transport.
+    pub(crate) fn tell_followed_with(&self, tell: impl Fn(InputEvent) + Send + Sync + 'static) {
+        // It is set once, as the session is made.
+        let _ = self.tell_followed.set(Box::new(tell));
+    }
+
+    /// Takes what happened on the port that the follower with the number `id` listens to.
     pub(crate) fn follow_input(&self, id: u64, event: InputEvent) {
+        // What the device sends is for the follower alone.
+        let is_told = !matches!(
+            event,
+            InputEvent::Received { .. } | InputEvent::PacketsLost { .. }
+        );
+        let told = is_told.then(|| event.clone());
+        if self.receive_followed(id, event)
+            && let (Some(event), Some(tell)) = (told, self.tell_followed.get())
+        {
+            tell(event);
+        }
+    }
+
+    /// Returns whether that follower is still the one that follows.
+    fn receive_followed(&self, id: u64, event: InputEvent) -> bool {
         let mut state = self.state.lock();
         let Some(follower) = state.follower_with(id) else {
-            return;
+            return false;
         };
-        if !follower.receive(event) {
-            return;
+        if follower.receive(event) {
+            state.update_from_clock();
+            state.step_follower();
         }
-        state.update_from_clock();
-        state.step_follower();
+        true
     }
 
     /// Brings the transport to the device that it follows, if any. Returns whether it follows one.

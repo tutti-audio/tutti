@@ -19,7 +19,17 @@ use std::fmt;
 #[cfg(feature = "export")]
 use std::ops::Range;
 use std::sync::Arc;
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+use std::sync::OnceLock;
 use std::time::Duration;
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+use tutti_midi_connection::InputEvent;
 
 use tutti_audio_device::OutputClock;
 use tutti_graph::{RenderConfig, Samples};
@@ -305,9 +315,21 @@ impl fmt::Debug for TransportControls {
     }
 }
 
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+type TellFollowed = Box<dyn Fn(InputEvent) + Send + Sync>;
+
 /// The transport of a session. Its lock is held only for moments, never while a patch is made.
 pub(crate) struct SessionTransport {
     midi_outputs: MidiOutputs,
+    /// Tells the app what happens to the device that is followed.
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    tell_followed: OnceLock<TellFollowed>,
     state: Mutex<TransportState>,
     source: TransportSource,
 }
@@ -423,6 +445,11 @@ impl SessionTransport {
         let transport = TransportPublisher::new(initial_transport);
         Self {
             midi_outputs: MidiOutputs::default(),
+            #[cfg(all(
+                feature = "midi",
+                not(all(target_arch = "wasm32", target_os = "unknown"))
+            ))]
+            tell_followed: OnceLock::new(),
             source: transport.source(),
             state: Mutex::new(TransportState {
                 transport,

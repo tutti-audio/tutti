@@ -696,7 +696,7 @@ impl<Id> Session<Id> {
     }
 }
 
-impl<Id> SessionState<Id> {
+impl<Id: NodeId> SessionState<Id> {
     pub(crate) fn new(
         graph: Graph<f32>,
         nodes: Nodes<Id>,
@@ -707,9 +707,22 @@ impl<Id> SessionState<Id> {
         let (first_change, _) = Applied::new();
         let config = *graph.config();
         let transport = Arc::new(SessionTransport::new(&config));
+        #[cfg(all(
+            feature = "midi",
+            not(all(target_arch = "wasm32", target_os = "unknown"))
+        ))]
+        {
+            let events = Arc::clone(&output.event_sender);
+            transport.tell_followed_with(move |event| events.send(&Event::FollowedDevice(event)));
+        }
         let node_context = NodeContext {
             config,
             transport: Arc::clone(&transport),
+            #[cfg(all(
+                feature = "midi",
+                not(all(target_arch = "wasm32", target_os = "unknown"))
+            ))]
+            events: Arc::clone(&output.event_sender) as Arc<_>,
         };
         Self {
             node_context,
@@ -727,7 +740,9 @@ impl<Id> SessionState<Id> {
             work_queue,
         }
     }
+}
 
+impl<Id> SessionState<Id> {
     /// Returns the sample rate of the session.
     pub(crate) const fn sample_rate(&self) -> SampleRate {
         self.node_context.config.sample_rate()

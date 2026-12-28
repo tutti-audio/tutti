@@ -145,7 +145,10 @@ impl SessionBuilder {
     }
 
     /// Creates the graph with its outputs, and what renders it.
-    fn build_parts<Id>(&self, mode: RenderMode) -> Result<SessionParts<Id>, GraphBuildError> {
+    fn build_parts<Id: NodeId>(
+        &self,
+        mode: RenderMode,
+    ) -> Result<SessionParts<Id>, GraphBuildError> {
         let graph_parts = Graph::builder()
             .sample_rate(self.sample_rate)
             .max_block(self.max_block)

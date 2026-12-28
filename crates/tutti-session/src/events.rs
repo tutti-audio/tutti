@@ -6,6 +6,11 @@ use std::task::{Context, Poll};
 
 use futures_core::Stream;
 use tutti_audio_device::ConnectionEvent;
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+use tutti_midi_connection::{InputEvent as MidiInputEvent, OutputEvent as MidiOutputEvent};
 use tutti_nodes_clip::tutti_graph_node::WorkError;
 use tutti_rt_lock::Mutex;
 use tutti_rt_panic::catch;
@@ -36,6 +41,48 @@ pub enum Event<Id = u32> {
         /// What happened.
         event: ConnectionEvent,
     },
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    /// What happened to the connection of a [`midi_input`](crate::midi_input). It is never
+    /// [`Received`](MidiInputEvent::Received) or [`PacketsLost`](MidiInputEvent::PacketsLost):
+    /// the node takes those.
+    ///
+    /// [`MidiInputControls::state`](crate::MidiInputControls::state) says where the connection is.
+    /// One to all ports can change that with no event, as when a port that did not work goes away:
+    /// [`Ports::add_change_notifier`](tutti_midi_connection::Ports::add_change_notifier) tells of
+    /// that.
+    #[non_exhaustive]
+    MidiInput {
+        /// The node.
+        id: Id,
+        /// What happened.
+        event: MidiInputEvent,
+    },
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    /// What happened to the connection of a [`midi_output`](crate::midi_output).
+    ///
+    /// [`MidiOutputControls::state`](crate::MidiOutputControls::state) says where the connection is.
+    #[non_exhaustive]
+    MidiOutput {
+        /// The node.
+        id: Id,
+        /// What happened.
+        event: MidiOutputEvent,
+    },
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
+    /// What happened to the connection to the device that is followed. It is never
+    /// [`Received`](MidiInputEvent::Received) or [`PacketsLost`](MidiInputEvent::PacketsLost).
+    ///
+    /// [`FollowedDevice::state`](crate::FollowedDevice::state) says where the connection is.
+    FollowedDevice(MidiInputEvent),
     /// The background work of a node failed, such as reading the file of a
     /// [`clip`](crate::clip()), or a node reported an error while it played.
     ///

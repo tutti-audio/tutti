@@ -286,7 +286,9 @@ pub use tutti_graph;
     not(all(target_arch = "wasm32", target_os = "unknown"))
 ))]
 pub use tutti_midi_connection::{
-    self, InputConfig as MidiInputConfig, OutputConfig as MidiOutputConfig, Ports as MidiPorts,
+    self, ConnectionState as MidiConnectionState, InputConfig as MidiInputConfig,
+    InputEvent as MidiInputEvent, OutputConfig as MidiOutputConfig, OutputEvent as MidiOutputEvent,
+    Ports as MidiPorts,
 };
 pub use tutti_nodes_clip;
 /// What the app sets through these controls stays until a patch gives another value.

@@ -6,14 +6,16 @@ use std::sync::Arc;
 use tutti_midi_connection::tutti_midi_os::tutti_midi_time::Clock;
 use tutti_midi_connection::tutti_midi_os::{Error, OsPortIdentity, Port};
 use tutti_midi_connection::web_time::Instant;
-use tutti_midi_connection::{InputConfig, InputConnection, InputEvent, Ports};
+use tutti_midi_connection::{
+    ConnectionState as MidiState, InputConfig, InputConnection, InputEvent, Ports,
+};
 use tutti_sync_midi::tutti_sync::tutti_timeline::{Command, Transport};
 use tutti_sync_midi::tutti_sync::{
     AppTransport, FollowSettings, Follower, Following, Heard, Intent, Status,
 };
 use tutti_sync_midi::tutti_universal_sysex::mtc::Labels;
 use tutti_sync_midi::{MIDI_CLOCK_FOLLOW, PacketReader, TIME_CODE_FOLLOW};
-use tutti_timeline::tutti_units::{Frame, Samples};
+use tutti_timeline::tutti_units::{Frame, Losses, Samples};
 
 use crate::transport::{SessionTransport, TransportControls};
 
@@ -207,18 +209,20 @@ impl TransportControls {
 /// stays stopped, as it is. If so many commands wait that there is no room for more, they come back
 /// once there is.
 ///
-/// Once the session is closed, the handle has no port, no refused port and no error.
+/// [`Event::FollowedDevice`](crate::Event::FollowedDevice) tells what happens to its connection.
+///
+/// Once the session is closed, the handle has no port, no refused port and no state.
 ///
 /// # Examples
 ///
 /// What a settings window shows about the device:
 ///
 /// ```no_run
-/// use tutti_session::FollowedDevice;
 /// use tutti_session::tutti_sync::Following;
+/// use tutti_session::{FollowedDevice, MidiConnectionState};
 ///
 /// fn show(device: &FollowedDevice) {
-///     if let Some(error) = device.error() {
+///     if let Some(MidiConnectionState::Ended(error)) = device.state() {
 ///         println!("MIDI failed: {error}");
 ///     } else if let Some((port, error)) = device.ports_not_opened().first() {
 ///         println!("{} cannot be opened: {error}", port.name);
@@ -275,14 +279,25 @@ impl FollowedDevice {
         ports.unwrap_or_default()
     }
 
-    /// Returns why the whole MIDI system failed, or `None` while it works.
+    /// Returns where the connection to the device is: `None` if there is none, as in a session
+    /// that follows nothing, or once the session is closed. Why one ended stays to be read.
     ///
-    /// After a failure, open new [`MidiPorts`](crate::MidiPorts) and follow with them.
+    /// After the MIDI system has failed, open new [`MidiPorts`](crate::MidiPorts) and follow with
+    /// them.
     ///
     /// [`FollowedDevice`] has an example.
     #[must_use]
-    pub fn error(&self) -> Option<Error> {
-        self.connection()?.error()
+    pub fn state(&self) -> Option<MidiState> {
+        let state = self.connection.as_ref()?.state();
+        let is_over = self.transport.is_closed() && !matches!(state, MidiState::Ended(_));
+        (!is_over).then_some(state)
+    }
+
+    /// Returns how many messages of the device were lost. It only grows.
+    #[must_use]
+    pub fn losses(&self) -> Losses {
+        let losses = self.connection.as_ref().map(InputConnection::losses);
+        losses.unwrap_or_default()
     }
 
     /// Returns the connection, unless the session is closed and hears nothing from it.
@@ -307,7 +322,7 @@ impl fmt::Debug for FollowedDevice {
         f.debug_struct("FollowedDevice")
             .field("status", &self.status())
             .field("open_port", &self.open_port())
-            .field("error", &self.error())
+            .field("state", &self.state())
             .finish_non_exhaustive()
     }
 }

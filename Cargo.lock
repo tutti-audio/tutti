@@ -3221,6 +3221,7 @@ dependencies = [
  "tutti-export",
  "tutti-graph",
  "tutti-midi-connection",
+ "tutti-midi-os",
  "tutti-nodes-clip",
  "tutti-nodes-control",
  "tutti-nodes-feedback",
