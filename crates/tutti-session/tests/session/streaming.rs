@@ -1,5 +1,7 @@
 //! Clips whose sound is read while it plays.
 
+use std::error::Error;
+use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -488,6 +490,19 @@ fn a_refused_patch_leaves_a_streamed_clip_as_it_is() {
     let refused = session.patch(song(config.with_layout(layout))).unwrap_err();
     assert!(matches!(refused, PatchError::Clip { id: 1, .. }));
     assert_eq!(render(&mut offline, 1_000)[999], ramp_value(2_999));
+}
+
+/// An app with more than one kind of error boxes them, and tells them apart by their type.
+#[test]
+fn opening_a_stream_can_fail_with_a_boxed_error() {
+    let (session, _offline) = offline_session();
+    let open = || -> Result<MemorySource<f32>, Box<dyn Error + Send + Sync>> {
+        Err(Box::new(io::Error::other("the file is gone")))
+    };
+    let Err(StreamError::Open(error)) = session.stream(open) else {
+        panic!("it cannot be opened");
+    };
+    assert!(error.get_ref().is::<io::Error>(), "{error:?}");
 }
 
 #[test]

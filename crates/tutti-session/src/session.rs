@@ -436,7 +436,7 @@ impl<Id> Session<Id> {
     ) -> Result<ClipSound, StreamError>
     where
         S: ClipSource<f32, Error: Send + Sync> + Send + 'static,
-        E: Error + Send + Sync + 'static,
+        E: Into<Box<dyn Error + Send + Sync>> + 'static,
     {
         let sound =
             ClipSound::streamed(open).map_err(|error| StreamError::Open(WorkError::new(error)))?;
