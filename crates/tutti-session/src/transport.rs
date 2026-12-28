@@ -581,8 +581,10 @@ impl SessionTransport {
         }
         state.update_from_clock();
         let (rendered, earliest_frame) = (state.rendered, state.earliest_frame);
+        // A command is due behind the latency of the graph, which nothing reaches by itself.
+        let due = rendered.max(earliest_frame + state.transport.latency());
         drop(state);
-        self.advance(rendered + Samples::new(1), earliest_frame);
+        self.advance(due + Samples::new(1), earliest_frame);
     }
 
     /// Completes `change`, which the renderer has made by now, when what it renders next is heard.

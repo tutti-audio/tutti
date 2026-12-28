@@ -21,7 +21,7 @@ use tutti_session::{
 };
 use tutti_units::{Gain, Losses};
 
-use crate::support::{Level, TestId, level, level_node, numbers, numbers_node};
+use crate::support::{DELAY, Level, TestId, delay_node, level, level_node, numbers, numbers_node};
 
 /// An event of these sessions.
 type Event = tutti_session::Event<TestId>;
@@ -516,6 +516,27 @@ fn commands_go_on_without_a_device_from_the_start() {
     let mut test = TestSession::new(&[]);
     test.poll();
     play_and_pause_many_times(&mut test);
+}
+
+/// A command takes effect behind the latency of the graph, which nothing reaches without a device.
+#[test]
+fn commands_go_on_without_a_device_behind_latency() {
+    for had_device in [false, true] {
+        let speakers = device("speakers");
+        let devices: &[&TestDevice] = if had_device { &[&speakers] } else { &[] };
+        let mut test = TestSession::new(devices);
+        test.session()
+            .patch((delay_node(4_096), wire(DELAY, Speakers)))
+            .unwrap();
+        if had_device {
+            test.start();
+            test.run(SECOND);
+            test.set_devices(&[]);
+            speakers.unplug();
+        }
+        test.poll();
+        play_and_pause_many_times(&mut test);
+    }
 }
 
 #[test]
