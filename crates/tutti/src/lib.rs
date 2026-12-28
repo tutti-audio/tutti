@@ -173,6 +173,16 @@ pub use tutti_timeline as timeline;
 #[doc(inline)]
 pub use tutti_units as units;
 
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+#[doc(inline)]
+pub use tutti_session::{
+    AppTransport, FollowConfig, FollowSource, FollowedDevice, FollowerLosses, MachineControl,
+    MidiConnectionState, MidiInputConfig, MidiInputControls, MidiInputEvent, MidiOutputConfig,
+    MidiOutputControls, MidiOutputEvent, MidiPorts, midi_input, midi_output,
+};
 #[doc(inline)]
 pub use tutti_session::{
     Applied, ClipConfig, ClipControls, ClipPitch, ClipSound, ConnectionConfig, ConnectionEvent,
@@ -183,16 +193,6 @@ pub use tutti_session::{
 #[cfg(feature = "export")]
 #[doc(inline)]
 pub use tutti_session::{ExportConfig, ExportTail};
-#[cfg(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-))]
-#[doc(inline)]
-pub use tutti_session::{
-    FollowConfig, FollowSource, FollowedDevice, MidiConnectionState, MidiInputConfig,
-    MidiInputControls, MidiInputEvent, MidiOutputConfig, MidiOutputControls, MidiOutputEvent,
-    MidiPorts, midi_input, midi_output,
-};
 
 #[cfg(all(doctest, feature = "cpal", feature = "nodes"))]
 #[doc = include_str!("../README.md")]

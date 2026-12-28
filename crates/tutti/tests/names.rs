@@ -14,7 +14,10 @@ use tutti::{ExportConfig, ExportTail};
     not(all(target_arch = "wasm32", target_os = "unknown"))
 ))]
 #[allow(unused_imports)]
-use tutti::{MidiConnectionState, MidiInputEvent, MidiOutputEvent};
+use tutti::{
+    AppTransport, FollowerLosses, MachineControl, MidiConnectionState, MidiInputEvent,
+    MidiOutputEvent,
+};
 
 #[test]
 fn an_input_is_patched_with_the_names_of_the_root() {
