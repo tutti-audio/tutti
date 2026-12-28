@@ -100,8 +100,8 @@ impl NotesControls {
     /// Returns [`TrySendError::Full`] if 256 messages wait already. If the message was to end a
     /// note, send it again, or the note sounds on.
     ///
-    /// Returns [`TrySendError::Disconnected`] if the node is no longer in the session. That is known
-    /// only when the session has rendered since, and until then a message is accepted and not
+    /// Returns [`TrySendError::Disconnected`] if the node is no longer in the session. That is
+    /// known only when the session has rendered since, and until then a message is accepted and not
     /// played.
     ///
     /// # Panics

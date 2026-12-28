@@ -130,8 +130,9 @@ impl<Id: NodeId + Send + Sync> Offline<Id> {
     /// Patch the same description into a session of its own, with the values of the other, and give
     /// its transport the [tempo](crate::TransportControls::tempo) and the
     /// [meter](crate::TransportControls::meter) of the other, as in the example below. An export
-    /// plays no loop, so the loop of the other is not needed. Then the song plays on while it is exported. Build the description from the
-    /// new session if a node follows [its transport](crate::TransportControls::source).
+    /// plays no loop, so the loop of the other is not needed. Then the song plays on while it is
+    /// exported. Build the description from the new session if a node follows [its
+    /// transport](crate::TransportControls::source).
     ///
     /// # Samples that are too loud
     ///
