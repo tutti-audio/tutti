@@ -6,7 +6,7 @@ mod applied;
 mod clip;
 mod closing;
 mod controls;
-#[cfg(feature = "export")]
+#[cfg(all(feature = "export", feature = "wav"))]
 mod export;
 mod feedback;
 #[cfg(all(

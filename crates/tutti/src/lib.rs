@@ -66,8 +66,7 @@ pub use tutti_buffers as buffers;
 pub use tutti_graph as graph;
 /// The nodes that make and change sound or notes, for [`node`].
 ///
-/// Not here yet: instruments from SoundFont and SFZ files, meters, plugins, and reading the signal
-/// back.
+/// Not here yet: meters, plugins, and reading the signal back.
 ///
 /// Some names are used twice. [`dynamics::Key`](crate::nodes::dynamics::Key) is the signal that a
 /// compressor listens to, and [`Key`] is the app's name for a node.

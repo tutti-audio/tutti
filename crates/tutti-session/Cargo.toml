@@ -32,7 +32,7 @@ pipewire = ["cpal", "tutti-cpal/pipewire"]
 pulseaudio = ["cpal", "tutti-cpal/pulseaudio"]
 # `Serialize` and `Deserialize` for the saved values and the configs, and for the types of these
 # crates.
-serde = ["dep:serde", "tutti-audio-device/serde", "tutti-buffers/serde", "tutti-export?/serde", "tutti-midi-connection?/serde", "tutti-param/serde", "tutti-sync-midi?/serde", "tutti-timeline/serde"]
+serde = ["dep:serde", "tutti-audio-device/serde", "tutti-buffers/serde", "tutti-export?/serde", "tutti-midi-connection?/serde", "tutti-nodes-sfz?/serde", "tutti-param/serde", "tutti-sync-midi?/serde", "tutti-timeline/serde"]
 # Instruments from SoundFont files: `Session::load_soundfont`.
 soundfont = ["dep:tutti-nodes-soundfont"]
 # Instruments from SFZ files: `Session::load_sfz`.

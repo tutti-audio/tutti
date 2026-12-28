@@ -58,13 +58,13 @@ fn offline(
     (session, offline)
 }
 
-fn mono_file() -> ExportOptions {
+pub(crate) fn mono_file() -> ExportOptions {
     let mut options = ExportOptions::new(WavOptions::new(WavSampleFormat::F32));
     options.channels(ChannelMap::MONO);
     options
 }
 
-fn beats(start: f64, end: f64) -> ExportConfig {
+pub(crate) fn beats(start: f64, end: f64) -> ExportConfig {
     ExportConfig::new(mono_file(), Beat::new(start)..Beat::new(end))
 }
 
@@ -77,7 +77,7 @@ fn export(
     offline.export(config, Cursor::new(Vec::new())).wait()
 }
 
-fn export_samples(offline: Offline<u32, TestSample>, config: ExportConfig) -> Vec<f32> {
+pub(crate) fn export_samples(offline: Offline<u32, TestSample>, config: ExportConfig) -> Vec<f32> {
     let (mut file, report) = export(offline, config).unwrap();
     file.set_position(0);
     // The file is of 32-bit floats whatever the sample type of the session that wrote it, and an
@@ -113,7 +113,7 @@ fn play(
 }
 
 #[track_caller]
-fn assert_same(exported: &[f32], played: &[f32]) {
+pub(crate) fn assert_same(exported: &[f32], played: &[f32]) {
     assert_eq!(exported.len(), played.len());
     let first_other = exported
         .iter()

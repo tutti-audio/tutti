@@ -489,7 +489,11 @@ impl<Id, F: SessionSample> Session<Id, F> {
     /// [`tutti_nodes_soundfont`](crate::tutti_nodes_soundfont) makes one. The task goes on only
     /// while it is kept.
     ///
-    /// In a web page the file is read between the other work of the page.
+    /// In a web page the loading runs between the other work of the page, a step at a time. The
+    /// file is read in one step and the presets are built in one, so the page stands still for each
+    /// of them, the longer the larger the file is.
+    ///
+    /// [`Task::progress`] stays 0 until the instrument is loaded.
     ///
     /// # Errors
     ///
@@ -528,6 +532,8 @@ impl<Id, F: SessionSample> Session<Id, F> {
     /// be read. The result is shared by every node that plays it, as `SfzNode` of
     /// [`tutti_nodes_sfz`](crate::tutti_nodes_sfz) does. The task goes on only while it is kept.
     ///
+    /// [`Task::progress`] stays 0 until the instrument is loaded.
+    ///
     /// # Errors
     ///
     /// The task ends with [`LoadError::Read`] if no instrument can be made of the files, with
@@ -543,7 +549,8 @@ impl<Id, F: SessionSample> Session<Id, F> {
     /// use tutti_session::Session;
     /// use tutti_session::tutti_nodes_sfz::LoadSfz;
     ///
-    /// let path = std::env::temp_dir().join("tutti-session-load-sfz.sfz");
+    /// let name = format!("tutti-session-load-sfz-{}.sfz", std::process::id());
+    /// let path = std::env::temp_dir().join(name);
     /// std::fs::write(&path, "<region> sample=*sine")?;
     ///
     /// let (session, _offline) = Session::builder().offline::<u32>()?;

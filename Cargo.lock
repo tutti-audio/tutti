@@ -2633,6 +2633,7 @@ name = "tutti-mpe"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=8f26b3b421dcec379a303d579e7eec64d3f5e5ed#8f26b3b421dcec379a303d579e7eec64d3f5e5ed"
 dependencies = [
+ "serde",
  "thiserror 2.0.24",
  "tutti-midi1",
  "tutti-ump",
@@ -3020,6 +3021,7 @@ dependencies = [
  "atomic_float",
  "atomic_refcell",
  "bytemuck",
+ "serde",
  "thiserror 2.0.24",
  "tutti-buffers",
  "tutti-dsp-interpolation",
@@ -3347,6 +3349,7 @@ name = "tutti-sfz-file"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-sfz?rev=de14f7316a8cfe46bf69adf9cdc94c2b23a8c70a#de14f7316a8cfe46bf69adf9cdc94c2b23a8c70a"
 dependencies = [
+ "serde",
  "thiserror 2.0.24",
  "tutti-midi1",
  "tutti-units",

@@ -11,7 +11,7 @@ mod clip;
 mod closing;
 #[path = "session/controls.rs"]
 mod controls;
-#[cfg(feature = "export")]
+#[cfg(all(feature = "export", feature = "wav"))]
 #[path = "session/export.rs"]
 mod export;
 #[path = "session/feedback.rs"]

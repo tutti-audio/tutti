@@ -117,6 +117,56 @@ mod soundfont {
         assert_plays(session.load_soundfont(loader).wait().unwrap());
     }
 
+    #[cfg(all(feature = "export", feature = "wav"))]
+    #[test]
+    fn a_midi_clip_on_an_instrument_is_exported_as_it_is_played() {
+        use crate::export::{assert_same, beats, export_samples};
+        use tutti_session::tutti_nodes_midi::tutti_midi_file::clip::Timeline;
+        use tutti_session::tutti_timeline::At;
+        use tutti_session::{ClipTimeline, MidiClipConfig, MidiClipControls, midi_clip};
+        use tutti_units::Beat;
+
+        const MELODY: Key<MidiClipControls> = Key::new(3);
+
+        let (loader, _offline) = offline_session();
+        let task = loader.load_soundfont(BankLoader::new(square_wave_file()));
+        let bank = task.wait().unwrap();
+        let key = NoteNumber::new(69).unwrap();
+        let message = |voice| Ump::from(Message::midi2(MidiChannel::MIN, voice));
+        let mut timeline = Timeline::default();
+        timeline.packets = vec![
+            (
+                Beat::new(0.5),
+                message(ChannelVoice::note_on(key, Velocity::MAX)),
+            ),
+            (
+                Beat::new(1.5),
+                message(ChannelVoice::note_off(key, Velocity::MAX)),
+            ),
+        ];
+        let notes = ClipTimeline::try_from(&timeline).unwrap();
+        let song = || {
+            let (session, offline) = offline_session();
+            let clip = midi_clip(MELODY, MidiClipConfig::new(notes.clone(), Beat::ZERO));
+            let piano = node(PIANO, Uncompared(bank.clone()), |bank| {
+                soundfont_instrument(VoiceConfig::default(), bank.0.clone())
+            });
+            let patch = (clip, piano, wire(MELODY, PIANO), wire(PIANO, Speakers));
+            session.patch(patch).unwrap();
+            (session, offline)
+        };
+
+        let (session, mut offline) = song();
+        session.transport().play(At::NextBlock).unwrap();
+        let mut played = Vec::new();
+        offline.render(Samples::new(48_000), |block| {
+            played.extend(to_f32(block.plane(0)));
+        });
+        assert!(played.iter().any(|&value| value != 0.0));
+        let (_session, offline) = song();
+        assert_same(&export_samples(offline, beats(0.0, 2.0)), &played);
+    }
+
     #[test]
     fn what_is_no_soundfont_ends_the_task_with_an_error() {
         let (session, _offline) = offline_session();
@@ -142,8 +192,13 @@ mod soundfont {
 #[cfg(feature = "sfz")]
 mod sfz {
     use std::io;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc::{Receiver, Sender, channel};
 
     use super::*;
+    use crate::load::wait_until;
+    use tutti_rt_lock::Mutex;
     use tutti_session::tutti_nodes_sfz::tutti_sfz::SampleSource;
     use tutti_session::tutti_nodes_sfz::tutti_sfz_file::{self, Limits, NoIncludes, Text};
     use tutti_session::tutti_nodes_sfz::{LoadSfz, SfzConfig, SfzControls, SfzNode};
@@ -170,6 +225,82 @@ mod sfz {
         let text = text.as_bytes();
         let sfz = tutti_sfz_file::parse(text, &mut NoIncludes, &Limits::default()).unwrap();
         LoadSfz::new(sfz, NoRecordings { is_broken })
+    }
+
+    /// Recordings that are held back: each is counted and told of when it is opened, and is found
+    /// to be missing once the test lets the source go on.
+    struct HeldRecordings {
+        opened: Arc<AtomicUsize>,
+        is_opened: Sender<()>,
+        go_on: Mutex<Receiver<()>>,
+    }
+
+    impl SampleSource for HeldRecordings {
+        type Reader<'a> = io::Empty;
+        type Error = io::Error;
+
+        fn open(&self, _: &Text) -> Result<io::Empty, io::Error> {
+            self.opened.fetch_add(1, Ordering::SeqCst);
+            let _ = self.is_opened.send(());
+            // The test drops the sender, and no call waits any more.
+            let _ = self.go_on.lock().recv();
+            Err(io::ErrorKind::NotFound.into())
+        }
+    }
+
+    /// A load of 100 recordings that waits at the first one.
+    struct HeldLoad {
+        loader: LoadSfz<TestSample, HeldRecordings>,
+        /// How many were opened. The loader holds the other handle of it.
+        opened: Arc<AtomicUsize>,
+        is_opened: Receiver<()>,
+        go_on: Sender<()>,
+    }
+
+    fn held_load() -> HeldLoad {
+        let text: String = (0..100)
+            .map(|key| format!("<region> sample={key}.wav key={key} "))
+            .collect();
+        let parsed = tutti_sfz_file::parse(text.as_bytes(), &mut NoIncludes, &Limits::default());
+        let opened = Arc::default();
+        let (is_opened_sender, is_opened) = channel();
+        let (go_on, waits_for) = channel();
+        let source = HeldRecordings {
+            opened: Arc::clone(&opened),
+            is_opened: is_opened_sender,
+            go_on: Mutex::new(waits_for),
+        };
+        HeldLoad {
+            loader: LoadSfz::new(parsed.unwrap(), source),
+            opened,
+            is_opened,
+            go_on,
+        }
+    }
+
+    #[test]
+    fn a_dropped_load_stops_reading_and_frees_its_source() {
+        let (session, _offline) = offline_session();
+        let held = held_load();
+        let task = session.load_sfz(held.loader);
+        held.is_opened.recv().unwrap();
+        drop(task);
+        drop(held.go_on);
+        wait_until(|| Arc::strong_count(&held.opened) == 1);
+        assert_eq!(held.opened.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_load_ends_when_the_session_closes() {
+        let (session, offline) = offline_session();
+        let held = held_load();
+        let task = session.load_sfz(held.loader);
+        held.is_opened.recv().unwrap();
+        drop(offline);
+        drop(held.go_on);
+        assert!(matches!(task.wait(), Err(LoadError::Closed)));
+        wait_until(|| Arc::strong_count(&held.opened) == 1);
+        assert_eq!(held.opened.load(Ordering::SeqCst), 1);
     }
 
     #[test]

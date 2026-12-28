@@ -6,7 +6,7 @@ use crate::support::{TestId, session, to_f32};
 use tutti_session::tutti_graph::Samples;
 use tutti_session::tutti_nodes_midi::tutti_midi_file::clip::Timeline;
 use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
-use tutti_session::tutti_timeline::{At, StopMode};
+use tutti_session::tutti_timeline::{At, LoopRegion, StopMode};
 use tutti_session::tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
 use tutti_session::tutti_ump::midi2::{ChannelVoice, Velocity};
 use tutti_session::tutti_ump::{Message, Ump};
@@ -22,15 +22,25 @@ const COUNTER: Key<NoControls, TestId> = Key::new(TestId::Other(21));
 /// The frames of a beat at 120 beats a minute.
 const BEAT: usize = 24_000;
 
-/// One key, down from content beat 0 to content beat `beats`.
-fn one_note(beats: f64) -> ClipTimeline {
-    let key = NoteNumber::new(60).unwrap();
+/// Each of `notes` is a key, down from one content beat to another. They are in order, and none
+/// begins before the one ahead of it ends.
+fn content(notes: &[(u8, f64, f64)]) -> ClipTimeline {
     let message = |voice| Ump::from(Message::midi2(MidiChannel::MIN, voice));
     let mut timeline = Timeline::default();
-    let on = message(ChannelVoice::note_on(key, Velocity::MAX));
-    let off = message(ChannelVoice::note_off(key, Velocity::MAX));
-    timeline.packets = vec![(Beat::ZERO, on), (Beat::new(beats), off)];
+    for &(number, from, to) in notes {
+        let key = NoteNumber::new(number).unwrap();
+        let on = message(ChannelVoice::note_on(key, Velocity::MAX));
+        let off = message(ChannelVoice::note_off(key, Velocity::MAX));
+        timeline
+            .packets
+            .extend([(Beat::new(from), on), (Beat::new(to), off)]);
+    }
     ClipTimeline::try_from(&timeline).unwrap()
+}
+
+/// One key, down from content beat 0 to content beat `beats`.
+fn one_note(beats: f64) -> ClipTimeline {
+    content(&[(60, 0.0, beats)])
 }
 
 fn at(beat: f64) -> MidiClipConfig {
@@ -101,6 +111,50 @@ fn a_stop_ends_the_note_that_is_down() {
         .stop(StopMode::Pause, At::NextBlock)
         .unwrap();
     assert_down(&notes_down(&mut offline, 1_000), 0..0);
+}
+
+#[test]
+fn a_seek_into_a_note_ends_it_and_does_not_start_it_again() {
+    let (session, mut offline) = playing(MidiClipConfig::new(one_note(2.0), Beat::ZERO));
+    assert_down(&notes_down(&mut offline, 1_000), 0..1_000);
+    let transport = session.transport();
+    transport.seek(Beat::new(0.5), At::NextBlock).unwrap();
+    assert_down(&notes_down(&mut offline, 2 * BEAT), 0..0);
+}
+
+#[test]
+fn a_loop_ends_the_note_that_is_down_where_it_wraps() {
+    let (session, mut offline) = session();
+    let region = LoopRegion::new(Beat::new(1.0), Beat::new(1.5));
+    session.transport().set_loop(region, At::NextBlock).unwrap();
+    session
+        .patch(song(MidiClipConfig::new(one_note(2.0), Beat::ZERO)))
+        .unwrap();
+    session.transport().play(At::NextBlock).unwrap();
+    // Beat 1 is in the middle of the note, which the loop does not start again.
+    let heard = notes_down(&mut offline, 3 * BEAT);
+    assert_down(&heard, 0..BEAT + BEAT / 2);
+}
+
+#[test]
+fn a_change_of_the_notes_or_of_their_place_ends_the_note_that_is_down() {
+    let first = MidiClipConfig::new(one_note(2.0), Beat::ZERO);
+    // Moved one beat on, so that its note is still to come.
+    let moved = MidiClipConfig::new(one_note(2.0), Beat::new(1.0));
+    let (session, mut offline) = playing(first.clone());
+    assert_down(&notes_down(&mut offline, 1_000), 0..1_000);
+    session.patch(song(moved)).unwrap();
+    let heard = notes_down(&mut offline, 4 * BEAT);
+    assert_down(&heard, BEAT - 1_000..3 * BEAT - 1_000);
+
+    // One note more, and the one that is down as it was: it stays silent.
+    let more = content(&[(60, 0.0, 2.0), (62, 3.0, 4.0)]);
+    let (session, mut offline) = playing(first);
+    assert_down(&notes_down(&mut offline, 1_000), 0..1_000);
+    let longer = MidiClipConfig::new(more, Beat::ZERO);
+    session.patch(song(longer)).unwrap();
+    let heard = notes_down(&mut offline, 5 * BEAT);
+    assert_down(&heard, 3 * BEAT - 1_000..4 * BEAT - 1_000);
 }
 
 #[test]

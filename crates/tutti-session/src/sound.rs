@@ -46,7 +46,7 @@ pub enum StreamError {
 #[non_exhaustive]
 pub enum LoadError {
     /// The source could not be read to its end, or is not a file of the kind that is loaded.
-    #[error("the sound could not be read")]
+    #[error("the sound or instrument could not be read")]
     Read(#[source] Box<dyn Error + Send + Sync>),
     /// The source ended before the length that it said.
     #[error("the sound ended too early")]

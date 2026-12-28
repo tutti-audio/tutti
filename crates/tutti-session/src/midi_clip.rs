@@ -23,6 +23,9 @@ use crate::sample::SessionSample;
 ///
 /// Notes that are sounding end when the transport stops or seeks, when the clip is changed to have
 /// other notes or to have them elsewhere in the song, and when the node or its wire is taken out.
+/// A note that began before the song got there, by a seek or such a change, is not started, also
+/// one that the change left as it was: it is heard from its next start on. See
+/// [`ClipPlayer`](crate::tutti_nodes_midi::tutti_midi_effects::ClipPlayer#jumping).
 ///
 /// # MIDI files
 ///
@@ -34,8 +37,8 @@ use crate::sample::SessionSample;
 /// # Errors
 ///
 /// The patch is refused with [`PatchError::MidiClip`](crate::PatchError::MidiClip) if the clip is
-/// new or changed and its `config` has a start that is not a number, or a length that is not above
-/// zero.
+/// new or changed and its `config` has a start or a `content_start` that is not a finite beat, or a
+/// length that is not above zero and finite.
 ///
 /// # Examples
 ///
