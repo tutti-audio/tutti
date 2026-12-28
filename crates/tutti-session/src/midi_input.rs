@@ -111,7 +111,7 @@ struct MidiInputSettings<Id> {
     config: InputConfig,
     ports: Ports,
     /// What closes the connection with the node. The settings of a node that is kept share it.
-    node: Mutex<Option<Arc<CloseWithNode>>>,
+    node: Mutex<Option<Arc<ConnectionCloser>>>,
 }
 
 impl<Id> PartialEq for MidiInputSettings<Id> {
@@ -120,9 +120,9 @@ impl<Id> PartialEq for MidiInputSettings<Id> {
     }
 }
 
-struct CloseWithNode(NodeConnection<InputConnection>);
+struct ConnectionCloser(NodeConnection<InputConnection>);
 
-impl Drop for CloseWithNode {
+impl Drop for ConnectionCloser {
     fn drop(&mut self) {
         drop(self.0.remove());
     }
@@ -173,7 +173,7 @@ fn plan_node<Id: NodeId>(
     if is_offline {
         return Ok(PlannedNode::New(built));
     }
-    *settings.node.lock() = Some(Arc::new(CloseWithNode(connection.clone())));
+    *settings.node.lock() = Some(Arc::new(ConnectionCloser(connection.clone())));
     let (ports, config) = (settings.ports.clone(), settings.config.clone());
     let (id, events) = (settings.id.clone(), event_sender::<Id>(context));
     Ok(PlannedNode::New(built.when_accepted(move || {

@@ -342,9 +342,9 @@ struct OpenInput {
     /// What the connection was last told.
     config: ConnectionConfig,
     /// What the devices before the open one had no room for. A device counts from zero.
-    dropped_before: u64,
+    earlier_dropped_frames: u64,
     /// The same of the open one, as it was last read.
-    dropped: u64,
+    open_dropped_frames: u64,
     has_ended: bool,
 }
 
@@ -395,8 +395,8 @@ impl<Id: NodeId> InputConnections<Id> {
                 controls,
                 connection,
                 config,
-                dropped_before: 0,
-                dropped: 0,
+                earlier_dropped_frames: 0,
+                open_dropped_frames: 0,
                 has_ended: false,
             };
             self.connections.insert(id, open);
@@ -440,8 +440,10 @@ impl OpenInput {
         drop(parts);
         while let Some(event) = self.connection.next_event() {
             if matches!(event, ConnectionEvent::Opened(_)) {
-                self.dropped_before = self.dropped_before.saturating_add(self.dropped);
-                self.dropped = 0;
+                self.earlier_dropped_frames = self
+                    .earlier_dropped_frames
+                    .saturating_add(self.open_dropped_frames);
+                self.open_dropped_frames = 0;
             }
             self.controls.0.lock().state = Some(self.connection.state());
             let id = id.clone();
@@ -450,11 +452,13 @@ impl OpenInput {
         // Some states come without an event, and the counts have none.
         let status = self.connection.clock().status();
         if let Some(status) = status {
-            self.dropped = status.dropped_frames;
+            self.open_dropped_frames = status.dropped_frames;
         }
         let mut parts = self.controls.0.lock();
         parts.state = Some(self.connection.state());
-        parts.dropped_frames = self.dropped_before.saturating_add(self.dropped);
+        parts.dropped_frames = self
+            .earlier_dropped_frames
+            .saturating_add(self.open_dropped_frames);
         drop(parts);
         next_poll
     }

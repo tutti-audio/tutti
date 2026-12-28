@@ -107,17 +107,20 @@ impl SessionTransport {
         state.unfollow();
     }
 
+    /// Sets what tells the app of what happens to the device that is followed.
+    pub(crate) fn set_followed_notifier(
+        &self,
+        notify: impl Fn(InputEvent) + Send + Sync + 'static,
+    ) {
+        // It is set once, as the session is made.
+        let _ = self.followed_notifier.set(Box::new(notify));
+    }
+
     /// Takes what happened on the port of the following with the number `id`, and steps at once,
     /// so that a start is not late.
     ///
     /// The port's function calls it, under the lock of the connections. So no connection may be
     /// made, asked or dropped under the lock of the transport.
-    pub(crate) fn tell_followed_with(&self, tell: impl Fn(InputEvent) + Send + Sync + 'static) {
-        // It is set once, as the session is made.
-        let _ = self.tell_followed.set(Box::new(tell));
-    }
-
-    /// Takes what happened on the port that the follower with the number `id` listens to.
     pub(crate) fn follow_input(&self, id: u64, event: InputEvent) {
         // What the device sends is for the follower alone.
         let is_told = !matches!(
@@ -126,9 +129,9 @@ impl SessionTransport {
         );
         let told = is_told.then(|| event.clone());
         if self.receive_followed(id, event)
-            && let (Some(event), Some(tell)) = (told, self.tell_followed.get())
+            && let (Some(event), Some(notify)) = (told, self.followed_notifier.get())
         {
-            tell(event);
+            notify(event);
         }
     }
 

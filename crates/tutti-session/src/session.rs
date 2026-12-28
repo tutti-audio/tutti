@@ -715,7 +715,8 @@ impl<Id: NodeId> SessionState<Id> {
         ))]
         {
             let events = Arc::clone(&output.event_sender);
-            transport.tell_followed_with(move |event| events.send(&Event::FollowedDevice(event)));
+            transport
+                .set_followed_notifier(move |event| events.send(&Event::FollowedDevice(event)));
         }
         let node_context = NodeContext {
             config,

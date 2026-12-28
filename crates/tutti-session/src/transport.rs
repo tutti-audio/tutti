@@ -319,7 +319,7 @@ impl fmt::Debug for TransportControls {
     feature = "midi",
     not(all(target_arch = "wasm32", target_os = "unknown"))
 ))]
-type TellFollowed = Box<dyn Fn(InputEvent) + Send + Sync>;
+type FollowedNotifier = Box<dyn Fn(InputEvent) + Send + Sync>;
 
 /// The transport of a session. Its lock is held only for moments, never while a patch is made.
 pub(crate) struct SessionTransport {
@@ -329,7 +329,7 @@ pub(crate) struct SessionTransport {
         feature = "midi",
         not(all(target_arch = "wasm32", target_os = "unknown"))
     ))]
-    tell_followed: OnceLock<TellFollowed>,
+    followed_notifier: OnceLock<FollowedNotifier>,
     state: Mutex<TransportState>,
     source: TransportSource,
 }
@@ -449,7 +449,7 @@ impl SessionTransport {
                 feature = "midi",
                 not(all(target_arch = "wasm32", target_os = "unknown"))
             ))]
-            tell_followed: OnceLock::new(),
+            followed_notifier: OnceLock::new(),
             source: transport.source(),
             state: Mutex::new(TransportState {
                 transport,
