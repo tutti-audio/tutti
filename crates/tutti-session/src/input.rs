@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use tutti_audio_device::web_time::Instant;
 use tutti_audio_device::{
-    ConnectionConfig, ConnectionEvent, ConnectionState, DeviceId, InputClock, InputConnection,
-    InputDevice, ListedDevice,
+    ConnectionConfig, ConnectionState, DeviceId, InputClock, InputConnection, InputDevice,
+    ListedDevice,
 };
 #[cfg(not(feature = "cpal"))]
 use tutti_audio_device::{DeviceError, InputCallback, Reporter, Stream, StreamConfig};
@@ -349,10 +349,6 @@ struct OpenInput {
     connection: InputConnection<f32>,
     /// What the connection was last told.
     config: ConnectionConfig,
-    /// What the devices before the open one had no room for. A device counts from zero.
-    earlier_dropped_frames: u64,
-    /// The same of the open one, as it was last read.
-    open_dropped_frames: u64,
     has_ended: bool,
 }
 
@@ -408,8 +404,6 @@ impl<Id: NodeId> InputConnections<Id> {
                 controls,
                 connection,
                 config,
-                earlier_dropped_frames: 0,
-                open_dropped_frames: 0,
                 has_ended: false,
             };
             self.connections.insert(id, open);
@@ -452,26 +446,15 @@ impl OpenInput {
         }
         drop(parts);
         while let Some(event) = self.connection.next_event() {
-            if matches!(event, ConnectionEvent::Opened(_)) {
-                self.earlier_dropped_frames = self
-                    .earlier_dropped_frames
-                    .saturating_add(self.open_dropped_frames);
-                self.open_dropped_frames = 0;
-            }
             self.controls.0.lock().state = Some(self.connection.state());
             let id = id.clone();
             event_sender.send(&Event::Input { id, event });
         }
         // Some states come without an event, and the counts have none.
-        let status = self.connection.clock().status();
-        if let Some(status) = status {
-            self.open_dropped_frames = status.dropped_frames;
-        }
+        let dropped_frames = self.connection.losses().get() as u64;
         let mut parts = self.controls.0.lock();
         parts.state = Some(self.connection.state());
-        parts.dropped_frames = self
-            .earlier_dropped_frames
-            .saturating_add(self.open_dropped_frames);
+        parts.dropped_frames = dropped_frames;
         drop(parts);
         next_poll
     }
