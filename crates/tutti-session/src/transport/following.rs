@@ -107,15 +107,6 @@ impl SessionTransport {
         state.unfollow();
     }
 
-    /// Sets what tells the app of what happens to the device that is followed.
-    pub(crate) fn set_followed_notifier(
-        &self,
-        notify: impl Fn(InputEvent) + Send + Sync + 'static,
-    ) {
-        // It is set once, as the session is made.
-        let _ = self.followed_notifier.set(Box::new(notify));
-    }
-
     /// Takes what happened on the port of the following with the number `id`, and steps at once,
     /// so that a start is not late.
     ///
@@ -128,24 +119,19 @@ impl SessionTransport {
             InputEvent::Received { .. } | InputEvent::PacketsLost { .. }
         );
         let told = is_told.then(|| event.clone());
-        if self.receive_followed(id, event)
-            && let (Some(event), Some(notify)) = (told, self.followed_notifier.get())
         {
+            let mut state = self.state.lock();
+            let Some(follower) = state.follower_with(id) else {
+                return;
+            };
+            if follower.receive(event) {
+                state.update_from_clock();
+                state.step_follower();
+            }
+        }
+        if let (Some(event), Some(notify)) = (told, self.midi.followed_notifier.get()) {
             notify(event);
         }
-    }
-
-    /// Returns whether that follower is still the one that follows.
-    fn receive_followed(&self, id: u64, event: InputEvent) -> bool {
-        let mut state = self.state.lock();
-        let Some(follower) = state.follower_with(id) else {
-            return false;
-        };
-        if follower.receive(event) {
-            state.update_from_clock();
-            state.step_follower();
-        }
-        true
     }
 
     /// Brings the transport to the device that it follows, if any. Returns whether it follows one.

@@ -16,9 +16,9 @@ use tutti_timeline::tutti_units::{Beat, Db, Seconds};
 use tutti_timeline::{At, BeatRangeTracker, Command, CommandError, Pass, PassEnd, StopMode};
 
 use crate::applied::Applied;
-use crate::events::{Event, Events};
 use crate::key::NodeId;
 use crate::offline::Offline;
+use crate::session::NodeFailure;
 use crate::task::{Task, TaskReporter};
 use crate::worker::{Job, Worker};
 
@@ -116,7 +116,10 @@ pub enum ExportError<Id: fmt::Debug> {
     Interrupted,
     /// The background work of a node failed, such as reading the file of a clip, or a node
     /// reported an error. It is what [`Event::NodeFailed`](crate::Event::NodeFailed) tells.
-    #[error("a node failed")]
+    #[error("{} failed", .id.as_ref().map_or_else(
+        || "a node of the session".to_owned(),
+        |id| format!("the node {id:?}"),
+    ))]
     Node {
         /// The node, or `None` if it is none of the app's.
         id: Option<Id>,
@@ -312,9 +315,9 @@ impl<Id: NodeId, W: Write + Seek> Export<Id, W> {
             is_finished = running.render_block();
         }
         // Also after an error, so that a clip that failed in the same block is told of.
-        running.offline.finish_blocks();
+        let failure = running.offline.finish_blocks();
         let is_finished = is_finished?;
-        running.check_nodes()?;
+        running.check_nodes(failure)?;
         if is_finished {
             return Ok(Step::Done(running.file.exporter.finish()?));
         }
@@ -326,8 +329,6 @@ impl<Id: NodeId, W: Write + Seek> Export<Id, W> {
 
 struct RunningExport<Id, W> {
     offline: Offline<Id>,
-    /// What the session tells while it is exported.
-    failures: Events<Event<Id>>,
     beats: Range<Beat>,
     tracker: BeatRangeTracker,
     stage: Stage,
@@ -387,14 +388,8 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
         let seek = seek?;
         let sample_rate = offline.renderer.config().sample_rate();
         let spec = SignalSpec::new(offline.speakers, sample_rate);
-        let failures = offline
-            .session_state
-            .output
-            .event_sender
-            .subscribe_from_now();
         Ok(Self {
             offline,
-            failures,
             beats,
             tracker,
             stage: Stage::Seeking(seek),
@@ -409,7 +404,10 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
     /// last one.
     fn render_block(&mut self) -> Result<bool, ExportError<Id>> {
         let max_block = self.offline.renderer.config().max_block().samples();
-        let frames = self.offline.start_block(max_block);
+        let (frames, failure) = self.offline.start_block(max_block);
+        if let Some((id, error)) = failure {
+            return Err(ExportError::Node { id, error });
+        }
         let song = self.find_song(frames)?;
         let file = &mut self.file;
         let mut written = Ok(());
@@ -490,11 +488,9 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
     }
 
     /// Returns an error if a node has failed.
-    fn check_nodes(&mut self) -> Result<(), ExportError<Id>> {
-        while let Some(event) = self.failures.try_next() {
-            if let Event::NodeFailed { id, error } = event {
-                return Err(ExportError::Node { id, error });
-            }
+    fn check_nodes(&self, failure: Option<NodeFailure<Id>>) -> Result<(), ExportError<Id>> {
+        if let Some((id, error)) = failure {
+            return Err(ExportError::Node { id, error });
         }
         // A clip can have failed before the export began.
         for (id, controls) in self.offline.session_state.clips() {

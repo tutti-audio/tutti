@@ -15,7 +15,7 @@ use crate::events::Event;
 use crate::input::{InputConnections, InputDevices};
 use crate::key::NodeId;
 use crate::output::OutputDevices;
-use crate::session::SessionState;
+use crate::session::{SessionState, drop_error};
 use crate::transport::SentNotesGuard;
 
 /// How long a call of [`Driver::poll`] does the work of the nodes where there is no thread for it.
@@ -212,7 +212,8 @@ impl<Id: NodeId> Driver<Id> {
             .poll(self.session_state.inputs(), now, event_sender);
         let next_poll = next_input_poll.map_or(next_poll, |next| next.min(next_poll));
         let next_poll = if self.must_serve_node_work {
-            let idle = self.session_state.serve_node_work(NODE_WORK_TIME);
+            let (idle, failure) = self.session_state.serve_node_work(NODE_WORK_TIME);
+            drop_error(failure);
             next_poll.min(now + idle)
         } else {
             next_poll

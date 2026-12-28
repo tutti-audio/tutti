@@ -7,7 +7,7 @@ use std::thread;
 use tutti_graph::WorkQueue;
 
 use crate::key::NodeId;
-use crate::session::SessionState;
+use crate::session::{SessionState, drop_error};
 
 /// How many threads serve a session. With one, a file that is slow to read would hold up the
 /// others.
@@ -28,7 +28,7 @@ pub(crate) fn start<Id: NodeId>(work_queue: &WorkQueue, session: &Arc<SessionSta
 fn serve_work_queue<Id: NodeId>(work_queue: &WorkQueue, session: &Weak<SessionState<Id>>) {
     work_queue.run(|failure| {
         if let Some(session) = session.upgrade() {
-            session.report_failure(failure);
+            drop_error(session.report_failure(failure));
         }
     });
 }

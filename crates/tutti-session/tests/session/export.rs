@@ -459,11 +459,10 @@ fn an_export_fails_when_any_node_does() {
     let flag = Arc::new(AtomicBool::new(false));
     let (session, offline) = offline((reports_node(REPORTS, &flag), wire(REPORTS, Speakers)));
     let result = export(offline, beats(0.0, 1.0));
-    assert!(
-        matches!(result, Err(ExportError::Node { id: Some(9), .. })),
-        "{:?}",
-        result.map(|_| ())
-    );
+    let Err(error @ ExportError::Node { id: Some(9), .. }) = result else {
+        panic!("{:?}", result.map(|_| ()));
+    };
+    assert_eq!(error.to_string(), "the node 9 failed");
     // The first list is still the app's, with what happened on it.
     assert!(matches!(
         session.events().try_next(),

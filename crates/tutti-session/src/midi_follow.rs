@@ -40,9 +40,14 @@ use crate::transport::{SessionTransport, TransportControls};
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct FollowConfig {
-    /// The port that the device sends on, by its [identity](SavedPort::identity): no other port of
-    /// its name takes its place.
+    /// The port that the device sends on.
     pub port: SavedPort,
+    /// Whether a port of the saved name takes the place of the saved one while no port has its
+    /// [identity](SavedPort::identity), as
+    /// [`MidiInputConfig::accepts_same_name`](crate::MidiInputConfig::accepts_same_name) says. It
+    /// is `false` unless it is set.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub accepts_same_name: bool,
     /// What the device sends.
     pub source: FollowSource,
     /// The delay of the input, and what a silent device means.
@@ -58,6 +63,7 @@ impl FollowConfig {
     pub fn midi_clock(port: impl Into<SavedPort>) -> Self {
         Self {
             port: port.into(),
+            accepts_same_name: false,
             source: FollowSource::MidiClock,
             settings: MIDI_CLOCK_FOLLOW,
         }
@@ -84,6 +90,7 @@ impl FollowConfig {
     pub fn time_code(port: impl Into<SavedPort>, start: Labels) -> Self {
         Self {
             port: port.into(),
+            accepts_same_name: false,
             source: FollowSource::TimeCode { start },
             settings: TIME_CODE_FOLLOW,
         }
@@ -193,8 +200,9 @@ impl TransportControls {
         let id = transport.start_following(follower);
         let connection = id.map(|id| {
             let receiver = Arc::clone(&transport);
-            let config = InputConfig::port(config.port);
-            ports.connect_input(config, move |event| receiver.follow_input(id, event))
+            let mut input = InputConfig::port(config.port);
+            input.accepts_same_name = config.accepts_same_name;
+            ports.connect_input(input, move |event| receiver.follow_input(id, event))
         });
         FollowedDevice {
             transport,

@@ -6,11 +6,6 @@ use std::task::{Context, Poll};
 
 use futures_core::Stream;
 use tutti_audio_device::ConnectionEvent;
-#[cfg(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-))]
-use tutti_midi_connection::{InputEvent as MidiInputEvent, OutputEvent as MidiOutputEvent};
 use tutti_nodes_clip::tutti_graph_node::WorkError;
 use tutti_rt_lock::Mutex;
 use tutti_rt_panic::catch;
@@ -46,7 +41,7 @@ pub enum Event<Id = u32> {
         not(all(target_arch = "wasm32", target_os = "unknown"))
     ))]
     /// What happened to the connection of a [`midi_input`](crate::midi_input). It is never
-    /// [`Received`](MidiInputEvent::Received) or [`PacketsLost`](MidiInputEvent::PacketsLost):
+    /// [`Received`](crate::MidiInputEvent::Received) or [`PacketsLost`](crate::MidiInputEvent::PacketsLost):
     /// the node takes those.
     ///
     /// [`MidiInputControls::state`](crate::MidiInputControls::state) says where the connection is.
@@ -58,7 +53,7 @@ pub enum Event<Id = u32> {
         /// The node.
         id: Id,
         /// What happened.
-        event: MidiInputEvent,
+        event: crate::MidiInputEvent,
     },
     #[cfg(all(
         feature = "midi",
@@ -72,17 +67,17 @@ pub enum Event<Id = u32> {
         /// The node.
         id: Id,
         /// What happened.
-        event: MidiOutputEvent,
+        event: crate::MidiOutputEvent,
     },
     #[cfg(all(
         feature = "midi",
         not(all(target_arch = "wasm32", target_os = "unknown"))
     ))]
     /// What happened to the connection to the device that is followed. It is never
-    /// [`Received`](MidiInputEvent::Received) or [`PacketsLost`](MidiInputEvent::PacketsLost).
+    /// [`Received`](crate::MidiInputEvent::Received) or [`PacketsLost`](crate::MidiInputEvent::PacketsLost).
     ///
     /// [`FollowedDevice::state`](crate::FollowedDevice::state) says where the connection is.
-    FollowedDevice(MidiInputEvent),
+    FollowedDevice(crate::MidiInputEvent),
     /// The background work of a node failed, such as reading the file of a
     /// [`clip`](crate::clip()), or a node reported an error while it played.
     ///
@@ -259,17 +254,6 @@ impl<E> EventSender<E> {
         if let Some(first) = queues.first.take() {
             return Events(first);
         }
-        let queue = Arc::new(Waitable::new(EventQueueState::new(queues.open.is_none())));
-        if let Some(open_queues) = &mut queues.open {
-            open_queues.push(Arc::downgrade(&queue));
-        }
-        Events(queue)
-    }
-
-    /// Returns a list of its own that starts empty, and leaves the first one to the app.
-    #[cfg(feature = "export")]
-    pub(crate) fn subscribe_from_now(&self) -> Events<E> {
-        let mut queues = self.0.lock();
         let queue = Arc::new(Waitable::new(EventQueueState::new(queues.open.is_none())));
         if let Some(open_queues) = &mut queues.open {
             open_queues.push(Arc::downgrade(&queue));

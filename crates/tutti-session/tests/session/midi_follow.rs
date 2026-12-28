@@ -1408,11 +1408,13 @@ fn what_to_follow_is_saved_in_this_form() {
     clock.settings.freewheel = Freewheel::Unlimited;
     let time_code_saved = concat!(
         r#"{"port":{"identity":{"Other":"keyboard 1"},"name":"Keyboard"},"#,
+        r#""accepts_same_name":false,"#,
         r#""source":{"TimeCode":{"start":{"hours":1,"minutes":2,"seconds":3,"frames":4}}},"#,
         r#""settings":{"offset":0.0,"freewheel":{"For":0.25}}}"#,
     );
     let clock_saved = concat!(
-        r#"{"port":{"identity":{"Other":"keyboard 2"},"name":"Keyboard"},"source":"MidiClock","#,
+        r#"{"port":{"identity":{"Other":"keyboard 2"},"name":"Keyboard"},"#,
+        r#""accepts_same_name":false,"source":"MidiClock","#,
         r#""settings":{"offset":0.0,"freewheel":"Unlimited"}}"#,
     );
     for (config, saved) in [(time_code, time_code_saved), (clock, clock_saved)] {

@@ -69,12 +69,6 @@ impl From<ClipError> for PlanError {
 pub(crate) struct NodeContext {
     pub(crate) config: RenderConfig,
     pub(crate) transport: Arc<SessionTransport>,
-    /// The `EventSender<Event<Id>>` of the session, for a node that tells the app itself.
-    #[cfg(all(
-        feature = "midi",
-        not(all(target_arch = "wasm32", target_os = "unknown"))
-    ))]
-    pub(crate) events: Arc<dyn Any + Send + Sync>,
 }
 
 /// The node that runs under the id of a node in a patch.

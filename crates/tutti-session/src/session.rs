@@ -698,6 +698,15 @@ impl<Id> Session<Id> {
     }
 }
 
+/// The node, if it is one of the patch, and what failed.
+pub(crate) type NodeFailure<Id> = (Option<Id>, WorkError);
+
+/// Drops an error that may be the last of its kind: that runs code of the app, which must not end
+/// the thread that runs this.
+pub(crate) fn drop_error<T>(error: T) {
+    let _ = catch(|| drop(error));
+}
+
 impl<Id: NodeId> SessionState<Id> {
     pub(crate) fn new(
         graph: Graph<f32>,
@@ -709,23 +718,10 @@ impl<Id: NodeId> SessionState<Id> {
         let (first_change, _) = Applied::new();
         let config = *graph.config();
         let transport = Arc::new(SessionTransport::new(&config));
-        #[cfg(all(
-            feature = "midi",
-            not(all(target_arch = "wasm32", target_os = "unknown"))
-        ))]
-        {
-            let events = Arc::clone(&output.event_sender);
-            transport
-                .set_followed_notifier(move |event| events.send(&Event::FollowedDevice(event)));
-        }
+        transport.set_event_sender(&output.event_sender);
         let node_context = NodeContext {
             config,
             transport: Arc::clone(&transport),
-            #[cfg(all(
-                feature = "midi",
-                not(all(target_arch = "wasm32", target_os = "unknown"))
-            ))]
-            events: Arc::clone(&output.event_sender) as Arc<_>,
         };
         Self {
             node_context,
@@ -778,23 +774,33 @@ impl<Id> SessionState<Id> {
     }
 
     /// Does the due work of the nodes on this thread, where no thread of the session does it: in a
-    /// web page, and offline. Returns how long nothing is due, which is zero if `budget` ran out.
-    pub(crate) fn serve_node_work(&self, budget: Duration) -> Duration
+    /// web page, and offline. Returns how long nothing is due, which is zero if `budget` ran out,
+    /// and the first failure that it told the app of.
+    pub(crate) fn serve_node_work(&self, budget: Duration) -> (Duration, Option<NodeFailure<Id>>)
     where
         Id: NodeId,
     {
-        self.work_queue
-            .run_for(budget, |failure| self.report_failure(failure))
+        let mut first_failure = None;
+        let idle = self.work_queue.run_for(budget, |failure| {
+            let told = self.report_failure(failure);
+            if first_failure.is_none() {
+                first_failure = told;
+            } else {
+                drop_error(told);
+            }
+        });
+        (idle, first_failure)
     }
 
-    /// Tells the app that the work of a node failed, or that it reported an error.
-    pub(crate) fn report_failure(&self, failure: WorkFailure)
+    /// Tells the app that the work of a node failed, or that it reported an error. Returns what it
+    /// told, which is nothing for a node that is gone.
+    pub(crate) fn report_failure(&self, failure: WorkFailure) -> Option<NodeFailure<Id>>
     where
         Id: NodeId,
     {
         let key = failure.key();
         let is_node_removed = || failure.is_node_removed();
-        self.tell_failure(key, failure.error().clone(), is_node_removed);
+        self.tell_failure(key, failure.error().clone(), is_node_removed)
     }
 
     /// Tells the app of an error of the node with the number `key`, unless it is gone.
@@ -804,7 +810,8 @@ impl<Id> SessionState<Id> {
         key: Option<NodeKey>,
         error: WorkError,
         is_node_removed: impl FnOnce() -> bool,
-    ) where
+    ) -> Option<NodeFailure<Id>>
+    where
         Id: NodeId,
     {
         let id = match key {
@@ -813,20 +820,16 @@ impl<Id> SessionState<Id> {
                 // Nothing is told of a node that is gone: by now its number may be that of the
                 // node that took its place.
                 if is_node_removed() {
-                    return;
+                    return None;
                 }
-                let Some(id) = nodes.find_id(key) else {
-                    return;
-                };
-                Some(id)
+                Some(nodes.find_id(key)?)
             }
             _ => None,
         };
+        let failure = (id.clone(), error.clone());
         let event = Event::NodeFailed { id, error };
         self.output.event_sender.send(&event);
-        // The last of the error can be dropped here: code of the app, which must not end the
-        // thread that runs this.
-        let _ = catch(|| drop(event));
+        Some(failure)
     }
 
     pub(crate) fn shared_transport(&self) -> Arc<SessionTransport> {

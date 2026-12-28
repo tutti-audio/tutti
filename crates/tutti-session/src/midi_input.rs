@@ -5,7 +5,7 @@ use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use tutti_audio_device::InputTiming;
-use tutti_graph::{Frame, RenderMode};
+use tutti_graph::Frame;
 use tutti_midi_connection::tutti_midi_os::{Error, Port, PortId};
 use tutti_midi_connection::web_time::Instant;
 use tutti_midi_connection::{
@@ -17,9 +17,8 @@ use tutti_rt_lock::Mutex;
 use tutti_timeline::tutti_units::Losses;
 use tutti_ump::Ump;
 
-use crate::events::Event;
 use crate::key::{Key, NodeId};
-use crate::midi_connection::{NodeConnection, event_sender};
+use crate::midi_connection::{MidiSettings, NodeConnection, Opening, TellEvent};
 use crate::midi_output::may_end_a_note;
 use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, RunningNode};
 use crate::transport::SessionTransport;
@@ -97,120 +96,58 @@ pub fn midi_input<Id: NodeId>(
     ports: &Ports,
     config: InputConfig,
 ) -> Patch<Id> {
-    let settings = MidiInputSettings {
-        id: key.id().clone(),
-        config,
-        ports: ports.clone(),
-        node: Mutex::new(None),
-    };
-    Patch::with_node(key.id().clone(), settings, plan_node)
+    MidiSettings::<Id, InputConnection>::patch(key, ports, config, plan_node)
 }
 
-struct MidiInputSettings<Id> {
-    id: Id,
-    config: InputConfig,
-    ports: Ports,
-    /// What closes the connection with the node. The settings of a node that is kept share it.
-    node: Mutex<Option<Arc<ConnectionCloser>>>,
-}
-
-impl<Id> PartialEq for MidiInputSettings<Id> {
-    fn eq(&self, other: &Self) -> bool {
-        (&self.config, &self.ports) == (&other.config, &other.ports)
-    }
-}
-
-struct ConnectionCloser(NodeConnection<InputConnection>);
-
-impl Drop for ConnectionCloser {
-    fn drop(&mut self) {
-        drop(self.0.remove());
-    }
-}
-
-/// Keeps the running node for another config on the same ports, which only its connection has to
-/// know.
 fn plan_node<Id: NodeId>(
-    settings: &MidiInputSettings<Id>,
+    settings: &MidiSettings<Id, InputConnection>,
     running: Option<RunningNode<'_>>,
     context: &NodeContext,
 ) -> Result<PlannedNode, PlanError> {
-    let running =
-        running.and_then(RunningNode::downcast::<MidiInputSettings<Id>, MidiInputControls>);
-    if let Some((old, controls)) = running
-        && old.ports == settings.ports
-        // A connection that ended takes no other config.
-        && !matches!(controls.state(), Some(MidiState::Ended(_)))
-    {
-        settings.node.lock().clone_from(&old.node.lock());
-        let (controls, config) = (controls.clone(), settings.config.clone());
-        return Ok(PlannedNode::Kept(Box::new(move || {
-            controls.set_config(config);
-            true
-        })));
-    }
-    let (inlet, writers) = EventInlet::with_writers(WRITERS, CAPACITY);
-    let receiver = Arc::new(Mutex::new(MessageReceiver {
-        writers,
-        transport: Arc::clone(&context.transport),
-        timing: context.transport.input_timing(),
-        ports: Vec::new(),
-        lost: Losses::default(),
-    }));
-    let is_offline = context.config.mode() == RenderMode::Offline;
-    let connection = if is_offline {
-        NodeConnection::none()
-    } else {
-        NodeConnection::new()
-    };
-    let controls = MidiInputControls {
-        connection: connection.clone(),
-        config: Arc::new(Mutex::new(settings.config.clone())),
-        receiver: Arc::clone(&receiver),
-        transport: Arc::clone(&context.transport),
-    };
-    let built = BuiltNode::new(inlet, controls);
-    if is_offline {
-        return Ok(PlannedNode::New(built));
-    }
-    *settings.node.lock() = Some(Arc::new(ConnectionCloser(connection.clone())));
-    let (ports, config) = (settings.ports.clone(), settings.config.clone());
-    let (id, events) = (settings.id.clone(), event_sender::<Id>(context));
-    Ok(PlannedNode::New(built.when_accepted(move || {
-        // Held until the connection is there, so that who reads an event finds it.
-        let connecting = Arc::new(Mutex::new(()));
-        let held = connecting.lock();
-        let gate = Arc::clone(&connecting);
-        let new_connection = ports.connect_input(config, move |event| {
-            // What the devices send is for the node alone.
-            let is_told = !matches!(
-                event,
-                InputEvent::Received { .. } | InputEvent::PacketsLost { .. }
-            );
-            let told = is_told.then(|| event.clone());
-            receiver.lock().receive(event);
-            if let Some(event) = told {
-                drop(gate.lock());
-                let id = id.clone();
-                events.send(&Event::MidiInput { id, event });
-            }
+    let make = |connection: NodeConnection<InputConnection>, is_offline: bool| {
+        let (inlet, writers) = EventInlet::with_writers(WRITERS, CAPACITY);
+        let receiver = Arc::new(Mutex::new(MessageReceiver {
+            writers,
+            transport: Arc::clone(&context.transport),
+            timing: context.transport.input_timing(),
+            ports: Vec::new(),
+            lost: Losses::default(),
+        }));
+        let controls = MidiInputControls {
+            connection: connection.clone(),
+            receiver: Arc::clone(&receiver),
+        };
+        let (ports, config) = (settings.ports.clone(), settings.config.clone());
+        let opening = (!is_offline).then(|| Opening {
+            open: Box::new(move |tell: TellEvent<InputEvent>| {
+                let new_connection = ports.connect_input(config, move |event| {
+                    // What the devices send is for the node alone.
+                    let is_told = !matches!(
+                        event,
+                        InputEvent::Received { .. } | InputEvent::PacketsLost { .. }
+                    );
+                    let told = is_told.then(|| event.clone());
+                    receiver.lock().receive(event);
+                    if let Some(event) = told {
+                        tell(event);
+                    }
+                });
+                let new_connection = Arc::new(new_connection);
+                connection.set(&new_connection);
+                new_connection
+            }),
+            last: None,
         });
-        let new_connection = Arc::new(new_connection);
-        connection.set(&new_connection);
-        // Before the connection can be dropped, as it is if the node is gone already: that
-        // waits for the function, which may wait for this.
-        drop(held);
-    })))
+        (BuiltNode::new(inlet, controls), opening)
+    };
+    Ok(settings.plan_node::<MidiInputControls>(running, context, make))
 }
 
 /// The controls of a [`midi_input`]. It has no parameters, and says how the devices are.
 #[derive(Clone)]
 pub struct MidiInputControls {
     connection: NodeConnection<InputConnection>,
-    /// What the last patch said.
-    config: Arc<Mutex<InputConfig>>,
     receiver: Arc<Mutex<MessageReceiver>>,
-    transport: Arc<SessionTransport>,
 }
 
 impl MidiInputControls {
@@ -222,21 +159,13 @@ impl MidiInputControls {
     /// node with them.
     #[must_use]
     pub fn state(&self) -> Option<MidiState> {
-        self.connection
-            .state(&self.transport, InputConnection::state)
+        self.connection.state(None)
     }
 
     /// Returns which devices the node listens to, as the last patch said.
     #[must_use]
     pub fn config(&self) -> InputConfig {
-        self.config.lock().clone()
-    }
-
-    fn set_config(&self, config: InputConfig) {
-        self.config.lock().clone_from(&config);
-        if let Some(connection) = self.connection.get() {
-            connection.set_config(config);
-        }
+        self.connection.config()
     }
 
     /// Returns the ports that the node listens to now.
@@ -253,11 +182,7 @@ impl MidiInputControls {
     /// They are tried again.
     #[must_use]
     pub fn ports_not_opened(&self) -> Vec<(Port, Error)> {
-        let ports = self
-            .connection
-            .get()
-            .map(|connection| connection.ports_not_opened());
-        ports.unwrap_or_default()
+        self.connection.ports_not_opened()
     }
 
     /// Returns how many messages were lost, because too many came or the session had no sound card,
@@ -269,6 +194,12 @@ impl MidiInputControls {
         let receiver = self.receiver.lock();
         let writers = receiver.writers.iter().map(EventInletWriter::losses);
         writers.fold(receiver.lost, |sum, losses| sum + losses)
+    }
+}
+
+impl AsRef<NodeConnection<InputConnection>> for MidiInputControls {
+    fn as_ref(&self) -> &NodeConnection<InputConnection> {
+        &self.connection
     }
 }
 

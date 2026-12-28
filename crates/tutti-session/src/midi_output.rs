@@ -7,10 +7,11 @@ use std::task::{Context, Wake, Waker};
 use std::thread;
 
 use tutti_audio_device::OutputTiming;
-use tutti_graph::RenderMode;
 use tutti_midi_connection::tutti_midi_os::{Error, Port};
 use tutti_midi_connection::web_time::Instant;
-use tutti_midi_connection::{ConnectionState as MidiState, OutputConfig, OutputConnection, Ports};
+use tutti_midi_connection::{
+    ConnectionState as MidiState, OutputConfig, OutputConnection, OutputEvent, Ports,
+};
 use tutti_nodes_tap::{EventTap, EventTapReader, Pull};
 use tutti_param::{Controls, ParamList};
 use tutti_rt_lock::Mutex;
@@ -22,11 +23,9 @@ use tutti_ump::midi1::system::{Message as System, RealTime};
 use tutti_ump::midi2::ChannelVoice as Midi2;
 use tutti_ump::{Message, Ump};
 
-use crate::events::Event;
 use crate::key::{Key, NodeId};
-use crate::midi_connection::{NodeConnection, event_sender};
+use crate::midi_connection::{MidiSettings, NodeConnection, Opening, TellEvent};
 use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, RunningNode};
-use crate::transport::SessionTransport;
 
 /// The pedals that keep a note sounding after its Note Off: the damper, the sostenuto and Hold 2.
 const PEDALS: [ControllerNumber; 3] = [
@@ -114,130 +113,67 @@ pub fn midi_output<Id: NodeId>(
     ports: &Ports,
     config: OutputConfig,
 ) -> Patch<Id> {
-    let settings = MidiOutputSettings {
-        id: key.id().clone(),
-        config,
-        ports: ports.clone(),
-        sending: Mutex::new(None),
-    };
-    Patch::with_node(key.id().clone(), settings, plan_node)
+    MidiSettings::<Id, OutputConnection>::patch(key, ports, config, plan_node)
 }
 
-struct MidiOutputSettings<Id> {
-    id: Id,
-    config: OutputConfig,
-    ports: Ports,
-    /// What sends for the node. The settings of a node that is kept share it.
-    sending: Mutex<Option<Arc<Sending>>>,
-}
-
-/// Sends what the node gets. It ends with the node.
-struct Sending {
-    sender: Arc<Mutex<MessageSender>>,
-    connection: NodeConnection<OutputConnection>,
-    /// Dropping them ends the thread.
-    _notifiers: Notifiers,
-}
-
-impl<Id> PartialEq for MidiOutputSettings<Id> {
-    fn eq(&self, other: &Self) -> bool {
-        (&self.config, &self.ports) == (&other.config, &other.ports)
-    }
-}
-
-impl Drop for Sending {
-    /// The node is gone: sends what has arrived, and closes the connection.
-    fn drop(&mut self) {
-        let mut sender = self.sender.lock();
-        sender.send_waiting();
-        let connections = [self.connection.remove(), sender.disconnect()];
-        drop(sender);
-        // The drop of the last one ends the notes that are down, and waits for a function that
-        // runs, so it comes after the lock.
-        drop(connections);
-    }
-}
-
-/// Keeps the running node for another config on the same ports, which only its connection has to
-/// know.
 fn plan_node<Id: NodeId>(
-    settings: &MidiOutputSettings<Id>,
+    settings: &MidiSettings<Id, OutputConnection>,
     running: Option<RunningNode<'_>>,
     context: &NodeContext,
 ) -> Result<PlannedNode, PlanError> {
-    let running =
-        running.and_then(RunningNode::downcast::<MidiOutputSettings<Id>, MidiOutputControls>);
-    if let Some((old, controls)) = running
-        && old.ports == settings.ports
-        // A connection that ended takes no other config.
-        && !matches!(controls.state(), Some(MidiState::Ended(_)))
-    {
-        settings.sending.lock().clone_from(&old.sending.lock());
-        let (controls, config) = (controls.clone(), settings.config.clone());
-        return Ok(PlannedNode::Kept(Box::new(move || {
-            controls.set_config(config);
-            true
-        })));
-    }
-    let (tap, reader) = EventTap::<f32>::new(CAPACITY);
-    let config = Arc::new(Mutex::new(settings.config.clone()));
-    if context.config.mode() == RenderMode::Offline {
-        let controls = MidiOutputControls {
-            connection: NodeConnection::none(),
-            config,
-            sender: None,
-            transport: Arc::clone(&context.transport),
-        };
-        return Ok(PlannedNode::New(BuiltNode::new(tap, controls)));
-    }
-    let connection = NodeConnection::new();
-    let sender = Arc::new(Mutex::new(MessageSender {
-        reader,
-        connection: None,
-        timing: context.transport.output_timing(),
-        lost: Losses::default(),
-        known_reader_losses: Losses::default(),
-        thread_error: None,
-    }));
-    let controls = MidiOutputControls {
-        connection: connection.clone(),
-        config,
-        sender: Some(Arc::clone(&sender)),
-        transport: Arc::clone(&context.transport),
-    };
-    let (notifiers, tick) = Notifiers::new();
-    let (notifier, listener) = notifiers.notifier();
-    *settings.sending.lock() = Some(Arc::new(Sending {
-        sender: Arc::clone(&sender),
-        connection: connection.clone(),
-        _notifiers: notifiers,
-    }));
-    let (ports, config) = (settings.ports.clone(), settings.config.clone());
-    let transport = Arc::clone(&context.transport);
-    let (id, events) = (settings.id.clone(), event_sender::<Id>(context));
-    let built = BuiltNode::new(tap.with_notifier(notifier), controls);
-    Ok(PlannedNode::New(built.when_accepted(move || {
-        // Held until the connection is there, so that who reads an event finds it.
-        let connecting = Arc::new(Mutex::new(()));
-        let held = connecting.lock();
-        let gate = Arc::clone(&connecting);
-        // The connection ends by itself what was down when its device comes back.
-        let new_connection = ports.connect_output(config, move |event| {
-            drop(gate.lock());
-            let id = id.clone();
-            events.send(&Event::MidiOutput { id, event });
-        });
-        let new_connection = Arc::new(new_connection);
-        {
-            let mut sender = sender.lock();
-            if connection.set(&new_connection) {
-                sender.connection = Some(Arc::clone(&new_connection));
-            }
+    let make = |connection: NodeConnection<OutputConnection>, is_offline: bool| {
+        let (tap, reader) = EventTap::<f32>::new(CAPACITY);
+        if is_offline {
+            let controls = MidiOutputControls {
+                connection,
+                sender: None,
+            };
+            return (BuiltNode::new(tap, controls), None);
         }
-        drop(held);
-        transport.midi_outputs().add(&sender);
-        start_thread(tick, listener, &sender);
-    })))
+        let sender = Arc::new(Mutex::new(MessageSender {
+            reader,
+            connection: None,
+            timing: context.transport.output_timing(),
+            lost: Losses::default(),
+            known_reader_losses: Losses::default(),
+            thread_error: None,
+        }));
+        let controls = MidiOutputControls {
+            connection: connection.clone(),
+            sender: Some(Arc::clone(&sender)),
+        };
+        let (notifiers, tick) = Notifiers::new();
+        let (notifier, listener) = notifiers.notifier();
+        let (ports, config) = (settings.ports.clone(), settings.config.clone());
+        let transport = Arc::clone(&context.transport);
+        let last_sender = Arc::clone(&sender);
+        let opening = Opening {
+            // The connection ends by itself what was down when its device comes back.
+            open: Box::new(move |tell: TellEvent<OutputEvent>| {
+                let new_connection = Arc::new(ports.connect_output(config, tell));
+                {
+                    let mut sender = sender.lock();
+                    if connection.set(&new_connection) {
+                        sender.connection = Some(Arc::clone(&new_connection));
+                    }
+                }
+                transport.midi_outputs().add(&sender);
+                start_thread(tick, listener, &sender);
+                new_connection
+            }),
+            // Sends what has arrived.
+            last: Some(Box::new(move || {
+                // Dropping them ends the thread.
+                let _notifiers = notifiers;
+                let mut sender = last_sender.lock();
+                sender.send_waiting();
+                sender.disconnect()
+            })),
+        };
+        let built = BuiltNode::new(tap.with_notifier(notifier), controls);
+        (built, Some(opening))
+    };
+    Ok(settings.plan_node::<MidiOutputControls>(running, context, make))
 }
 
 fn start_thread(tick: Option<Tick>, listener: Listener, sender: &Arc<Mutex<MessageSender>>) {
@@ -281,11 +217,8 @@ impl Wake for SendingTask {
 #[derive(Clone)]
 pub struct MidiOutputControls {
     connection: NodeConnection<OutputConnection>,
-    /// What the last patch said.
-    config: Arc<Mutex<OutputConfig>>,
     /// Empty in an offline session.
     sender: Option<Arc<Mutex<MessageSender>>>,
-    transport: Arc<SessionTransport>,
 }
 
 impl MidiOutputControls {
@@ -301,22 +234,13 @@ impl MidiOutputControls {
             .sender
             .as_ref()
             .and_then(|sender| sender.lock().thread_error.clone());
-        self.connection.state(&self.transport, |connection| {
-            thread_error.map_or_else(|| connection.state(), MidiState::Ended)
-        })
+        self.connection.state(thread_error)
     }
 
     /// Returns which device the node sends to, as the last patch said.
     #[must_use]
     pub fn config(&self) -> OutputConfig {
-        self.config.lock().clone()
-    }
-
-    fn set_config(&self, config: OutputConfig) {
-        self.config.lock().clone_from(&config);
-        if let Some(connection) = self.connection.get() {
-            connection.set_config(config);
-        }
+        self.connection.config()
     }
 
     /// Returns the port that the node sends to, or `None` while it is not there.
@@ -330,11 +254,7 @@ impl MidiOutputControls {
     /// There is more than one only for equal devices. They are tried again.
     #[must_use]
     pub fn ports_not_opened(&self) -> Vec<(Port, Error)> {
-        let ports = self
-            .connection
-            .get()
-            .map(|connection| connection.ports_not_opened());
-        ports.unwrap_or_default()
+        self.connection.ports_not_opened()
     }
 
     /// Returns how many messages were not sent, because too many came or the device was not there.
@@ -349,6 +269,12 @@ impl MidiOutputControls {
         let connection = sender.connection.as_ref();
         let unsent = connection.map_or(Losses::default(), |connection| connection.losses());
         sender.reader.losses() + sender.lost + unsent
+    }
+}
+
+impl AsRef<NodeConnection<OutputConnection>> for MidiOutputControls {
+    fn as_ref(&self) -> &NodeConnection<OutputConnection> {
+        &self.connection
     }
 }
 

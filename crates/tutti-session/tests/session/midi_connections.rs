@@ -238,3 +238,22 @@ fn a_followed_device_says_what_happens_to_it() {
     drop(studio.driver);
     assert!(device.state().is_none(), "the session is closed");
 }
+
+/// The saved port has another identity now.
+#[test]
+fn a_followed_device_is_found_by_its_name_if_asked() {
+    let mut studio = Studio::new();
+    studio.system.plug_in("Clock", PortDirection::Input);
+    let moved = SavedPort::new(OsPortIdentity::Other("elsewhere".to_owned()), "Clock");
+    let mut config = FollowConfig::midi_clock(moved);
+    let device = studio
+        .session
+        .transport()
+        .follow(&studio.ports, config.clone());
+    studio.event(|event| matches!(event, Event::FollowedDevice(MidiInputEvent::Missing)));
+    drop(device);
+    config.accepts_same_name = true;
+    let device = studio.session.transport().follow(&studio.ports, config);
+    studio.event(|event| matches!(event, Event::FollowedDevice(MidiInputEvent::Opened(_))));
+    assert!(matches!(device.state(), Some(MidiConnectionState::Running)));
+}
