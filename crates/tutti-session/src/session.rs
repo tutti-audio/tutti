@@ -659,11 +659,6 @@ impl<Id: NodeId> SessionState<Id> {
     }
 }
 
-/// Drops an error of a source of the app, whose drop may panic.
-pub(crate) fn drop_error(error: WorkError) {
-    let _ = catch(|| drop(error));
-}
-
 #[cfg(test)]
 impl<Id> Session<Id> {
     /// Returns how many nodes the graph has, with those that the session adds itself.
@@ -746,14 +741,9 @@ impl<Id> SessionState<Id> {
     where
         Id: NodeId,
     {
-        let clip = key.and_then(|key| self.nodes.lock().find_clip(key));
-        // The error may be of the node that had the key before this one, so the clip is asked
-        // what is wrong with it now.
-        drop_error(error);
-        if let Some((clip, controls)) = clip
-            && let Some(fault) = controls.fault()
-        {
-            self.send_clip_failed(clip, fault);
+        let clip = key.and_then(|key| self.nodes.lock().find_failed_clip(key, &error));
+        if let Some(clip) = clip {
+            self.send_clip_failed(clip, error);
         }
     }
 
@@ -917,3 +907,93 @@ const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<Session<u32>>();
 };
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::ptr;
+
+    use tutti_buffers::{AudioBuf, BufferError, InterleavedMut, SignalSpec};
+    use tutti_graph::{Frame, SampleRate, Samples};
+    use tutti_nodes_clip::{ClipConfig, ClipSound};
+    use tutti_nodes_stream::{ClipSource, MemorySource};
+    use tutti_timeline::At;
+    use tutti_units::Beat;
+
+    use super::*;
+    use crate::clip::clip;
+    use crate::key::Key;
+    use crate::node_key::find_node_key;
+    use crate::patch::{Speakers, wire};
+
+    /// A source that cannot be read.
+    struct Unreadable(MemorySource<f32>);
+
+    impl ClipSource<f32> for Unreadable {
+        type Error = io::Error;
+
+        fn spec(&self) -> SignalSpec {
+            self.0.spec()
+        }
+
+        fn frames(&self) -> Samples {
+            self.0.frames()
+        }
+
+        fn position(&self) -> Frame {
+            self.0.position()
+        }
+
+        fn seek(&mut self, frame: Frame) -> Result<(), io::Error> {
+            self.0.seek(frame).map_err(io::Error::other)
+        }
+
+        fn read(&mut self, _: InterleavedMut<'_, f32>) -> Result<Samples, io::Error> {
+            Err(io::Error::other("the disk is gone"))
+        }
+    }
+
+    fn audio() -> MemorySource<f32> {
+        MemorySource::new(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5; 48_000]))
+    }
+
+    /// The graph reports nothing of a removed node, but a report that is under way when a patch
+    /// removes it goes on, and finds another clip under its key.
+    #[test]
+    fn an_error_is_told_of_its_clip_and_not_of_the_one_that_took_its_place() {
+        const CLIP: Key<ClipControls> = Key::new(1);
+        let (session, mut offline) = Session::builder().offline().unwrap();
+        let song = |sound: ClipSound| {
+            let config = ClipConfig::new(sound, Beat::ZERO);
+            (clip(CLIP, config), wire(CLIP, Speakers))
+        };
+        let broken = || session.stream(|| Ok::<_, BufferError>(Unreadable(audio())));
+        let good = session.stream(|| Ok::<_, BufferError>(audio()));
+        let key = Some(find_node_key(&1_u32));
+        let mut events = session.events();
+        session.transport().play(At::NextBlock).unwrap();
+
+        session.patch(song(broken().unwrap())).unwrap();
+        offline.render(Samples::new(4_096), |_| ());
+        let first = session.controls(CLIP).unwrap().now().fault().unwrap();
+        session.patch(song(good.unwrap())).unwrap();
+        while events.try_next().is_some() {}
+        session.0.report_failure(key, first);
+        let told = events.try_next();
+        assert!(told.is_none(), "{told:?}");
+
+        // A clip that the app has asked to try again has its error told all the same.
+        session.patch(song(broken().unwrap())).unwrap();
+        offline.render(Samples::new(4_096), |_| ());
+        let controls = session.controls(CLIP).unwrap().now().clone();
+        let second = controls.fault().unwrap();
+        while events.try_next().is_some() {}
+        controls.retry();
+        assert!(controls.fault().is_none());
+        session.0.report_failure(key, second.clone());
+        let Some(Event::ClipFailed { clip: 1, error, .. }) = events.try_next() else {
+            panic!("it was not told");
+        };
+        assert!(ptr::addr_eq(error.get_ref(), second.get_ref()));
+    }
+}

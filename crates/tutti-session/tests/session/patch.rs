@@ -1,8 +1,10 @@
 //! What a patch keeps, builds, removes and wires.
 
+use std::error::Error;
+use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::support::{
     Add, AllPorts, Level, Salted, TestId, add, add_node, level, level_node, render_value, session,
@@ -12,10 +14,12 @@ use tutti_rt_lock::Mutex;
 use tutti_session::NoControls;
 use tutti_session::tutti_buffers::ChannelMap;
 use tutti_session::tutti_graph::{
-    Declaration, Io, Node, NodeKey, PrepareContext, PrepareError, Processor,
+    AudioOutput, Declaration, ErrorReporter, Io, Node, NodeKey, PrepareContext, PrepareError,
+    Processor, Samples,
 };
 use tutti_session::{
-    IntoPatch, Key, Patch, PatchError, Session, Speakers, Uncompared, UnknownNode, node, wire,
+    IntoPatch, Key, Patch, PatchError, Session, Speakers, Uncompared, UnknownNode, WorkError, node,
+    wire,
 };
 use tutti_units::Gain;
 
@@ -438,4 +442,72 @@ fn a_kept_node_has_its_number_when_an_equal_id_hashes_another_way() {
     );
     // And the number that the hash of the kept one now gives is free.
     session.patch((silent(1, 20), silent(2, 20))).unwrap();
+}
+
+/// An error that sets a flag when it is dropped.
+#[derive(Debug)]
+struct FlagOnDrop(Arc<AtomicBool>);
+
+impl fmt::Display for FlagOnDrop {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a test error")
+    }
+}
+
+impl Error for FlagOnDrop {}
+
+impl Drop for FlagOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Reports one error, in the first block it runs in.
+struct Reports(Arc<AtomicBool>);
+
+struct ReportsProcessor {
+    out: AudioOutput,
+    reporter: ErrorReporter,
+    error: Option<WorkError>,
+}
+
+impl Node<f32> for Reports {
+    fn prepare(
+        &mut self,
+        context: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+        let mut declaration = Declaration::new();
+        let out = declaration.audio_output(ChannelMap::MONO);
+        let processor = ReportsProcessor {
+            out,
+            reporter: context.error_reporter(),
+            error: Some(WorkError::new(FlagOnDrop(self.0.clone()))),
+        };
+        Ok((declaration, Box::new(processor)))
+    }
+}
+
+impl Processor<f32> for ReportsProcessor {
+    fn process(&mut self, io: &mut Io<'_, '_, f32>) {
+        if let Some(error) = self.error.take() {
+            self.reporter.report(error);
+        }
+        io.audio_output(self.out).plane_mut(0).fill(0.0);
+    }
+}
+
+/// Offline no thread takes what the nodes report, so a render takes it after its last block. The
+/// session has no event for it yet, and drops it.
+#[test]
+fn what_a_node_reports_in_the_last_block_is_taken_by_the_render() {
+    const REPORTS: Key<NoControls, TestId> = Key::new(TestId::Other(7));
+    let (session, mut offline) = session();
+    let is_dropped = Arc::new(AtomicBool::new(false));
+    let settings = Uncompared(is_dropped.clone());
+    let reports = node(REPORTS, settings, |flag| {
+        (Reports(flag.0.clone()), NoControls)
+    });
+    session.patch((reports, wire(REPORTS, Speakers))).unwrap();
+    offline.render(Samples::new(64), |_| {});
+    assert!(is_dropped.load(Ordering::SeqCst));
 }

@@ -9,7 +9,7 @@ use tutti_graph::{ChannelMap, Frame, Planes, Renderer, Samples};
 use tutti_nodes_clip::tutti_graph_node::WorkError;
 
 use crate::key::NodeId;
-use crate::session::{SessionState, drop_error};
+use crate::session::SessionState;
 
 /// How long an offline render does the work of the nodes before a block, at most, so that a work
 /// that is always due cannot stop it.
@@ -112,6 +112,9 @@ impl<Id: NodeId> Offline<Id> {
         self.session_state.free_unused();
         // Where there are no threads, sounds are loaded here.
         self.session_state.worker.poll();
+        // What the nodes reported in the last block, which only this thread takes, and the graph
+        // may be dropped next.
+        self.session_state.serve_node_work(MAX_NODE_WORK_TIME);
         self.report_failed_clips();
     }
 
@@ -119,20 +122,14 @@ impl<Id: NodeId> Offline<Id> {
     fn report_failed_clips(&mut self) {
         for (id, clip) in self.session_state.clips() {
             let Some(error) = clip.fault() else {
-                if let Some(failed) = self.failed_clips.remove(&id) {
-                    drop_error(failed);
-                }
+                self.failed_clips.remove(&id);
                 continue;
             };
             let told = self.failed_clips.get(&id);
             if told.is_some_and(|told| ptr::addr_eq(told.get_ref(), error.get_ref())) {
-                drop_error(error);
                 continue;
             }
-            let previous = self.failed_clips.insert(id.clone(), error.clone());
-            if let Some(previous) = previous {
-                drop_error(previous);
-            }
+            self.failed_clips.insert(id.clone(), error.clone());
             self.session_state.send_clip_failed(id, error);
         }
     }
