@@ -12,6 +12,7 @@ use tutti_session::MidiConnectionState;
 use tutti_session::tutti_audio_device::TestDevice;
 use tutti_session::tutti_graph::{Frame, SampleRate};
 use tutti_session::tutti_midi_connection::tutti_midi_os::PortId;
+#[cfg(feature = "serde")]
 use tutti_session::tutti_midi_connection::tutti_midi_os::SavedPort;
 use tutti_session::tutti_sync::{Following, Freewheel};
 use tutti_session::tutti_sync_midi::tutti_midi1::system::{
@@ -1622,6 +1623,26 @@ fn the_port_for_commands_is_closed_without_a_sound_card() {
     drop(device);
     run_until_sent(&mut studio, &[STOP]);
     studio.run_until(None, |studio| studio.keyboard.closings(output) == 1);
+}
+
+/// A device does not start when its port has room again long after the app let it go.
+#[test]
+fn what_the_port_refuses_when_the_following_ends_is_lost_and_counted() {
+    let mut studio = Studio::new();
+    // It has no output, and goes on counting.
+    let earlier = studio.follow(FollowConfig::midi_clock(&port(1)));
+    let device = follow_and_control(&mut studio, controlling());
+    studio.speakers.unplug();
+    studio.run(5 * TICK, None);
+    let output = output_port(1).id;
+    studio.keyboard.0.lock().full = Some(output);
+    drop(studio.transport().play(At::NextBlock).unwrap());
+    drop(device);
+    studio.run_until(None, |studio| studio.keyboard.closings(output) == 1);
+    assert_eq!(earlier.follower_losses().messages, Losses::refused(1));
+    studio.keyboard.0.lock().full = None;
+    studio.run(50 * TICK, None);
+    assert_eq!(sent(&studio), []);
 }
 
 #[test]

@@ -37,8 +37,8 @@ pub(super) struct DeviceFollowing {
     control: Option<Arc<OutputConnection>>,
     /// Whether the newest `follow` has ended, so that nothing more becomes due.
     has_ended: bool,
-    /// What was due to a device when another `follow` took over, each with the output that it was
-    /// asked on. It goes first, and is tried once.
+    /// What was due to a device when its `follow` ended or another took over, each with the output
+    /// that it was asked on. It goes first, and is tried once.
     handed_over: VecDeque<(Outgoing, Arc<OutputConnection>)>,
     /// The losses that `follower` does not count: those of followers that are gone, and the
     /// handed-over messages that a port refused.
@@ -158,7 +158,13 @@ impl SessionTransport {
         }
         state.update_from_clock();
         state.with_follower(|follower, machine, position| follower.end(machine, position));
-        state.following.has_ended = true;
+        let following = &mut state.following;
+        following.has_ended = true;
+        // A device must not start long after the app has let it go.
+        if let Some(mut follower) = following.follower.take() {
+            following.hand_over(&mut follower);
+            following.follower = Some(follower);
+        }
         drop(state);
         self.wake_driver();
     }
@@ -268,6 +274,17 @@ impl SessionTransport {
 }
 
 impl DeviceFollowing {
+    /// Takes what is due out of `follower`, to be tried once on the output that it was asked on.
+    fn hand_over(&mut self, follower: &mut DeviceFollower) {
+        let Some(control) = &self.control else {
+            return;
+        };
+        while let Some(outgoing) = follower.outgoing() {
+            follower.mark_sent(&outgoing);
+            self.handed_over.push_back((outgoing, Arc::clone(control)));
+        }
+    }
+
     /// Takes note that `outgoing` was given to its port, which took it if `is_sent`. Returns
     /// whether to go on with what comes next.
     fn tried(
@@ -357,13 +374,7 @@ impl TransportState {
         });
         self.following.refused.extend(polled.refused);
         // `set_config` drops what is due, which the app may have asked for just now.
-        if let Some(control) = &self.following.control {
-            while let Some(outgoing) = follower.outgoing() {
-                follower.mark_sent(&outgoing);
-                let handed_over = (outgoing, Arc::clone(control));
-                self.following.handed_over.push_back(handed_over);
-            }
-        }
+        self.following.hand_over(&mut follower);
         let taken =
             self.with_machine(|machine, position| follower.set_config(config, machine, position));
         self.following.follower = Some(follower);
