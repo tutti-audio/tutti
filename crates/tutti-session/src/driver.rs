@@ -27,6 +27,9 @@ const NODE_WORK_TIME: Duration = Duration::from_millis(4);
 const CHANGE_INTERVAL: Duration = Duration::from_millis(2);
 /// Between two looks while nothing is on its way, to free what is no longer used.
 const IDLE_INTERVAL: Duration = Duration::from_millis(50);
+/// Between two sends to MIDI devices where no thread sends, as in a web page.
+#[cfg(feature = "midi")]
+const MIDI_SEND_INTERVAL: Duration = Duration::from_millis(10);
 /// How long a change waits for the user to click on a web page.
 const WAITING_CHANGE_LIMIT: Duration = Duration::from_millis(500);
 
@@ -227,6 +230,7 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
         } else {
             next_poll
         };
+        let next_poll = self.send_midi_outputs(now, next_poll);
         if self.session_state.worker.poll() {
             return Some(now);
         }
@@ -235,13 +239,27 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
         Some(next_follow.map_or(next_poll, |next| next.min(next_poll)))
     }
 
+    /// Sends what MIDI outputs without a thread have, and returns `next_poll`, or the earlier
+    /// time when to send again.
+    fn send_midi_outputs(&self, now: Instant, next_poll: Instant) -> Instant {
+        #[cfg(feature = "midi")]
+        if self
+            .session_state
+            .transport()
+            .midi_outputs()
+            .send_for_nodes_without_thread()
+        {
+            return next_poll.min(now + MIDI_SEND_INTERVAL);
+        }
+        #[cfg(not(feature = "midi"))]
+        let _ = now;
+        next_poll
+    }
+
     /// Returns when to look at the followed device again at the latest, if one is followed.
     fn poll_follower(&self, now: Instant) -> Option<Instant> {
         let poll = self.session_state.transport().poll_follower(now);
-        #[cfg(all(
-            feature = "midi",
-            not(all(target_arch = "wasm32", target_os = "unknown"))
-        ))]
+        #[cfg(feature = "midi")]
         for error in poll.refused {
             let event = Event::RestoreRefused(error);
             self.session_state.output.event_sender.send(&event);

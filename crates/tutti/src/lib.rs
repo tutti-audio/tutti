@@ -48,7 +48,8 @@
 //!   `Offline::export`.
 //! * `soundfont`, `sfz`: instruments from SoundFont and SFZ files.
 //! * `midi`, on by default: MIDI devices, with `midi_input`, `midi_output` and
-//!   `TransportControls::follow`. On Linux it needs the ALSA headers.
+//!   `TransportControls::follow`. On Linux it needs the ALSA headers. In a web page it is the
+//!   browser's Web MIDI: see [`session`] for what is different there.
 //! * `nodes`, on by default: the module `nodes`.
 //! * `wav`, `aiff`, `flac`, `mp3`, `vorbis`, all on by default: reading these sound files, with the
 //!   sources in [`files`].
@@ -162,17 +163,11 @@ pub use tutti_session::tutti_nodes_midi::tutti_midi_file as midi_file;
 pub use tutti_session::tutti_nodes_stream as files;
 /// The values of following another device, such as [`Following`](sync::Following), for
 /// [`FollowedDevice::status`].
-#[cfg(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-))]
+#[cfg(feature = "midi")]
 #[doc(inline)]
 pub use tutti_session::tutti_sync as sync;
 /// What reads the MIDI Clock and Time Code of a device, with the `Labels` of a time code.
-#[cfg(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-))]
+#[cfg(feature = "midi")]
 #[doc(inline)]
 pub use tutti_session::tutti_sync_midi as midi_sync;
 /// MIDI messages, such as the start of a note, for [`notes`].
@@ -185,10 +180,7 @@ pub use tutti_timeline as timeline;
 #[doc(inline)]
 pub use tutti_units as units;
 
-#[cfg(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-))]
+#[cfg(feature = "midi")]
 #[doc(inline)]
 pub use tutti_session::{
     AppTransport, FollowConfig, FollowSource, FollowedDevice, FollowerLosses, MachineControl,

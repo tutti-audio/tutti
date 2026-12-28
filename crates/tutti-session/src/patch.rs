@@ -157,10 +157,7 @@ impl<F: SessionSample> BuiltNode<F> {
     }
 
     /// Calls `start` once the session has accepted the patch, outside its locks.
-    #[cfg(all(
-        feature = "midi",
-        not(all(target_arch = "wasm32", target_os = "unknown"))
-    ))]
+    #[cfg(feature = "midi")]
     pub(crate) fn when_accepted(mut self, start: impl FnOnce() + 'static) -> Self {
         self.when_accepted = Some(Box::new(start));
         self

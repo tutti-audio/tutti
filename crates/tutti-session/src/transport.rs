@@ -1,17 +1,8 @@
-#[cfg(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-))]
+#[cfg(feature = "midi")]
 mod following;
-#[cfg(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-))]
+#[cfg(feature = "midi")]
 mod midi_devices;
-#[cfg(not(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-)))]
+#[cfg(not(feature = "midi"))]
 mod without_midi;
 
 use std::collections::BTreeMap;
@@ -37,25 +28,13 @@ use tutti_timeline::{BeatRangeTracker, Pass};
 
 use crate::applied::{Applied, ChangeResult, PendingChange};
 use crate::recording::FollowedRecording;
-#[cfg(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-))]
+#[cfg(feature = "midi")]
 use following::DeviceFollowing;
-#[cfg(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-))]
+#[cfg(feature = "midi")]
 pub(crate) use following::status_of_no_follow;
-#[cfg(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-))]
+#[cfg(feature = "midi")]
 use midi_devices::SessionMidi;
-#[cfg(not(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-)))]
+#[cfg(not(feature = "midi"))]
 use without_midi::{DeviceFollowing, SessionMidi};
 
 /// Plays, stops and moves through the song, from [`Session::transport`](crate::Session::transport).
