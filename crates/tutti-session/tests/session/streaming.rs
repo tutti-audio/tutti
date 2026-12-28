@@ -14,9 +14,9 @@ use tutti_session::tutti_graph::{Frame, SampleRate, Samples};
 use tutti_session::tutti_nodes_clip::SampleLayout;
 use tutti_session::tutti_timeline::{At, LoopRegion, StopMode};
 use tutti_session::{
-    ClipConfig, ClipControls, ClipLosses, ClipSound, Driver, Event, Events, Key, NodeControls,
-    Offline, Patch, PatchError, Session, Speakers, StreamError, Uncompared, WorkError, clip, node,
-    wire,
+    ClipConfig, ClipControls, ClipLosses, ClipPitch, ClipSound, Driver, Event, Events, Key,
+    NodeControls, Offline, Patch, PatchError, Session, Speakers, StreamCapacity, StreamError,
+    Uncompared, VocoderSettings, WorkError, clip, node, wire,
 };
 use tutti_units::{Amplitude, Beat, Gain, Hz};
 
@@ -35,7 +35,11 @@ const SLOW_READ: Duration = Duration::from_millis(100);
 const TIMEOUT: Duration = Duration::from_secs(20);
 
 fn ramp() -> AudioBuf<f32> {
-    let values: Vec<f32> = (0..FRAMES).map(ramp_value).collect();
+    ramp_of(FRAMES)
+}
+
+fn ramp_of(frames: usize) -> AudioBuf<f32> {
+    let values: Vec<f32> = (0..frames).map(ramp_value).collect();
     AudioBuf::from_mono(SampleRate::HZ_48000, &values)
 }
 
@@ -53,6 +57,8 @@ struct TestFileState {
     behavior: tutti_rt_lock::Mutex<Behavior>,
     open_count: AtomicUsize,
     close_count: AtomicUsize,
+    /// The frame after the last one that was read, of all reads.
+    read_up_to: AtomicUsize,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -76,11 +82,17 @@ enum Behavior {
 
 impl TestFile {
     fn new() -> Self {
+        Self::with_audio(ramp())
+    }
+
+    /// A file with `audio` in it.
+    fn with_audio(audio: AudioBuf<f32>) -> Self {
         Self(Arc::new(TestFileState {
-            audio: ramp(),
+            audio,
             behavior: tutti_rt_lock::Mutex::new(Behavior::Works),
             open_count: AtomicUsize::new(0),
             close_count: AtomicUsize::new(0),
+            read_up_to: AtomicUsize::new(0),
         }))
     }
 
@@ -98,11 +110,16 @@ impl TestFile {
             return Err(DiskError::Gone);
         }
         let is_shorter = self.behavior() == Behavior::IsShorter;
+        let frames = self.0.audio.frames().get();
         Ok(TestSource {
             file: self.clone(),
-            frames: Samples::new(if is_shorter { FRAMES - 1 } else { FRAMES }),
+            frames: Samples::new(frames - usize::from(is_shorter)),
             memory: MemorySource::new(self.0.audio.clone()),
         })
+    }
+
+    fn read_up_to(&self) -> usize {
+        self.0.read_up_to.load(Ordering::SeqCst)
     }
 
     fn open_count(&self) -> usize {
@@ -194,7 +211,12 @@ impl ClipSource<f32> for TestSource {
                 thread::sleep(SLOW_READ);
                 Ok(self.memory.read(out)?)
             }
-            _ => Ok(self.memory.read(out)?),
+            _ => {
+                let frames = self.memory.read(out)?;
+                let end = self.memory.position().get() as usize;
+                self.file.0.read_up_to.fetch_max(end, Ordering::SeqCst);
+                Ok(frames)
+            }
         }
     }
 }
@@ -553,6 +575,44 @@ fn a_clip_that_fails_says_why() {
     }
 }
 
+/// The first clip of a sound reads the source that [`Session::stream`] looked at, so a failure of
+/// that one is told like any other. It cannot be one of opening, which `stream` refuses, or of
+/// another length than it was opened with.
+#[test]
+fn the_first_source_of_a_sound_can_fail() {
+    let pitches = [
+        ClipPitch::default(),
+        ClipPitch::Kept(VocoderSettings::new()),
+    ];
+    let ways = ways_to_fail();
+    let short_read: (Behavior, IsItsError) = (Behavior::EndsEarlyWithSound, |error| {
+        error.to_string().starts_with("the source ended at frame")
+    });
+    let ways = ways
+        .into_iter()
+        .filter(|(behavior, _)| !matches!(behavior, Behavior::CannotOpen | Behavior::IsShorter));
+    for (behavior, is_expected) in ways.chain([short_read]) {
+        for pitch in pitches {
+            let (session, mut offline) = offline_session();
+            let mut events = session.events();
+            let file = TestFile::new();
+            let sound = file.stream(&session);
+            file.set_behavior(behavior);
+            let config = ClipConfig::new(sound, Beat::ZERO).with_pitch(pitch);
+            session.patch(song(config)).unwrap();
+            session.transport().play(At::NextBlock).unwrap();
+            assert_eq!(render(&mut offline, 1_000)[999], 0.0);
+            let error = next_failure(&mut events);
+            assert!(is_expected(&error), "{error:?}");
+            let controls = session.controls(CLIP).unwrap();
+            let fault = controls.now().fault().expect("it has failed");
+            assert!(is_same_error(&fault, &error));
+            // No other source was opened in place of the first.
+            assert_eq!(file.open_count(), 1);
+        }
+    }
+}
+
 #[test]
 #[ignore = "offline, tutti-nodes-clip never tries again a clip that failed before it loaded anything"]
 fn a_clip_that_fails_can_be_tried_again() {
@@ -574,6 +634,55 @@ fn a_clip_that_failed_before_it_loaded_anything_counts_no_further_losses() {
         assert_eq!(lost.not_loaded, Samples::new(1_000));
         assert_eq!(render(&mut failed.offline, 4_000), [0.0; 4_000]);
         assert_eq!(failed.controls.now().losses(), lost);
+    }
+}
+
+/// A cue is a beat that the song may jump to, so what a clip plays there is kept in memory. It is
+/// what the app set through the controls, and stays when a patch builds the node anew.
+#[test]
+#[ignore = "until tutti-nodes-clip gives the cues of a clip, to set them on the node that takes its place"]
+fn cues_stay_when_a_patch_makes_a_new_node() {
+    // Far into a sound that is much longer than a clip keeps in memory.
+    const CUE: usize = 100 * BEAT;
+    let capacity = StreamCapacity {
+        cues: 1,
+        ..StreamCapacity::default()
+    };
+    for is_new_node in [false, true] {
+        let (session, mut offline) = offline_session();
+        let long = || TestFile::with_audio(ramp_of(120 * BEAT));
+        let (first, second) = (long(), long());
+        let sound = first.stream(&session).with_capacity(capacity);
+        session
+            .patch(song(ClipConfig::new(sound.clone(), Beat::ZERO)))
+            .unwrap();
+        let cue = Beat::new((CUE / BEAT) as f64);
+        let controls = session.controls(CLIP).unwrap();
+        controls.now().set_cues(&[cue]).unwrap();
+        wait_until(|| {
+            render(&mut offline, 1_000);
+            first.read_up_to() >= CUE + 1_000
+        });
+        // Another streamed sound takes a new node.
+        let (sound, file) = if is_new_node {
+            (second.stream(&session).with_capacity(capacity), &second)
+        } else {
+            (sound, &first)
+        };
+        session
+            .patch(song(ClipConfig::new(sound, Beat::ZERO)))
+            .unwrap();
+        // Offline it reads a part before each block.
+        wait_until(|| {
+            render(&mut offline, 1_000);
+            file.read_up_to() >= CUE + 1_000
+        });
+        // From here on, only what is in memory can be heard.
+        file.set_behavior(Behavior::CannotRead);
+        session.transport().seek(cue, At::NextBlock).unwrap();
+        session.transport().play(At::NextBlock).unwrap();
+        let heard = render(&mut offline, 1_000);
+        assert_eq!(heard[999], ramp_value(CUE + 999), "new node: {is_new_node}");
     }
 }
 

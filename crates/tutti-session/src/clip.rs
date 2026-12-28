@@ -16,6 +16,11 @@ use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, Runnin
 /// channels, and for another kind of [`pitch`](ClipConfig::pitch). Cues set with
 /// [`set_cues`](ClipControls::set_cues) do not go to the new node.
 ///
+/// Frames of a streamed sound that are not read in time are silent, and
+/// [`losses`](ClipControls::losses) counts them. A clip whose sound cannot be read says why in
+/// [`fault`](ClipControls::fault) and in [`Event::ClipFailed`](crate::Event::ClipFailed). One that
+/// failed before it had loaded anything counts no further frames while it stays silent.
+///
 /// # Errors
 ///
 /// The patch is refused with [`PatchError::Clip`](crate::PatchError::Clip) if the clip is new or
