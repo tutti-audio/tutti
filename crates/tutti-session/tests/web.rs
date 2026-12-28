@@ -54,6 +54,11 @@ async fn a_started_session_runs_by_itself_and_waits_for_a_click() {
         events.try_next(),
         Some(Event::Output(ConnectionEvent::Opened(_)))
     ));
+    let next = poll_fn(|cx| Pin::new(&mut events).poll_next(cx)).await;
+    assert!(matches!(
+        next,
+        Some(Event::Output(ConnectionEvent::WaitingForUser(_)))
+    ));
 
     // Nothing is heard before the click, and an app that waits for this must not wait for that. Only
     // the timer of the session finishes it.
