@@ -40,6 +40,10 @@ use tutti_timeline::BeatRangeTracker;
 /// of id.
 ///
 /// The [crate page](crate) shows how to use one, with a sound card and without.
+///
+/// Dropping the last handle returns at once, and does not wait for a file. The session closes at
+/// the next poll of its [`Driver`](crate::Driver). A read that hangs keeps its thread and its
+/// source until it returns.
 #[must_use = "the sound stops when the last handle of a session is dropped"]
 pub struct Session<Id = u32>(Arc<SessionState<Id>>);
 

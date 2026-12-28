@@ -2,6 +2,7 @@
 
 mod applied;
 mod clip;
+mod closing;
 mod controls;
 #[cfg(feature = "export")]
 mod export;
