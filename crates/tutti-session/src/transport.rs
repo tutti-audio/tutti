@@ -256,6 +256,57 @@ impl TransportControls {
         self.0.command(Command::Meter { map, at })
     }
 
+    /// Returns the tempo of the whole song, as it is now.
+    ///
+    /// Use it to give another session the same song, or to show the tempo at every beat. The tempo
+    /// of the beat that is heard is in [`position`](Self::position).
+    ///
+    /// A change that has not taken effect is not in it: one that is timed for later, or one given
+    /// while nothing renders, such as on a computer without a sound card.
+    ///
+    /// # Examples
+    ///
+    /// A tempo is here once the sound of its frame is made:
+    ///
+    /// ```
+    /// use tutti_session::tutti_timeline::At;
+    /// use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
+    /// use tutti_session::tutti_timeline::tutti_units::Bpm;
+    /// # use tutti_session::Session;
+    /// # use tutti_session::tutti_graph::Samples;
+    /// # let (session, mut offline) = Session::builder().offline::<u32>()?;
+    /// # let transport = session.transport();
+    ///
+    /// let slow = TempoMap::constant(Bpm::new(60.0).unwrap());
+    /// transport.set_tempo(slow.clone(), At::NextBlock)?;
+    /// assert_ne!(transport.tempo(), slow);
+    /// offline.render(Samples::new(64), |_| {});
+    /// assert_eq!(transport.tempo(), slow);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn tempo(&self) -> TempoMap {
+        let state = self.0.state.lock();
+        state.transport.transport().tempo_map().clone()
+    }
+
+    /// Returns the time signatures of the whole song, as they are now.
+    ///
+    /// It is used like [`tempo`](Self::tempo), which has an example.
+    #[must_use]
+    pub fn meter(&self) -> MeterMap {
+        let state = self.0.state.lock();
+        state.transport.transport().meter_map().clone()
+    }
+
+    /// Returns the loop, if one is set now.
+    ///
+    /// As with [`tempo`](Self::tempo), a change that has not taken effect is not in it.
+    #[must_use]
+    pub fn loop_region(&self) -> Option<LoopRegion> {
+        self.0.state.lock().transport.transport().loop_region()
+    }
+
     /// Returns where the song is in what is heard now: the beat, the bar, the tempo, and whether it
     /// plays.
     ///

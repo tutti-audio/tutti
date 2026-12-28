@@ -127,8 +127,10 @@ impl<Id: NodeId + Send + Sync> Offline<Id> {
     ///
     /// # Exporting what is playing
     ///
-    /// Patch the same description into a session of its own, with the values of the other, and set
-    /// the same tempo. Then the song plays on while it is exported. Build the description from the
+    /// Patch the same description into a session of its own, with the values of the other, and give
+    /// its transport the [tempo](crate::TransportControls::tempo) and the
+    /// [meter](crate::TransportControls::meter) of the other, as in the example below. An export
+    /// plays no loop, so the loop of the other is not needed. Then the song plays on while it is exported. Build the description from the
     /// new session if a node follows [its transport](crate::TransportControls::source).
     ///
     /// # Samples that are too loud
@@ -150,6 +152,7 @@ impl<Id: NodeId + Send + Sync> Offline<Id> {
     /// # use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
     /// use tutti_session::tutti_export::{ExportOptions, WavOptions, WavSampleFormat};
     /// use tutti_session::tutti_graph::Seconds;
+    /// use tutti_session::tutti_timeline::At;
     /// use tutti_session::tutti_timeline::tutti_units::{Beat, Db};
     /// use tutti_session::{
     ///     ExportConfig, ExportTail, IntoPatch, Key, Session, Speakers, node, wire,
@@ -171,6 +174,9 @@ impl<Id: NodeId + Send + Sync> Offline<Id> {
     /// # playing.patch(song())?;
     /// let (session, offline) = Session::builder().offline()?;
     /// session.patch((song(), playing.values()))?;
+    /// let (from, to) = (playing.transport(), session.transport());
+    /// to.set_tempo(from.tempo(), At::NextBlock)?;
+    /// to.set_meter(from.meter(), At::NextBlock)?;
     ///
     /// let options = ExportOptions::new(WavOptions::new(WavSampleFormat::I24));
     /// // The sound after the last beat until it is quiet, but no more than a second of it.
