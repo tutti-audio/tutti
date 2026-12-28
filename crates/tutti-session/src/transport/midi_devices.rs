@@ -2,10 +2,11 @@
 
 use std::any::Any;
 use std::sync::{Arc, OnceLock};
+use std::thread::Thread;
 
 use tutti_audio_device::{InputTiming, OutputClock, OutputTiming};
 use tutti_graph::Samples;
-use tutti_midi_connection::InputEvent;
+use tutti_midi_connection::{InputEvent, OutputEvent};
 
 use super::SessionTransport;
 use crate::events::{Event, EventSender};
@@ -18,6 +19,10 @@ pub(super) struct SessionMidi {
     pub(super) outputs: MidiOutputs,
     /// Tells the app what happens to the device that is followed.
     pub(super) followed_notifier: OnceLock<Box<dyn Fn(InputEvent) + Send + Sync>>,
+    /// Tells the app what happens to the output to the device that is followed.
+    pub(super) controlled_notifier: OnceLock<Box<dyn Fn(OutputEvent) + Send + Sync>>,
+    /// The thread that runs the driver, if one does.
+    driver_thread: OnceLock<Thread>,
     /// The [`EventSender`] of the session, whose type has that of its ids.
     events: OnceLock<Arc<dyn Any + Send + Sync>>,
 }
@@ -27,9 +32,32 @@ impl SessionTransport {
     /// made.
     pub(crate) fn set_event_sender<Id: NodeId>(&self, events: &Arc<EventSender<Event<Id>>>) {
         let _ = self.midi.events.set(Arc::clone(events) as Arc<_>);
-        let events = Arc::clone(events);
-        let notify = move |event| events.send(&Event::FollowedDevice(event));
+        let followed = Arc::clone(events);
+        let notify = move |event| followed.send(&Event::FollowedDevice(event));
         let _ = self.midi.followed_notifier.set(Box::new(notify));
+        let controlled = Arc::clone(events);
+        let notify = move |event| controlled.send(&Event::ControlledDevice(event));
+        let _ = self.midi.controlled_notifier.set(Box::new(notify));
+    }
+
+    pub(crate) fn set_driver_thread(&self, thread: Thread) {
+        // A driver runs once, so there is no other thread.
+        let _ = self.midi.driver_thread.set(thread);
+    }
+
+    /// Makes the thread that runs the driver look at the follower now. It does not wait, and can
+    /// be called from the function of a connection.
+    pub(super) fn wake_driver(&self) {
+        if let Some(thread) = self.midi.driver_thread.get() {
+            thread.unpark();
+        }
+    }
+
+    /// Takes what happened on the output to the followed device.
+    pub(crate) fn controlled_event(&self, event: OutputEvent) {
+        if let Some(notify) = self.midi.controlled_notifier.get() {
+            notify(event);
+        }
     }
 
     /// Returns what tells the app of the session with ids of this type.

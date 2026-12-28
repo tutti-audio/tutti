@@ -2,13 +2,14 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::sync::mpsc::TrySendError;
 use std::time::{Duration, Instant};
 
 use tutti_rt_lock::Mutex;
 use tutti_session::MidiPorts;
 use tutti_session::tutti_midi_connection::tutti_midi_os::custom::{
     ClientInterface, Context, InputHandle, InputInterface, InputSink, Listing, OpenInput,
-    OpenOutput, OutputHandle,
+    OpenOutput, OutputHandle, OutputInterface,
 };
 use tutti_session::tutti_midi_connection::tutti_midi_os::tutti_ump::Instant as ClientInstant;
 use tutti_session::tutti_midi_connection::tutti_midi_os::tutti_ump::stream::Protocol;
@@ -30,6 +31,14 @@ pub(crate) struct KeyboardState {
     inputs: Vec<InputSink>,
     /// The port that another program uses.
     pub(crate) busy: Option<PortId>,
+    /// What its outputs were sent, with the port.
+    received: Vec<(PortId, Ump)>,
+    /// Each time one of its ports was opened.
+    opened: Vec<PortId>,
+    /// The output that takes nothing.
+    pub(crate) full: Option<PortId>,
+    /// Each time one of its outputs was closed.
+    closed: Vec<PortId>,
 }
 
 impl Keyboard {
@@ -68,6 +77,31 @@ impl Keyboard {
         system.inputs.clone()
     }
 
+    /// Returns what the outputs of the keyboard were sent, with the port.
+    pub(crate) fn received(&self) -> Vec<(PortId, Ump)> {
+        self.0.lock().received.clone()
+    }
+
+    /// Returns how many times the port was opened.
+    pub(crate) fn openings(&self, port: PortId) -> usize {
+        let system = self.0.lock();
+        system
+            .opened
+            .iter()
+            .filter(|opened| **opened == port)
+            .count()
+    }
+
+    /// Returns how many times the output was closed.
+    pub(crate) fn closings(&self, port: PortId) -> usize {
+        let system = self.0.lock();
+        system
+            .closed
+            .iter()
+            .filter(|closed| **closed == port)
+            .count()
+    }
+
     pub(crate) fn play(&self, message: impl Into<Ump>) {
         self.play_ago(Duration::ZERO, message);
     }
@@ -97,11 +131,13 @@ impl ClientInterface for Keyboard {
             return Err(Error::ResourceBusy);
         }
         system.inputs.push(request.sink.clone());
+        system.opened.push(request.port.id);
         Ok(OpenKeyboard.into())
     }
 
-    fn open_output(&self, _: OpenOutput<'_>) -> Result<OutputHandle, Error> {
-        Err(Error::Unsupported("a keyboard takes nothing"))
+    fn open_output(&self, request: OpenOutput<'_>) -> Result<OutputHandle, Error> {
+        self.0.lock().opened.push(request.port.id);
+        Ok(KeyboardOutput(self.clone(), request.port.id).into())
     }
 
     fn close(&self) -> Result<(), Error> {
@@ -119,6 +155,42 @@ impl InputInterface for OpenKeyboard {
     fn close(&self) -> Result<(), Error> {
         Ok(())
     }
+}
+
+#[derive(Debug)]
+struct KeyboardOutput(Keyboard, PortId);
+
+impl OutputInterface for KeyboardOutput {
+    fn send(&self, _: &[Ump]) -> Result<(), Error> {
+        Err(Error::Unsupported("the session sends at a time"))
+    }
+
+    fn send_at(&self, _: ClientInstant, packets: &[Ump]) -> Result<(), TrySendError<()>> {
+        let sent = packets.iter().map(|packet| (self.1, *packet));
+        let mut system = (self.0).0.lock();
+        if system.full == Some(self.1) {
+            return Err(TrySendError::Full(()));
+        }
+        system.received.extend(sent);
+        Ok(())
+    }
+
+    fn close(&self) -> Result<(), Error> {
+        (self.0).0.lock().closed.push(self.1);
+        Ok(())
+    }
+}
+
+/// The output of the keyboard `number`, which has the identity of its input.
+pub(crate) fn output_port(number: u64) -> Port {
+    let identity = OsPortIdentity::Other(format!("keyboard {number}"));
+    let port = Port::new(
+        PortId::from(100 + number),
+        identity,
+        "Keyboard",
+        PortDirection::Output,
+    );
+    port.with_protocol(Protocol::Midi2)
 }
 
 pub(crate) fn port(number: u64) -> Port {

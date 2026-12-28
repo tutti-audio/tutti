@@ -56,7 +56,11 @@ struct SynthesizerState {
     context: Option<Context>,
     received: Vec<(ClientInstant, Ump)>,
     open: Option<OutputSink>,
+    /// How many times its port was opened.
+    openings: usize,
     is_full: bool,
+    /// How many times it refused a message.
+    refused: usize,
     /// How many more messages it takes before it is full, if it says.
     room: Option<usize>,
 }
@@ -95,6 +99,11 @@ impl Synthesizer {
         context.unwrap().list(Listing::new(ports));
     }
 
+    /// Waits until it has refused a message.
+    fn wait_for_a_refusal(&self) {
+        wait_until(|| self.0.lock().refused > 0);
+    }
+
     fn is_open(&self) -> bool {
         let system = self.0.lock();
         system.open.as_ref().is_some_and(|open| !open.is_closed())
@@ -124,7 +133,10 @@ impl ClientInterface for Synthesizer {
     }
 
     fn open_output(&self, request: OpenOutput<'_>) -> Result<OutputHandle, Error> {
-        self.0.lock().open = Some(request.sink.clone());
+        let mut system = self.0.lock();
+        system.open = Some(request.sink.clone());
+        system.openings += 1;
+        drop(system);
         Ok(SynthesizerInput(self.clone()).into())
     }
 
@@ -147,6 +159,7 @@ impl OutputInterface for SynthesizerInput {
     fn send_at(&self, at: ClientInstant, packets: &[Ump]) -> Result<(), TrySendError<()>> {
         let mut system = self.0.0.lock();
         if system.is_full || system.room == Some(0) {
+            system.refused += 1;
             return Err(TrySendError::Full(()));
         }
         if let Some(room) = &mut system.room {
@@ -399,21 +412,23 @@ fn a_note_ends_later_if_its_end_was_refused() {
     synthesizer.0.lock().is_full = true;
     studio.play(release(60));
     studio.render(3);
-    wait_until(|| studio.controls().losses().total() == 1);
-    // Another try fails as well.
+    synthesizer.wait_for_a_refusal();
+    // The end is kept and not lost. A new note is refused while it waits, and is lost.
     studio.play(press(62));
     studio.render(3);
-    wait_until(|| studio.controls().losses().total() == 2);
+    wait_until(|| studio.controls().losses().total() == 1);
     synthesizer.0.lock().is_full = false;
     studio.play(press(64));
     studio.render(3);
     let received = synthesizer.wait_for(3);
     assert_ends_note(received[1], 60);
     assert_eq!(received[2], press(64).into());
+    // Only the note that could not start.
+    assert_eq!(studio.controls().losses().total(), 1);
 }
 
 /// Plays a note, and has the synthesizer refuse messages while `stop` stops it.
-fn refuse_the_end_of_a_note(stop: impl FnOnce(&mut Studio)) {
+fn refuse_the_end_of_a_note(stop: impl FnOnce(&mut Studio, &Synthesizer)) -> MidiOutputControls {
     let synthesizer = Synthesizer::default();
     let ports = synthesizer.open();
     let mut studio = Studio::new(&synthesizer, &ports);
@@ -421,19 +436,26 @@ fn refuse_the_end_of_a_note(stop: impl FnOnce(&mut Studio)) {
     studio.render(3);
     synthesizer.wait_for(1);
     synthesizer.0.lock().is_full = true;
-    stop(&mut studio);
+    let controls = studio.controls();
+    stop(&mut studio, &synthesizer);
     assert_eq!(synthesizer.received().len(), 1);
     synthesizer.0.lock().is_full = false;
     studio.driver.poll(studio.now).unwrap();
     assert_ends_note(synthesizer.wait_for(2)[1], 60);
+    controls
+}
+
+/// Also that nothing is counted as lost.
+fn refuse_the_end_of_a_note_and_lose_nothing(stop: impl FnOnce(&mut Studio, &Synthesizer)) {
+    assert_eq!(refuse_the_end_of_a_note(stop).losses().total(), 0);
 }
 
 #[test]
 fn the_last_note_ends_later_if_its_end_was_refused() {
-    refuse_the_end_of_a_note(|studio| {
+    refuse_the_end_of_a_note_and_lose_nothing(|studio, synthesizer| {
         studio.play(release(60));
         studio.render(3);
-        wait_until(|| studio.controls().losses().total() == 1);
+        synthesizer.wait_for_a_refusal();
     });
 }
 
@@ -441,17 +463,19 @@ fn the_last_note_ends_later_if_its_end_was_refused() {
 /// leaves them sounding.
 #[test]
 fn a_note_ends_later_if_a_reset_was_refused() {
-    refuse_the_end_of_a_note(|studio| {
+    refuse_the_end_of_a_note_and_lose_nothing(|studio, synthesizer| {
         let reset = SystemMessage::RealTime(RealTime::Reset);
         studio.play(Message::System(Group::MIN, reset));
         studio.render(3);
-        wait_until(|| studio.controls().losses().total() == 1);
+        synthesizer.wait_for_a_refusal();
     });
 }
 
+/// The count is not asserted: the graph can give the node its Note Off after the node has let its
+/// connection go, and it is then counted, though the connection ends the note.
 #[test]
 fn a_note_of_a_removed_node_ends_later_if_its_end_was_refused() {
-    refuse_the_end_of_a_note(|studio| {
+    refuse_the_end_of_a_note(|studio, _| {
         studio.session.patch(Patch::new()).unwrap();
         studio.render(5);
     });
@@ -459,7 +483,7 @@ fn a_note_of_a_removed_node_ends_later_if_its_end_was_refused() {
 
 #[test]
 fn a_note_ends_later_if_its_end_was_refused_without_a_sound_card() {
-    refuse_the_end_of_a_note(|studio| {
+    refuse_the_end_of_a_note_and_lose_nothing(|studio, _| {
         studio.speakers.unplug();
         studio.driver.poll(studio.now).unwrap();
     });
@@ -507,10 +531,11 @@ fn a_pedal_is_lifted_later_if_that_was_refused() {
     synthesizer.0.lock().is_full = true;
     studio.play(pedal(ControlValue::MIN));
     studio.render(3);
-    wait_until(|| studio.controls().losses().total() == 1);
+    synthesizer.wait_for_a_refusal();
     synthesizer.0.lock().is_full = false;
     studio.driver.poll(studio.now).unwrap();
     assert_eq!(synthesizer.wait_for(2)[1], pedal(ControlValue::MIN).into());
+    assert_eq!(studio.controls().losses().total(), 0);
 }
 
 #[test]
@@ -725,10 +750,24 @@ fn a_refused_change_of_a_control_ends_no_note() {
 
 #[test]
 fn a_note_ends_later_if_all_notes_off_was_refused() {
-    refuse_the_end_of_a_note(|studio| {
+    refuse_the_end_of_a_note_and_lose_nothing(|studio, synthesizer| {
         let off = ChannelVoice::control_change(ControllerNumber::ALL_NOTES_OFF, ControlValue::MIN);
         studio.play(Message::midi2(MidiChannel::MIN, off));
         studio.render(3);
-        wait_until(|| studio.controls().losses().total() == 1);
+        synthesizer.wait_for_a_refusal();
     });
+}
+
+/// The user asks to try again: the port is opened anew.
+#[test]
+fn reopening_a_synthesizer_opens_its_port_again() {
+    let synthesizer = Synthesizer::default();
+    let ports = synthesizer.open();
+    let mut studio = Studio::new(&synthesizer, &ports);
+    studio.controls().reopen();
+    wait_until(|| synthesizer.0.lock().openings == 2);
+    wait_until(|| studio.controls().open_port().is_some() && synthesizer.is_open());
+    studio.play(press(60));
+    studio.render(3);
+    assert_eq!(synthesizer.wait_for(1), packets(&[press(60)]));
 }

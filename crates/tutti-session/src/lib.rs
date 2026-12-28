@@ -171,7 +171,7 @@
 //!   runs, and through ALSA elsewhere. With both features, PipeWire comes first. They turn on
 //!   `cpal`. PipeWire needs its headers and libclang to build.
 //! * `wav`, `aiff`, `flac`, `mp3`, `vorbis`: the sources in [`tutti_nodes_stream`] that read these
-//!   files, for [`Session::load`]. Those of `mp3` and `vorbis` give `f32` only, as yet.
+//!   files, for [`Session::load`].
 //! * `wasm-bindgen`: playing in a web page, together with `cpal`.
 //!
 //! It needs `std`.
@@ -254,7 +254,7 @@ pub use key::{Key, NodeId};
     feature = "midi",
     not(all(target_arch = "wasm32", target_os = "unknown"))
 ))]
-pub use midi_follow::{FollowConfig, FollowSource, FollowedDevice};
+pub use midi_follow::{FollowConfig, FollowedDevice};
 #[cfg(all(
     feature = "midi",
     not(all(target_arch = "wasm32", target_os = "unknown"))
@@ -314,6 +314,11 @@ pub use tutti_param;
     not(all(target_arch = "wasm32", target_os = "unknown"))
 ))]
 pub use tutti_sync_midi::{self, tutti_sync};
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+pub use tutti_sync_midi::{FollowSource, FollowerLosses, MachineControl, tutti_sync::AppTransport};
 pub use tutti_timeline;
 pub use tutti_ump;
 pub use values::{NodeValues, SavedValue, SetValueError, Values};

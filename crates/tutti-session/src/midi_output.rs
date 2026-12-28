@@ -17,23 +17,11 @@ use tutti_param::{Controls, ParamList};
 use tutti_rt_lock::Mutex;
 use tutti_rt_notify::{Listener, Notifiers, Tick};
 use tutti_timeline::tutti_units::Losses;
-use tutti_ump::midi1::channel_voice::Message as Midi1;
-use tutti_ump::midi1::control_change::ControllerNumber;
-use tutti_ump::midi1::system::{Message as System, RealTime};
-use tutti_ump::midi2::ChannelVoice as Midi2;
-use tutti_ump::{Message, Ump};
 
 use crate::key::{Key, NodeId};
 use crate::midi_connection::{MidiSettings, NodeConnection, Opening, TellEvent};
 use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, RunningNode};
 use crate::sample::SessionSample;
-
-/// The pedals that keep a note sounding after its Note Off: the damper, the sostenuto and Hold 2.
-const PEDALS: [ControllerNumber; 3] = [
-    ControllerNumber::DAMPER_PEDAL,
-    ControllerNumber::SOSTENUTO,
-    ControllerNumber::HOLD_2,
-];
 
 /// How many messages can wait to be sent. They wait only until the thread wakes up.
 const CAPACITY: usize = 1024;
@@ -264,6 +252,17 @@ impl MidiOutputControls {
         self.connection.config()
     }
 
+    /// Closes the port and opens it again, also one that did not open before. Call it when the
+    /// user asks to try again.
+    ///
+    /// The call does not wait, and does nothing while there is no connection. Until the port is
+    /// open, what the node sends is lost, and the ends of notes among it go out once it is.
+    pub fn reopen(&self) {
+        if let Some(connection) = self.connection.get() {
+            connection.reopen();
+        }
+    }
+
     /// Returns the port that the node sends to, or `None` while it is not there.
     #[must_use]
     pub fn open_port(&self) -> Option<Port> {
@@ -353,14 +352,14 @@ impl MessageSender {
             let timing = self.timing.as_mut();
             let heard = timing.and_then(|timing| timing.instant(event.frame));
             let time = heard.unwrap_or_else(|| self.now());
-            let connection = self.connection.as_ref();
-            let is_sent = connection
-                .is_some_and(|connection| connection.send_at(time, &[event.event]).is_ok());
-            if !is_sent {
+            let Some(connection) = &self.connection else {
                 self.lost += Losses::lost(1);
-                if may_end_a_note(event.event) {
-                    self.release();
-                }
+                continue;
+            };
+            if connection.send_at(time, &[event.event]).is_err() {
+                // The message is not sent again. What it would have ended, the connection ends,
+                // and it counts the message as lost if it ends nothing.
+                connection.give_up(&[event.event]);
             }
         }
         let reader_losses = self.reader.losses();
@@ -371,7 +370,8 @@ impl MessageSender {
         }
     }
 
-    /// Lets all notes and pedals go, after what was sent before.
+    /// Lets all notes and pedals go, after what was sent before: which ends were dropped before
+    /// they could be sent is not known.
     fn release(&self) {
         if let Some(connection) = &self.connection {
             connection.release();
@@ -391,50 +391,6 @@ impl MessageSender {
         self.timing
             .as_mut()
             .map_or_else(Instant::now, OutputTiming::now)
-    }
-}
-
-/// Returns whether a receiver that does not get `packet` may go on sounding: it is a Note Off, a
-/// pedal lift, a Channel Mode message or the System Reset. A pedal press, a controller of any
-/// other kind, a bend, a pressure and a program change end nothing, so the notes go on.
-pub(crate) fn may_end_a_note(packet: Ump) -> bool {
-    match packet.decode() {
-        Ok(Message::System(_, message)) => message == System::RealTime(RealTime::Reset),
-        Ok(Message::Midi1ChannelVoice(_, Midi1::ControlChange { controller, value })) => {
-            controller.is_channel_mode() || PEDALS.contains(&controller) && !value.is_on()
-        }
-        Ok(Message::Midi2ChannelVoice(_, Midi2::ControlChange { controller, value })) => {
-            controller.is_channel_mode() || PEDALS.contains(&controller) && !value.is_on()
-        }
-        Ok(message) => message.ended_note().is_some(),
-        Err(_) => false,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use tutti_ump::midi1::{MidiChannel, U7};
-    use tutti_ump::midi2::ControlValue;
-
-    use super::*;
-
-    /// A port has one protocol, so the two are not both met through a session here.
-    #[test]
-    fn a_pedal_may_end_a_note_only_as_it_is_lifted_in_either_protocol() {
-        for (value, is_lift) in [(63, true), (64, false)] {
-            let value = U7::new(value).unwrap();
-            for pedal in PEDALS {
-                let one = Midi1::control_change(pedal, value);
-                let two = Midi2::control_change(pedal, ControlValue::from(value));
-                let messages = [
-                    Message::midi1(MidiChannel::MIN, one),
-                    Message::midi2(MidiChannel::MIN, two),
-                ];
-                for message in messages {
-                    assert_eq!(may_end_a_note(message.into()), is_lift, "{message:?}");
-                }
-            }
-        }
     }
 }
 

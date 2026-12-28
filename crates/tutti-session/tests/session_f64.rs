@@ -16,6 +16,15 @@ mod controls;
 mod export;
 #[path = "session/feedback.rs"]
 mod feedback;
+#[cfg(all(
+    feature = "export",
+    feature = "wav",
+    feature = "aiff",
+    feature = "mp3",
+    feature = "vorbis"
+))]
+#[path = "session/files.rs"]
+mod files;
 #[path = "session/input.rs"]
 mod input;
 #[path = "session/load.rs"]

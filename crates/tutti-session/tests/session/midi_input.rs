@@ -15,8 +15,8 @@ use tutti_session::tutti_ump::midi1::system::{Message as System, RealTime};
 use tutti_session::tutti_ump::midi2::{ChannelVoice, ControlValue};
 use tutti_session::tutti_ump::{Group, Message};
 use tutti_session::{
-    Driver, IntoPatch, Key, MidiInputConfig, MidiInputControls, MidiPorts, NoControls, Patch,
-    Session, Speakers, midi_input, wire,
+    Driver, Event, IntoPatch, Key, MidiInputConfig, MidiInputControls, MidiInputEvent, MidiPorts,
+    NoControls, Patch, Session, Speakers, midi_input, wire,
 };
 use tutti_units::Losses;
 
@@ -520,4 +520,34 @@ fn a_node_removed_while_it_connects_keeps_no_keyboard() {
     drop(other);
     wait_until(|| keyboard.inputs().is_empty());
     assert!(controls.open_ports().is_empty());
+}
+
+/// The user asks to try again: the ports are opened anew, and the notes that were down are let go.
+#[test]
+fn reopening_a_keyboard_opens_its_port_again() {
+    let keyboard = Keyboard::default();
+    let ports = keyboard.open();
+    let mut studio = Studio::new();
+    studio.patch(&ports, MidiInputConfig::default());
+    assert_eq!(studio.count_notes(), 0.0);
+    keyboard.play(press(60));
+    assert_eq!(studio.count_notes(), 1.0);
+    let mut events = studio.session.events();
+    studio.controls().reopen();
+    // The node has been told of the port again, and takes what it sends from then on.
+    let start = Instant::now();
+    let mut is_opened = false;
+    while !is_opened {
+        // It only guards a hang.
+        assert!(start.elapsed() < Duration::from_secs(30), "it takes long");
+        is_opened = std::iter::from_fn(|| events.try_next()).any(|event| {
+            let opened = |event: &MidiInputEvent| matches!(event, MidiInputEvent::Opened(_));
+            matches!(event, Event::MidiInput { event, .. } if opened(&event))
+        });
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(keyboard.openings(port(1).id), 2);
+    assert_eq!(studio.count_notes(), 0.0);
+    keyboard.play(press(62));
+    assert_eq!(studio.count_notes(), 1.0);
 }
