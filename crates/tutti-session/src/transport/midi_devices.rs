@@ -7,6 +7,7 @@ use std::thread::Thread;
 use tutti_audio_device::{InputTiming, OutputClock, OutputTiming};
 use tutti_graph::Samples;
 use tutti_midi_connection::{InputEvent, OutputEvent};
+use tutti_rt_lock::Mutex;
 
 use super::SessionTransport;
 use crate::events::{Event, EventSender};
@@ -17,6 +18,9 @@ use crate::midi_output::MidiOutputs;
 #[derive(Default)]
 pub(super) struct SessionMidi {
     pub(super) outputs: MidiOutputs,
+    /// Held while messages for a followed device are sent, so that they go in their order. It is
+    /// taken before the transport's lock.
+    pub(super) device_send_order: Mutex<()>,
     /// Tells the app what happens to the device that is followed.
     pub(super) followed_notifier: OnceLock<Box<dyn Fn(InputEvent) + Send + Sync>>,
     /// Tells the app what happens to the output to the device that is followed.

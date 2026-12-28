@@ -18,9 +18,18 @@ fn offline_session() -> Offlined {
 
 /// Presses A4, and returns how many cycles the left speaker makes in the next second.
 fn press_a4(session: &Session<u32, TestSample>, offline: &mut Offline<u32, TestSample>) -> usize {
+    press_a4_on(MidiChannel::MIN, session, offline)
+}
+
+/// Presses A4 on `channel`, and returns the same.
+fn press_a4_on(
+    channel: MidiChannel,
+    session: &Session<u32, TestSample>,
+    offline: &mut Offline<u32, TestSample>,
+) -> usize {
     let key = NoteNumber::new(69).unwrap();
     let press = ChannelVoice::note_on(key, Velocity::MAX);
-    let message = Ump::from(Message::midi2(MidiChannel::MIN, press));
+    let message = Ump::from(Message::midi2(channel, press));
     session.controls(KEYS).unwrap().now().send(message).unwrap();
     let mut left = Vec::new();
     offline.render(Samples::new(48_000), |block| {
@@ -40,8 +49,10 @@ mod soundfont {
     use super::*;
     use tutti_session::tutti_nodes_soundfont::tutti_soundfont::{Bank, BankLoader, StreamSettings};
     use tutti_session::tutti_nodes_soundfont::tutti_soundfont_file as file;
-    use tutti_session::tutti_nodes_soundfont::tutti_voice_allocation::VoiceConfig;
-    use tutti_session::tutti_nodes_soundfont::{SoundFontControls, soundfont_instrument};
+    use tutti_session::tutti_nodes_soundfont::tutti_voice_allocation::tutti_midi_set::Set;
+    use tutti_session::tutti_nodes_soundfont::{
+        SoundFontConfig, SoundFontControls, soundfont_instrument,
+    };
     use tutti_session::{Speakers, Uncompared, node, notes, wire};
 
     const PIANO: Key<SoundFontControls> = Key::new(2);
@@ -49,7 +60,22 @@ mod soundfont {
     /// The bytes of a SoundFont with one preset: a square wave, 440 Hz on A4.
     fn square_wave_file() -> Vec<u8> {
         let mut bank = file::Bank::new(file::InfoText::new("Squares").unwrap());
-        let points = (0..200).map(|n| if n % 100 < 50 { 8000 } else { -8000 });
+        add_square_preset(&mut bank, 0, 100);
+        bank.to_vec().unwrap().0
+    }
+
+    /// The bytes of a SoundFont with a melody preset, 440 Hz on A4, and a percussion preset,
+    /// which is in bank 128, with 880 Hz there.
+    fn melody_and_percussion_file() -> Vec<u8> {
+        let mut bank = file::Bank::new(file::InfoText::new("Squares").unwrap());
+        add_square_preset(&mut bank, 0, 100);
+        add_square_preset(&mut bank, 128, 50);
+        bank.to_vec().unwrap().0
+    }
+
+    /// Adds the preset 0 of the bank `preset_bank`: a square wave of `period` points, at 44 kHz.
+    fn add_square_preset(bank: &mut file::Bank, preset_bank: u16, period: usize) {
+        let points = (0..200).map(|n| if n % period < period / 2 { 8000 } else { -8000 });
         let points = file::Pcm::new(points.collect::<Vec<i16>>()).unwrap();
         let sample = bank
             .push_sample(file::Sample {
@@ -77,7 +103,8 @@ mod soundfont {
                 }],
             })
             .unwrap();
-        let mut preset = file::Preset::new(file::Name::new("Square").unwrap(), 0, 0);
+        let name = file::Name::new("Square").unwrap();
+        let mut preset = file::Preset::new(name, 0, preset_bank);
         preset.zones.push(file::PresetZone {
             keys: None,
             velocities: None,
@@ -86,13 +113,41 @@ mod soundfont {
             instrument,
         });
         bank.push_preset(preset).unwrap();
-        bank.to_vec().unwrap().0
+    }
+
+    /// Returns how many cycles A4 on channel 10 makes in a second, on a node with `config`.
+    fn cycles_on_channel_10(config: SoundFontConfig) -> usize {
+        let (session, mut offline) = offline_session();
+        let loader = BankLoader::new(melody_and_percussion_file());
+        let bank = session.load_soundfont(loader).wait().unwrap();
+        let piano = node(PIANO, Uncompared((bank, config)), |settings| {
+            let (bank, config) = settings.0.clone();
+            soundfont_instrument(config, bank)
+        });
+        session
+            .patch((notes(KEYS), piano, wire(KEYS, PIANO), wire(PIANO, Speakers)))
+            .unwrap();
+        let channel_10 = MidiChannel::new(9).unwrap();
+        press_a4_on(channel_10, &session, &mut offline)
+    }
+
+    #[test]
+    fn channel_10_plays_the_percussion_of_a_soundfont_unless_it_has_no_drums() {
+        let with_drums = SoundFontConfig::default();
+        let cycles = cycles_on_channel_10(with_drums);
+        assert!((878..=882).contains(&cycles), "{cycles}");
+        let without_drums = SoundFontConfig {
+            voices: with_drums.voices.with_rhythm_channels(Set::EMPTY),
+            ..with_drums
+        };
+        let cycles = cycles_on_channel_10(without_drums);
+        assert!((439..=441).contains(&cycles), "{cycles}");
     }
 
     fn assert_plays(bank: Arc<Bank>) {
         let (session, mut offline) = offline_session();
         let piano = node(PIANO, Uncompared(bank), |bank| {
-            soundfont_instrument(VoiceConfig::default(), bank.0.clone())
+            soundfont_instrument(SoundFontConfig::default(), bank.0.clone())
         });
         session
             .patch((notes(KEYS), piano, wire(KEYS, PIANO), wire(PIANO, Speakers)))
@@ -149,7 +204,7 @@ mod soundfont {
             let (session, offline) = offline_session();
             let clip = midi_clip(MELODY, MidiClipConfig::new(notes.clone(), Beat::ZERO));
             let piano = node(PIANO, Uncompared(bank.clone()), |bank| {
-                soundfont_instrument(VoiceConfig::default(), bank.0.clone())
+                soundfont_instrument(SoundFontConfig::default(), bank.0.clone())
             });
             let patch = (clip, piano, wire(MELODY, PIANO), wire(PIANO, Speakers));
             session.patch(patch).unwrap();
@@ -288,6 +343,22 @@ mod sfz {
         drop(held.go_on);
         wait_until(|| Arc::strong_count(&held.opened) == 1);
         assert_eq!(held.opened.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn the_task_tells_how_far_the_load_is() {
+        let (session, _offline) = offline_session();
+        let held = held_load();
+        let task = session.load_sfz(held.loader);
+        held.is_opened.recv().unwrap();
+        assert_eq!(task.progress(), 0.0);
+        held.go_on.send(()).unwrap();
+        // The second recording is opened once the step of the first one is done.
+        held.is_opened.recv().unwrap();
+        let progress = task.progress();
+        assert!(progress > 0.0 && progress < 0.1, "{progress}");
+        drop(held.go_on);
+        assert!(task.wait().is_ok());
     }
 
     #[test]

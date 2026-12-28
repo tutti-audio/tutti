@@ -471,11 +471,9 @@ fn a_note_ends_later_if_a_reset_was_refused() {
     });
 }
 
-/// The count is not asserted: the graph can give the node its Note Off after the node has let its
-/// connection go, and it is then counted, though the connection ends the note.
 #[test]
 fn a_note_of_a_removed_node_ends_later_if_its_end_was_refused() {
-    refuse_the_end_of_a_note(|studio, _| {
+    refuse_the_end_of_a_note_and_lose_nothing(|studio, _| {
         studio.session.patch(Patch::new()).unwrap();
         studio.render(5);
     });

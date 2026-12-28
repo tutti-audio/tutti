@@ -27,7 +27,7 @@ use crate::transport::{SessionTransport, TransportControls, status_of_no_follow}
 /// ```no_run
 /// use tutti_session::tutti_sync::Freewheel;
 /// use tutti_session::tutti_sync_midi::tutti_universal_sysex::Recipient;
-/// use tutti_session::tutti_sync_midi::tutti_universal_sysex::mtc::Labels;
+/// use tutti_session::tutti_sync_midi::tutti_universal_sysex::mtc::{Labels, Rate};
 /// use tutti_session::tutti_ump::Group;
 /// use tutti_session::{FollowConfig, MachineControl, MidiPorts};
 ///
@@ -37,7 +37,11 @@ use crate::transport::{SessionTransport, TransportControls, status_of_no_follow}
 /// let start = Labels { hours: 1, minutes: 0, seconds: 0, frames: 0 };
 /// let mut config = FollowConfig::time_code(&port.ok_or("plug it in")?, start);
 /// config.follow.settings.freewheel = Freewheel::Unlimited;
-/// config.follow.control = Some(MachineControl::new(Recipient::AllCall, Group::MIN));
+/// config.follow.control = Some(MachineControl::new(
+///     Recipient::AllCall,
+///     Group::MIN,
+///     Rate::Fps25,
+/// ));
 /// # Ok(())
 /// # }
 /// ```
@@ -148,9 +152,12 @@ impl TransportControls {
     /// [`control_output`](FollowConfig::control_output) from the driver. Under
     /// [`start`](crate::SessionBuilder::start) and [`Driver::run`](crate::Driver::run) a command
     /// wakes it; with a loop of the app that calls [`Driver::poll`](crate::Driver::poll), it goes
-    /// at the next call. What the port does not take is tried again for as long as the device is
-    /// followed; what is still to be sent when the following ends, or when another `follow` takes
-    /// its place, is tried once more.
+    /// at the next call. A message that a full port refuses is tried again while the device is
+    /// followed. Once the following has ended it is dropped, so that the device does not start long
+    /// after. One for a port that is still being opened waits for it while the device is followed,
+    /// and one for a port that is not there is dropped. What is dropped is counted in
+    /// [`follower_losses`](FollowedDevice::follower_losses). What is still to be sent when another
+    /// `follow` takes this one's place is tried once.
     ///
     /// When the following ends, what the follower has waiting to start, stop or move the song
     /// still happens. So an app that drops the handle as soon as the device stops gets the stop.

@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::sync::Arc;
-use std::sync::mpsc::TrySendError;
+use std::sync::mpsc::{Receiver, Sender, TrySendError};
 use std::time::{Duration, Instant};
 
 use tutti_rt_lock::Mutex;
@@ -23,7 +23,11 @@ use tutti_session::tutti_ump::Ump;
 /// It is not the `TestSystem` of `tutti-midi-os`, which stamps what arrives with the time of the
 /// call: tests here play what was stamped earlier.
 #[derive(Clone, Default)]
-pub(crate) struct Keyboard(pub(crate) Arc<Mutex<KeyboardState>>);
+pub(crate) struct Keyboard(
+    pub(crate) Arc<Mutex<KeyboardState>>,
+    /// Held by a test while outputs are not to finish opening.
+    pub(crate) Arc<Mutex<()>>,
+);
 
 #[derive(Default)]
 pub(crate) struct KeyboardState {
@@ -35,10 +39,19 @@ pub(crate) struct KeyboardState {
     received: Vec<(PortId, Ump)>,
     /// Each time one of its ports was opened.
     opened: Vec<PortId>,
+    /// Holds the next send back.
+    pub(crate) held_send: Option<HeldSend>,
     /// The output that takes nothing.
     pub(crate) full: Option<PortId>,
     /// Each time one of its outputs was closed.
     closed: Vec<PortId>,
+}
+
+/// A send that waits for the test: it says that it has begun, and goes on once the test says so,
+/// or drops the sender.
+pub(crate) struct HeldSend {
+    pub(crate) has_begun: Sender<()>,
+    pub(crate) go_on: Receiver<()>,
 }
 
 impl Keyboard {
@@ -141,6 +154,7 @@ impl ClientInterface for Keyboard {
     }
 
     fn open_output(&self, request: OpenOutput<'_>) -> Result<OutputHandle, Error> {
+        drop(self.1.lock());
         self.0.lock().opened.push(request.port.id);
         Ok(KeyboardOutput(self.clone(), request.port.id).into())
     }
@@ -172,6 +186,12 @@ impl OutputInterface for KeyboardOutput {
 
     fn send_at(&self, _: ClientInstant, packets: &[Ump]) -> Result<(), TrySendError<()>> {
         let sent = packets.iter().map(|packet| (self.1, *packet));
+        let held = (self.0).0.lock().held_send.take();
+        if let Some(held) = held {
+            let _ = held.has_begun.send(());
+            // An error says that the test has let go.
+            let _ = held.go_on.recv();
+        }
         let mut system = (self.0).0.lock();
         if system.full == Some(self.1) {
             return Err(TrySendError::Full(()));

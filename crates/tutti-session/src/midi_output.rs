@@ -353,7 +353,15 @@ impl MessageSender {
             let heard = timing.and_then(|timing| timing.instant(event.frame));
             let time = heard.unwrap_or_else(|| self.now());
             let Some(connection) = &self.connection else {
-                self.lost += Losses::lost(1);
+                // The node has let its connection go, which ends what was down. So an end that
+                // the graph gives the node after that is not lost.
+                let is_end = event
+                    .event
+                    .decode()
+                    .is_ok_and(|message| message.can_release());
+                if !is_end {
+                    self.lost += Losses::lost(1);
+                }
                 continue;
             };
             if connection.send_at(time, &[event.event]).is_err() {

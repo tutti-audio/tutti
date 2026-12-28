@@ -8,6 +8,7 @@ use crate::TestSample;
 use crate::support::mono_sound;
 use crate::support::session_builder;
 use std::fmt;
+use std::sync::mpsc::channel;
 use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -50,7 +51,7 @@ use tutti_session::{
     Session, Speakers, TransportControls, clip, wire,
 };
 
-use crate::midi_support::{Keyboard, output_port, port, wait_until};
+use crate::midi_support::{HeldSend, Keyboard, output_port, port, wait_until};
 use crate::support::{DELAY, SPEAKERS, TestId, delay_node, level, level_node, session};
 
 /// The frames of a device's buffer in these tests: 10 ms.
@@ -1519,7 +1520,11 @@ const STOP: [u32; 4] = [0x3004_7F7F, 0x0601_0000, 0, 0];
 /// What to follow the clock of the keyboard with, and to send it commands.
 fn controlling() -> FollowConfig {
     let mut config = FollowConfig::midi_clock(&port(1));
-    config.follow.control = Some(MachineControl::new(Recipient::AllCall, Group::MIN));
+    config.follow.control = Some(MachineControl::new(
+        Recipient::AllCall,
+        Group::MIN,
+        Rate::Fps25,
+    ));
     config
 }
 
@@ -1753,6 +1758,59 @@ fn the_port_for_commands_is_closed_without_a_sound_card() {
     drop(device);
     run_until_sent(&mut studio, &[STOP]);
     studio.run_until(None, |studio| studio.keyboard.closings(output) == 1);
+}
+
+/// The driver has not yet said that the message is sent, so the newer `follow` would take it for
+/// one that is still due.
+#[test]
+fn a_follow_while_a_message_is_being_sent_does_not_send_it_again() {
+    let mut studio = Studio::new();
+    let _first = follow_and_control(&mut studio, controlling());
+    let transport = studio.transport();
+    let (has_begun, begun) = channel();
+    let (go_on, waits) = channel();
+    studio.keyboard.0.lock().held_send = Some(HeldSend {
+        has_begun,
+        go_on: waits,
+    });
+    assert_left_to_device(transport.play(At::NextBlock).unwrap());
+    let ports = studio.ports.clone();
+    let second = thread::scope(|scope| {
+        let following = scope.spawn(move || {
+            begun.recv().unwrap();
+            let (is_done, done) = channel();
+            let following = thread::spawn(move || {
+                let device = transport.follow(&ports, controlling());
+                let _ = is_done.send(());
+                device
+            });
+            // It waits for the driver, which waits here: after a while the send goes on.
+            let _ = done.recv_timeout(Duration::from_millis(200));
+            drop(go_on);
+            following.join().unwrap()
+        });
+        studio.run(TICK, None);
+        following.join().unwrap()
+    });
+    wait_until(|| second.open_control_port().is_some());
+    studio.run(5 * TICK, None);
+    assert_eq!(sent(&studio), [Ump::masked(DEFERRED_PLAY)]);
+}
+
+/// The port is not missing then, so what is due waits for it.
+#[test]
+fn a_play_asked_while_the_port_for_commands_is_opening_is_sent_once_it_is_open() {
+    let mut studio = Studio::new();
+    studio.keyboard.list(vec![port(1), output_port(1)]);
+    let outputs = Arc::clone(&studio.keyboard.1);
+    let held = outputs.lock();
+    let device = studio.transport().follow(&studio.ports, controlling());
+    assert_left_to_device(studio.transport().play(At::NextBlock).unwrap());
+    studio.run(5 * TICK, None);
+    assert!(device.open_control_port().is_none());
+    drop(held);
+    run_until_sent(&mut studio, &[DEFERRED_PLAY]);
+    assert_eq!(device.follower_losses().messages, Losses::ZERO);
 }
 
 /// A device does not start when its port has room again long after the app let it go.
