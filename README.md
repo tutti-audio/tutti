@@ -23,10 +23,11 @@ that chaos with Rust's expressive type system.
 * Add, remove and rewire them while the sound goes on without a break.
 * Turn a knob from any thread, and hear it at once.
 * Play sound files at a place in the song, from memory or from the disk.
+* Play synthesizers from MIDI keyboards, or from keys on the screen.
 * Play, stop, seek and loop a song's beat.
 
-**It is not finished.** Notes and plugins cannot be played with it yet. Most of their
-parts are written, in repositories of their own ([below](#the-parts)).
+**It is not finished.** Plugins cannot be played with it yet. Most of their parts are
+written, in repositories of their own ([below](#the-parts)).
 
 ## Example
 

@@ -81,6 +81,14 @@ impl Worker {
         drop_jobs(abandoned_jobs);
     }
 
+    /// Returns a function that tells whether the worker is closed, for a job with a step that
+    /// takes long.
+    pub(crate) fn is_closed_reader(&self) -> impl Fn() -> bool + Send + use<> {
+        // Weak, because the jobs are in the queue.
+        let queue = Arc::downgrade(&self.0);
+        move || queue.upgrade().is_none_or(|queue| queue.lock().is_closed)
+    }
+
     /// Does one step in a web page. Returns whether there is more to do.
     pub(crate) fn poll(&self) -> bool {
         if !IS_WEB_PAGE {

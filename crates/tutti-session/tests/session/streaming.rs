@@ -5,11 +5,13 @@ use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
 use tutti_nodes_stream::{ClipSource, MemorySource};
+use tutti_rt_lock::Mutex;
 use tutti_session::tutti_audio_device::TestDevice;
 use tutti_session::tutti_buffers::{AudioBuf, BufferError, InterleavedMut, SignalSpec};
 use tutti_session::tutti_graph::{Frame, SampleRate, Samples};
@@ -142,7 +144,7 @@ impl TestFile {
 
     fn stream(&self, session: &Session<u32>) -> ClipSound {
         let file = self.clone();
-        session.stream(move || file.open()).unwrap()
+        session.stream(move || file.open()).wait().unwrap()
     }
 }
 
@@ -464,7 +466,7 @@ fn another_sound_takes_the_place_of_a_streamed_one() {
     let open_other = move || Ok::<_, BufferError>(MemorySource::new(other.clone()));
     let sounds = [
         TestFile::new().stream(&session),
-        session.stream(open_other).unwrap(),
+        session.stream(open_other).wait().unwrap(),
         ClipSound::from(ramp()),
     ];
     session.transport().play(At::NextBlock).unwrap();
@@ -504,18 +506,130 @@ fn opening_a_stream_can_fail_with_a_boxed_error() {
     let open = || -> Result<MemorySource<f32>, Box<dyn Error + Send + Sync>> {
         Err(Box::new(io::Error::other("the file is gone")))
     };
-    let Err(StreamError::Open(error)) = session.stream(open) else {
+    let Err(StreamError::Open(error)) = session.stream(open).wait() else {
         panic!("it cannot be opened");
     };
     assert!(error.get_ref().is::<io::Error>(), "{error:?}");
 }
 
+/// The threads that the session opens sounds on. It runs four at most.
+const WORKER_THREADS: usize = 4;
+
 #[test]
-fn a_sound_that_cannot_be_streamed_is_refused_at_once() {
+fn a_sound_is_opened_on_a_thread_of_the_session() {
+    let (session, _offline) = offline_session();
+    let (opened_on, opened) = mpsc::channel();
+    let (go_on, may_go_on) = mpsc::channel::<()>();
+    let may_go_on = Mutex::new(may_go_on);
+    let task = session.stream(move || {
+        opened_on.send(thread::current().id()).unwrap();
+        may_go_on.lock().recv_timeout(TIMEOUT).unwrap();
+        Ok::<_, BufferError>(MemorySource::new(short_silence(SampleRate::HZ_48000)))
+    });
+    // The call has returned, while the file is not open yet.
+    assert!(!task.is_finished());
+    assert_ne!(
+        opened.recv_timeout(TIMEOUT).unwrap(),
+        thread::current().id()
+    );
+    go_on.send(()).unwrap();
+    assert_eq!(task.wait().unwrap().frames(), Samples::new(10));
+}
+
+#[test]
+fn a_source_that_panics_ends_the_task() {
+    let (session, _offline) = offline_session();
+    let open = || -> Result<MemorySource<f32>, BufferError> { panic!("no such drive") };
+    let Err(StreamError::Panicked(message)) = session.stream(open).wait() else {
+        panic!("the panic is not told");
+    };
+    assert_eq!(message, "no such drive");
+    // The thread goes on to the next one.
+    let open = || Ok::<_, BufferError>(MemorySource::new(short_silence(SampleRate::HZ_48000)));
+    session.stream(open).wait().unwrap();
+}
+
+#[test]
+fn a_dropped_stream_task_opens_nothing() {
+    let (session, _offline) = offline_session();
+    // Takes every thread, so that what comes after them waits.
+    let mut release_senders = Vec::new();
+    let blocked_tasks: Vec<_> = (0..WORKER_THREADS)
+        .map(|_| {
+            let (opening, is_opening) = mpsc::channel();
+            let (release, is_released) = mpsc::channel::<()>();
+            let is_released = Mutex::new(is_released);
+            let task = session.stream(move || {
+                opening.send(()).unwrap();
+                // It goes on once the sender is dropped.
+                let _ = is_released.lock().recv_timeout(TIMEOUT);
+                Ok::<_, BufferError>(MemorySource::new(short_silence(SampleRate::HZ_48000)))
+            });
+            is_opening.recv_timeout(TIMEOUT).unwrap();
+            release_senders.push(release);
+            task
+        })
+        .collect();
+    let open_count = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&open_count);
+    let dropped_task = session.stream(move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        Ok::<_, BufferError>(MemorySource::new(short_silence(SampleRate::HZ_48000)))
+    });
+    drop(dropped_task);
+    let open = || Ok::<_, BufferError>(MemorySource::new(short_silence(SampleRate::HZ_48000)));
+    let later_task = session.stream(open);
+    // One thread is free, and takes the two in the order of the calls.
+    release_senders.pop();
+    later_task.wait().unwrap();
+    assert_eq!(open_count.load(Ordering::SeqCst), 0);
+    drop(release_senders);
+    for task in blocked_tasks {
+        task.wait().unwrap();
+    }
+}
+
+#[test]
+fn a_stream_of_a_closed_session_ends() {
+    let (session, offline) = offline_session();
+    drop(offline);
+    let open = || Ok::<_, BufferError>(MemorySource::new(short_silence(SampleRate::HZ_48000)));
+    assert!(matches!(
+        session.stream(open).wait(),
+        Err(StreamError::Closed)
+    ));
+}
+
+#[test]
+fn a_session_that_closes_while_a_file_opens_ends_the_task_as_closed() {
+    let (session, offline) = offline_session();
+    let (opening, is_opening) = mpsc::channel();
+    let (release, is_released) = mpsc::channel::<()>();
+    let is_released = Mutex::new(is_released);
+    let task = session.stream(move || {
+        opening.send(()).unwrap();
+        // It goes on once the sender is dropped.
+        let _ = is_released.lock().recv_timeout(TIMEOUT);
+        Ok::<_, BufferError>(MemorySource::new(short_silence(SampleRate::HZ_48000)))
+    });
+    is_opening.recv_timeout(TIMEOUT).unwrap();
+    drop(offline);
+    drop(release);
+    let result = task.wait();
+    assert!(matches!(result, Err(StreamError::Closed)), "{result:?}");
+}
+
+/// Ten frames of silence at `rate`.
+fn short_silence(rate: SampleRate) -> AudioBuf<f32> {
+    AudioBuf::from_mono(rate, &[0.0; 10])
+}
+
+#[test]
+fn a_sound_that_cannot_be_streamed_says_why() {
     let (session, _offline) = offline_session();
     let file = TestFile::new();
     file.set_behavior(Behavior::CannotOpen);
-    let error = session.stream(move || file.open()).unwrap_err();
+    let error = session.stream(move || file.open()).wait().unwrap_err();
     let StreamError::Open(source) = &error else {
         panic!("{error:?}")
     };
@@ -524,7 +638,7 @@ fn a_sound_that_cannot_be_streamed_is_refused_at_once() {
 
     let slow = AudioBuf::from_mono(SampleRate::HZ_44100, &[0.0; 10]);
     let open = move || Ok::<_, BufferError>(MemorySource::new(slow.clone()));
-    let refused = session.stream(open).unwrap_err();
+    let refused = session.stream(open).wait().unwrap_err();
     assert!(matches!(
         refused,
         StreamError::Rate {
@@ -761,7 +875,7 @@ fn a_sound_without_room_for_the_cues_is_refused() {
         refused,
         PatchError::Clip {
             id: 1,
-            source: ClipError::Cues { cues: 1, most: 0 },
+            error: ClipError::Cues { cues: 1, most: 0 },
         }
     ));
 }
@@ -1041,7 +1155,7 @@ fn a_clip_that_is_kept_under_another_hash_still_says_that_it_failed() {
     }
     let file = TestFile::new();
     let opened = file.clone();
-    let sound: ClipSound = session.stream(move || opened.open()).unwrap();
+    let sound: ClipSound = session.stream(move || opened.open()).wait().unwrap();
     let song = |salt| {
         let key: Key<ClipControls, Salted> = Key::new(Salted { name: 1, salt });
         let config = ClipConfig::new(sound.clone(), Beat::ZERO);
@@ -1130,6 +1244,7 @@ fn a_late_error_of_a_replaced_clip_is_not_told() {
                 state: Arc::clone(&shared),
             })
         })
+        .wait()
         .unwrap();
     let mut events = playing.session.events();
     while events.try_next().is_some() {}
@@ -1232,6 +1347,7 @@ fn a_clip_that_is_retrying_still_says_that_it_failed() {
                 has_ended: false,
             })
         })
+        .wait()
         .unwrap();
     let mut events = playing.session.events();
     while events.try_next().is_some() {}
@@ -1306,6 +1422,7 @@ fn a_failure_of_a_node_that_a_patch_replaces_meanwhile_is_not_told() {
                 is_released: Arc::clone(&released),
             })
         })
+        .wait()
         .unwrap();
     let clip = song(ClipConfig::new(failing, Beat::ZERO));
     playing.session.patch(clip).unwrap();

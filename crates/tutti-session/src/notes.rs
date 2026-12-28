@@ -95,11 +95,14 @@ impl NotesControls {
     ///
     /// # Errors
     ///
-    /// Returns [`SendError::Full`] if 256 messages wait already. If the message was to end a note,
-    /// send it again, or the note sounds on.
+    /// The message comes back in the error.
     ///
-    /// Returns [`SendError::Removed`] if the node is no longer in the session. That is known only
-    /// when the session has rendered since, and until then a message is accepted and not played.
+    /// Returns [`TrySendError::Full`] if 256 messages wait already. If the message was to end a
+    /// note, send it again, or the note sounds on.
+    ///
+    /// Returns [`TrySendError::Disconnected`] if the node is no longer in the session. That is
+    /// known only when the session has rendered since, and until then a message is accepted and not
+    /// played.
     ///
     /// # Panics
     ///
@@ -108,14 +111,14 @@ impl NotesControls {
     /// # Examples
     ///
     /// See [`notes`].
-    pub fn send(&self, message: impl Into<Ump>) -> Result<(), SendError> {
+    pub fn send(&self, message: impl Into<Ump>) -> Result<(), TrySendError<Ump>> {
         let message = message.into();
         // The frame is read under the lock, so that the frames in the queue are in order.
         let mut writer = self.writer.lock();
         let frame = self.transport.next_open_frame();
         writer.push(frame, message).map_err(|error| match error {
-            TrySendError::Full(_) => SendError::Full,
-            TrySendError::Disconnected(_) => SendError::Removed,
+            TrySendError::Full((_, message)) => TrySendError::Full(message),
+            TrySendError::Disconnected((_, message)) => TrySendError::Disconnected(message),
         })
     }
 
@@ -143,16 +146,4 @@ impl fmt::Debug for NotesControls {
             .field("losses", &self.losses())
             .finish_non_exhaustive()
     }
-}
-
-/// Why [`NotesControls::send`] did not take a message.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
-pub enum SendError {
-    /// Too many messages wait to be played.
-    #[error("too many messages wait to be played")]
-    Full,
-    /// The node is no longer in the session.
-    #[error("the node is no longer in the session")]
-    Removed,
 }

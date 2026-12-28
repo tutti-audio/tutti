@@ -6,6 +6,7 @@ use tutti_session::NoControls;
 use tutti_session::tutti_graph::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor, Samples,
 };
+use tutti_session::tutti_timeline::tutti_music::{MeterChange, MeterMap, TimeSignature};
 use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_session::tutti_timeline::{At, CommandError, LoopRegion, Machine, PlayState, StopMode};
 use tutti_session::{
@@ -290,4 +291,41 @@ fn a_waiting_patch_does_not_hide_the_latency_that_runs() {
     let play = transport.play(At::NextBlock).unwrap();
     render(&mut offline, 599);
     assert!(!play.is_finished());
+}
+
+#[test]
+fn the_song_is_returned_once_it_has_taken_effect() {
+    let (session, mut offline) = session();
+    let transport = session.transport();
+    let first_tempo_and_meter = (transport.tempo(), transport.meter());
+    assert_eq!(transport.loop_region(), None);
+
+    let tempo = TempoMap::constant(Bpm::new(90.0).unwrap());
+    let waltz = TimeSignature::from_numbers(3, 4).unwrap();
+    let meter = MeterMap::new([MeterChange::new(Beat::ZERO, waltz)]).unwrap();
+    let region = LoopRegion::new(Beat::ZERO, Beat::new(6.0));
+    transport.set_tempo(tempo.clone(), At::NextBlock).unwrap();
+    transport.set_meter(meter.clone(), At::NextBlock).unwrap();
+    transport.set_loop(region, At::NextBlock).unwrap();
+    // Nothing is rendered, so they wait.
+    assert_eq!(
+        (transport.tempo(), transport.meter()),
+        first_tempo_and_meter
+    );
+    assert_eq!(transport.loop_region(), None);
+    render(&mut offline, 64);
+    assert_eq!(transport.tempo(), tempo);
+    assert_eq!(transport.meter(), meter);
+    assert_eq!(transport.loop_region(), region);
+
+    // A change for a later beat is not in it yet.
+    transport.play(At::NextBlock).unwrap();
+    let later_tempo = TempoMap::constant(Bpm::new(200.0).unwrap());
+    transport
+        .set_tempo(later_tempo.clone(), At::Beat(Beat::new(1.0)))
+        .unwrap();
+    render(&mut offline, 64);
+    assert_eq!(transport.tempo(), tempo);
+    render(&mut offline, 2 * BEAT as usize);
+    assert_eq!(transport.tempo(), later_tempo);
 }

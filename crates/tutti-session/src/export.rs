@@ -8,11 +8,11 @@ use std::time::Duration;
 
 use tutti_audio_device::web_time::Instant;
 use tutti_buffers::{Planes, SignalSpec};
-use tutti_export::{ExportOptions, Exporter, Report, TailTrimmer};
+use tutti_export::{ExportOptions, ExportTail, Exporter, Report, TailTrimmer};
 use tutti_graph::{Frame, Samples};
 use tutti_nodes_clip::tutti_graph_node::WorkError;
 use tutti_rt_panic::catch;
-use tutti_timeline::tutti_units::{Beat, Db, Seconds};
+use tutti_timeline::tutti_units::{Beat, Seconds};
 use tutti_timeline::{At, BeatRangeTracker, Command, CommandError, Pass, PassEnd, StopMode};
 
 use crate::applied::Applied;
@@ -37,7 +37,9 @@ pub struct ExportConfig {
     pub options: ExportOptions,
     /// The first beat, and the one that is no longer in the file.
     pub beats: Range<Beat>,
-    /// What rings on after the last beat.
+    /// What the file has after the last beat, where the song has stopped but reverbs and echoes
+    /// still sound. [`ExportTail::until_quiet`] keeps them until there are two seconds of silence,
+    /// and at most 30 seconds.
     pub tail: ExportTail,
 }
 
@@ -57,46 +59,6 @@ impl ExportConfig {
     pub const fn tail(mut self, tail: ExportTail) -> Self {
         self.tail = tail;
         self
-    }
-}
-
-/// What a file has after the last beat of an export, where the song has stopped but reverbs and
-/// echoes still sound.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-#[non_exhaustive]
-pub enum ExportTail {
-    /// Nothing: the file is as long as its beats. This is for loops, and for parts that are joined
-    /// again.
-    #[default]
-    Cut,
-    /// The sound until it is quiet.
-    UntilQuiet {
-        /// The level below which it is quiet. -90 dB is about the smallest of a file with 16 bits.
-        ///
-        /// The sound ends once it was below this for two seconds, which are not in the file. What
-        /// comes after a longer silence is lost, such as a very long echo.
-        below: Db,
-        /// The time after which the file ends although it is not quiet.
-        max_length: Seconds,
-    },
-    /// The sound of this time, also if it is silent.
-    Length(Seconds),
-}
-
-/// How long it has to be quiet for [`ExportTail::UntilQuiet`] to end.
-const MAX_SILENCE: Seconds = Seconds::new(2.0);
-
-/// Returns the tail as the encoders take it.
-fn file_tail(tail: ExportTail) -> tutti_export::ExportTail {
-    use tutti_export::ExportTail as FileTail;
-    match tail {
-        ExportTail::Cut => FileTail::Cut,
-        ExportTail::UntilQuiet { below, max_length } => FileTail::UntilQuiet {
-            below,
-            max_silence: MAX_SILENCE,
-            max_length,
-        },
-        ExportTail::Length(length) => FileTail::Length(length),
     }
 }
 
@@ -165,9 +127,15 @@ impl<Id: NodeId + Send + Sync> Offline<Id> {
     ///
     /// # Exporting what is playing
     ///
-    /// Patch the same description into a session of its own, with the values of the other, and set
-    /// the same tempo. Then the song plays on while it is exported. Build the description from the
-    /// new session if a node follows [its transport](crate::TransportControls::source).
+    /// Patch the same description into a session of its own, with the values of the other, and give
+    /// its transport the [tempo](crate::TransportControls::tempo) and the
+    /// [meter](crate::TransportControls::meter) of the other, as in the example below. An export
+    /// plays no loop, so the loop of the other is not needed. Then the song plays on while it is
+    /// exported. Build the description from the new session if a node follows [its
+    /// transport](crate::TransportControls::source).
+    ///
+    /// A session without a sound card renders nothing, so it still has the old tempo after a
+    /// [`set_tempo`](crate::TransportControls::set_tempo), and the same goes for the meter.
     ///
     /// # Samples that are too loud
     ///
@@ -188,6 +156,7 @@ impl<Id: NodeId + Send + Sync> Offline<Id> {
     /// # use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
     /// use tutti_session::tutti_export::{ExportOptions, WavOptions, WavSampleFormat};
     /// use tutti_session::tutti_graph::Seconds;
+    /// use tutti_session::tutti_timeline::At;
     /// use tutti_session::tutti_timeline::tutti_units::{Beat, Db};
     /// use tutti_session::{
     ///     ExportConfig, ExportTail, IntoPatch, Key, Session, Speakers, node, wire,
@@ -209,11 +178,16 @@ impl<Id: NodeId + Send + Sync> Offline<Id> {
     /// # playing.patch(song())?;
     /// let (session, offline) = Session::builder().offline()?;
     /// session.patch((song(), playing.values()))?;
+    /// let (from, to) = (playing.transport(), session.transport());
+    /// to.set_tempo(from.tempo(), At::NextBlock)?;
+    /// to.set_meter(from.meter(), At::NextBlock)?;
     ///
     /// let options = ExportOptions::new(WavOptions::new(WavSampleFormat::I24));
+    /// // The sound after the last beat until it is quiet, but no more than a second of it.
     /// let config = ExportConfig::new(options, Beat::ZERO..Beat::new(8.0)).tail(
     ///     ExportTail::UntilQuiet {
     ///         below: Db::new(-90.0),
+    ///         max_silence: Seconds::new(2.0),
     ///         max_length: Seconds::new(1.0),
     ///     },
     /// );
@@ -397,7 +371,7 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
             stage: Stage::Seeking(seek),
             file: SongFile {
                 exporter: options.create(writer, spec)?,
-                tail: TailTrimmer::new(spec, file_tail(tail)),
+                tail: TailTrimmer::new(spec, tail),
             },
         })
     }

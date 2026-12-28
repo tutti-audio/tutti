@@ -162,8 +162,8 @@
 //! * `export`: writing a song to a file, with `Offline::export`.
 //! * `midi`: MIDI devices, with `midi_input`, `midi_output` and `TransportControls::follow`. On
 //!   Linux it needs the ALSA headers. In a web page it adds nothing.
-//! * `serde`: saving and loading of [`Values`], [`ConnectionConfig`], `MidiInputConfig`,
-//!   `MidiOutputConfig` and `FollowConfig`, and of the types of
+//! * `serde`: saving and loading of [`Values`], [`ConnectionConfig`], [`FeedbackConfig`],
+//!   `MidiInputConfig`, `MidiOutputConfig` and `FollowConfig`, and of the types of
 //!   `tutti-audio-device`, `tutti-param` and `tutti-timeline`.
 //! * `pipewire`, `pulseaudio`: on Linux, a session plays through PipeWire or PulseAudio where it
 //!   runs, and through ALSA elsewhere. With both features, PipeWire comes first. They turn on
@@ -243,7 +243,7 @@ pub use controls::{CurrentControls, NodeControls};
 pub use driver::Driver;
 pub use events::{Event, Events};
 #[cfg(feature = "export")]
-pub use export::{ExportConfig, ExportError, ExportTail};
+pub use export::{ExportConfig, ExportError};
 pub use feedback::{FeedbackConfig, feedback};
 pub use input::{InputControls, input};
 pub use key::{Key, NodeId};
@@ -263,7 +263,7 @@ pub use midi_input::{MidiInputControls, midi_input};
 ))]
 pub use midi_output::{MidiOutputControls, midi_output};
 pub use nodes::PatchError;
-pub use notes::{NotesControls, SendError, notes};
+pub use notes::{NotesControls, notes};
 pub use offline::Offline;
 pub use patch::{IntoPatch, NoControls, Patch, Source, Speakers, Target, Uncompared, node, wire};
 pub use recording::{RecordError, Recording};
@@ -280,6 +280,9 @@ pub use tutti_buffers;
 pub use tutti_cpal;
 #[cfg(feature = "export")]
 pub use tutti_export;
+#[cfg(feature = "export")]
+#[doc(inline)]
+pub use tutti_export::ExportTail;
 pub use tutti_graph;
 #[cfg(all(
     feature = "midi",

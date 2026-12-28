@@ -29,6 +29,21 @@ fn render(offline: &mut Offline<TestId>, frames: usize) -> Vec<f32> {
     heard
 }
 
+#[cfg(feature = "serde")]
+#[test]
+fn the_config_of_a_loop_can_be_saved() {
+    for config in [mono(), mono().delay(Samples::new(DELAY))] {
+        let saved = serde_json::to_string(&config).unwrap();
+        let loaded: FeedbackConfig = serde_json::from_str(&saved).unwrap();
+        assert_eq!(loaded, config);
+    }
+    // A config from a later version with a field of its own, and without a delay.
+    let channels = serde_json::to_string(&ChannelMap::MONO).unwrap();
+    let text = format!(r#"{{"channels":{channels},"damping":1}}"#);
+    let loaded: FeedbackConfig = serde_json::from_str(&text).unwrap();
+    assert_eq!(loaded, mono());
+}
+
 /// Counts the rounds: it plays 1 until the sound has come back, then 2, and so on.
 fn counting_loop(config: FeedbackConfig) -> impl IntoPatch<TestId> {
     (
@@ -68,11 +83,12 @@ fn a_delay_shorter_than_a_block_is_refused_and_leaves_nothing() {
     render(&mut offline, MAX_BLOCK);
     let too_short = mono().delay(Samples::new(MAX_BLOCK - 1));
     let refused = session.patch(counting_loop(too_short)).unwrap_err();
-    let PatchError::Prepare { id, source } = refused else {
+    assert!(std::error::Error::source(&refused).is_some());
+    let PatchError::Prepare { id, error } = refused else {
         panic!("{refused:?}")
     };
     assert_eq!(id, TestId::Other(1));
-    assert!(source.to_string().contains("511 frames"), "{source}");
+    assert!(error.to_string().contains("511 frames"), "{error}");
     // The one that runs goes on.
     assert_eq!(render(&mut offline, 1), [2.0]);
 }

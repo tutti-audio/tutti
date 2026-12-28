@@ -110,7 +110,7 @@ async fn a_page_reads_streamed_sounds() {
         }
         Ok(MemorySource::new(AudioBuf::from_mono(rate, &[0.0; 100])))
     };
-    let sound = session.stream(open).unwrap();
+    let sound = session.stream(open).await.unwrap();
     // The sound keeps the source it was looked at with for the first clip. One that is not heard
     // takes it, so that the next one opens the file itself.
     let (other, mut offline) = Session::builder().offline::<u32>().unwrap();

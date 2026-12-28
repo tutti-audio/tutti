@@ -9,6 +9,7 @@ use crate::patch::{
 
 /// How a [`feedback`] loop is built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct FeedbackConfig {
     /// The channels of the sound in the loop.

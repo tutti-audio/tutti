@@ -179,10 +179,10 @@ fn a_new_node_is_prepared_with_its_values() {
         prepared,
         values_for_node(level(1), node_values([("level", number(9.0))])),
     ));
-    let Err(PatchError::Prepare { source, .. }) = error else {
+    let Err(PatchError::Prepare { error, .. }) = error else {
         panic!("{error:?}");
     };
-    assert!(source.to_string().contains('9'), "{source}");
+    assert!(error.to_string().contains('9'), "{error}");
 }
 
 #[test]
@@ -334,14 +334,14 @@ fn a_value_that_does_not_fit_is_skipped_and_reported() {
     let mut errors: Vec<_> = invalid
         .into_iter()
         .map(|(name, value)| SetValueError::InvalidValue {
-            node: *STRIP.id(),
+            id: *STRIP.id(),
             name: name.to_owned(),
             value,
         })
         .collect();
-    let node = *STRIP.id();
+    let id = *STRIP.id();
     let name = "bands.1.level".to_owned();
-    errors.insert(2, SetValueError::UnknownParameter { node, name });
+    errors.insert(2, SetValueError::UnknownParameter { id, name });
     assert_eq!(skipped, errors);
 }
 

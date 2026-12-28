@@ -143,7 +143,7 @@ fn reading_session() -> (Session<u32>, Driver<u32>, Arc<Gate>, Reports) {
                 gate: Arc::clone(&gate),
             })
         };
-        let sound = session.stream(open).unwrap();
+        let sound = session.stream(open).wait().unwrap();
         (
             clip(key, ClipConfig::new(sound, Beat::ZERO)),
             wire(key, Speakers),

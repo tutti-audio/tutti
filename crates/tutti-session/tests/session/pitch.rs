@@ -147,7 +147,7 @@ fn a_streamed_clip_with_a_kept_pitch_sounds_as_a_loaded_one() {
     let (streamed, streamed_losses) = render_all(&|session| {
         let audio = tone();
         let open = move || Ok::<_, io::Error>(MemorySource::new(audio.clone()));
-        session.stream(open).unwrap()
+        session.stream(open).wait().unwrap()
     });
     assert!(loaded.iter().any(|value| value.abs() > 0.4));
     let first_other = loaded.iter().zip(&streamed).position(|(a, b)| a != b);
@@ -186,7 +186,7 @@ fn another_pitch_or_speed_is_heard_in_the_song_that_plays() {
         refused,
         PatchError::Clip {
             id: 1,
-            source: ClipError::Speed { .. }
+            error: ClipError::Speed { .. }
         }
     ));
     let heard = render(&mut offline, BEAT);
@@ -205,7 +205,7 @@ fn what_cannot_be_read_is_counted() {
         0 => Ok(MemorySource::new(audio.clone())),
         _ => Err(io::Error::other("the disk is gone")),
     };
-    let sound = session.stream(open).unwrap();
+    let sound = session.stream(open).wait().unwrap();
     let config = at_speed(&sound, 1.5, ClipPitch::Kept(VocoderSettings::new()));
     // The sound keeps the source that it was looked at with for the first clip: one of another
     // session takes it, so that the clip of the song has to open its own.
