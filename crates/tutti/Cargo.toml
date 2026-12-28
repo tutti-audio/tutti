@@ -117,3 +117,5 @@ tutti-units = { workspace = true }
 # The project of a test, which an app would save this way.
 serde = { workspace = true }
 serde_json = { workspace = true }
+# MIDI ports with nothing plugged in, for the MIDI nodes of that project.
+tutti-midi-os = { workspace = true, features = ["test-system"] }

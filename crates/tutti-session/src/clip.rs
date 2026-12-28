@@ -64,6 +64,8 @@ use crate::sample::SessionSample;
 /// changed and cannot play: for example, because the sound has another sample rate than the
 /// session, or because its [`map`](ClipConfig::map) is too fast at the tempo that the song has now.
 /// If the tempo changes later, the clip stays, and what it cannot play is silent.
+/// A trim that was set through the controls, a [`layout`](ClipConfig::layout), stays when a patch
+/// gives another sound: if it does not fit that sound, the patch is refused.
 ///
 /// # Examples
 ///

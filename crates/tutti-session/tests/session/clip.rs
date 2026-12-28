@@ -5,7 +5,9 @@ use crate::support::session_builder;
 use crate::support::{mono_sound, to_f32};
 use tutti_session::tutti_buffers::{AudioBuf, ChannelCount};
 use tutti_session::tutti_graph::{SampleRate, Samples};
-use tutti_session::tutti_nodes_clip::{ClipError, ClipFade, ClipInterpolation, Law, SampleLayout};
+use tutti_session::tutti_nodes_clip::{
+    ClipError, ClipFade, ClipInterpolation, Law, SampleLayout, VocoderSettings,
+};
 use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_session::tutti_timeline::{At, SecondsPerBeat, Segment, StopMode, TimeMap};
 use tutti_session::{
@@ -241,6 +243,31 @@ fn what_the_app_sets_stays_until_a_patch_gives_another_value() {
         heard(&session, &stereo, at(0.0).with_gain(Gain::new(0.8))),
         0.4,
     );
+}
+
+#[test]
+fn a_sound_that_the_app_sets_stays_until_a_patch_gives_another() {
+    let sound = steady(0.5);
+    let apps = steady(0.25);
+    let (session, mut offline) = playing(&sound, at(0.0));
+    let controls = session.controls(CLIP).unwrap();
+    controls.now().set_sound(apps.clone(), at(0.0)).unwrap();
+    let mut patch = |sound: &ClipSound<TestSample>, config: ClipConfig| {
+        session.patch(song(sound, config)).unwrap();
+        render(&mut offline, 10_000);
+        controls.now().sound()
+    };
+    // The same patch again, one with another config, and one that needs a new node, for a clip
+    // that keeps its pitch.
+    assert_eq!(patch(&sound, at(0.0)), apps);
+    let longer = at(0.0).with_length(BeatDuration::new(9.0));
+    assert_eq!(patch(&sound, longer), apps);
+    let kept = at(0.0).with_pitch(ClipPitch::Kept(VocoderSettings::new()));
+    assert_eq!(patch(&sound, kept.clone()), apps);
+    assert_eq!(controls.now().config().pitch, kept.pitch);
+    // Another sound in the patch takes over.
+    let other = steady(0.75);
+    assert_eq!(patch(&other, kept), other);
 }
 
 #[test]

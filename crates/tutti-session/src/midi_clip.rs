@@ -51,9 +51,11 @@ use crate::sample::SessionSample;
 /// [`Clip::new`](crate::tutti_nodes_midi::tutti_midi_file::Clip::new) returns an error that names
 /// what a file cannot hold.
 ///
-/// A file cannot hold a note before beat 0 either. Move all notes later by some beats, and set
-/// [`content_start`](MidiClipConfig::content_start) to that many beats: the clip then plays the
-/// same.
+/// A file cannot hold a note before beat 0 either. Move the notes `N` beats later, so that neither
+/// a note nor `content_start` is before beat 0, and save `content_start + N`. Round
+/// `content_start`, and the end of the content if the clip has a `length`, to the ticks as the
+/// notes are. A note closer than a tick to either end of the content may fall on the other side.
+/// An app that keeps the `Clip` it loaded its notes from saves that, and loses nothing.
 ///
 /// What is set on the node itself, such as its tuning, is not in the file. A session sets none of
 /// it.
@@ -63,37 +65,42 @@ use crate::sample::SessionSample;
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// use tutti_session::tutti_nodes_midi::tutti_midi_file::clip::{ConfigurationHeader, SequenceData};
 /// use tutti_session::tutti_nodes_midi::tutti_midi_file::{Clip, Tick};
-/// use tutti_session::tutti_timeline::tutti_units::Beat;
+/// use tutti_session::tutti_timeline::tutti_units::{Beat, BeatDuration};
 /// use tutti_session::tutti_ump::utility::TicksPerQuarterNote;
 /// use tutti_session::tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
 /// use tutti_session::tutti_ump::midi2::{ChannelVoice, Velocity};
 /// use tutti_session::tutti_ump::{Message, Ump};
 /// use tutti_session::{ClipTimeline, MidiClipConfig};
 ///
-/// // A note before beat 0.
+/// // A note before beat 0, in content that starts before it.
 /// let key = NoteNumber::new(69).unwrap();
 /// let message = |voice| Ump::from(Message::midi2(MidiChannel::MIN, voice));
 /// let notes = [
 ///     (-1.0, message(ChannelVoice::note_on(key, Velocity::MAX))),
 ///     (1.0, message(ChannelVoice::note_off(key, Velocity::MAX))),
 /// ];
-/// let config = MidiClipConfig::new(Beat::new(4.0));
+/// let length = BeatDuration::new(4.0);
+/// let config = MidiClipConfig::new(Beat::new(0.0))
+///     .with_content_start(Beat::new(-1.0))
+///     .with_length(length);
 ///
-/// // Save: all notes 4 beats later, and the clip starts to play them from beat 4.
+/// // Save, all 4 beats later: the notes and the two ends of the content, on the same ticks.
 /// let ticks = TicksPerQuarterNote::new(61_440).unwrap();
+/// let tick = |beat: Beat| Tick::from_beat(Beat::new(beat.get() + 4.0), ticks);
 /// let sequence = notes
 ///     .iter()
-///     .map(|&(beat, note)| Some((Tick::from_beat(Beat::new(beat + 4.0), ticks)?, note)))
+///     .map(|&(beat, note)| Some((tick(Beat::new(beat))?, note)))
 ///     .collect::<Option<SequenceData>>()
-///     .expect("no note is before beat 0");
+///     .expect("no note is before beat -4");
+/// let start = tick(config.content_start).unwrap().to_beats(ticks);
+/// let end = tick(config.content_start + length).unwrap().to_beats(ticks);
 /// let file = Clip::new(ticks, ConfigurationHeader::new(), sequence)?.to_bytes();
-/// let json = serde_json::to_string(&config.with_content_start(Beat::new(4.0)))?;
+/// let json = serde_json::to_string(&config.with_content_start(start).with_length(end - start))?;
 ///
-/// // Load.
+/// // Load. The note is where the content starts, so it is heard as before.
 /// let notes = ClipTimeline::try_from(&Clip::from_bytes(&file)?.timeline())?;
 /// let config: MidiClipConfig = serde_json::from_str(&json)?;
-/// assert_eq!(notes.packets()[0].0, Beat::new(3.0));
-/// assert_eq!(config.content_start, Beat::new(4.0));
+/// assert_eq!(notes.packets()[0].0, config.content_start);
 /// # Ok(())
 /// # }
 /// # #[cfg(not(feature = "serde"))]

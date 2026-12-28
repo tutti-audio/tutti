@@ -1802,6 +1802,7 @@ dependencies = [
  "serde_json",
  "tutti-buffers",
  "tutti-graph",
+ "tutti-midi-os",
  "tutti-nodes-convolution",
  "tutti-nodes-delay",
  "tutti-nodes-distortion",
