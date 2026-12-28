@@ -97,7 +97,7 @@ fn an_app_builds_the_effects_that_can_fail() {
             SampleRate::HZ_48000,
             convolution::Partitioning::default(),
         );
-        let swap = convolution::Swap::default();
+        let swap = convolution::SwapSettings::default();
         convolution::Convolver::new(MONO, response.unwrap(), swap).unwrap()
     });
     let shift = node(SHIFT, (), |()| {

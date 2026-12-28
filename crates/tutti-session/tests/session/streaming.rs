@@ -11,12 +11,13 @@ use tutti_nodes_stream::{ClipSource, MemorySource};
 use tutti_session::tutti_audio_device::TestDevice;
 use tutti_session::tutti_buffers::{AudioBuf, BufferError, InterleavedMut, SignalSpec};
 use tutti_session::tutti_graph::{Frame, SampleRate, Samples};
+use tutti_session::tutti_nodes_clip::ClipError;
 use tutti_session::tutti_nodes_clip::SampleLayout;
 use tutti_session::tutti_timeline::{At, LoopRegion, StopMode};
 use tutti_session::{
-    ClipConfig, ClipControls, ClipLosses, ClipPitch, ClipSound, Driver, Event, Events, Key,
-    NodeControls, Offline, Patch, PatchError, Session, Speakers, StreamCapacity, StreamError,
-    Uncompared, VocoderSettings, WorkError, clip, node, wire,
+    ClipConfig, ClipControls, ClipLosses, ClipPitch, ClipSound, ClipSourceError, Driver, Event,
+    Events, Key, NodeControls, Offline, Patch, PatchError, Session, Speakers, StreamCapacity,
+    StreamError, Uncompared, VocoderSettings, WorkError, clip, node, wire,
 };
 use tutti_units::{Amplitude, Beat, Gain, Hz};
 
@@ -258,6 +259,18 @@ fn is_playable(clip: &NodeControls<ClipControls>) -> bool {
 /// Returns the error of the disk that `error` is, if it is one.
 fn disk_error(error: &WorkError) -> Option<&DiskError> {
     error.get_ref().downcast_ref()
+}
+
+/// Returns what the clip found wrong with its source, if that is what `error` is.
+fn source_error(error: &WorkError) -> Option<&ClipSourceError> {
+    error.get_ref().downcast_ref()
+}
+
+fn ended_early(error: &WorkError) -> bool {
+    matches!(
+        source_error(error),
+        Some(ClipSourceError::EndedEarly { .. })
+    )
 }
 
 /// Whether the two are one error.
@@ -555,15 +568,13 @@ fn ways_to_fail() -> [(Behavior, IsItsError); 6] {
         (Behavior::CannotOpen, is_gone),
         (Behavior::CannotRead, is_gone),
         (Behavior::CannotReadAndPanicsInDrop, is_gone),
-        (Behavior::EndsEarly, |error| {
-            error.to_string().starts_with("the source ended at frame")
-        }),
+        (Behavior::EndsEarly, ended_early),
         (Behavior::IsShorter, |error| {
-            let message = error.to_string();
-            message.ends_with("not the ones it was opened with")
+            matches!(source_error(error), Some(ClipSourceError::Changed { .. }))
         }),
         (Behavior::PanicsInRead, |error| {
-            error.to_string() == "the source panicked: a bug in the source"
+            let message = "a bug in the source".to_owned();
+            source_error(error) == Some(&ClipSourceError::Panicked(message))
         }),
     ]
 }
@@ -585,9 +596,7 @@ fn the_first_source_of_a_sound_can_fail() {
         ClipPitch::Kept(VocoderSettings::new()),
     ];
     let ways = ways_to_fail();
-    let short_read: (Behavior, IsItsError) = (Behavior::EndsEarlyWithSound, |error| {
-        error.to_string().starts_with("the source ended at frame")
-    });
+    let short_read: (Behavior, IsItsError) = (Behavior::EndsEarlyWithSound, ended_early);
     let ways = ways
         .into_iter()
         .filter(|(behavior, _)| !matches!(behavior, Behavior::CannotOpen | Behavior::IsShorter));
@@ -614,7 +623,6 @@ fn the_first_source_of_a_sound_can_fail() {
 }
 
 #[test]
-#[ignore = "offline, tutti-nodes-clip never tries again a clip that failed before it loaded anything"]
 fn a_clip_that_fails_can_be_tried_again() {
     for (behavior, is_expected) in ways_to_fail() {
         assert_recovers(assert_fails(behavior, &is_expected), &is_expected);
@@ -640,7 +648,6 @@ fn a_clip_that_failed_before_it_loaded_anything_counts_no_further_losses() {
 /// A cue is a beat that the song may jump to, so what a clip plays there is kept in memory. It is
 /// what the app set through the controls, and stays when a patch builds the node anew.
 #[test]
-#[ignore = "until tutti-nodes-clip gives the cues of a clip, to set them on the node that takes its place"]
 fn cues_stay_when_a_patch_makes_a_new_node() {
     // Far into a sound that is much longer than a clip keeps in memory.
     const CUE: usize = 100 * BEAT;
@@ -686,6 +693,31 @@ fn cues_stay_when_a_patch_makes_a_new_node() {
     }
 }
 
+#[test]
+fn a_sound_without_room_for_the_cues_is_refused() {
+    let (session, _offline) = offline_session();
+    let file = TestFile::new();
+    let capacity = StreamCapacity {
+        cues: 1,
+        ..StreamCapacity::default()
+    };
+    let sound = file.stream(&session).with_capacity(capacity);
+    session
+        .patch(song(ClipConfig::new(sound, Beat::ZERO)))
+        .unwrap();
+    let controls = session.controls(CLIP).unwrap();
+    controls.now().set_cues(&[Beat::new(1.0)]).unwrap();
+    let without_room = ClipConfig::new(file.stream(&session), Beat::ZERO);
+    let refused = session.patch(song(without_room)).unwrap_err();
+    assert!(matches!(
+        refused,
+        PatchError::Clip {
+            id: 1,
+            source: ClipError::Cues { cues: 1, most: 0 },
+        }
+    ));
+}
+
 /// Such as one that is still being copied.
 #[test]
 fn a_file_that_is_whole_at_the_next_try_is_read() {
@@ -700,12 +732,12 @@ fn a_file_that_is_whole_at_the_next_try_is_read() {
     assert_eq!(render(&mut offline, 1_000)[999], 0.0);
     let controls = session.controls(CLIP).unwrap();
     let fault = controls.now().fault().expect("it has failed");
-    assert!(fault.to_string().starts_with("the source ended at frame"));
+    assert!(ended_early(&fault), "{fault:?}");
     file.set_behavior(Behavior::Works);
     controls.now().retry();
     assert_eq!(render(&mut offline, 1_000)[999], ramp_value(1_999));
-    // To look at it, and for the clip, which goes on with the source that ended too early.
-    assert_eq!(file.open_count(), 2);
+    // To look at it, which the play before this one then read, and for each of the two tries.
+    assert_eq!(file.open_count(), 3);
 }
 
 #[test]
@@ -717,9 +749,7 @@ fn a_failed_clip_that_is_removed_leaves_nothing() {
             playing.render();
             playing.clip.now().fault().is_some()
         });
-        // A source that ended early stays open, to be read on.
-        let open_sources = usize::from(behavior == Behavior::EndsEarly);
-        assert_eq!(file.open_count() - file.close_count(), open_sources);
+        assert_eq!(file.open_count(), file.close_count());
         playing.session.patch(Patch::new()).unwrap();
         // The controls of a clip have its sound, so the app lets go of them.
         let Playing {
@@ -738,7 +768,6 @@ fn a_failed_clip_that_is_removed_leaves_nothing() {
 }
 
 #[test]
-#[ignore = "tutti-nodes-clip drops the error outside a catch on a retry, which ends the clip's work"]
 fn an_error_that_panics_in_its_drop_does_not_stop_the_reader() {
     let file = TestFile::new();
     let mut playing = Playing::reading(&file, Behavior::HasPanickingError).0;

@@ -13,8 +13,11 @@ use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, Runnin
 /// A patch with another `config` for the same key changes the clip that plays, with a short
 /// crossfade where it sounds. A new node, without a crossfade, is made where the running one cannot
 /// play the config: for another sound that is [streamed](crate::Session::stream) or has other
-/// channels, and for another kind of [`pitch`](ClipConfig::pitch). Cues set with
-/// [`set_cues`](ClipControls::set_cues) do not go to the new node.
+/// channels, and for another kind of [`pitch`](ClipConfig::pitch).
+///
+/// What the app set through the controls, such as [cues](ClipControls::set_cues), stays until a
+/// patch gives another value, on a new node too. So a patch with a streamed sound that has no
+/// [room](crate::StreamCapacity::cues) for the cues is refused.
 ///
 /// Frames of a streamed sound that are not read in time are silent, and
 /// [`losses`](ClipControls::losses) counts them. A clip whose sound cannot be read says why in
@@ -81,7 +84,7 @@ fn plan_clip(
         }
     }
     let (node, controls) = Clip::new(context.transport.source(), config)?;
-    Ok(PlannedNode::New(BuiltNode::without_params(node, controls)))
+    Ok(PlannedNode::New(BuiltNode::new(node, controls)))
 }
 
 /// Returns the config of the clip after a patch with `config` that follows one with `old`. What the
@@ -96,7 +99,7 @@ fn keep_set_values(old: &ClipConfig, running: ClipConfig, mut config: ClipConfig
         )*};
     }
     keep_unchanged!(
-        sound, start, length, layout, gain, fade_in, fade_out, map, pitch
+        sound, start, length, layout, gain, fade_in, fade_out, map, pitch, cues
     );
     config
 }

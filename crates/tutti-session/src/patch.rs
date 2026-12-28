@@ -74,13 +74,13 @@ pub(crate) struct NodeContext {
 /// The node that runs under the id of a node in a patch.
 pub(crate) struct RunningNode<'a> {
     pub(crate) settings: &'a dyn AnySettings,
-    pub(crate) controls: &'a AnyControls,
+    pub(crate) controls: &'a dyn AnyControls,
 }
 
 impl<'a> RunningNode<'a> {
     /// Returns the settings and the controls, if they have these types.
     pub(crate) fn downcast<S: Any, C: Any>(self) -> Option<(&'a S, &'a C)> {
-        let (settings, controls): (&dyn Any, &dyn Any) = (self.settings, self.controls.value());
+        let (settings, controls): (&dyn Any, &dyn Any) = (self.settings, self.controls);
         settings.downcast_ref().zip(controls.downcast_ref())
     }
 }
@@ -96,7 +96,7 @@ pub(crate) type ChangeNode = Box<dyn FnOnce()>;
 
 /// A node that is built and not yet in the graph.
 pub(crate) struct BuiltNode {
-    pub(crate) controls: AnyControls,
+    pub(crate) controls: Arc<dyn AnyControls>,
     pub(crate) add: NodeToAdd,
     pub(crate) when_accepted: Option<Box<dyn FnOnce()>>,
 }
@@ -117,21 +117,8 @@ impl BuiltNode {
         N: Node<f32> + 'static,
         C: Controls + Any + Send + Sync,
     {
-        Self::with_controls(node, AnyControls::new(controls))
-    }
-
-    /// Like [`new`](Self::new), for controls that have no parameters.
-    pub(crate) fn without_params<N, C>(node: N, controls: C) -> Self
-    where
-        N: Node<f32> + 'static,
-        C: Any + Send + Sync,
-    {
-        Self::with_controls(node, AnyControls::without_params(controls))
-    }
-
-    fn with_controls<N: Node<f32> + 'static>(node: N, controls: AnyControls) -> Self {
         Self {
-            controls,
+            controls: Arc::new(controls),
             add: NodeToAdd {
                 input_part: add_to_graph(node),
                 output_part: None,

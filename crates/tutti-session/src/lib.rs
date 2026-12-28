@@ -291,7 +291,7 @@ pub use tutti_nodes_clip::tutti_graph_node::WorkError;
 pub use tutti_nodes_clip::{
     ClipAudio, ClipConfig, ClipFade, ClipInterpolation, ClipLosses, ClipMap, ClipPitch, ClipSound,
 };
-pub use tutti_nodes_clip::{StreamCapacity, VocoderSettings};
+pub use tutti_nodes_clip::{ClipSourceError, StreamCapacity, VocoderSettings};
 pub use tutti_nodes_control::TransportSource;
 pub use tutti_nodes_feedback::DelayTooLong;
 pub use tutti_nodes_stream;

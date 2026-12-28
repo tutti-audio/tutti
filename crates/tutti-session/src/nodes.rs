@@ -1,6 +1,6 @@
 //! The nodes and wires in the graph, and how a patch changes them.
 
-use std::any::TypeId;
+use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
@@ -176,7 +176,7 @@ pub(crate) struct GraphNode {
     /// What has the outputs, for a node that is two in the graph.
     output_part: Option<GraphPart>,
     settings: Box<dyn AnySettings>,
-    controls: AnyControls,
+    controls: Arc<dyn AnyControls>,
     /// The parameters, each with the value it was built with.
     params: Vec<(NamedParam, f64)>,
 }
@@ -211,7 +211,8 @@ impl GraphPart {
 
 impl GraphNode {
     fn controls_type(&self) -> TypeId {
-        self.controls.value().type_id()
+        let controls: &dyn Any = &*self.controls;
+        controls.type_id()
     }
 
     fn graph_parts(&self) -> impl Iterator<Item = &GraphPart> {
@@ -305,7 +306,7 @@ type WireEnds<Id> = (Id, Option<Id>);
 /// The nodes that a patch took out of the graph, and the controls of those it put in.
 pub(crate) struct NodeChanges<Id> {
     pub(crate) removed: BTreeMap<Id, GraphNode>,
-    pub(crate) added: Vec<(Id, AnyControls)>,
+    pub(crate) added: Vec<(Id, Arc<dyn AnyControls>)>,
 }
 
 /// The nodes and wires of the last patch.
@@ -396,7 +397,7 @@ impl<Id: NodeId> Nodes<Id> {
             }
             let running = old.map(|old| RunningNode {
                 settings: &*old.settings,
-                controls: &old.controls,
+                controls: &*old.controls,
             });
             let planned = plan_node(new_settings, running, context);
             let planned = planned.map_err(|error| {
@@ -455,8 +456,7 @@ impl<Id: NodeId> Nodes<Id> {
                     PlannedTarget::Input(id.clone(), *port)
                 }
                 TargetKind::Param(id, param) => {
-                    let Some(cell) = param.find_cell(self.find_node(plan, id).controls.value())
-                    else {
+                    let Some(cell) = param.find_cell(&*self.find_node(plan, id).controls) else {
                         return Err(PatchError::WrongControls(id.clone()));
                     };
                     PlannedTarget::Param(id.clone(), cell)
@@ -523,7 +523,7 @@ impl<Id: NodeId> Nodes<Id> {
 
     /// Returns the controls of the node at `source` if it is an input.
     pub(crate) fn find_input(&self, source: &Source<Id>) -> Option<InputControls> {
-        find_input_controls(&self.nodes.get(&source.id)?.controls)
+        find_input_controls(&*self.nodes.get(&source.id)?.controls)
     }
 
     fn find_recorded_port(
@@ -609,7 +609,8 @@ impl<Id: NodeId> Nodes<Id> {
     pub(crate) fn find_clip(&self, key: NodeKey) -> Option<(Id, ClipControls)> {
         let mut nodes = self.nodes.iter();
         let (id, node) = nodes.find(|(_, node)| node.input_part.key == key)?;
-        let clip: &ClipControls = node.controls.value().downcast_ref()?;
+        let controls: &dyn Any = &*node.controls;
+        let clip: &ClipControls = controls.downcast_ref()?;
         Some((id.clone(), clip.clone()))
     }
 

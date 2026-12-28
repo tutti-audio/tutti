@@ -655,7 +655,7 @@ impl<Id: NodeId> SessionState<Id> {
         let controls = self.controls.lock();
         let nodes = controls.current_controls().iter();
         nodes
-            .filter_map(|(id, controls)| Some((id.clone(), find_input_controls(controls)?)))
+            .filter_map(|(id, controls)| Some((id.clone(), find_input_controls(&**controls)?)))
             .collect()
     }
 }
@@ -720,7 +720,8 @@ impl<Id> SessionState<Id> {
         let nodes = controls.current_controls().iter();
         nodes
             .filter_map(|(id, controls)| {
-                let clip: &ClipControls = controls.value().downcast_ref()?;
+                let controls: &dyn Any = &**controls;
+                let clip: &ClipControls = controls.downcast_ref()?;
                 Some((id.clone(), clip.clone()))
             })
             .collect()
