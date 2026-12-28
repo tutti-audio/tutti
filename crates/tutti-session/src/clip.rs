@@ -74,10 +74,9 @@ fn plan_clip(
         match controls.check(&config) {
             Ok(()) => {
                 let controls = controls.clone();
-                return Ok(PlannedNode::Kept(Box::new(move || {
-                    // It is refused only for what the app has set since the check.
-                    drop(controls.set(config));
-                })));
+                // It is refused only for what has changed since the check, such as the tempo.
+                let change = move || controls.set(config).is_ok();
+                return Ok(PlannedNode::Kept(Box::new(change)));
             }
             Err(ClipError::NeedsNewNode) => {}
             Err(error) => return Err(error.into()),

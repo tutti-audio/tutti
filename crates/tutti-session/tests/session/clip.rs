@@ -7,9 +7,14 @@ use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_session::tutti_timeline::{At, SecondsPerBeat, Segment, StopMode, TimeMap};
 use tutti_session::{
     ChangeResult, ClipConfig, ClipControls, ClipLosses, ClipPitch, ClipSound, IntoPatch, Key,
-    Offline, PatchError, Session, Speakers, clip, wire,
+    NoControls, Offline, PatchError, Session, Speakers, Uncompared, clip, node, wire,
 };
 use tutti_units::{Beat, BeatDuration, Bpm, Gain, Seconds};
+
+use std::sync::Arc;
+
+use crate::support::Delay;
+use tutti_rt_lock::Mutex;
 
 const CLIP: Key<ClipControls> = Key::new(1);
 
@@ -304,4 +309,40 @@ fn what_a_faster_tempo_silences_is_counted() {
         .patch(song(at(&config.sound, 0.0).with_gain(Gain::new(0.5))))
         .unwrap();
     assert!(clip.now().losses().out_of_range >= losses.out_of_range);
+}
+
+/// The clip checks a change when the patch is planned, and takes it once the patch is accepted.
+/// The tempo can change in between, as it does here while the same patch builds another node.
+#[test]
+fn a_change_that_the_clip_refused_after_all_is_asked_for_again() {
+    const OTHER: Key<NoControls> = Key::new(2);
+    let (session, offline) = Session::builder().offline().unwrap();
+    let sound = steady(0.5);
+    let map = TimeMap::<Beat>::new([Segment {
+        start: BeatDuration::ZERO,
+        source: Seconds::ZERO,
+        slope: SecondsPerBeat::new(0.5).unwrap(),
+    }]);
+    let config = at(&sound, 0.0).with_map(map.unwrap());
+    session.patch(song(config.clone())).unwrap();
+    let louder = config.with_gain(Gain::new(2.0));
+    let parts = (session.transport(), Arc::new(Mutex::new(offline)));
+    let too_fast = node(OTHER, Uncompared(parts), |parts| {
+        let (transport, offline) = &parts.0;
+        let tempo = TempoMap::constant(Bpm::new(10_000_000.0).unwrap());
+        transport.set_tempo(tempo, At::NextBlock).unwrap();
+        offline.lock().render(Samples::new(64), |_| {});
+        (Delay(0), NoControls)
+    });
+    session.patch((song(louder.clone()), too_fast)).unwrap();
+    let controls = session.controls(CLIP).unwrap();
+    assert_eq!(controls.now().config().gain, Gain::UNITY);
+    let refused = session.patch(song(louder)).unwrap_err();
+    assert!(matches!(
+        refused,
+        PatchError::Clip {
+            id: 1,
+            source: ClipError::Speed { .. },
+        }
+    ));
 }

@@ -92,7 +92,7 @@ pub(crate) enum PlannedNode {
     Kept(ChangeNode),
 }
 
-pub(crate) type ChangeNode = Box<dyn FnOnce()>;
+pub(crate) type ChangeNode = Box<dyn FnOnce() -> bool>;
 
 /// A node that is built and not yet in the graph.
 pub(crate) struct BuiltNode {

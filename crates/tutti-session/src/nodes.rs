@@ -493,11 +493,16 @@ impl<Id: NodeId> Nodes<Id> {
             }
         }
         for kept in plan.kept_nodes.drain(..) {
-            (kept.change)();
+            let is_taken = (kept.change)();
             let node = self.nodes.get_mut(&kept.id);
             let node = node.expect("a node that is kept is there");
-            plan.old_settings
-                .push(std::mem::replace(&mut node.settings, kept.settings));
+            // Settings that the node did not take are not its own, so the next patch tries again.
+            let unused = if is_taken {
+                std::mem::replace(&mut node.settings, kept.settings)
+            } else {
+                kept.settings
+            };
+            plan.old_settings.push(unused);
         }
         let is_removed = |id: &Id| plan.new_nodes.contains_key(id) || !plan.ids.contains(id);
         let removed: BTreeMap<_, _> = self.nodes.extract_if(.., |id, _| is_removed(id)).collect();
