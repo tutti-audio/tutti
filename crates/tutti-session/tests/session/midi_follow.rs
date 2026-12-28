@@ -1652,18 +1652,26 @@ fn what_to_follow_is_saved_in_this_form() {
         r#"{"port":{"identity":{"Other":"keyboard 1"},"name":"Keyboard"},"#,
         r#""accepts_same_name":false,"#,
         r#""follow":{"source":{"TimeCode":{"start":{"hours":1,"minutes":2,"seconds":3,"frames":4}}},"#,
-        r#""settings":{"offset":0.0,"freewheel":{"For":0.25}}},"control_output":null}"#,
+        r#""settings":{"offset":0.0,"freewheel":{"For":0.25}},"control":null},"#,
+        r#""control_output":null}"#,
     );
     let clock_saved = concat!(
         r#"{"port":{"identity":{"Other":"keyboard 2"},"name":"Keyboard"},"#,
         r#""accepts_same_name":false,"#,
-        r#""follow":{"source":"MidiClock","settings":{"offset":0.0,"freewheel":"Unlimited"}},"#,
+        r#""follow":{"source":"MidiClock","settings":{"offset":0.0,"freewheel":"Unlimited"},"#,
+        r#""control":null},"#,
         r#""control_output":null}"#,
     );
     for (config, saved) in [(time_code, time_code_saved), (clock, clock_saved)] {
         assert_eq!(serde_json::to_string(&config).unwrap(), saved);
         let loaded: FollowConfig = serde_json::from_str(saved).unwrap();
         assert_eq!(loaded, config);
+        // A format without names needs each field, also one that is not set.
+        let binary = postcard::to_allocvec(&config).unwrap();
+        assert_eq!(
+            postcard::from_bytes::<FollowConfig>(&binary).unwrap(),
+            config
+        );
     }
 }
 
