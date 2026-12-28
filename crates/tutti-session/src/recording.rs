@@ -385,7 +385,7 @@ impl RecordingState {
         }
         if self.next.is_none() {
             // Nothing before a frame that is followed can become the start any more.
-            self.discard_before(self.start.unwrap_or(self.followed));
+            self.tap.discard_before(self.start.unwrap_or(self.followed));
             let first = match self.tracker.start() {
                 Some(_) => self.start,
                 None => self.find_first_sound(),
@@ -438,14 +438,6 @@ impl RecordingState {
             sound: InterleavedBuf::from_vec(samples, channels).expect("whole frames"),
             lost: read.lost,
         })
-    }
-
-    /// Takes out of the tap what was recorded before `frame`, so that its queue does not fill.
-    fn discard_before(&mut self, frame: Frame) {
-        // Reading one frame drops everything that is before it.
-        if let Some(before) = frame.get().checked_sub(1) {
-            let _ = self.read_tap(Frame::new(before), Samples::new(1));
-        }
     }
 
     /// Returns the first frame that the tap has, for a recording that starts with the song. If the
