@@ -5,10 +5,50 @@ use std::sync::{Arc, Weak};
 use std::task::{Context, Poll};
 
 use futures_core::Stream;
+use tutti_audio_device::ConnectionEvent;
+use tutti_nodes_clip::tutti_graph_node::WorkError;
 use tutti_rt_lock::Mutex;
+use tutti_rt_panic::catch;
 use tutti_timeline::tutti_units::Losses;
 
 use crate::waitable::Waitable;
+
+/// Something that happened to a session, from [`Session::events`](crate::Session::events).
+///
+/// `Id` is what the app names its nodes with.
+///
+/// The events of the connections are those of the lower crates, as they are.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub enum Event<Id = u32> {
+    /// What happened to the connection of the output. It is one of those of
+    /// [`OutputConnection::next_event`](tutti_audio_device::OutputConnection::next_event).
+    ///
+    /// [`Session::output_state`](crate::Session::output_state) says where the connection is.
+    Output(ConnectionEvent),
+    /// What happened to the connection of an [`input`](crate::input).
+    ///
+    /// [`InputControls::state`](crate::InputControls::state) says where the connection is.
+    #[non_exhaustive]
+    Input {
+        /// The node.
+        id: Id,
+        /// What happened.
+        event: ConnectionEvent,
+    },
+    /// The sound of a [`clip`](crate::clip()) could not be read. The clip is silent from there on,
+    /// until [`ClipControls::retry`](crate::ClipControls::retry) succeeds.
+    ///
+    /// It says what was so when it was sent: a clip that a patch has replaced since may be fine,
+    /// and [`fault`](crate::ClipControls::fault) of its controls says what is so now.
+    #[non_exhaustive]
+    ClipFailed {
+        /// The node.
+        id: Id,
+        /// Why.
+        error: WorkError,
+    },
+}
 
 /// What a session reports, oldest first, from [`Session::events`](crate::Session::events).
 ///
@@ -16,6 +56,10 @@ use crate::waitable::Waitable;
 /// the session was started, and the others start empty. A list keeps the last
 /// [`CAPACITY`](Self::CAPACITY) events: if the app reads too slowly, the oldest are
 /// [lost](Self::losses).
+///
+/// Nothing that an event says is told only once. Where a connection is now, its `state` says, such
+/// as [`Session::output_state`](crate::Session::output_state): a reader that comes late or lost
+/// events reads that.
 ///
 /// # Reading the events
 ///
@@ -28,14 +72,15 @@ use crate::waitable::Waitable;
 ///
 /// ```
 /// use futures_lite::StreamExt;
+/// use tutti_session::tutti_audio_device::ConnectionEvent;
 /// use tutti_session::{Event, Events};
 ///
 /// async fn show_device(mut events: Events<Event>) {
 ///     // Ends when the session does.
 ///     while let Some(event) = events.next().await {
 ///         match event {
-///             Event::OutputRunning { device, .. } => println!("playing on {}", device.name),
-///             Event::OutputLost { error, .. } => println!("no sound: {error}"),
+///             Event::Output(ConnectionEvent::Opened(device)) => println!("on {}", device.name),
+///             Event::Output(ConnectionEvent::Lost { error, .. }) => println!("no sound: {error}"),
 ///             _ => {}
 ///         }
 ///     }
@@ -181,13 +226,17 @@ impl<E> EventSender<E> {
         let open_queues: Vec<_> = open_queues.iter().filter_map(Weak::upgrade).collect();
         drop(queues);
         for queue in open_queues {
-            queue.update(|state| {
-                if state.events.len() == Events::<E>::CAPACITY {
-                    state.events.pop_front();
-                    state.losses += Losses::evicted(1);
-                }
-                state.events.push_back(event.clone());
-                true
+            // It wakes who waits for the events, which is code of the app. A panic there must not
+            // end the thread that sends, nor keep the event from the other lists.
+            let _ = catch(|| {
+                queue.update(|state| {
+                    if state.events.len() == Events::<E>::CAPACITY {
+                        state.events.pop_front();
+                        state.losses += Losses::evicted(1);
+                    }
+                    state.events.push_back(event.clone());
+                    true
+                });
             });
         }
     }

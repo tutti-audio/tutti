@@ -10,9 +10,9 @@ use tutti_session::tutti_graph::{ChannelMap, SampleRate, Samples};
 use tutti_session::tutti_timeline::{At, LoopRegion, StopMode};
 use tutti_session::web_time::Instant;
 use tutti_session::{
-    ConnectionConfig, Driver, Events, InputControls, InputState, Key, Recording, Session, Speakers,
-    input, wire,
+    ConnectionConfig, Driver, Events, InputControls, Key, Recording, Session, Speakers, input, wire,
 };
+use tutti_session::{ConnectionEvent, ConnectionState};
 use tutti_units::{Beat, Seconds};
 
 use crate::support::{TestId, session};
@@ -109,13 +109,13 @@ impl Room {
         self.poll();
     }
 
-    fn state(&self) -> InputState {
+    fn state(&self) -> Option<ConnectionState> {
         self.session.controls(MICROPHONE).unwrap().now().state()
     }
 
     fn running_name(&self) -> Option<String> {
         match self.state() {
-            InputState::Running { device, .. } => Some(device.name),
+            Some(ConnectionState::Running(device)) => Some(device.name),
             _ => None,
         }
     }
@@ -123,7 +123,7 @@ impl Room {
     fn take_input_events(&mut self) -> Vec<Event> {
         let events = std::iter::from_fn(|| self.events.try_next());
         events
-            .filter(|event| !matches!(event, Event::OutputRunning { .. }))
+            .filter(|event| !matches!(event, Event::Output(_)))
             .collect()
     }
 }
@@ -207,37 +207,43 @@ fn it_goes_on_with_another_device_and_says_so() {
     let (first, second) = (microphone("first"), microphone("second"));
     let mut room = Room::new(&[&first, &second]);
     room.patch(ConnectionConfig::new().device(first.id()));
-    assert_eq!(room.state(), InputState::Opening);
+    assert_eq!(room.state(), Some(ConnectionState::Opening));
     room.run(3);
     assert_eq!(room.running_name().as_deref(), Some("first"));
     let events = room.take_input_events();
-    let [Event::InputChanged { input, state, .. }] = &events[..] else {
+    let [
+        Event::Input {
+            id,
+            event: ConnectionEvent::Opened(device),
+            ..
+        },
+        Event::Input {
+            event: ConnectionEvent::Running,
+            ..
+        },
+    ] = &events[..]
+    else {
         panic!("{events:?}");
     };
-    assert_eq!((input, state), (MICROPHONE.id(), &room.state()));
+    assert_eq!((id, device.name.as_str()), (MICROPHONE.id(), "first"));
 
     first.unplug();
     room.run(1);
-    let InputState::Running {
-        device,
-        is_fallback,
-        ..
-    } = room.state()
-    else {
+    let Some(ConnectionState::Running(device)) = room.state() else {
         panic!("{:?}", room.state());
     };
-    assert_eq!((device.name.as_str(), is_fallback), ("second", true));
+    assert_eq!((device.name.as_str(), device.is_fallback), ("second", true));
 
     second.unplug();
     room.microphones.lock().clear();
     room.run(1);
-    assert!(matches!(room.state(), InputState::Lost { .. }));
+    assert!(matches!(room.state(), Some(ConnectionState::Lost(_))));
     let last = room.take_input_events().pop();
     assert!(
         matches!(
             last,
-            Some(Event::InputChanged {
-                state: InputState::Lost { .. },
+            Some(Event::Input {
+                event: ConnectionEvent::Lost { .. },
                 ..
             })
         ),
@@ -261,6 +267,26 @@ fn the_device_is_closed_with_the_node() {
         .unwrap();
     room.run(3);
     assert!(!microphone.record(&[0.0; BUFFER]));
+}
+
+#[test]
+fn there_is_no_state_without_a_connection() {
+    let microphone = microphone("microphone");
+    let mut room = Room::new(&[&microphone]);
+    room.patch(ConnectionConfig::new());
+    let removed = room.session.controls(MICROPHONE).unwrap().now().clone();
+    room.run(3);
+    assert!(matches!(removed.state(), Some(ConnectionState::Running(_))));
+    let source = room.session.transport().source();
+    room.session.patch(beats(source)).unwrap();
+    room.run(1);
+    assert_eq!(removed.state(), None, "the node is gone");
+
+    room.patch(ConnectionConfig::new());
+    room.run(3);
+    let closed = room.session.controls(MICROPHONE).unwrap().now().clone();
+    drop(room.driver);
+    assert_eq!(closed.state(), None, "the session is closed");
 }
 
 #[test]
@@ -337,7 +363,7 @@ fn a_recording_without_a_device_is_silent() {
     assert_eq!(samples, vec![0.0; BEAT as usize]);
     assert!(recording.is_finished());
     assert_eq!(recording.input_delay(), None);
-    assert!(matches!(room.state(), InputState::Lost { .. }));
+    assert!(matches!(room.state(), Some(ConnectionState::Lost(_))));
 }
 
 #[test]
@@ -355,7 +381,8 @@ fn it_is_silent_in_an_offline_session() {
     offline.render(Samples::new(2 * BEAT as usize), |_| {});
     assert_eq!(read_all(&mut recording), vec![0.0; BEAT as usize]);
     let state = session.controls(MICROPHONE).unwrap().now().state();
-    assert_eq!(state, InputState::Opening);
+    // No connection is made.
+    assert_eq!(state, None);
 }
 
 #[test]
@@ -367,7 +394,7 @@ fn a_device_with_another_rate_is_converted_or_refused() {
     assert_eq!(room.running_name().as_deref(), Some("other"));
     room.patch(ConnectionConfig::new().exact_sample_rate());
     room.run(2);
-    assert!(matches!(room.state(), InputState::Lost { .. }));
+    assert!(matches!(room.state(), Some(ConnectionState::Lost(_))));
 }
 
 /// The offset moves the recording back by as much more.

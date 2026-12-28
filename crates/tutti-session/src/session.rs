@@ -5,7 +5,7 @@ use std::ops::RangeBounds;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tutti_audio_device::ConnectionConfig;
+use tutti_audio_device::{ConnectionConfig, ConnectionState};
 use tutti_buffers::SignalSpec;
 use tutti_graph::{CommitError, Frame, Generation, Graph, NodeKey, SampleRate, WorkQueue};
 use tutti_nodes_clip::tutti_graph_node::WorkError;
@@ -20,11 +20,11 @@ use crate::builder::SessionBuilder;
 #[cfg(feature = "cpal")]
 use crate::builder::StartError;
 use crate::controls::{ControlsMap, NodeControls};
-use crate::events::Events;
+use crate::events::{Event, Events};
 use crate::input::{InputControls, find_input_controls};
 use crate::key::{Key, NodeId};
 use crate::nodes::{Nodes, PatchError, PatchPlan};
-use crate::output::{Event, OutputState, SessionOutput};
+use crate::output::SessionOutput;
 use crate::patch::{IntoPatch, NodeContext, Source};
 use crate::recording::{ActiveRecording, RecordError, Recording};
 use crate::sound::{LoadError, StreamError, load_job};
@@ -507,6 +507,7 @@ impl<Id> Session<Id> {
     /// Showing the user when the sound card changes:
     ///
     /// ```no_run
+    /// use tutti_session::tutti_audio_device::ConnectionEvent;
     /// use tutti_session::{Event, Session};
     ///
     /// fn show_device(session: &Session) {
@@ -515,9 +516,11 @@ impl<Id> Session<Id> {
     ///         // Ends when the session does.
     ///         while let Some(event) = events.wait() {
     ///             match event {
-    ///                 Event::OutputRunning { device, .. } => println!("playing on {}", device.name),
-    ///                 Event::OutputLost { error, .. } => println!("no sound: {error}"),
-    ///                 Event::OutputEnded { error, .. } => println!("no sound any more: {error}"),
+    ///                 Event::Output(ConnectionEvent::Opened(device)) => println!("on {}", device.name),
+    ///                 Event::Output(ConnectionEvent::Lost { error, .. }) => println!("no sound: {error}"),
+    ///                 Event::Output(ConnectionEvent::Ended { error, .. }) => {
+    ///                     println!("no sound any more: {error}");
+    ///                 }
     ///                 _ => {}
     ///             }
     ///         }
@@ -529,19 +532,32 @@ impl<Id> Session<Id> {
         self.0.output.event_sender.subscribe()
     }
 
-    /// Returns which device the session plays on now, or why it plays on none.
+    /// Returns where the connection of the output is: which device plays, or why none does.
+    ///
+    /// It is `None` if there is no connection: the session renders
+    /// [offline](crate::SessionBuilder::offline), or its [`Driver`](crate::Driver) was dropped. A
+    /// connection that [ended](ConnectionState::Ended) stays so, and the session is closed then:
+    /// start another one.
+    ///
+    /// While a web page [waits for a click](ConnectionState::WaitingForUser), a change that has
+    /// waited half a second ends as [`NotHeard`](crate::ChangeResult::NotHeard), so that an app may
+    /// wait for it before it shows what to click on. It is also so for a moment whenever a page
+    /// opens a device.
+    ///
+    /// The next device can begin with an older patch for one block, before the last one. That
+    /// happens if the older one was on its way to the audio thread when the last one was made.
     ///
     /// # Examples
     ///
     /// ```
-    /// use tutti_session::{OutputState, Session};
+    /// use tutti_session::Session;
     ///
     /// let (session, _offline) = Session::builder().offline::<u32>()?;
-    /// assert_eq!(session.output_state(), OutputState::Offline);
+    /// assert_eq!(session.output_state(), None);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     #[must_use]
-    pub fn output_state(&self) -> OutputState {
+    pub fn output_state(&self) -> Option<ConnectionState> {
         self.0.output.state()
     }
 
@@ -557,8 +573,7 @@ impl<Id> Session<Id> {
     /// one.
     ///
     /// The call does not wait for the device. The sound fades out and goes on from where it was, on
-    /// the new device or on one that takes its place. [`Event::OutputRunning`] tells when it does,
-    /// and [`Event::OutputLost`] if no device opens.
+    /// the new device or on one that takes its place. [`Event::Output`] tells how that goes.
     ///
     /// There is no event if nothing changes for the listener:
     ///
@@ -756,10 +771,10 @@ impl<Id> SessionState<Id> {
     where
         Id: NodeId,
     {
-        let event = Event::ClipFailed { clip, error };
-        // It wakes who waits for the events, and the last of the error can be dropped here: both
-        // are code of the app, which must not end the thread that runs this.
-        let _ = catch(|| self.output.event_sender.send(&event));
+        let event = Event::ClipFailed { id: clip, error };
+        self.output.event_sender.send(&event);
+        // The last of the error can be dropped here: code of the app, which must not end the
+        // thread that runs this.
         let _ = catch(|| drop(event));
     }
 

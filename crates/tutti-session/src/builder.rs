@@ -1,7 +1,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use tutti_audio_device::ConnectionConfig;
+use tutti_audio_device::{ConnectionConfig, ConnectionState};
 use tutti_audio_device::{GraphOutput, InputDevice, OutputDevice};
 use tutti_graph::{
     ChannelMap, Graph, GraphBuildError, MaxBlock, RenderMode, Renderer, SampleRate, WorkQueue,
@@ -14,7 +14,7 @@ use crate::input::InputDevices;
 use crate::key::NodeId;
 use crate::nodes::Nodes;
 use crate::offline::Offline;
-use crate::output::{OutputDevices, OutputState, SessionOutput};
+use crate::output::{OutputDevices, SessionOutput};
 use crate::session::{Session, SessionState};
 use crate::speakers::add_speakers;
 
@@ -155,11 +155,7 @@ impl SessionBuilder {
         let is_for_device = mode == RenderMode::Realtime;
         let (speaker_inputs, graph_outputs) =
             add_speakers(&mut graph, self.speakers, is_for_device);
-        let output_state = if is_for_device {
-            OutputState::Opening
-        } else {
-            OutputState::Offline
-        };
+        let output_state = is_for_device.then_some(ConnectionState::Opening);
         let output = SessionOutput::new(output_state, self.output.clone());
         let session_state = SessionState::new(
             graph,

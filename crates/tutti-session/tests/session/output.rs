@@ -17,8 +17,9 @@ use tutti_session::tutti_timeline::{At, PlayState, StopMode, tutti_units::Beat};
 use tutti_session::web_time::Instant;
 use tutti_session::{
     Applied, ApplyError, ChangeResult, ConnectionConfig, ConnectionError, DeviceId, Driver, Events,
-    OutputState, Session, SessionBuilder, Speakers, TransportControls, node, wire,
+    Session, SessionBuilder, Speakers, TransportControls, node, wire,
 };
+use tutti_session::{ConnectionEvent, ConnectionState};
 use tutti_units::{Gain, Losses};
 
 use crate::support::{DELAY, Level, TestId, delay_node, level, level_node, numbers, numbers_node};
@@ -145,44 +146,57 @@ fn next_event(events: &mut Events<Event>) -> Option<Event> {
     panic!("no event");
 }
 
-/// The names of what happened, with the device or the reason.
+/// The names of what happened, with the device or the reason. A device that was opened and runs
+/// is named once.
 fn describe_events(events: &[Event]) -> Vec<String> {
-    let name = |event: &Event| match event {
-        Event::OutputRunning {
-            device,
-            is_fallback,
-            ..
-        } => {
-            let instead = if *is_fallback { " instead" } else { "" };
-            format!("running {}{instead}", device.name)
-        }
-        Event::OutputWaitingForUser { device, .. } => format!("waiting {}", device.name),
-        Event::OutputNotOpened { name, .. } => format!("not opened {name}"),
-        Event::OutputLost { error, .. } => format!("lost: {error}"),
-        Event::OutputEnded { error, .. } => format!("ended: {error}"),
-        other => format!("{other:?}"),
-    };
-    events.iter().map(name).collect()
+    let mut opened = None;
+    let mut names = Vec::new();
+    for event in events {
+        let Event::Output(event) = event else {
+            names.push(format!("{event:?}"));
+            continue;
+        };
+        let name = match event {
+            ConnectionEvent::Opened(device) => {
+                let instead = if device.is_fallback { " instead" } else { "" };
+                opened = Some(format!("{}{instead}", device.name));
+                continue;
+            }
+            ConnectionEvent::Running => match &opened {
+                Some(device) => format!("running {device}"),
+                None => "running".to_owned(),
+            },
+            ConnectionEvent::WaitingForUser(device) => format!("waiting {}", device.name),
+            ConnectionEvent::NotOpened { name, .. } => format!("not opened {name}"),
+            ConnectionEvent::Lost { error, .. } => format!("lost: {error}"),
+            ConnectionEvent::Ended { error, .. } => format!("ended: {error}"),
+            ConnectionEvent::DevicesChanged => continue,
+            other => format!("{other:?}"),
+        };
+        names.push(name);
+    }
+    names
 }
 
 #[test]
 fn a_patch_is_heard_on_the_device() {
     let speakers = device("speakers");
     let mut test = TestSession::new(&[&speakers]);
-    assert_eq!(test.session().output_state(), OutputState::Opening);
+    assert_eq!(
+        test.session().output_state(),
+        Some(ConnectionState::Opening)
+    );
     let applied = test.play(2.0);
     test.start();
     assert!(test.poll().unwrap() <= Duration::from_millis(2));
     assert_eq!(describe_events(&test.take_events()), ["running speakers"]);
-    let OutputState::Running {
-        device,
-        is_fallback,
-        ..
-    } = test.session().output_state()
-    else {
+    let Some(ConnectionState::Running(device)) = test.session().output_state() else {
         panic!("{:?}", test.session().output_state());
     };
-    assert_eq!((device.name.as_str(), is_fallback), ("speakers", false));
+    assert_eq!(
+        (device.name.as_str(), device.is_fallback),
+        ("speakers", false)
+    );
     assert_eq!(device.id, Some(speakers.id()));
 
     // Mono plays on both sides.
@@ -211,7 +225,7 @@ fn a_page_waits_for_a_click_and_then_plays_the_patch() {
     assert_eq!(test.poll(), Some(Duration::from_millis(50)));
     assert!(matches!(
         test.session().output_state(),
-        OutputState::WaitingForUser { device, .. } if device.name == "speakers"
+        Some(ConnectionState::WaitingForUser(device)) if device.name == "speakers"
     ));
     test.run(SECOND);
     // An app that waits for them before it asks for the click goes on.
@@ -221,10 +235,10 @@ fn a_page_waits_for_a_click_and_then_plays_the_patch() {
 
     speakers.set_waiting_for_user(false);
     test.poll();
-    assert_eq!(describe_events(&test.take_events()), ["running speakers"]);
+    assert_eq!(describe_events(&test.take_events()), ["running"]);
     assert!(matches!(
         test.session().output_state(),
-        OutputState::Running { .. }
+        Some(ConnectionState::Running(_))
     ));
     assert_eq!(last_frame(&speakers), [2.0; 2]);
     // The command took effect too.
@@ -258,7 +272,7 @@ fn a_page_that_waits_for_a_moment_ends_no_change() {
         test.run(Duration::from_millis(300));
         assert!(matches!(
             test.session().output_state(),
-            OutputState::WaitingForUser { .. }
+            Some(ConnectionState::WaitingForUser(_))
         ));
         assert!(!applied.is_finished() && !later.is_finished());
         speakers.set_waiting_for_user(false);
@@ -422,8 +436,7 @@ fn without_a_device_nobody_waits_and_the_patch_is_heard_later() {
         ["lost: there is no device"]
     );
     let state = test.session().output_state();
-    let is_lost =
-        matches!(state, OutputState::Lost { error, .. } if error == ConnectionError::NoDevice);
+    let is_lost = state == Some(ConnectionState::Lost(ConnectionError::NoDevice));
     assert!(is_lost);
     test.run(3 * SECOND);
     assert!(
@@ -730,7 +743,7 @@ fn a_function_that_waits_for_the_session_finds_nothing_instead() {
     for wait in waits_for_ever {
         let (applied, events) = (change(), session.events());
         let state = find(Box::new(move || wait(applied, events)));
-        let is_none = matches!(&state, OutputState::Lost { error, .. } if *error == ConnectionError::NoDevice);
+        let is_none = state == Some(ConnectionState::Lost(ConnectionError::NoDevice));
         assert!(is_none, "{state:?}");
     }
     let state = find(Box::new(move || {
@@ -738,7 +751,10 @@ fn a_function_that_waits_for_the_session_finds_nothing_instead() {
         poll(pin!(async { drop(two.await) }));
         assert!(full.wait().is_some());
     }));
-    assert!(matches!(state, OutputState::Running { .. }), "{state:?}");
+    assert!(
+        matches!(state, Some(ConnectionState::Running(_))),
+        "{state:?}"
+    );
     // The thread itself may wait again, here for another one that goes on with the driver.
     let applied = session.patch(level_node(1, 1.0)).unwrap().applied;
     let other = std::thread::spawn(move || {
@@ -766,7 +782,7 @@ fn a_function_that_panics_does_not_end_the_session() {
     driver.poll(now);
     let state = session.output_state();
     let error = ConnectionError::NoDevice;
-    assert!(matches!(state, OutputState::Lost { error: found, .. } if found == error));
+    assert!(state == Some(ConnectionState::Lost(error)));
     panics.store(false, Ordering::Relaxed);
     driver.poll(now + 2 * SECOND);
     assert!(speakers.opened_output_config().is_some());
@@ -782,7 +798,7 @@ fn a_notice_does_not_stop_the_sound() {
     test.poll();
     let events = test.take_events();
     assert!(
-        matches!(&events[..], [Event::OutputNotice(error)] if error.kind() == DeviceErrorKind::Moved)
+        matches!(&events[..], [Event::Output(ConnectionEvent::Notice(error))] if error.kind() == DeviceErrorKind::Moved)
     );
     assert_eq!(speakers.open_count(), 1);
 }
@@ -824,7 +840,7 @@ fn another_device_plays_while_the_chosen_one_is_missing() {
         TestSession::with_builder(&[&speakers], Session::builder().output(choice.clone()));
     test.run(SECOND);
     let state = test.session().output_state();
-    let is_instead = matches!(state, OutputState::Running { is_fallback, .. } if is_fallback);
+    let is_instead = matches!(state, Some(ConnectionState::Running(device)) if device.is_fallback);
     assert!(is_instead);
     test.set_devices(&[&speakers, &headphones]);
     test.run(3 * SECOND);
@@ -852,7 +868,7 @@ fn the_reason_is_reported_when_the_chosen_device_does_not_open() {
         describe_events(&events),
         ["not opened headphones", "running speakers instead"]
     );
-    let Event::OutputNotOpened { id, error, .. } = &events[0] else {
+    let Event::Output(ConnectionEvent::NotOpened { id, error, .. }) = &events[0] else {
         panic!("{events:?}");
     };
     assert_eq!(*id, Some(headphones.id()));
@@ -911,7 +927,11 @@ fn a_device_without_the_rate_of_the_session_plays_the_same() {
     test.play(2.0);
     test.start();
     let events = test.take_events();
-    let [Event::OutputRunning { device, .. }] = &events[..] else {
+    let [
+        Event::Output(ConnectionEvent::Opened(device)),
+        Event::Output(ConnectionEvent::Running),
+    ] = &events[..]
+    else {
         panic!("{events:?}")
     };
     assert_eq!(device.config.sample_rate, low);
@@ -1078,14 +1098,17 @@ fn the_state_says_that_the_next_device_is_being_opened() {
     states.lock().clear();
     driver.poll(now);
     driver.poll(now);
-    assert_eq!(*states.lock(), [OutputState::Opening]);
+    assert_eq!(*states.lock(), [Some(ConnectionState::Opening)]);
     speakers.report_error(DeviceErrorKind::Invalidated);
     states.lock().clear();
     for _ in 0..3 {
         driver.poll(now);
     }
     let states = states.lock();
-    assert!(matches!(states[0], OutputState::Lost { .. }), "{states:?}");
+    assert!(
+        matches!(states[0], Some(ConnectionState::Lost(_))),
+        "{states:?}"
+    );
     *session_for_search.lock() = None;
 }
 
@@ -1132,10 +1155,8 @@ fn the_sound_ends_with_the_last_session() {
     drop(test.driver);
     assert_eq!(speakers.opened_output_config(), None);
     assert!(test.events.is_closed());
-    assert_eq!(
-        describe_events(&[test.events.wait().unwrap()]),
-        ["running speakers"]
-    );
+    let left = [(); 2].map(|()| test.events.wait().unwrap());
+    assert_eq!(describe_events(&left), ["running speakers"]);
     assert!(test.events.wait().is_none());
 }
 
@@ -1155,7 +1176,7 @@ fn a_session_whose_driver_is_dropped_is_closed() {
     drop(test.driver);
     assert_eq!(speakers.opened_output_config(), None);
     assert!(matches!(finished_result(applied), Err(ApplyError::Closed)));
-    assert_eq!(session.output_state(), OutputState::Closed);
+    assert_eq!(session.output_state(), None);
     assert!(session.events().is_closed());
     let late = session.patch(level_node(1, 1.0)).unwrap().applied;
     assert!(matches!(finished_result(late), Err(ApplyError::Closed)));
@@ -1180,7 +1201,7 @@ fn a_device_that_is_never_closed_ends_the_session() {
     test.session().reopen_output();
     assert_eq!(test.poll(), None);
     let state = test.session().output_state();
-    assert!(matches!(state, OutputState::Ended { .. }));
+    assert!(matches!(state, Some(ConnectionState::Ended(_))));
     let late = test.play(2.0);
     assert!(matches!(finished_result(late), Err(ApplyError::Closed)));
 }
@@ -1198,8 +1219,8 @@ fn the_first_listener_hears_what_happened_since_the_start() {
     driver.poll(Instant::now());
     let mut events = session.events();
     let mut later_events = session.events();
-    let first = events.try_next().unwrap();
-    assert_eq!(describe_events(&[first]), ["running speakers"]);
+    let first: Vec<_> = std::iter::from_fn(|| events.try_next()).collect();
+    assert_eq!(describe_events(&first), ["running speakers"]);
     assert!(later_events.try_next().is_none());
     drop(driver);
     assert!(events.is_closed() && later_events.is_closed());
@@ -1219,12 +1240,15 @@ fn every_listener_has_its_own_events_and_counts_the_lost_ones() {
         speakers.report_error(DeviceErrorKind::Moved);
         test.poll();
     }
-    // The first list has the start of the device on top.
-    assert_eq!(test.events.losses(), Losses::evicted(1));
+    // The first list has the start of the device on top: that it was opened, and that it runs.
+    assert_eq!(test.events.losses(), Losses::evicted(2));
     assert_eq!(late.losses(), Losses::ZERO);
     assert_eq!(test.take_events().len(), Events::<Event>::CAPACITY);
     let next = pin!(late.next()).poll(&mut context);
-    assert!(matches!(next, Poll::Ready(Some(Event::OutputNotice(_)))));
+    assert!(matches!(
+        next,
+        Poll::Ready(Some(Event::Output(ConnectionEvent::Notice(_))))
+    ));
 }
 
 #[test]
@@ -1247,7 +1271,10 @@ fn the_events_are_a_stream_that_ends_with_the_session() {
     assert_eq!(wakes.load(Ordering::Relaxed), 1);
     assert_eq!(events.size_hint(), (1, None));
     let event = events.poll_next(&mut context);
-    assert!(matches!(event, Poll::Ready(Some(Event::OutputNotice(_)))));
+    assert!(matches!(
+        event,
+        Poll::Ready(Some(Event::Output(ConnectionEvent::Notice(_))))
+    ));
     assert!(events.poll_next(&mut context).is_pending());
 
     drop(test);
@@ -1255,6 +1282,46 @@ fn the_events_are_a_stream_that_ends_with_the_session() {
     assert_eq!(events.size_hint(), (0, Some(0)));
     assert!(matches!(events.poll_next(&mut context), Poll::Ready(None)));
     assert!(matches!(events.poll_next(&mut context), Poll::Ready(None)));
+}
+
+#[test]
+fn a_change_of_the_list_of_devices_is_forwarded() {
+    let speakers = device("speakers");
+    let mut test = TestSession::new(&[&speakers]);
+    test.run(SECOND);
+    test.take_events();
+    test.set_devices(&[&speakers, &device("headphones")]);
+    test.run(3 * SECOND);
+    let events = test.take_events();
+    assert!(
+        matches!(
+            &events[..],
+            [Event::Output(ConnectionEvent::DevicesChanged)]
+        ),
+        "{events:?}"
+    );
+}
+
+/// The waker is code of the app, and runs on the thread of the driver.
+#[test]
+fn a_waker_that_panics_ends_nothing_and_keeps_no_event_from_the_others() {
+    let speakers = device("speakers");
+    let mut test = TestSession::new(&[&speakers]);
+    test.start();
+    let mut panics = test.session().events();
+    let mut other = test.session().events();
+    let waker = Waker::from(Arc::new(RunInWake(|| panic!("in the waker of the app"))));
+    assert!(
+        panics
+            .poll_next(&mut Context::from_waker(&waker))
+            .is_pending()
+    );
+    speakers.report_error(DeviceErrorKind::Moved);
+    test.poll();
+    assert!(matches!(
+        other.try_next(),
+        Some(Event::Output(ConnectionEvent::Notice(_)))
+    ));
 }
 
 /// The thread of the session does what the other tests do by hand.
@@ -1266,11 +1333,8 @@ fn a_started_session_runs_by_itself() {
     let builder = builder.output_devices(move || [found.clone()]);
     let session = builder.start::<TestId>().unwrap();
     let mut events = session.events();
-    if !matches!(session.output_state(), OutputState::Running { .. }) {
-        assert!(matches!(
-            next_event(&mut events),
-            Some(Event::OutputRunning { .. })
-        ));
+    if !matches!(session.output_state(), Some(ConnectionState::Running(_))) {
+        assert!(matches!(next_event(&mut events), Some(Event::Output(_))));
     }
     let build = |(): &()| Level::new(2.0);
     let patch = (node(level(1), (), build), wire(level(1), Speakers));

@@ -286,7 +286,7 @@ fn is_same_error(a: &WorkError, b: &WorkError) -> bool {
 #[track_caller]
 fn next_failure(events: &mut Events<Event>) -> WorkError {
     match events.try_next() {
-        Some(Event::ClipFailed { clip: 1, error, .. }) => error,
+        Some(Event::ClipFailed { id: 1, error, .. }) => error,
         other => panic!("{other:?}"),
     }
 }
@@ -368,7 +368,7 @@ fn a_clip_that_fails_on_a_thread_is_told_of() {
         told = events.try_next();
         told.is_some()
     });
-    let Some(Event::ClipFailed { clip: 1, error, .. }) = told else {
+    let Some(Event::ClipFailed { id: 1, error, .. }) = told else {
         panic!("{told:?}");
     };
     let fault = playing.clip.now().fault().expect("it has failed");
@@ -1057,7 +1057,7 @@ fn a_clip_that_is_kept_under_another_hash_still_says_that_it_failed() {
         told.is_some()
     });
     assert!(
-        matches!(&told, Some(Event::ClipFailed { clip, .. }) if clip.name == 1),
+        matches!(&told, Some(Event::ClipFailed { id, .. }) if id.name == 1),
         "{told:?}"
     );
 }
@@ -1244,7 +1244,7 @@ fn a_clip_that_is_retrying_still_says_that_it_failed() {
     });
     assert!(state.was_retrying.load(Ordering::SeqCst));
     assert!(
-        matches!(&told, Some(Event::ClipFailed { clip: 1, error, .. }) if ended_early(error)),
+        matches!(&told, Some(Event::ClipFailed { id: 1, error, .. }) if ended_early(error)),
         "{told:?}"
     );
 }

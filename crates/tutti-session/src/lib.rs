@@ -140,7 +140,7 @@
 //!
 //! * Browsers let a page play only after the user has clicked on it or pressed a key. It is best to
 //!   call [`start`](SessionBuilder::start) in the function that handles the click. A session that
-//!   was started before waits for one, and [`OutputState::WaitingForUser`] says so. Then it starts
+//!   was started before waits for one, and [`ConnectionState::WaitingForUser`] says so. Then it starts
 //!   by itself in Chrome. Other browsers may want a session that is started in the click.
 //! * A page cannot block, so [`Applied::wait`], [`Events::wait`] and [`Recording::wait`]
 //!   panic there. Use the futures and streams.
@@ -241,11 +241,11 @@ pub use builder::StartError;
 pub use clip::clip;
 pub use controls::{CurrentControls, NodeControls};
 pub use driver::Driver;
-pub use events::Events;
+pub use events::{Event, Events};
 #[cfg(feature = "export")]
 pub use export::{ExportConfig, ExportError, ExportTail};
 pub use feedback::{FeedbackConfig, feedback};
-pub use input::{InputControls, InputState, input};
+pub use input::{InputControls, input};
 pub use key::{Key, NodeId};
 #[cfg(all(
     feature = "midi",
@@ -265,7 +265,6 @@ pub use midi_output::{MidiOutputControls, midi_output};
 pub use nodes::PatchError;
 pub use notes::{NotesControls, SendError, notes};
 pub use offline::Offline;
-pub use output::{Event, OutputState};
 pub use patch::{IntoPatch, NoControls, Patch, Source, Speakers, Target, Uncompared, node, wire};
 pub use recording::{RecordError, Recording};
 pub use session::{Session, UnknownNode};
@@ -273,7 +272,8 @@ pub use sound::{LoadError, StreamError};
 pub use task::Task;
 pub use transport::TransportControls;
 pub use tutti_audio_device::{
-    self, ConnectionConfig, ConnectionError, DeviceId, OpenDevice, web_time,
+    self, ConnectionConfig, ConnectionError, ConnectionEvent, ConnectionState, DeviceError,
+    DeviceId, ListedDevice, OpenDevice, web_time,
 };
 pub use tutti_buffers;
 #[cfg(feature = "cpal")]

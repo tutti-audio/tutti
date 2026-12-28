@@ -7,12 +7,13 @@ use std::sync::Arc;
 
 use tutti_audio_device::web_time::Instant;
 use tutti_audio_device::{
-    ConnectionConfig, ConnectionError, ConnectionEvent, DeviceId, InputClock, InputConnection,
-    InputDevice, OpenDevice,
+    ConnectionConfig, ConnectionState, DeviceId, InputClock, InputConnection, InputDevice,
 };
 #[cfg(not(feature = "cpal"))]
 use tutti_audio_device::{DeviceError, InputCallback, Reporter, Stream, StreamConfig};
-use tutti_graph::{Declaration, Node, PrepareContext, PrepareError, Processor, Samples};
+use tutti_graph::{
+    Declaration, Node, PrepareContext, PrepareError, Processor, RenderMode, Samples,
+};
 #[cfg(not(feature = "cpal"))]
 use tutti_graph::{Float, SampleRate};
 use tutti_nodes_inlet::{FollowReadings, FollowingInlet, InletWriter};
@@ -22,9 +23,8 @@ use tutti_timeline::tutti_units::Losses;
 
 use crate::completion::while_finding_devices;
 use crate::controls::AnyControls;
-use crate::events::EventSender;
+use crate::events::{Event, EventSender};
 use crate::key::{Key, NodeId};
-use crate::output::Event;
 use crate::patch::{Patch, node};
 
 /// Creates a node that plays what a microphone or a line input records.
@@ -86,7 +86,7 @@ pub fn input<Id: NodeId>(key: Key<InputControls, Id>, config: ConnectionConfig) 
     node(key, config, |config| {
         let controls = InputControls(Arc::new(Mutex::new(InputParts {
             config: config.clone(),
-            state: InputState::Opening,
+            state: None,
             writer: None,
             readings: None,
             clock: None,
@@ -105,7 +105,8 @@ pub struct InputControls(Arc<Mutex<InputParts>>);
 
 struct InputParts {
     config: ConnectionConfig,
-    state: InputState,
+    /// `None` while there is no connection.
+    state: Option<ConnectionState>,
     /// Where the device puts its sound, until the driver takes it.
     writer: Option<InletWriter<f32>>,
     readings: Option<FollowReadings>,
@@ -114,9 +115,12 @@ struct InputParts {
 }
 
 impl InputControls {
-    /// Returns which device the node records from now.
+    /// Returns where the connection of the node is: which device records, or why none does.
+    ///
+    /// It is `None` if there is no connection: the session is
+    /// [offline](crate::SessionBuilder::offline) or closed, or the node was taken out of the patch.
     #[must_use]
-    pub fn state(&self) -> InputState {
+    pub fn state(&self) -> Option<ConnectionState> {
         self.0.lock().state.clone()
     }
 
@@ -158,39 +162,6 @@ pub(crate) fn find_input_controls(controls: &dyn AnyControls) -> Option<InputCon
     controls.downcast_ref().cloned()
 }
 
-/// Which device an [`input`] records from, from [`InputControls::state`].
-#[derive(Clone, Debug, PartialEq)]
-#[non_exhaustive]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "there is one for each input, and a box would be in the way of matching"
-)]
-pub enum InputState {
-    /// The first device is being opened, or the session is offline and opens none.
-    Opening,
-    /// A device records.
-    #[non_exhaustive]
-    Running {
-        /// The device.
-        device: OpenDevice,
-        /// Whether it records in place of the one that [`ConnectionConfig::device`] chose.
-        is_fallback: bool,
-    },
-    /// The node is silent. The session goes on looking for a device.
-    #[non_exhaustive]
-    Lost {
-        /// Why.
-        error: ConnectionError,
-    },
-    /// The node stays silent. Another [`ConnectionConfig`] in a patch, or another node, opens a device
-    /// again.
-    #[non_exhaustive]
-    Ended {
-        /// Why.
-        error: ConnectionError,
-    },
-}
-
 /// Makes its inlet when it is prepared, as it does not know the sample rate before.
 struct InputNode {
     controls: InputControls,
@@ -209,6 +180,9 @@ impl Node<f32> for InputNode {
                 .config
                 .input_inlet(max_block, cx.config().sample_rate());
             parts.writer = Some(made.writer);
+            if cx.config().mode() != RenderMode::Offline {
+                parts.state = Some(ConnectionState::Opening);
+            }
             parts.readings = Some(made.readings);
             made.inlet
         });
@@ -296,6 +270,16 @@ struct OpenInput {
     has_ended: bool,
 }
 
+impl Drop for OpenInput {
+    /// The node is gone, or the session is closed. Why the connection ended stays to be read.
+    fn drop(&mut self) {
+        let mut parts = self.controls.0.lock();
+        if !matches!(parts.state, Some(ConnectionState::Ended(_))) {
+            parts.state = None;
+        }
+    }
+}
+
 impl<Id: NodeId> InputConnections<Id> {
     pub(crate) const fn new(devices: InputDevices, max_block: Samples) -> Self {
         Self {
@@ -354,37 +338,12 @@ impl OpenInput {
         let next_poll = self.connection.poll(now);
         self.has_ended = next_poll.is_none();
         while let Some(event) = self.connection.next_event() {
-            let input = id.clone();
-            let state = match event {
-                ConnectionEvent::Running | ConnectionEvent::WaitingForUser(_) => {
-                    let Some(device) = self.connection.device().cloned() else {
-                        continue;
-                    };
-                    InputState::Running {
-                        is_fallback: device.is_fallback,
-                        device,
-                    }
-                }
-                ConnectionEvent::Lost { error, .. } => InputState::Lost { error },
-                ConnectionEvent::Ended { error, .. } => InputState::Ended { error },
-                ConnectionEvent::NotOpened { name, id, error } => {
-                    event_sender.send(&Event::InputNotOpened {
-                        input,
-                        name,
-                        id,
-                        error,
-                    });
-                    continue;
-                }
-                ConnectionEvent::Notice(error) => {
-                    event_sender.send(&Event::InputNotice { input, error });
-                    continue;
-                }
-                _ => continue,
-            };
-            self.controls.0.lock().state = state.clone();
-            event_sender.send(&Event::InputChanged { input, state });
+            self.controls.0.lock().state = Some(self.connection.state());
+            let id = id.clone();
+            event_sender.send(&Event::Input { id, event });
         }
+        // Some states come without an event.
+        self.controls.0.lock().state = Some(self.connection.state());
         next_poll
     }
 }
