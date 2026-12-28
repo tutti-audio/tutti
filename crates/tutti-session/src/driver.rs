@@ -19,10 +19,6 @@ use crate::transport::SentNotesGuard;
 /// It is a quarter of the time between two pictures of a web page.
 const NODE_WORK_TIME: Duration = Duration::from_millis(4);
 
-/// How long the work of the nodes is left alone at most where [`Driver::poll`] does it, because a
-/// node cannot wake it. It is a quarter of how far ahead a streamed clip reads.
-const MAX_NODE_WORK_DELAY: Duration = Duration::from_millis(250);
-
 /// Between two looks while a change is on its way to the audio thread.
 const CHANGE_INTERVAL: Duration = Duration::from_millis(2);
 /// Between two looks while nothing is on its way, to free what is no longer used.
@@ -211,7 +207,7 @@ impl<Id: NodeId> Driver<Id> {
         let next_poll = next_input_poll.map_or(next_poll, |next| next.min(next_poll));
         let next_poll = if self.must_serve_node_work {
             let idle = self.session_state.serve_node_work(NODE_WORK_TIME);
-            next_poll.min(now + idle.min(MAX_NODE_WORK_DELAY))
+            next_poll.min(now + idle)
         } else {
             next_poll
         };

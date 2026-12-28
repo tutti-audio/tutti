@@ -8,14 +8,14 @@ use std::hash::{Hash, Hasher};
 use tutti_graph::NodeKey;
 
 /// Set in the number of each node of a patch. The session's own nodes have numbers without it.
-const PATCH_NODE: u64 = 1 << 63;
+const PATCH_NODE_BIT: u64 = 1 << 63;
 
 /// Returns the number of the node with the id `id`. It is even: the number after it is for the
 /// second part of a node that is two in the graph.
 pub(crate) fn find_node_key(id: &impl Hash) -> NodeKey {
     let mut hasher = IdHasher(0xcbf2_9ce4_8422_2325);
     id.hash(&mut hasher);
-    NodeKey::new(PATCH_NODE | (hasher.finish() & !(PATCH_NODE | 1)))
+    NodeKey::new(PATCH_NODE_BIT | (hasher.finish() & !(PATCH_NODE_BIT | 1)))
 }
 
 /// Returns the number of the second part of the node whose first part has `key`.
