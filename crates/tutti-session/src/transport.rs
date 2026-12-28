@@ -485,14 +485,9 @@ impl SessionTransport {
         self.midi_outputs.release_all();
     }
 
-    /// Tries again to end the notes that a MIDI device could not take the ends of.
-    pub(crate) fn retry_releases(&self) {
-        self.midi_outputs.retry_releases();
-    }
-
     /// Ends the notes on MIDI devices for the last time, because the driver is gone.
     fn close_midi_outputs(&self) {
-        self.midi_outputs.close();
+        self.midi_outputs.release_all();
     }
 
     pub(crate) fn command(&self, command: Command) -> Result<Applied, CommandError> {

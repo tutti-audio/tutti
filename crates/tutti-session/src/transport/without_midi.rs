@@ -27,10 +27,6 @@ pub(super) struct MidiOutputs(());
 
 impl MidiOutputs {
     pub(super) fn release_all(&self) {}
-
-    pub(super) fn retry_releases(&self) {}
-
-    pub(super) fn close(&self) {}
 }
 
 impl SessionTransport {

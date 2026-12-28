@@ -180,7 +180,6 @@ impl<Id: NodeId> Driver<Id> {
             self.session_state.transport().release_sent_notes();
         }
         self.had_device = has_device;
-        self.session_state.transport().retry_releases();
         if has_device {
             self.session_state.complete_heard();
             if let Some(since) = self.waiting_since {
