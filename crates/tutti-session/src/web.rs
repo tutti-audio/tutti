@@ -10,7 +10,7 @@ use crate::driver::Driver;
 use crate::key::NodeId;
 
 /// Runs `driver` on the timers of the page until it is over.
-pub(crate) fn run_in_page<Id: NodeId>(mut driver: Driver<Id>) {
+pub(crate) fn run_in_page<Id: NodeId, F: crate::sample::SessionSample>(mut driver: Driver<Id, F>) {
     // Now and not in the future, which begins later: some browsers let a page play only while they
     // handle a click. The first poll opens the device and the second starts it.
     driver.poll(Instant::now());

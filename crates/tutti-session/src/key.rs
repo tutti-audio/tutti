@@ -31,9 +31,11 @@ impl<Id: Clone + Ord + Hash + fmt::Debug + Send + Sync + 'static> NodeId for Id 
 /// An id names one node. An app with several kinds of nodes can use an enum:
 ///
 /// ```
-/// use tutti_nodes_filter::SvfControls;
-/// use tutti_nodes_oscillator::OscillatorControls;
-/// use tutti_session::{Key, wire};
+/// use tutti_nodes_filter::{Response, Svf, SvfControls};
+/// use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
+/// use tutti_session::tutti_graph::ChannelMap;
+/// use tutti_session::{Key, Session, Speakers, node, wire};
+/// use tutti_units::{Amplitude, Hz, Q};
 ///
 /// #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 /// enum Part {
@@ -49,8 +51,23 @@ impl<Id: Clone + Ord + Hash + fmt::Debug + Send + Sync + 'static> NodeId for Id 
 ///     Key::new(Part::Filter(track))
 /// }
 ///
-/// let through = wire(tone(1), filter(1));
-/// let modulated = wire(tone(2), filter(1).param(|filter| &filter.cutoff));
+/// let (session, _offline) = Session::builder().offline()?;
+/// session.patch((
+///     node(tone(1), OscillatorWave::Sine, |wave| {
+///         Oscillator::new(*wave, Hz::new(220.0), Amplitude::new(0.1).unwrap())
+///     }),
+///     node(tone(2), OscillatorWave::Sine, |wave| {
+///         Oscillator::new(*wave, Hz::new(2.0), Amplitude::new(0.1).unwrap())
+///     }),
+///     node(filter(1), ChannelMap::MONO, |channels| {
+///         Svf::new(*channels, Response::LowPass, Hz::new(1_000.0), Q::BUTTERWORTH)
+///     }),
+///     wire(tone(1), filter(1)),
+///     wire(filter(1), Speakers),
+///     // The slow tone moves the filter's cutoff.
+///     wire(tone(2), filter(1).param(|filter| &filter.cutoff)),
+/// ))?;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 ///
 /// An oscillator has no cutoff:

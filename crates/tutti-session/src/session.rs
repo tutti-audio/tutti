@@ -31,6 +31,7 @@ use crate::nodes::{Nodes, PatchError, PatchPlan};
 use crate::output::SessionOutput;
 use crate::patch::{IntoPatch, NodeContext, Source};
 use crate::recording::{ActiveRecording, RecordError, Recording};
+use crate::sample::SessionSample;
 use crate::sound::{LoadError, StreamError, load_job, stream_job};
 use crate::task::Task;
 use crate::transport::{SessionTransport, TransportControls};
@@ -42,7 +43,8 @@ use tutti_timeline::BeatRangeTracker;
 ///
 /// It is a handle: a clone is the same session, and it can be used on any thread. Do not call it in
 /// a node while it processes: the methods allocate, and wait for locks. `Id` is the app's own type
-/// of id.
+/// of id, and `F` the type of the samples, [`f32`] unless
+/// [`SessionBuilder::sample_type`](crate::SessionBuilder::sample_type) chooses another.
 ///
 /// The [crate page](crate) shows how to use one, with a sound card and without.
 ///
@@ -50,7 +52,7 @@ use tutti_timeline::BeatRangeTracker;
 /// the next poll of its [`Driver`](crate::Driver). A read that hangs keeps its thread and its
 /// source until it returns.
 #[must_use = "the sound stops when the last handle of a session is dropped"]
-pub struct Session<Id = u32>(Arc<SessionState<Id>>);
+pub struct Session<Id = u32, F: SessionSample = f32>(Arc<SessionState<Id, F>>);
 
 impl Session<()> {
     /// Returns the settings of a new session, all at their defaults.
@@ -59,8 +61,8 @@ impl Session<()> {
     }
 }
 
-impl<Id: NodeId> Session<Id> {
-    pub(crate) const fn new(state: Arc<SessionState<Id>>) -> Self {
+impl<Id: NodeId, F: SessionSample> Session<Id, F> {
+    pub(crate) const fn new(state: Arc<SessionState<Id, F>>) -> Self {
         Self(state)
     }
 
@@ -133,7 +135,7 @@ impl<Id: NodeId> Session<Id> {
     /// assert!(matches!(refused, Err(PatchError::UnknownNode(2))));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn patch(&self, patch: impl IntoPatch<Id>) -> Result<Patched<Id>, PatchError<Id>> {
+    pub fn patch(&self, patch: impl IntoPatch<Id, F>) -> Result<Patched<Id>, PatchError<Id>> {
         let mut patch = patch.into_patch();
         let (change, applied) = Applied::new();
         // Before the lock, so that what a refused patch leaves is dropped after it: a drop of what the
@@ -238,7 +240,7 @@ impl<Id: NodeId> Session<Id> {
     }
 }
 
-impl<Id: NodeId> Session<Id> {
+impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     /// Records what a node puts out, from one beat of the song to another.
     ///
     /// The [`Recording`] gives the sound in blocks while it is played. The first frame is the one
@@ -310,7 +312,7 @@ impl<Id: NodeId> Session<Id> {
         &self,
         from: impl Into<Source<Id>>,
         beats: impl RangeBounds<Beat>,
-    ) -> Result<Recording, RecordError<Id>> {
+    ) -> Result<Recording<F>, RecordError<Id>> {
         let source = from.into();
         let beats = BeatRangeTracker::new(beats).ok_or(RecordError::EmptyRange)?;
         let mut nodes = self.0.nodes.lock();
@@ -324,13 +326,13 @@ impl<Id: NodeId> Session<Id> {
         graph_state.request_commit();
         drop(graph_state);
         drop(nodes);
-        self.0.transport.add_recording(Arc::clone(&recording));
+        self.0.transport.add_recording(recording.clone());
         self.0.output.wake_driver();
         Ok(Recording::new(recording, spec))
     }
 }
 
-impl<Id> Session<Id> {
+impl<Id, F: SessionSample> Session<Id, F> {
     /// Reads all of `source` into memory, on a thread of the session, and converts it to the sample
     /// rate of the session.
     ///
@@ -366,6 +368,13 @@ impl<Id> Session<Id> {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     ///
+    /// The source gives samples of the session's type, `F`. A [`MemorySource`] of integers does for
+    /// either type. One of floats of the other size does not ([`AudioBuf::map`] changes that), and
+    /// a WAV or AIFF file of floats of the other size is refused when it is opened.
+    ///
+    /// [`MemorySource`]: tutti_nodes_stream::MemorySource
+    /// [`AudioBuf::map`]: tutti_buffers::AudioBuf::map
+    ///
     /// Any source that is read by position works. This one is in memory already, at another rate:
     ///
     /// ```
@@ -383,9 +392,9 @@ impl<Id> Session<Id> {
     /// # })?;
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn load<S>(&self, source: S) -> Task<ClipSound, LoadError>
+    pub fn load<S>(&self, source: S) -> Task<ClipSound<F>, LoadError>
     where
-        S: ClipSource<f32, Error: Send + Sync> + Send + 'static,
+        S: ClipSource<F, Error: Send + Sync> + Send + 'static,
     {
         let (reporter, task) = Task::new(|| LoadError::Closed);
         let sample_rate = self.0.sample_rate();
@@ -453,9 +462,9 @@ impl<Id> Session<Id> {
     pub fn stream<S, E>(
         &self,
         open: impl Fn() -> Result<S, E> + Send + Sync + 'static,
-    ) -> Task<ClipSound, StreamError>
+    ) -> Task<ClipSound<F>, StreamError>
     where
-        S: ClipSource<f32, Error: Send + Sync> + Send + 'static,
+        S: ClipSource<F, Error: Send + Sync> + Send + 'static,
         E: Into<Box<dyn Error + Send + Sync>> + 'static,
     {
         let (reporter, task) = Task::new(|| StreamError::Closed);
@@ -478,6 +487,9 @@ impl<Id: NodeId> Session<Id> {
     /// [`start`](crate::SessionBuilder::start). Having no sound card is not an error, because the
     /// user can plug one in later: [`output_state`](Self::output_state) and
     /// [`events`](Self::events) tell.
+    ///
+    /// Its samples are [`f32`]. For another type, use [`builder`](Self::builder) and
+    /// [`sample_type`](crate::SessionBuilder::sample_type).
     ///
     /// # Errors
     ///
@@ -512,7 +524,7 @@ impl<Id: NodeId> Session<Id> {
     }
 }
 
-impl<Id> Session<Id> {
+impl<Id, F: SessionSample> Session<Id, F> {
     /// Returns what happens to the session, such as the loss of the sound card.
     ///
     /// Each call gives a list of its own. The first one also has what happened since the session
@@ -641,7 +653,7 @@ impl<Id> Session<Id> {
     }
 }
 
-impl<Id> Session<Id> {
+impl<Id, F: SessionSample> Session<Id, F> {
     /// Returns the controls of the transport: play, stop, seek, the loop, the tempo and the
     /// position.
     #[must_use]
@@ -650,13 +662,13 @@ impl<Id> Session<Id> {
     }
 }
 
-impl<Id> Clone for Session<Id> {
+impl<Id, F: SessionSample> Clone for Session<Id, F> {
     fn clone(&self) -> Self {
         Self(Arc::clone(&self.0))
     }
 }
 
-impl<Id> fmt::Debug for Session<Id> {
+impl<Id, F: SessionSample> fmt::Debug for Session<Id, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Session").finish_non_exhaustive()
     }
@@ -670,11 +682,11 @@ pub struct UnknownNode<Id: fmt::Debug>(pub Id);
 /// What a session is made of. Its handles use it, and so does the driver or the renderer of it.
 ///
 /// Where several locks are held, they are taken in the order of the fields.
-pub(crate) struct SessionState<Id> {
+pub(crate) struct SessionState<Id, F: SessionSample> {
     node_context: NodeContext,
     /// Held while a patch is made, with code of the app in it.
-    nodes: Mutex<Nodes<Id>>,
-    graph_state: Mutex<GraphState>,
+    nodes: Mutex<Nodes<Id, F>>,
+    graph_state: Mutex<GraphState<F>>,
     transport: Arc<SessionTransport>,
     /// The controls of the nodes in the last patch. The lock is held only for moments, so reading
     /// them waits for no patch.
@@ -684,8 +696,8 @@ pub(crate) struct SessionState<Id> {
     work_queue: WorkQueue,
 }
 
-struct GraphState {
-    graph: Graph<f32>,
+struct GraphState<F: SessionSample> {
+    graph: Graph<F>,
     /// The latest change, not sent to the renderer yet.
     waiting_change: Option<PendingChange>,
     /// The change the renderer was sent, until it runs.
@@ -693,7 +705,7 @@ struct GraphState {
     is_closed: bool,
 }
 
-impl<Id: NodeId> SessionState<Id> {
+impl<Id: NodeId, F: SessionSample> SessionState<Id, F> {
     /// Returns the inputs of the last patch.
     pub(crate) fn inputs(&self) -> Vec<(Id, InputControls)> {
         let controls = self.controls.lock();
@@ -705,7 +717,7 @@ impl<Id: NodeId> SessionState<Id> {
 }
 
 #[cfg(test)]
-impl<Id> Session<Id> {
+impl<Id, F: SessionSample> Session<Id, F> {
     /// Returns how many nodes the graph has, with those that the session adds itself.
     pub(crate) fn graph_node_count(&self) -> usize {
         self.0.graph_state.lock().graph.topology().nodes().len()
@@ -721,10 +733,10 @@ pub(crate) fn drop_error<T>(error: T) {
     let _ = catch(|| drop(error));
 }
 
-impl<Id: NodeId> SessionState<Id> {
+impl<Id: NodeId, F: SessionSample> SessionState<Id, F> {
     pub(crate) fn new(
-        graph: Graph<f32>,
-        nodes: Nodes<Id>,
+        graph: Graph<F>,
+        nodes: Nodes<Id, F>,
         output: SessionOutput<Id>,
         work_queue: WorkQueue,
     ) -> Self {
@@ -755,7 +767,7 @@ impl<Id: NodeId> SessionState<Id> {
     }
 }
 
-impl<Id> SessionState<Id> {
+impl<Id, F: SessionSample> SessionState<Id, F> {
     /// Returns the sample rate of the session.
     pub(crate) const fn sample_rate(&self) -> SampleRate {
         self.node_context.config.sample_rate()
@@ -766,7 +778,7 @@ impl<Id> SessionState<Id> {
         not(feature = "export"),
         expect(dead_code, reason = "only the export asks")
     )]
-    pub(crate) fn clips(&self) -> Vec<(Id, ClipControls)>
+    pub(crate) fn clips(&self) -> Vec<(Id, ClipControls<F>)>
     where
         Id: NodeId,
     {
@@ -775,7 +787,7 @@ impl<Id> SessionState<Id> {
         nodes
             .filter_map(|(id, controls)| {
                 let controls: &dyn Any = &**controls;
-                let clip: &ClipControls = controls.downcast_ref()?;
+                let clip: &ClipControls<F> = controls.downcast_ref()?;
                 Some((id.clone(), clip.clone()))
             })
             .collect()
@@ -949,7 +961,7 @@ impl<Id> SessionState<Id> {
     }
 }
 
-impl GraphState {
+impl<F: SessionSample> GraphState<F> {
     /// Makes the driver send the graph, for a change that nobody waits for.
     fn request_commit(&mut self) {
         if !self.is_closed && self.waiting_change.is_none() {

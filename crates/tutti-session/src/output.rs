@@ -14,15 +14,31 @@ use tutti_rt_lock::Mutex;
 
 use crate::completion::while_finding_devices;
 use crate::events::{Event, EventSender};
+use crate::sample::{SessionSample, value_for_sample_type};
 
 /// Connects a graph to the devices there are.
-type ConnectOutput = dyn Fn(Renderer<f32>, Vec<GraphOutput>, &Arc<Mutex<ConnectionConfig>>) -> OutputConnection<f32>
+type ConnectOutput<F> = dyn Fn(Renderer<F>, Vec<GraphOutput>, &Arc<Mutex<ConnectionConfig>>) -> OutputConnection<F>
     + Send
     + Sync;
 
-/// The devices that a session can play on.
+/// Finds the output devices, and connects to them with the sample type of the session.
 #[derive(Clone)]
-pub(crate) struct OutputDevices(Arc<ConnectOutput>);
+pub(crate) struct OutputDevices {
+    for_f32: Arc<ConnectOutput<f32>>,
+    for_f64: Arc<ConnectOutput<f64>>,
+}
+
+fn output_connector<F: SessionSample, D: OutputDevice + 'static>(
+    find_devices: Arc<impl Fn(Option<&DeviceId>) -> Vec<D> + Send + Sync + 'static>,
+) -> Arc<ConnectOutput<F>> {
+    Arc::new(move |renderer, graph_outputs, config| {
+        let connection_config = config.lock().clone();
+        let find_devices = Arc::clone(&find_devices);
+        OutputConnection::new(renderer, graph_outputs, connection_config, move |chosen| {
+            while_finding_devices(|| find_devices(chosen))
+        })
+    })
+}
 
 impl OutputDevices {
     /// `find_devices` returns the devices there are now, the default one first. It gets the id of
@@ -31,13 +47,10 @@ impl OutputDevices {
         find_devices: impl Fn(Option<&DeviceId>) -> Vec<D> + Send + Sync + 'static,
     ) -> Self {
         let find_devices = Arc::new(find_devices);
-        Self(Arc::new(move |renderer, graph_outputs, config| {
-            let connection_config = config.lock().clone();
-            let find_devices = Arc::clone(&find_devices);
-            OutputConnection::new(renderer, graph_outputs, connection_config, move |chosen| {
-                while_finding_devices(|| find_devices(chosen))
-            })
-        }))
+        Self {
+            for_f32: output_connector(Arc::clone(&find_devices)),
+            for_f64: output_connector(find_devices),
+        }
     }
 
     /// Returns the devices of the system, which are none without the `cpal` feature.
@@ -61,13 +74,14 @@ impl OutputDevices {
 
     /// Creates the connection of a graph with these outputs to the devices. Each search for one
     /// reads `config` again.
-    pub(crate) fn connect(
+    pub(crate) fn connect<F: SessionSample>(
         &self,
-        renderer: Renderer<f32>,
+        renderer: Renderer<F>,
         graph_outputs: Vec<GraphOutput>,
         config: &Arc<Mutex<ConnectionConfig>>,
-    ) -> OutputConnection<f32> {
-        (self.0)(renderer, graph_outputs, config)
+    ) -> OutputConnection<F> {
+        let connect: &Arc<ConnectOutput<F>> = value_for_sample_type(&self.for_f32, &self.for_f64);
+        connect(renderer, graph_outputs, config)
     }
 }
 

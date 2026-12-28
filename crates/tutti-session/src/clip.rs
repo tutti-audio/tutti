@@ -4,6 +4,7 @@ use tutti_nodes_clip::{Clip, ClipConfig, ClipControls, ClipError};
 
 use crate::key::{Key, NodeId};
 use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, RunningNode};
+use crate::sample::SessionSample;
 
 /// Makes a patch with one node that plays recorded sound at a place in the song.
 ///
@@ -57,19 +58,22 @@ use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, Runnin
 /// session.patch(song(&drum, 2.0))?;
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub fn clip<Id: NodeId>(key: Key<ClipControls, Id>, config: ClipConfig) -> Patch<Id> {
+pub fn clip<Id: NodeId, F: SessionSample>(
+    key: Key<ClipControls<F>, Id>,
+    config: ClipConfig<F>,
+) -> Patch<Id, F> {
     Patch::with_node(key.id().clone(), config, plan_clip)
 }
 
 /// Changes the running clip if it can play `config`, and else makes a new one.
-fn plan_clip(
-    config: &ClipConfig,
+fn plan_clip<F: SessionSample>(
+    config: &ClipConfig<F>,
     running: Option<RunningNode<'_>>,
     context: &NodeContext,
-) -> Result<PlannedNode, PlanError> {
+) -> Result<PlannedNode<F>, PlanError> {
     let mut config = config.clone();
     if let Some((old, controls)) =
-        running.and_then(RunningNode::downcast::<ClipConfig, ClipControls>)
+        running.and_then(RunningNode::downcast::<ClipConfig<F>, ClipControls<F>>)
     {
         // What the clip has with what this patch changes, so that what was set through its
         // controls stays.

@@ -6,6 +6,7 @@ use std::time::Duration;
 use tutti_graph::{ChannelMap, Frame, Planes, Renderer, Samples};
 
 use crate::key::NodeId;
+use crate::sample::SessionSample;
 use crate::session::{NodeFailure, SessionState};
 
 /// How long an offline render does the work of the nodes before a block, at most, so that a work
@@ -15,20 +16,20 @@ const MAX_NODE_WORK_TIME: Duration = Duration::from_secs(1);
 /// The sound of a session that plays on no device, from
 /// [`SessionBuilder::offline`](crate::SessionBuilder::offline).
 ///
-/// When it is dropped, the session is closed.
-pub struct Offline<Id> {
+/// When it is dropped, the session is closed. `F` is the type of the session's samples.
+pub struct Offline<Id, F: SessionSample = f32> {
     // Before `session_state`, which holds the graph: the graph waits for its threads when it is dropped,
     // and they end when the renderer is gone.
-    pub(crate) renderer: Renderer<f32>,
-    pub(crate) session_state: Arc<SessionState<Id>>,
+    pub(crate) renderer: Renderer<F>,
+    pub(crate) session_state: Arc<SessionState<Id, F>>,
     /// The channels of what it renders.
     pub(crate) speakers: ChannelMap,
 }
 
-impl<Id: NodeId> Offline<Id> {
+impl<Id: NodeId, F: SessionSample> Offline<Id, F> {
     pub(crate) fn new(
-        renderer: Renderer<f32>,
-        session_state: Arc<SessionState<Id>>,
+        renderer: Renderer<F>,
+        session_state: Arc<SessionState<Id, F>>,
         speakers: ChannelMap,
     ) -> Self {
         Self {
@@ -74,7 +75,7 @@ impl<Id: NodeId> Offline<Id> {
     /// assert!((peak - 0.1).abs() < 0.001);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn render(&mut self, frames: Samples, mut output: impl FnMut(Planes<'_, f32>)) {
+    pub fn render(&mut self, frames: Samples, mut output: impl FnMut(Planes<'_, F>)) {
         let max_block = self.renderer.config().max_block().samples();
         let mut frames_left = frames;
         while !frames_left.is_zero() {
@@ -115,13 +116,13 @@ impl<Id: NodeId> Offline<Id> {
     }
 }
 
-impl<Id> Drop for Offline<Id> {
+impl<Id, F: SessionSample> Drop for Offline<Id, F> {
     fn drop(&mut self) {
         self.session_state.close();
     }
 }
 
-impl<Id> fmt::Debug for Offline<Id> {
+impl<Id, F: SessionSample> fmt::Debug for Offline<Id, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Offline")
             .field("speakers", &self.speakers)

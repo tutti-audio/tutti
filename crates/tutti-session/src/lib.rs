@@ -128,6 +128,8 @@
 //! To choose where it plays:
 //!
 //! * [`Session::builder`] has the sample rate, the speakers and the device.
+//! * [`SessionBuilder::sample_type`] makes a session that computes in `f64`. A function that works
+//!   for both types has the bound [`SessionSample`].
 //! * [`ConnectionConfig`] is the user's choice of a device, for the output and for each
 //!   [`input`], to keep in the settings of the app. [`Session::set_output`] changes the output's
 //!   while the session plays.
@@ -215,6 +217,7 @@ mod offline;
 mod output;
 mod patch;
 mod recording;
+mod sample;
 mod session;
 mod sound;
 mod speakers;
@@ -267,6 +270,7 @@ pub use notes::{NotesControls, notes};
 pub use offline::Offline;
 pub use patch::{IntoPatch, NoControls, Patch, Source, Speakers, Target, Uncompared, node, wire};
 pub use recording::{RecordError, Recording};
+pub use sample::SessionSample;
 pub use session::{Session, UnknownNode};
 pub use sound::{LoadError, StreamError};
 pub use task::Task;
