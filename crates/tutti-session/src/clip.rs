@@ -86,19 +86,55 @@ fn plan_clip(
     Ok(PlannedNode::New(BuiltNode::new(node, controls)))
 }
 
-/// Returns the config of the clip after a patch with `config` that follows one with `old`. What the
-/// patch did not change stays as the clip `running` has it, which can be what the app set through
-/// its controls.
-fn keep_set_values(old: &ClipConfig, running: ClipConfig, mut config: ClipConfig) -> ClipConfig {
-    macro_rules! keep_unchanged {
-        ($($field:ident),*) => {$(
-            if config.$field == old.$field {
-                config.$field = running.$field;
-            }
-        )*};
+/// Writes [`keep_set_values`] for `fields`, which are all that [`ClipConfig`] has. A test checks
+/// that: the config is `non_exhaustive`, so the compiler cannot.
+macro_rules! keep_set_values {
+    ($($field:ident),*) => {
+        /// Returns the config of the clip after a patch with `config` that follows one with
+        /// `old`. What the patch did not change stays as the clip `running` has it, which can be
+        /// what the app set through its controls.
+        fn keep_set_values(old: &ClipConfig, running: ClipConfig, mut config: ClipConfig) -> ClipConfig {
+            $(
+                if config.$field == old.$field {
+                    config.$field = running.$field;
+                }
+            )*
+            config
+        }
+
+        #[cfg(test)]
+        const KEPT_FIELDS: &[&str] = &[$(stringify!($field)),*];
+    };
+}
+
+keep_set_values!(
+    sound, start, length, layout, gain, fade_in, fade_out, map, pitch, cues
+);
+
+#[cfg(test)]
+mod tests {
+    use tutti_buffers::AudioBuf;
+    use tutti_graph::SampleRate;
+    use tutti_nodes_clip::{ClipConfig, ClipSound};
+    use tutti_timeline::tutti_units::Beat;
+
+    use super::KEPT_FIELDS;
+
+    /// A field that is not kept goes back to what the patch says, over what the app set.
+    #[test]
+    fn every_field_of_a_config_is_kept() {
+        let sound = ClipSound::from(AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5]));
+        let printed = format!("{:#?}", ClipConfig::new(sound, Beat::ZERO));
+        // The fields are the lines one step in.
+        let mut fields: Vec<&str> = printed
+            .lines()
+            .filter_map(|line| line.strip_prefix("    "))
+            .filter(|line| !line.starts_with(' '))
+            .filter_map(|line| Some(line.split_once(':')?.0))
+            .collect();
+        let mut kept = KEPT_FIELDS.to_vec();
+        fields.sort_unstable();
+        kept.sort_unstable();
+        assert_eq!(fields, kept);
     }
-    keep_unchanged!(
-        sound, start, length, layout, gain, fade_in, fade_out, map, pitch, cues
-    );
-    config
 }
