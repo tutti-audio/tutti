@@ -162,6 +162,10 @@ impl<Id: NodeId> Driver<Id> {
         }
         self.update_config(now);
         let next_poll = self.connection.poll(now)?;
+        // Who reads an event reads a list that is no older.
+        self.session_state
+            .output
+            .set_devices(self.connection.devices());
         while let Some(event) = self.connection.next_event() {
             self.handle_event(event);
         }
@@ -283,6 +287,7 @@ impl<Id> Drop for Driver<Id> {
         if !matches!(state, Some(ConnectionState::Ended(_))) {
             self.session_state.output.set_state(None);
         }
+        self.session_state.output.set_devices(&[]);
         self.session_state.close();
     }
 }

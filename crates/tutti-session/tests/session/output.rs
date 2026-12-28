@@ -1302,6 +1302,23 @@ fn a_change_of_the_list_of_devices_is_forwarded() {
     );
 }
 
+#[test]
+fn the_devices_are_listed_to_choose_from() {
+    let speakers = device("speakers");
+    let mut test = TestSession::new(&[&speakers]);
+    assert_eq!(test.session().output_devices(), []);
+    test.run(SECOND);
+    let headphones = device("headphones");
+    test.set_devices(&[&speakers, &headphones]);
+    test.run(3 * SECOND);
+    let listed = test.session().output_devices();
+    let ids: Vec<_> = listed.iter().map(|listed| listed.id.clone()).collect();
+    assert_eq!(ids, [Some(speakers.id()), Some(headphones.id())]);
+    let session = test.session.take().unwrap();
+    drop(test.driver);
+    assert_eq!(session.output_devices(), []);
+}
+
 /// The waker is code of the app, and runs on the thread of the driver.
 #[test]
 fn a_waker_that_panics_ends_nothing_and_keeps_no_event_from_the_others() {

@@ -6,7 +6,8 @@ use std::sync::{Arc, OnceLock};
 use std::thread::Thread;
 
 use tutti_audio_device::{
-    ConnectionConfig, ConnectionState, DeviceId, GraphOutput, OutputConnection, OutputDevice,
+    ConnectionConfig, ConnectionState, DeviceId, GraphOutput, ListedDevice, OutputConnection,
+    OutputDevice,
 };
 use tutti_graph::Renderer;
 use tutti_rt_lock::Mutex;
@@ -75,6 +76,8 @@ pub(crate) struct SessionOutput<Id> {
     pub(crate) event_sender: Arc<EventSender<Event<Id>>>,
     /// `None` while there is no connection.
     state: Mutex<Option<ConnectionState>>,
+    /// What the last search of the connection found.
+    devices: Mutex<Vec<ListedDevice>>,
     /// What the app wants. The driver takes it over at its next poll.
     config: Mutex<ConnectionConfig>,
     /// Whether the app asked to open the device again.
@@ -88,6 +91,7 @@ impl<Id> SessionOutput<Id> {
         Self {
             event_sender: Arc::new(EventSender::new()),
             state: Mutex::new(state),
+            devices: Mutex::new(Vec::new()),
             config: Mutex::new(config),
             must_reopen: AtomicBool::new(false),
             driver_thread: OnceLock::new(),
@@ -100,6 +104,17 @@ impl<Id> SessionOutput<Id> {
 
     pub(crate) fn set_state(&self, state: Option<ConnectionState>) {
         *self.state.lock() = state;
+    }
+
+    pub(crate) fn devices(&self) -> Vec<ListedDevice> {
+        self.devices.lock().clone()
+    }
+
+    pub(crate) fn set_devices(&self, devices: &[ListedDevice]) {
+        let mut listed = self.devices.lock();
+        if *listed != devices {
+            *listed = devices.to_vec();
+        }
     }
 
     pub(crate) fn config(&self) -> ConnectionConfig {

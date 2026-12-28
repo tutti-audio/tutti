@@ -302,6 +302,87 @@ fn other_settings_open_the_other_device() {
     assert!(!first.record(&[0.0; BUFFER]));
 }
 
+/// The same node takes another device, and a new one is made for other channels. A patch that
+/// changes nothing leaves the device alone, and `reopen` is how to try again.
+#[test]
+fn a_patch_hands_the_connection_only_another_config() {
+    let interface = microphone("interface").with_channels(ChannelMap::STEREO);
+    let mut room = Room::new(&[&interface]);
+    room.patch(ConnectionConfig::new());
+    let first = room.session.controls(MICROPHONE).unwrap().now().clone();
+    room.run(3);
+    let offset = ConnectionConfig::new().latency_offset(Seconds::new(0.01));
+    room.patch(offset.clone());
+    room.run(3);
+    assert_eq!(first.config(), offset);
+    assert!(matches!(first.state(), Some(ConnectionState::Running(_))));
+    assert_eq!(interface.open_count(), 1);
+    assert_eq!(first.devices().len(), 1);
+    assert_eq!(first.devices()[0].id, Some(interface.id()));
+
+    first.reopen();
+    room.run(3);
+    assert_eq!(interface.open_count(), 2);
+
+    room.patch(offset.channels([0, 1]));
+    room.run(3);
+    assert_eq!(first.state(), None, "it is another node");
+    assert_eq!(first.devices(), []);
+}
+
+/// An app may patch many times a second, and a search for devices takes time.
+#[test]
+fn a_patch_that_changes_nothing_searches_for_no_device() {
+    let searches = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = Arc::clone(&searches);
+    let builder = Session::builder()
+        .output_devices(|| [TestDevice::new("speakers")])
+        .input_devices(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Vec::<TestDevice>::new()
+        });
+    let (session, mut driver) = builder.build::<TestId>().unwrap();
+    let now = Instant::now();
+    session
+        .patch(input(MICROPHONE, ConnectionConfig::new()))
+        .unwrap();
+    driver.poll(now);
+    driver.poll(now);
+    let before = searches.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(before > 0);
+    for _ in 0..10 {
+        session
+            .patch(input(MICROPHONE, ConnectionConfig::new()))
+            .unwrap();
+        driver.poll(now);
+    }
+    assert_eq!(searches.load(std::sync::atomic::Ordering::Relaxed), before);
+    // Another one is handed over, which looks at once.
+    let other = ConnectionConfig::new().device(tutti_session::DeviceId::new("gone"));
+    session.patch(input(MICROPHONE, other)).unwrap();
+    driver.poll(now);
+    driver.poll(now);
+    assert!(searches.load(std::sync::atomic::Ordering::Relaxed) > before);
+}
+
+/// `tutti-audio-device` waits five seconds for the callbacks, and so does this test.
+#[test]
+fn another_config_starts_again_after_the_connection_ended() {
+    let microphone = microphone("microphone");
+    let mut room = Room::new(&[&microphone]);
+    room.patch(ConnectionConfig::new());
+    room.run(3);
+    let ended = room.session.controls(MICROPHONE).unwrap().now().clone();
+    microphone.keep_callbacks();
+    microphone.unplug();
+    room.poll();
+    assert!(matches!(ended.state(), Some(ConnectionState::Ended(_))));
+    microphone.plug_in();
+    room.patch(ConnectionConfig::new().latency_offset(Seconds::new(0.01)));
+    room.run(3);
+    assert!(matches!(room.state(), Some(ConnectionState::Running(_))));
+}
+
 #[test]
 fn it_records_the_channels_that_were_chosen() {
     let interface = TestDevice::new("interface").with_channels(ChannelMap::from(

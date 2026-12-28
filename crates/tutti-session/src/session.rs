@@ -5,7 +5,7 @@ use std::ops::RangeBounds;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tutti_audio_device::{ConnectionConfig, ConnectionState};
+use tutti_audio_device::{ConnectionConfig, ConnectionState, ListedDevice};
 use tutti_buffers::SignalSpec;
 use tutti_graph::{CommitError, Frame, Generation, Graph, NodeKey, SampleRate, WorkQueue};
 use tutti_nodes_clip::tutti_graph_node::WorkError;
@@ -559,6 +559,18 @@ impl<Id> Session<Id> {
     #[must_use]
     pub fn output_state(&self) -> Option<ConnectionState> {
         self.0.output.state()
+    }
+
+    /// Returns the devices that there were at the last search, to choose one of for
+    /// [`set_output`](Self::set_output) by its [id](ListedDevice::id). All of them, also those
+    /// that the config leaves out.
+    ///
+    /// It is empty while there is no connection, and until the first search is done.
+    /// [`ConnectionEvent::DevicesChanged`](tutti_audio_device::ConnectionEvent::DevicesChanged)
+    /// tells when it changes after that.
+    #[must_use]
+    pub fn output_devices(&self) -> Vec<ListedDevice> {
+        self.0.output.devices()
     }
 
     /// Returns which device the session is to play on, and how, as it was last set.

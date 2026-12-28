@@ -8,6 +8,7 @@ use std::sync::Arc;
 use tutti_audio_device::web_time::Instant;
 use tutti_audio_device::{
     ConnectionConfig, ConnectionState, DeviceId, InputClock, InputConnection, InputDevice,
+    ListedDevice,
 };
 #[cfg(not(feature = "cpal"))]
 use tutti_audio_device::{DeviceError, InputCallback, Reporter, Stream, StreamConfig};
@@ -25,7 +26,7 @@ use crate::completion::while_finding_devices;
 use crate::controls::AnyControls;
 use crate::events::{Event, EventSender};
 use crate::key::{Key, NodeId};
-use crate::patch::{Patch, node};
+use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, RunningNode};
 
 /// Creates a node that plays what a microphone or a line input records.
 ///
@@ -35,8 +36,12 @@ use crate::patch::{Patch, node};
 ///
 /// The session opens the device while the node is in the patch, and closes it when the node is
 /// taken out. If the device is unplugged, the node is silent until there is another one.
-/// [`InputControls::state`] says which one records. Another `config` closes the device and opens it
-/// again.
+/// [`InputControls::state`] says which one records.
+///
+/// A patch with another `config` hands it to the connection, which opens a device again if it has
+/// to, and the node stays. One with other [`channels`](ConnectionConfig::channels) or another
+/// [`buffer_size`](ConnectionConfig::buffer_size) makes a new node. A patch with an equal `config`
+/// does nothing to the device: [`InputControls::reopen`] tries again.
 ///
 /// # The config
 ///
@@ -83,20 +88,50 @@ use crate::patch::{Patch, node};
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn input<Id: NodeId>(key: Key<InputControls, Id>, config: ConnectionConfig) -> Patch<Id> {
-    node(key, config, |config| {
-        let controls = InputControls(Arc::new(Mutex::new(InputParts {
-            config: config.clone(),
-            state: None,
-            writer: None,
-            readings: None,
-            clock: None,
+    Patch::with_node(key.id().clone(), InputSettings(config), plan_node)
+}
+
+#[derive(PartialEq)]
+struct InputSettings(ConnectionConfig);
+
+/// Keeps the running node if its inlet suits the new config, which only its connection has to know
+/// then.
+fn plan_node(
+    InputSettings(config): &InputSettings,
+    running: Option<RunningNode<'_>>,
+    _: &NodeContext,
+) -> Result<PlannedNode, PlanError> {
+    let running = running.and_then(RunningNode::downcast::<InputSettings, InputControls>);
+    if let Some((InputSettings(old), controls)) = running
+        && (chosen_channels(old), old.buffer_size) == (chosen_channels(config), config.buffer_size)
+        // A connection that ended takes no other config.
+        && !matches!(controls.state(), Some(ConnectionState::Ended(_)))
+    {
+        let (controls, config) = (controls.clone(), config.clone());
+        return Ok(PlannedNode::Kept(Box::new(move || {
+            controls.0.lock().config = config;
+            true
         })));
-        let node = InputNode {
-            controls: controls.clone(),
-            inlet: None,
-        };
-        (node, controls)
-    })
+    }
+    let controls = InputControls(Arc::new(Mutex::new(InputParts {
+        config: config.clone(),
+        state: None,
+        devices: Vec::new(),
+        must_reopen: false,
+        writer: None,
+        readings: None,
+        clock: None,
+    })));
+    let node = InputNode {
+        controls: controls.clone(),
+        inlet: None,
+    };
+    Ok(PlannedNode::New(BuiltNode::new(node, controls)))
+}
+
+/// Returns the channels that `config` chooses, if it chooses any.
+fn chosen_channels(config: &ConnectionConfig) -> Option<&[u16]> {
+    config.channels.as_deref().filter(|list| !list.is_empty())
 }
 
 /// The controls of an [`input`]. It has no parameters, and says how the device is.
@@ -107,6 +142,10 @@ struct InputParts {
     config: ConnectionConfig,
     /// `None` while there is no connection.
     state: Option<ConnectionState>,
+    /// What the last search of the connection found.
+    devices: Vec<ListedDevice>,
+    /// Whether the app asked to open the device again.
+    must_reopen: bool,
     /// Where the device puts its sound, until the driver takes it.
     writer: Option<InletWriter<f32>>,
     readings: Option<FollowReadings>,
@@ -122,6 +161,32 @@ impl InputControls {
     #[must_use]
     pub fn state(&self) -> Option<ConnectionState> {
         self.0.lock().state.clone()
+    }
+
+    /// Returns which device the node is to record from, and how, as the last patch said.
+    #[must_use]
+    pub fn config(&self) -> ConnectionConfig {
+        self.0.lock().config.clone()
+    }
+
+    /// Returns the devices that there were at the last search, to choose one of by its
+    /// [id](ListedDevice::id). All of them, also those that the config leaves out.
+    ///
+    /// It is empty while there is no connection, and until the first search is done.
+    /// [`ConnectionEvent::DevicesChanged`](tutti_audio_device::ConnectionEvent::DevicesChanged)
+    /// tells when it changes after that.
+    #[must_use]
+    pub fn devices(&self) -> Vec<ListedDevice> {
+        self.0.lock().devices.clone()
+    }
+
+    /// Closes the device and opens the best one again, also one that did not open before. Call it
+    /// when the user asks to try again.
+    ///
+    /// The call does not wait. It does nothing while there is no connection, or once it has ended.
+    pub fn reopen(&self) {
+        let mut parts = self.0.lock();
+        parts.must_reopen = parts.state.is_some();
     }
 
     /// Returns how many frames of the node were silent because the device had not brought them.
@@ -267,6 +332,8 @@ pub(crate) struct InputConnections<Id> {
 struct OpenInput {
     controls: InputControls,
     connection: InputConnection<f32>,
+    /// What the connection was last told.
+    config: ConnectionConfig,
     has_ended: bool,
 }
 
@@ -274,6 +341,8 @@ impl Drop for OpenInput {
     /// The node is gone, or the session is closed. Why the connection ended stays to be read.
     fn drop(&mut self) {
         let mut parts = self.controls.0.lock();
+        parts.devices.clear();
+        parts.must_reopen = false;
         if !matches!(parts.state, Some(ConnectionState::Ended(_))) {
             parts.state = None;
         }
@@ -308,12 +377,13 @@ impl<Id: NodeId> InputConnections<Id> {
                 continue;
             };
             let config = parts.config.clone();
-            let connection = (self.devices.0)(writer, self.max_block, config);
+            let connection = (self.devices.0)(writer, self.max_block, config.clone());
             parts.clock = Some(connection.clock());
             drop(parts);
             let open = OpenInput {
                 controls,
                 connection,
+                config,
                 has_ended: false,
             };
             self.connections.insert(id, open);
@@ -335,8 +405,26 @@ impl OpenInput {
         if self.has_ended {
             return None;
         }
+        let mut parts = self.controls.0.lock();
+        let config = (parts.config != self.config).then(|| parts.config.clone());
+        let must_reopen = std::mem::take(&mut parts.must_reopen);
+        // Opening a device can take seconds, in which the app reads the controls.
+        drop(parts);
+        if let Some(config) = config {
+            self.config.clone_from(&config);
+            self.connection.set_config(config, now);
+        }
+        if must_reopen {
+            self.connection.reopen(now);
+        }
         let next_poll = self.connection.poll(now);
         self.has_ended = next_poll.is_none();
+        // Who reads an event reads a list and a state that are no older.
+        let mut parts = self.controls.0.lock();
+        if parts.devices != self.connection.devices() {
+            parts.devices = self.connection.devices().to_vec();
+        }
+        drop(parts);
         while let Some(event) = self.connection.next_event() {
             self.controls.0.lock().state = Some(self.connection.state());
             let id = id.clone();
