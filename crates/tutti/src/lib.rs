@@ -144,6 +144,10 @@ pub use tutti_param as param;
 /// The session: an app says what should be heard, and the running graph follows.
 #[doc(inline)]
 pub use tutti_session as session;
+/// Standard MIDI Files and Clip Files, read and written. A [`ClipTimeline`] is made of one, for
+/// [`midi_clip`].
+#[doc(inline)]
+pub use tutti_session::tutti_nodes_midi::tutti_midi_file as midi_file;
 /// Sound files, and other sources of recorded sound, for [`Session::load`] and
 /// [`Session::stream`].
 #[doc(inline)]
@@ -189,6 +193,11 @@ pub use tutti_session::{
     ConnectionState, Event, Events, FeedbackConfig, InputControls, IntoPatch, Key, ListedDevice,
     NoControls, NodeControls, NotesControls, Offline, Patch, Recording, Session, SessionBuilder,
     SessionSample, Speakers, Task, Uncompared, Values, clip, feedback, input, node, notes, wire,
+};
+#[doc(inline)]
+pub use tutti_session::{
+    ClipTimeline, ClipTimelineError, MidiClipConfig, MidiClipControls, MidiClipError,
+    MidiClipLosses, midi_clip,
 };
 #[cfg(feature = "export")]
 #[doc(inline)]

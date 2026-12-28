@@ -6,6 +6,7 @@ use std::sync::Arc;
 use tutti_graph::{AddError, Declaration, Graph, Node, NodeKey, PrepareError, RenderConfig};
 use tutti_nodes_clip::ClipError;
 use tutti_nodes_feedback::DelayTooLong;
+use tutti_nodes_midi::tutti_midi_effects::MidiClipError;
 use tutti_param::{Controls, Param, ParamCell, ParamList, ParamValue};
 
 use crate::controls::AnyControls;
@@ -62,12 +63,19 @@ type PlanNode<F> = Box<
 /// Why a node cannot be made or changed.
 pub(crate) enum PlanError {
     Clip(ClipError),
+    MidiClip(MidiClipError),
     Feedback(DelayTooLong),
 }
 
 impl From<ClipError> for PlanError {
     fn from(error: ClipError) -> Self {
         Self::Clip(error)
+    }
+}
+
+impl From<MidiClipError> for PlanError {
+    fn from(error: MidiClipError) -> Self {
+        Self::MidiClip(error)
     }
 }
 

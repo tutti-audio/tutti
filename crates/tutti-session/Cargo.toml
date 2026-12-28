@@ -62,6 +62,8 @@ tutti-nodes-clip = { workspace = true, features = ["fft"] }
 tutti-nodes-feedback = { workspace = true }
 # `control_label`, which finds the input that moves a parameter.
 tutti-nodes-control = { workspace = true }
+# `MidiClip`, which plays notes at a place in the song.
+tutti-nodes-midi = { workspace = true }
 # The inlets that bring the sound of a microphone, and notes, into the graph.
 tutti-nodes-inlet = { workspace = true }
 # `Fold`, which converts between the channels of the speakers, of mono and of a device.
@@ -129,8 +131,6 @@ tutti-nodes-instrument = { workspace = true }
 tutti-nodes-metronome = { workspace = true }
 # `TestSystem`, MIDI ports that the tests control.
 tutti-midi-os = { workspace = true, features = ["test-system"] }
-# `ClockOut`, which sends the transport as MIDI Clock.
-tutti-nodes-midi = { workspace = true }
 # `Offset`, which a control input of a test node needs.
 tutti-dsp-interpolation = { workspace = true }
 tutti-units = { workspace = true }

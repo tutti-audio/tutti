@@ -20,6 +20,7 @@ mod files;
 mod generic_function;
 mod input;
 mod load;
+mod midi_clip;
 #[cfg(feature = "midi")]
 mod midi_connections;
 #[cfg(feature = "midi")]

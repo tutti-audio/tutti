@@ -29,6 +29,8 @@ mod files;
 mod input;
 #[path = "session/load.rs"]
 mod load;
+#[path = "session/midi_clip.rs"]
+mod midi_clip;
 #[cfg(feature = "midi")]
 #[path = "session/midi_connections.rs"]
 mod midi_connections;
