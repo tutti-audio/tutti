@@ -40,33 +40,34 @@ use crate::sample::SessionSample;
 /// # Saving a clip
 ///
 /// With the `serde` feature a [`MidiClipConfig`] is saved whole. The notes are saved beside it as
-/// a MIDI Clip File (`.midi2`), which [`tutti_midi_file`](crate::tutti_nodes_midi::tutti_midi_file)
-/// writes and reads. Save what the clip has now, which
+/// a MIDI Clip File (`.midi2`). [`ClipTimeline::to_clip`](crate::ClipTimeline::to_clip) makes that
+/// file, and the config to save with it, of what the clip has now, which
 /// [`notes_and_config`](crate::MidiClipControls::notes_and_config) returns.
+/// [`tutti_midi_file`](crate::tutti_nodes_midi::tutti_midi_file) reads the file.
 ///
-/// A file places each message on a tick, so a beat is rounded to the nearest one. For notes that
-/// the app made, use 61,440 ticks a quarter note. Halves, thirds and fifths of a beat, down to a
-/// 4,096th of one, are then on a tick exactly, while sevenths and ninths are rounded. A tick is
-/// shorter than a sample at 48 kHz from about 47 beats a minute on.
-/// [`Clip::new`](crate::tutti_nodes_midi::tutti_midi_file::Clip::new) returns an error that names
-/// what a file cannot hold.
+/// A file places each message on a tick, 61,440 to a quarter note here, and holds none before
+/// beat 0. So save the config that `to_clip` returns, not the one of the clip:
 ///
-/// A file cannot hold a note before beat 0 either. Move the notes `N` beats later, so that neither
-/// a note nor `content_start` is before beat 0, and save `content_start + N`. Round
-/// `content_start`, and the end of the content if the clip has a `length`, to the ticks as the
-/// notes are. A note closer than a tick to either end of the content may fall on the other side.
-/// An app that keeps the `Clip` it loaded its notes from saves that, and loses nothing.
+/// * `content_start` and the end of the content are on ticks too, and a message stays on its side
+///   of both in beats. For that it can move by a tick and a half, which is less than a frame at 48
+///   kHz from 71 beats a minute on. Within a frame of the end it can still be played on the other
+///   side.
+/// * `length` can change by a tick. Compare a loaded config with the one returned, not with the
+///   one the clip had.
+/// * Where messages are before beat 0, all are moved later by whole beats, and `content_start`
+///   with them.
 ///
-/// What is set on the node itself, such as its tuning, is not in the file. A session sets none of
-/// it.
+/// Every message is saved, those outside the content too. The modes of a `ClipTimeline` are not in
+/// the file: give a loaded one its own. What is set on the node itself, such as its tuning, is not
+/// in the file either; a session sets none of it. An app that keeps the `Clip` it loaded its notes
+/// from saves that, and loses nothing.
 ///
 /// ```
 /// # #[cfg(feature = "serde")]
 /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
-/// use tutti_session::tutti_nodes_midi::tutti_midi_file::clip::{ConfigurationHeader, SequenceData};
-/// use tutti_session::tutti_nodes_midi::tutti_midi_file::{Clip, Tick};
+/// use tutti_session::tutti_nodes_midi::tutti_midi_file::Clip;
+/// use tutti_session::tutti_nodes_midi::tutti_midi_file::clip::Timeline;
 /// use tutti_session::tutti_timeline::tutti_units::{Beat, BeatDuration};
-/// use tutti_session::tutti_ump::utility::TicksPerQuarterNote;
 /// use tutti_session::tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
 /// use tutti_session::tutti_ump::midi2::{ChannelVoice, Velocity};
 /// use tutti_session::tutti_ump::{Message, Ump};
@@ -75,27 +76,20 @@ use crate::sample::SessionSample;
 /// // A note before beat 0, in content that starts before it.
 /// let key = NoteNumber::new(69).unwrap();
 /// let message = |voice| Ump::from(Message::midi2(MidiChannel::MIN, voice));
-/// let notes = [
-///     (-1.0, message(ChannelVoice::note_on(key, Velocity::MAX))),
-///     (1.0, message(ChannelVoice::note_off(key, Velocity::MAX))),
+/// let mut timeline = Timeline::default();
+/// timeline.packets = vec![
+///     (Beat::new(-1.0), message(ChannelVoice::note_on(key, Velocity::MAX))),
+///     (Beat::new(1.0), message(ChannelVoice::note_off(key, Velocity::MAX))),
 /// ];
-/// let length = BeatDuration::new(4.0);
+/// let notes = ClipTimeline::try_from(&timeline)?;
 /// let config = MidiClipConfig::new(Beat::new(0.0))
 ///     .with_content_start(Beat::new(-1.0))
-///     .with_length(length);
+///     .with_length(BeatDuration::new(4.0));
 ///
-/// // Save, all 4 beats later: the notes and the two ends of the content, on the same ticks.
-/// let ticks = TicksPerQuarterNote::new(61_440).unwrap();
-/// let tick = |beat: Beat| Tick::from_beat(Beat::new(beat.get() + 4.0), ticks);
-/// let sequence = notes
-///     .iter()
-///     .map(|&(beat, note)| Some((tick(Beat::new(beat))?, note)))
-///     .collect::<Option<SequenceData>>()
-///     .expect("no note is before beat -4");
-/// let start = tick(config.content_start).unwrap().to_beats(ticks);
-/// let end = tick(config.content_start + length).unwrap().to_beats(ticks);
-/// let file = Clip::new(ticks, ConfigurationHeader::new(), sequence)?.to_bytes();
-/// let json = serde_json::to_string(&config.with_content_start(start).with_length(end - start))?;
+/// // Save.
+/// let (clip, saved) = notes.to_clip(&config)?;
+/// let file = clip.to_bytes();
+/// let json = serde_json::to_string(&saved)?;
 ///
 /// // Load. The note is where the content starts, so it is heard as before.
 /// let notes = ClipTimeline::try_from(&Clip::from_bytes(&file)?.timeline())?;

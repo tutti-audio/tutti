@@ -82,3 +82,7 @@ postcard = { version = "1", default-features = false, features = ["alloc"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.45"
 thiserror = "2"
+
+# Line numbers for a backtrace, and no more: the first test build is much faster without the rest.
+[profile.test]
+debug = "line-tables-only"
