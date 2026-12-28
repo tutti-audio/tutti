@@ -277,11 +277,17 @@ impl<F: SessionSample> Node<F> for InputNode<F> {
 type ConnectInput<F> =
     dyn Fn(InletWriter<F>, Samples, ConnectionConfig) -> InputConnection<F> + Send + Sync;
 
-/// Finds the input devices, and connects to them with the sample type of the session.
+/// The devices that the inputs of a session record from, with the system's as a case of their own
+/// for the same reason as for the outputs.
 #[derive(Clone)]
-pub(crate) struct InputDevices {
-    for_f32: Arc<ConnectInput<f32>>,
-    for_f64: Arc<ConnectInput<f64>>,
+pub(crate) enum InputDevices {
+    /// The devices of the system, which are none without the `cpal` feature.
+    System,
+    /// The devices of the app, with its function kept for both sample types.
+    OfApp {
+        for_f32: Arc<ConnectInput<f32>>,
+        for_f64: Arc<ConnectInput<f64>>,
+    },
 }
 
 fn input_connector<F: SessionSample, D: InputDevice + 'static>(
@@ -301,33 +307,39 @@ impl InputDevices {
         find_devices: impl Fn(Option<&DeviceId>) -> Vec<D> + Send + Sync + 'static,
     ) -> Self {
         let find_devices = Arc::new(find_devices);
-        Self {
+        Self::OfApp {
             for_f32: input_connector(Arc::clone(&find_devices)),
             for_f64: input_connector(find_devices),
         }
     }
 
-    fn connector<F: SessionSample>(&self) -> &Arc<ConnectInput<F>> {
-        value_for_sample_type(&self.for_f32, &self.for_f64)
+    /// Returns what connects the inlet of a node to one of these devices.
+    fn connector<F: SessionSample>(&self) -> Arc<ConnectInput<F>> {
+        match self {
+            Self::System => input_connector(Arc::new(system_inputs)),
+            Self::OfApp { for_f32, for_f64 } => Arc::clone(value_for_sample_type(for_f32, for_f64)),
+        }
     }
+}
 
-    /// The sound cards of the system, or no device without the feature `cpal`.
-    pub(crate) fn system() -> Self {
-        #[cfg(feature = "cpal")]
-        return Self::new(|chosen| {
-            // As for the outputs: the chosen one comes from the list if it is there.
-            let chosen_device = chosen.and_then(tutti_cpal::Device::input);
-            let default_device = tutti_cpal::Device::default_input();
-            let all_devices = tutti_cpal::Device::inputs().unwrap_or_default();
-            chosen_device
-                .into_iter()
-                .chain(default_device)
-                .chain(all_devices)
-                .collect()
-        });
-        #[cfg(not(feature = "cpal"))]
-        Self::new(|_| Vec::<NoDevice>::new())
-    }
+/// Returns the sound cards of the system, `chosen` or else the default one first.
+#[cfg(feature = "cpal")]
+fn system_inputs(chosen: Option<&DeviceId>) -> Vec<tutti_cpal::Device> {
+    // As for the outputs: the chosen one comes from the list if it is there.
+    let chosen_device = chosen.and_then(tutti_cpal::Device::input);
+    let default_device = tutti_cpal::Device::default_input();
+    let all_devices = tutti_cpal::Device::inputs().unwrap_or_default();
+    chosen_device
+        .into_iter()
+        .chain(default_device)
+        .chain(all_devices)
+        .collect()
+}
+
+/// Returns no device: the system's sound cards come with the `cpal` feature.
+#[cfg(not(feature = "cpal"))]
+fn system_inputs(_: Option<&DeviceId>) -> Vec<NoDevice> {
+    Vec::new()
 }
 
 /// The input of a session without the sound cards of the system. There is none.

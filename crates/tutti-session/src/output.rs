@@ -21,11 +21,20 @@ type ConnectOutput<F> = dyn Fn(Renderer<F>, Vec<GraphOutput>, &Arc<Mutex<Connect
     + Send
     + Sync;
 
-/// Finds the output devices, and connects to them with the sample type of the session.
+/// The devices that a session plays on.
+///
+/// The system's are a case of their own, so that a connector for them is made only for the sample
+/// type that a session is built with: a program then carries the code for no other one.
 #[derive(Clone)]
-pub(crate) struct OutputDevices {
-    for_f32: Arc<ConnectOutput<f32>>,
-    for_f64: Arc<ConnectOutput<f64>>,
+pub(crate) enum OutputDevices {
+    /// The devices of the system, which are none without the `cpal` feature.
+    System,
+    /// The devices of the app. Its function is kept for both sample types, as the builder can get
+    /// it before it knows which one the session has.
+    OfApp {
+        for_f32: Arc<ConnectOutput<f32>>,
+        for_f64: Arc<ConnectOutput<f64>>,
+    },
 }
 
 fn output_connector<F: SessionSample, D: OutputDevice + 'static>(
@@ -47,29 +56,10 @@ impl OutputDevices {
         find_devices: impl Fn(Option<&DeviceId>) -> Vec<D> + Send + Sync + 'static,
     ) -> Self {
         let find_devices = Arc::new(find_devices);
-        Self {
+        Self::OfApp {
             for_f32: output_connector(Arc::clone(&find_devices)),
             for_f64: output_connector(find_devices),
         }
-    }
-
-    /// Returns the devices of the system, which are none without the `cpal` feature.
-    pub(crate) fn system() -> Self {
-        #[cfg(feature = "cpal")]
-        return Self::new(|chosen| {
-            // The chosen one comes from the list if it is there, and not from the default one: on some
-            // systems that moves the sound along when the default changes.
-            let chosen_device = chosen.and_then(tutti_cpal::Device::output);
-            let default_device = tutti_cpal::Device::default_output();
-            let all_devices = tutti_cpal::Device::outputs().unwrap_or_default();
-            chosen_device
-                .into_iter()
-                .chain(default_device)
-                .chain(all_devices)
-                .collect()
-        });
-        #[cfg(not(feature = "cpal"))]
-        Self::new(|_| Vec::<tutti_audio_device::SilentDevice>::new())
     }
 
     /// Creates the connection of a graph with these outputs to the devices. Each search for one
@@ -80,9 +70,38 @@ impl OutputDevices {
         graph_outputs: Vec<GraphOutput>,
         config: &Arc<Mutex<ConnectionConfig>>,
     ) -> OutputConnection<F> {
-        let connect: &Arc<ConnectOutput<F>> = value_for_sample_type(&self.for_f32, &self.for_f64);
-        connect(renderer, graph_outputs, config)
+        match self {
+            Self::System => {
+                let connect = output_connector::<F, _>(Arc::new(system_outputs));
+                connect(renderer, graph_outputs, config)
+            }
+            Self::OfApp { for_f32, for_f64 } => {
+                let connect: &Arc<ConnectOutput<F>> = value_for_sample_type(for_f32, for_f64);
+                connect(renderer, graph_outputs, config)
+            }
+        }
     }
+}
+
+/// Returns the sound cards of the system, `chosen` or else the default one first.
+#[cfg(feature = "cpal")]
+fn system_outputs(chosen: Option<&DeviceId>) -> Vec<tutti_cpal::Device> {
+    // The chosen one comes from the list if it is there, and not from the default one: on some
+    // systems that moves the sound along when the default changes.
+    let chosen_device = chosen.and_then(tutti_cpal::Device::output);
+    let default_device = tutti_cpal::Device::default_output();
+    let all_devices = tutti_cpal::Device::outputs().unwrap_or_default();
+    chosen_device
+        .into_iter()
+        .chain(default_device)
+        .chain(all_devices)
+        .collect()
+}
+
+/// Returns no device: the system's sound cards come with the `cpal` feature.
+#[cfg(not(feature = "cpal"))]
+fn system_outputs(_: Option<&DeviceId>) -> Vec<tutti_audio_device::SilentDevice> {
+    Vec::new()
 }
 
 /// What a session and its driver share about the output.

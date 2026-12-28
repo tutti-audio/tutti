@@ -59,8 +59,8 @@ impl SessionBuilder {
             max_block: default.max_block(),
             speakers: ChannelMap::STEREO,
             output: ConnectionConfig::new(),
-            output_devices: OutputDevices::system(),
-            input_devices: InputDevices::system(),
+            output_devices: OutputDevices::System,
+            input_devices: InputDevices::System,
         }
     }
 }
