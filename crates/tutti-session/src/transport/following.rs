@@ -149,8 +149,8 @@ impl SessionTransport {
 impl TransportState {
     /// Returns what of `command` is for the transport, or `None` if the device decides it.
     ///
-    /// With a command comes what [`give_follower_intent`](Self::give_follower_intent) is to be given once it
-    /// is queued: a command that the queue refuses changes nothing.
+    /// With a command comes what [`give_follower_intent`](Self::give_follower_intent) is to be
+    /// given once it is queued: a command that the queue refuses changes nothing.
     pub(super) fn leave_to_device(
         &mut self,
         command: Command,

@@ -382,7 +382,8 @@ impl<Id> Session<Id> {
     /// in memory, and more for a loop or a seek that is about to come. The formats are those of
     /// [`load`](Self::load).
     ///
-    /// Two threads read for all clips. If `open` or a read takes long in both, the other clips wait.
+    /// Two threads read for all clips. If `open` or a read takes long in both, the other clips
+    /// wait.
     ///
     /// After a seek, a clip whose sound is not in memory at the new place is silent for the moment
     /// that it takes to read it, and then fades in. The song goes on. A song that is stopped

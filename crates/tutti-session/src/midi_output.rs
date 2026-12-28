@@ -37,8 +37,9 @@ const CAPACITY: usize = 1024;
 ///
 /// The session keeps the connection while the node is in the patch. If the device is unplugged, it
 /// is found again when it is back, and the notes that were down are let go then. They are also let
-/// go when the node is taken out, and when the sound card is gone. No more than 1024 notes can sound
-/// at once: the ones after them are not sent, and count as [lost](MidiOutputControls::losses).
+/// go when the node is taken out, and when the sound card is gone. No more than 1024 notes can
+/// sound at once: the ones after them are not sent, and count as
+/// [lost](MidiOutputControls::losses).
 ///
 /// An [offline](crate::SessionBuilder::offline) session sends nothing.
 ///
@@ -141,7 +142,7 @@ impl Drop for MidiOutputSettings {
         let connections = [sending.connection.remove(), sender.disconnect()];
         drop(sender);
         // The drop of the last one ends the notes that are down, and waits for a function that
-        // runs, so no lock is held.
+        // runs, so it comes after the lock.
         drop(connections);
     }
 }

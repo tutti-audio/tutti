@@ -9,7 +9,8 @@ use tutti_graph::WorkQueue;
 use crate::key::NodeId;
 use crate::session::SessionState;
 
-/// How many threads serve a session. With one, a file that is slow to read would hold up the others.
+/// How many threads serve a session. With one, a file that is slow to read would hold up the
+/// others.
 const THREAD_COUNT: usize = 2;
 
 /// Starts the threads that serve `work_queue` until it is closed, and returns whether one runs.

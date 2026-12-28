@@ -301,7 +301,7 @@ struct RecordingState {
     tap: AudioTapReader<f32>,
     buffer: PlanesBuf<f32>,
     /// The block that the app gets next, read ahead of it.
-    ready: Option<Block>,
+    ready: Option<TapBlock>,
     /// The frame that the app gets next, once it is known where to start.
     next: Option<Frame>,
     losses: Losses,
@@ -311,7 +311,7 @@ struct RecordingState {
 }
 
 /// A block of sound, and how many of its frames were lost.
-struct Block {
+struct TapBlock {
     sound: InterleavedBuf,
     lost: Samples,
 }
@@ -421,7 +421,7 @@ impl RecordingState {
 
     /// Reads at most `length` frames from frame `from` on, with silence where they were lost.
     /// Returns `None` if nothing is known about `from` yet.
-    fn read_tap(&mut self, from: Frame, length: Samples) -> Option<Block> {
+    fn read_tap(&mut self, from: Frame, length: Samples) -> Option<TapBlock> {
         let mut into = self.buffer.as_planes_mut();
         let Pull::Ready(read) = self.tap.read_from(from, into.slice_mut(..length.get())) else {
             return None;
@@ -433,7 +433,7 @@ impl RecordingState {
                 (0..channels.count()).map(move |channel| planes.plane(channel)[frame])
             })
             .collect();
-        Some(Block {
+        Some(TapBlock {
             sound: InterleavedBuf::from_vec(samples, channels).expect("whole frames"),
             lost: read.lost,
         })
