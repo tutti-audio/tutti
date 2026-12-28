@@ -1,9 +1,12 @@
 //! What fits the speakers, and what does not.
 
+use crate::TestSample;
+use crate::support::as_f32;
+use crate::support::session_builder;
 use tutti_buffers::{ChannelCount, SoundSystem};
 use tutti_nodes_filter::{Response, Svf, SvfControls};
 use tutti_session::tutti_graph::{ChannelMap, Samples};
-use tutti_session::{IntoPatch, Key, PatchError, Session, Speakers, node, wire};
+use tutti_session::{IntoPatch, Key, PatchError, Speakers, node, wire};
 use tutti_units::{Hz, Q};
 
 use crate::support::{TestId, level, level_node, numbers, numbers_node};
@@ -13,20 +16,20 @@ const FILTER: Key<SvfControls, TestId> = Key::new(TestId::Other(20));
 /// Returns the last frame of a block on speakers with `channels`, or why `patch` is refused.
 fn render_frame(
     channels: ChannelMap,
-    patch: impl IntoPatch<TestId>,
+    patch: impl IntoPatch<TestId, TestSample>,
 ) -> Result<Vec<f32>, PatchError<TestId>> {
-    let builder = Session::builder().speakers(channels);
+    let builder = session_builder().speakers(channels);
     let (session, mut offline) = builder.offline().unwrap();
     session.patch(patch)?;
     let mut frame = Vec::new();
     offline.render(Samples::new(64), |block| {
         let channels = 0..block.channels().count();
-        frame.extend(channels.map(|channel| block.plane(channel)[63]));
+        frame.extend(channels.map(|channel| as_f32(block.plane(channel)[63])));
     });
     Ok(frame)
 }
 
-fn refusal_message(channels: ChannelMap, patch: impl IntoPatch<TestId>) -> String {
+fn refusal_message(channels: ChannelMap, patch: impl IntoPatch<TestId, TestSample>) -> String {
     let error = render_frame(channels, patch).unwrap_err();
     assert!(matches!(error, PatchError::Channels { .. }));
     error.to_string()

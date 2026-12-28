@@ -17,6 +17,7 @@ use tutti_rt_lock::Mutex;
 use crate::events::Event;
 use crate::key::{Key, NodeId};
 use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, RunningNode};
+use crate::sample::SessionSample;
 use crate::transport::SessionTransport;
 
 /// The two kinds of connection that a node has.
@@ -72,17 +73,20 @@ pub(crate) struct MidiSettings<Id, C: MidiDevice> {
     closer: Mutex<Option<Arc<NodeCloser<C>>>>,
 }
 
+/// Plans the node of a device from its settings, and the node that runs now.
+type PlanMidiNode<Id, C, F> = fn(
+    &MidiSettings<Id, C>,
+    Option<RunningNode<'_>>,
+    &NodeContext,
+) -> Result<PlannedNode<F>, PlanError>;
+
 impl<Id: NodeId, C: MidiDevice> MidiSettings<Id, C> {
-    pub(crate) fn patch<T>(
+    pub(crate) fn patch<T, F: SessionSample>(
         key: Key<T, Id>,
         ports: &Ports,
         config: C::Config,
-        plan_node: fn(
-            &Self,
-            Option<RunningNode<'_>>,
-            &NodeContext,
-        ) -> Result<PlannedNode, PlanError>,
-    ) -> Patch<Id> {
+        plan_node: PlanMidiNode<Id, C, F>,
+    ) -> Patch<Id, F> {
         let settings = Self {
             id: key.id().clone(),
             config,
@@ -96,12 +100,12 @@ impl<Id: NodeId, C: MidiDevice> MidiSettings<Id, C> {
     ///
     /// `make` gets the connection of the new node, and whether the session is offline: then it
     /// returns no [`Opening`].
-    pub(crate) fn plan_node<T: AsRef<NodeConnection<C>> + 'static>(
+    pub(crate) fn plan_node<T: AsRef<NodeConnection<C>> + 'static, F: SessionSample>(
         &self,
         running: Option<RunningNode<'_>>,
         context: &NodeContext,
-        make: impl FnOnce(NodeConnection<C>, bool) -> (BuiltNode, Option<Opening<C>>),
-    ) -> PlannedNode {
+        make: impl FnOnce(NodeConnection<C>, bool) -> (BuiltNode<F>, Option<Opening<C>>),
+    ) -> PlannedNode<F> {
         let running = running.and_then(RunningNode::downcast::<Self, T>);
         if let Some((old, controls)) = running
             && old.ports == self.ports

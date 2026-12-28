@@ -1,5 +1,8 @@
 //! Microphones as nodes, with devices that the tests control.
 
+use crate::TestSample;
+use crate::support::as_f32;
+use crate::support::session_builder;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,8 +29,8 @@ const BUFFER: usize = 480;
 
 /// A room, in which the microphone hears what the speakers play.
 struct Room {
-    session: Session<TestId>,
-    driver: Driver<TestId>,
+    session: Session<TestId, TestSample>,
+    driver: Driver<TestId, TestSample>,
     events: Events<Event>,
     speakers: TestDevice,
     microphones: Arc<Mutex<Vec<TestDevice>>>,
@@ -48,7 +51,7 @@ impl Room {
         let microphones: Vec<_> = microphones.iter().copied().cloned().collect();
         let microphones = Arc::new(Mutex::new(microphones));
         let found = Arc::clone(&microphones);
-        let builder = Session::builder()
+        let builder = session_builder()
             .speakers(ChannelMap::MONO)
             .output_devices(move || [plugged_in.clone()])
             .input_devices(move || found.lock().clone());
@@ -132,9 +135,12 @@ fn microphone(name: &str) -> TestDevice {
     TestDevice::new(name).with_channels(ChannelMap::MONO)
 }
 
-fn read_all(recording: &mut Recording) -> Vec<f32> {
+fn read_all(recording: &mut Recording<TestSample>) -> Vec<f32> {
     let blocks = std::iter::from_fn(|| recording.try_next());
-    blocks.flat_map(|block| block.into_vec()).collect()
+    blocks
+        .flat_map(|block| block.into_vec())
+        .map(as_f32)
+        .collect()
 }
 
 /// Checks that `samples` are the beats from `start` on, each at most `frames` too early or late.
@@ -335,7 +341,7 @@ fn a_patch_hands_the_connection_only_another_config() {
 fn a_patch_that_changes_nothing_searches_for_no_device() {
     let searches = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let count = Arc::clone(&searches);
-    let builder = Session::builder()
+    let builder = session_builder()
         .output_devices(|| [TestDevice::new("speakers")])
         .input_devices(move || {
             count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

@@ -23,6 +23,7 @@ use crate::patch::{
     PlannedNode, PortChoice, RunningNode, Source, TargetKind,
 };
 use crate::recording::{ActiveRecording, RecordError};
+use crate::sample::SessionSample;
 use crate::speakers::{FIRST_NODE_KEY, SpeakerInputs};
 use crate::values::{SetValueError, Values};
 
@@ -209,12 +210,16 @@ impl GraphPart {
         }
     }
 
-    fn add_to(&mut self, graph: &mut Graph<f32>, add: AddToGraph) -> Result<(), PrepareError> {
+    fn add_to<F: SessionSample>(
+        &mut self,
+        graph: &mut Graph<F>,
+        add: AddToGraph<F>,
+    ) -> Result<(), PrepareError> {
         self.declaration = add(graph, self.key)?;
         Ok(())
     }
 
-    fn remove_from(&self, graph: &mut Graph<f32>) {
+    fn remove_from<F: SessionSample>(&self, graph: &mut Graph<F>) {
         let removed = graph.remove(self.key);
         removed.expect("the node is in the graph");
     }
@@ -233,7 +238,11 @@ impl GraphNode {
     }
 
     /// Adds all of the node to `graph`, or nothing.
-    fn add_to(&mut self, graph: &mut Graph<f32>, add: NodeToAdd) -> Result<(), PrepareError> {
+    fn add_to<F: SessionSample>(
+        &mut self,
+        graph: &mut Graph<F>,
+        add: NodeToAdd<F>,
+    ) -> Result<(), PrepareError> {
         graph.transaction(|graph| {
             self.input_part.add_to(graph, add.input_part)?;
             if let Some((part, add_part)) = self.output_part.as_mut().zip(add.output_part) {
@@ -246,12 +255,12 @@ impl GraphNode {
 
 /// What a patch changes. The functions of the app have run by the time it exists. What is left are
 /// `Node::prepare`, whose panics the graph catches, and the drops of nodes.
-pub(crate) struct PatchPlan<Id> {
+pub(crate) struct PatchPlan<Id, F: SessionSample> {
     ids: BTreeSet<Id>,
     /// The number in the graph of each id.
     keys: BTreeMap<NodeKey, Id>,
     /// In the order of the patch.
-    nodes_to_add: Vec<(Id, NodeToAdd)>,
+    nodes_to_add: Vec<(Id, NodeToAdd<F>)>,
     /// To call once the patch is accepted.
     pub(crate) when_accepted: Vec<Box<dyn FnOnce()>>,
     new_nodes: BTreeMap<Id, GraphNode>,
@@ -283,7 +292,7 @@ enum PlannedTarget<Id> {
     Param(Id, ParamCell),
 }
 
-impl<Id: NodeId> PatchPlan<Id> {
+impl<Id: NodeId, F: SessionSample> PatchPlan<Id, F> {
     pub(crate) const fn new() -> Self {
         Self {
             ids: BTreeSet::new(),
@@ -337,11 +346,11 @@ pub(crate) struct NodeChanges<Id> {
 }
 
 /// The nodes and wires of the last patch.
-pub(crate) struct Nodes<Id> {
+pub(crate) struct Nodes<Id, F: SessionSample> {
     nodes: BTreeMap<Id, GraphNode>,
     wires: BTreeSet<Wire>,
     speaker_inputs: SpeakerInputs,
-    recorded_outputs: Vec<RecordedOutput<Id>>,
+    recorded_outputs: Vec<RecordedOutput<Id, F>>,
     /// The id of each number that a node of the last patch has.
     keys: BTreeMap<NodeKey, Id>,
     /// The number of the next tap.
@@ -349,14 +358,14 @@ pub(crate) struct Nodes<Id> {
 }
 
 /// An output of a node with a tap at it, which belongs to no patch.
-struct RecordedOutput<Id> {
+struct RecordedOutput<Id, F: SessionSample> {
     source: Source<Id>,
     channels: ChannelMap,
     tap_input: Port<AudioSink>,
-    recording: Arc<ActiveRecording>,
+    recording: Arc<ActiveRecording<F>>,
 }
 
-impl<Id> Nodes<Id> {
+impl<Id, F: SessionSample> Nodes<Id, F> {
     pub(crate) const fn new(speaker_inputs: SpeakerInputs) -> Self {
         Self {
             nodes: BTreeMap::new(),
@@ -369,8 +378,8 @@ impl<Id> Nodes<Id> {
     }
 
     /// Takes the taps of the finished recordings out of `graph`. Returns whether there were any.
-    pub(crate) fn remove_finished_recordings(&mut self, graph: &mut Graph<f32>) -> bool {
-        let is_finished = |output: &mut RecordedOutput<Id>| output.recording.is_finished();
+    pub(crate) fn remove_finished_recordings(&mut self, graph: &mut Graph<F>) -> bool {
+        let is_finished = |output: &mut RecordedOutput<Id, F>| output.recording.is_finished();
         let finished: Vec<_> = self.recorded_outputs.extract_if(.., is_finished).collect();
         for output in &finished {
             let is_tap_wire =
@@ -386,7 +395,7 @@ impl<Id> Nodes<Id> {
     }
 }
 
-impl<Id: NodeId> Nodes<Id> {
+impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
     /// Checks `patch`, and builds each node that is new, or has other settings that the running one
     /// cannot take. The result goes into the empty `plan`.
     ///
@@ -394,8 +403,8 @@ impl<Id: NodeId> Nodes<Id> {
     /// app panics here. The nodes are locked, and a drop can run code that calls the session.
     pub(crate) fn plan(
         &mut self,
-        patch: &mut Patch<Id>,
-        plan: &mut PatchPlan<Id>,
+        patch: &mut Patch<Id, F>,
+        plan: &mut PatchPlan<Id, F>,
         context: &NodeContext,
     ) -> Result<(), PatchError<Id>> {
         for node in &patch.nodes {
@@ -513,8 +522,8 @@ impl<Id: NodeId> Nodes<Id> {
     /// Changes `graph` as `plan` says, or leaves it as it is.
     pub(crate) fn apply(
         &mut self,
-        graph: &mut Graph<f32>,
-        plan: &mut PatchPlan<Id>,
+        graph: &mut Graph<F>,
+        plan: &mut PatchPlan<Id, F>,
     ) -> Result<NodeChanges<Id>, PatchError<Id>> {
         // A node that is built again has the number of the old one, so the old ones go first. The
         // graph takes back all of it if any part is refused.
@@ -605,10 +614,10 @@ impl<Id: NodeId> Nodes<Id> {
     /// Adds `tap` to `graph` and connects it to `source`.
     pub(crate) fn add_recording(
         &mut self,
-        graph: &mut Graph<f32>,
+        graph: &mut Graph<F>,
         source: Source<Id>,
-        tap: AudioTap<f32>,
-        recording: Arc<ActiveRecording>,
+        tap: AudioTap<F>,
+        recording: Arc<ActiveRecording<F>>,
     ) -> Result<(), RecordError<Id>> {
         let (port, channels) = self.find_recorded_port(&source)?;
         let tap_key = NodeKey::new(self.next_tap_key);
@@ -634,7 +643,7 @@ impl<Id: NodeId> Nodes<Id> {
     /// once more.
     pub(crate) fn set_and_keep_values(
         &self,
-        plan: &PatchPlan<Id>,
+        plan: &PatchPlan<Id, F>,
         removed: &BTreeMap<Id, GraphNode>,
     ) {
         for (id, old_node) in removed {
@@ -646,7 +655,7 @@ impl<Id: NodeId> Nodes<Id> {
     }
 
     /// Returns why values of the applied `plan` could not be set.
-    pub(crate) fn skipped_values(&self, plan: &PatchPlan<Id>) -> Vec<SetValueError<Id>> {
+    pub(crate) fn skipped_values(&self, plan: &PatchPlan<Id, F>) -> Vec<SetValueError<Id>> {
         let mut skipped = Vec::new();
         for (id, values) in plan.values.iter().flat_map(Values::iter) {
             match self.nodes.get(id) {
@@ -675,7 +684,7 @@ impl<Id: NodeId> Nodes<Id> {
     /// Returns an error if the node `id` does not have controls of the type that a key says.
     fn check_controls_type(
         &self,
-        plan: &PatchPlan<Id>,
+        plan: &PatchPlan<Id, F>,
         id: &Id,
         controls: TypeId,
     ) -> Result<(), PatchError<Id>> {
@@ -687,14 +696,14 @@ impl<Id: NodeId> Nodes<Id> {
     }
 
     /// Returns the node that `id` names once `plan` is applied. The plan has every id of its wires.
-    fn find_node<'a>(&'a self, plan: &'a PatchPlan<Id>, id: &Id) -> &'a GraphNode {
+    fn find_node<'a>(&'a self, plan: &'a PatchPlan<Id, F>, id: &Id) -> &'a GraphNode {
         plan.new_nodes.get(id).unwrap_or_else(|| &self.nodes[id])
     }
 
     /// Returns each wire between the ports of the graph, with the nodes at its ends.
     fn resolve_wires(
         &self,
-        plan: &PatchPlan<Id>,
+        plan: &PatchPlan<Id, F>,
     ) -> Result<BTreeMap<Wire, WireEnds<Id>>, PatchError<Id>> {
         let mut wires = BTreeMap::new();
         for PlannedWire { from, to } in &plan.wires {
@@ -737,9 +746,9 @@ impl<Id: NodeId> Nodes<Id> {
 }
 
 /// Adds the new nodes of `plan` to `graph`.
-fn add_nodes<Id: NodeId>(
-    graph: &mut Graph<f32>,
-    plan: &mut PatchPlan<Id>,
+fn add_nodes<Id: NodeId, F: SessionSample>(
+    graph: &mut Graph<F>,
+    plan: &mut PatchPlan<Id, F>,
 ) -> Result<(), PatchError<Id>> {
     for (id, add) in plan.nodes_to_add.drain(..) {
         let node = plan.new_nodes.get_mut(&id).expect("a new node is planned");
@@ -786,7 +795,7 @@ fn copy_values(old_node: &GraphNode, new_node: &GraphNode, running_params: &BTre
     }
 }
 
-fn remove_node(graph: &mut Graph<f32>, node: &GraphNode) {
+fn remove_node<F: SessionSample>(graph: &mut Graph<F>, node: &GraphNode) {
     for part in node.graph_parts() {
         part.remove_from(graph);
     }
@@ -954,8 +963,8 @@ fn find_param_input<Id: NodeId>(
 
 /// Replaces `old_wires` of `graph` with `new_wires`. After a refusal the graph has some of each,
 /// so it is called in a transaction.
-fn change_wires<Id: NodeId>(
-    graph: &mut Graph<f32>,
+fn change_wires<Id: NodeId, F: SessionSample>(
+    graph: &mut Graph<F>,
     old_wires: &BTreeSet<Wire>,
     new_wires: &BTreeMap<Wire, WireEnds<Id>>,
 ) -> Result<(), PatchError<Id>> {

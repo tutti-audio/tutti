@@ -1,4 +1,5 @@
 use std::fmt;
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 use tutti_audio_device::{ConnectionConfig, ConnectionState};
@@ -15,13 +16,24 @@ use crate::key::NodeId;
 use crate::nodes::Nodes;
 use crate::offline::Offline;
 use crate::output::{OutputDevices, SessionOutput};
+use crate::sample::SessionSample;
 use crate::session::{Session, SessionState};
 use crate::speakers::add_speakers;
 
+/// A session, and what renders it on request.
+type OfflineSession<Id, F> = (Session<Id, F>, Offline<Id, F>);
+
+/// A session, and what the app has to poll for it.
+type DrivenSession<Id, F> = (Session<Id, F>, Driver<Id, F>);
+
 /// The settings of a [`Session`], from [`Session::builder`].
+///
+/// `F` is the type of the samples that the session will have, which
+/// [`sample_type`](Self::sample_type) sets.
 #[derive(Clone)]
 #[must_use = "a builder does nothing until it makes a session"]
-pub struct SessionBuilder {
+pub struct SessionBuilder<F: SessionSample = f32> {
+    sample: PhantomData<fn() -> F>,
     sample_rate: SampleRate,
     max_block: MaxBlock,
     speakers: ChannelMap,
@@ -31,9 +43,9 @@ pub struct SessionBuilder {
 }
 
 /// What a session is made of.
-struct SessionParts<Id> {
-    session_state: Arc<SessionState<Id>>,
-    renderer: Renderer<f32>,
+struct SessionParts<Id, F: SessionSample> {
+    session_state: Arc<SessionState<Id, F>>,
+    renderer: Renderer<F>,
     graph_outputs: Vec<GraphOutput>,
     work_queue: WorkQueue,
 }
@@ -42,15 +54,18 @@ impl SessionBuilder {
     pub(crate) fn new() -> Self {
         let default = tutti_graph::RenderConfig::default();
         Self {
+            sample: PhantomData,
             sample_rate: default.sample_rate(),
             max_block: default.max_block(),
             speakers: ChannelMap::STEREO,
             output: ConnectionConfig::new(),
-            output_devices: OutputDevices::system(),
-            input_devices: InputDevices::system(),
+            output_devices: OutputDevices::System,
+            input_devices: InputDevices::System,
         }
     }
+}
 
+impl<F: SessionSample> SessionBuilder<F> {
     /// Sets the sample rate. The default is 48 kHz.
     ///
     /// # Examples
@@ -79,6 +94,77 @@ impl SessionBuilder {
     pub fn max_block(mut self, max_block: MaxBlock) -> Self {
         self.max_block = max_block;
         self
+    }
+
+    /// Sets the type of the samples of the session. The default is `f32`.
+    ///
+    /// The whole graph then computes with that type: what its nodes get and give, what
+    /// [`Session::load`] makes of a file, what a [`Recording`](crate::Recording) yields and what
+    /// [`Offline::render`](crate::Offline::render) hands out.
+    ///
+    /// `f64` is worth it where rounding adds up, as in long chains of filters at low frequencies.
+    /// What is heard does not get finer by itself: a sound card's converters have 24 useful bits at
+    /// most, which an `f32` already holds.
+    ///
+    /// It costs memory and speed. Every buffer of the graph and every loaded or streamed sound is
+    /// twice as large, and where the processor computes several samples at once (SIMD), it does
+    /// half as many.
+    ///
+    /// # Examples
+    ///
+    /// A low filter in `f64`:
+    ///
+    /// ```
+    /// use tutti_nodes_filter::{Response, Svf, SvfControls};
+    /// use tutti_session::tutti_graph::ChannelMap;
+    /// use tutti_session::{Key, Session, Speakers, node, wire};
+    /// use tutti_units::{Hz, Q};
+    ///
+    /// const RUMBLE: Key<SvfControls> = Key::new(1);
+    ///
+    /// let (session, _offline) = Session::builder().sample_type::<f64>().offline()?;
+    /// session.patch((
+    ///     node(RUMBLE, ChannelMap::MONO, |channels| {
+    ///         Svf::new(*channels, Response::LowPass, Hz::new(30.0), Q::BUTTERWORTH)
+    ///     }),
+    ///     wire(RUMBLE, Speakers),
+    /// ))?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// A node that is written for `f32` alone does not go into an `f64` session:
+    ///
+    /// ```compile_fail,E0277
+    /// use tutti_session::tutti_graph::{Declaration, Node, PrepareContext, PrepareError, Processor};
+    /// use tutti_session::{Key, NoControls, Session, node};
+    ///
+    /// struct SingleOnly;
+    ///
+    /// impl Node<f32> for SingleOnly {
+    ///     fn prepare(
+    ///         &mut self,
+    ///         _: &mut PrepareContext<'_>,
+    ///     ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+    ///         unimplemented!()
+    ///     }
+    /// }
+    ///
+    /// const ONLY: Key<NoControls> = Key::new(1);
+    ///
+    /// let (session, _offline) = Session::builder().sample_type::<f64>().offline()?;
+    /// session.patch(node(ONLY, (), |()| (SingleOnly, NoControls)))?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn sample_type<G: SessionSample>(self) -> SessionBuilder<G> {
+        SessionBuilder {
+            sample: PhantomData,
+            sample_rate: self.sample_rate,
+            max_block: self.max_block,
+            speakers: self.speakers,
+            output: self.output,
+            output_devices: self.output_devices,
+            input_devices: self.input_devices,
+        }
     }
 
     /// Sets the channels of the [`Speakers`](crate::Speakers). The default is stereo.
@@ -134,7 +220,7 @@ impl SessionBuilder {
     /// offline.render(Samples::new(64), |block| assert!(block.plane(0).iter().all(|v| *v == 0.0)));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn offline<Id: NodeId>(self) -> Result<(Session<Id>, Offline<Id>), GraphBuildError> {
+    pub fn offline<Id: NodeId>(self) -> Result<OfflineSession<Id, F>, GraphBuildError> {
         let SessionParts {
             session_state,
             renderer,
@@ -148,8 +234,8 @@ impl SessionBuilder {
     fn build_parts<Id: NodeId>(
         &self,
         mode: RenderMode,
-    ) -> Result<SessionParts<Id>, GraphBuildError> {
-        let graph_parts = Graph::builder()
+    ) -> Result<SessionParts<Id, F>, GraphBuildError> {
+        let graph_parts = Graph::<F>::builder()
             .sample_rate(self.sample_rate)
             .max_block(self.max_block)
             .mode(mode)
@@ -175,7 +261,7 @@ impl SessionBuilder {
     }
 }
 
-impl SessionBuilder {
+impl<F: SessionSample> SessionBuilder<F> {
     /// Sets which device the session plays on, and how. The default is the default output of the
     /// system.
     ///
@@ -283,7 +369,7 @@ impl SessionBuilder {
     /// # Errors
     ///
     /// [`StartError`], if a thread cannot be started.
-    pub fn start<Id: NodeId>(self) -> Result<Session<Id>, StartError> {
+    pub fn start<Id: NodeId>(self) -> Result<Session<Id, F>, StartError> {
         let (session, driver) = self.build()?;
         #[cfg(all(
             target_arch = "wasm32",
@@ -309,7 +395,7 @@ impl SessionBuilder {
     /// # Errors
     ///
     /// [`GraphBuildError`], if the threads that render cannot be started.
-    pub fn build<Id: NodeId>(self) -> Result<(Session<Id>, Driver<Id>), GraphBuildError> {
+    pub fn build<Id: NodeId>(self) -> Result<DrivenSession<Id, F>, GraphBuildError> {
         let SessionParts {
             session_state,
             renderer,
@@ -329,7 +415,7 @@ impl SessionBuilder {
     }
 }
 
-impl fmt::Debug for SessionBuilder {
+impl<F: SessionSample> fmt::Debug for SessionBuilder<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SessionBuilder")
             .field("sample_rate", &self.sample_rate)

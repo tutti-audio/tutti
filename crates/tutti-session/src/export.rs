@@ -18,6 +18,7 @@ use tutti_timeline::{At, BeatRangeTracker, Command, CommandError, Pass, PassEnd,
 use crate::applied::Applied;
 use crate::key::NodeId;
 use crate::offline::Offline;
+use crate::sample::SessionSample;
 use crate::session::NodeFailure;
 use crate::task::{Task, TaskReporter};
 use crate::worker::{Job, Worker};
@@ -105,7 +106,7 @@ pub enum ExportError<Id: fmt::Debug> {
 /// The task of an export: the writer, and what was written.
 type ExportTask<W, Id> = Task<(W, Report), ExportError<Id>>;
 
-impl<Id: NodeId + Send + Sync> Offline<Id> {
+impl<Id: NodeId + Send + Sync, F: SessionSample> Offline<Id, F> {
     /// Plays a part of the song into a file, on one of the threads that load the sounds of the
     /// session.
     ///
@@ -226,8 +227,8 @@ fn run_job(_: &Worker, job: Job) {
 }
 
 /// Returns the work of exporting the song of `offline`, which reports to `reporter`.
-fn export_job<Id, W>(
-    offline: Offline<Id>,
+fn export_job<Id, F: SessionSample, W>(
+    offline: Offline<Id, F>,
     config: ExportConfig,
     writer: W,
     mut reporter: TaskReporter<(W, Report), ExportError<Id>>,
@@ -263,9 +264,9 @@ where
     })
 }
 
-enum Export<Id, W> {
-    New(Box<(Offline<Id>, ExportConfig, W)>),
-    Running(Box<RunningExport<Id, W>>),
+enum Export<Id, F: SessionSample, W> {
+    New(Box<(Offline<Id, F>, ExportConfig, W)>),
+    Running(Box<RunningExport<Id, F, W>>),
     Ended,
 }
 
@@ -275,7 +276,7 @@ enum Step<W> {
     Done((W, Report)),
 }
 
-impl<Id: NodeId, W: Write + Seek> Export<Id, W> {
+impl<Id: NodeId, F: SessionSample, W: Write + Seek> Export<Id, F, W> {
     fn step(&mut self) -> Result<Step<W>, ExportError<Id>> {
         let mut running = match std::mem::replace(self, Self::Ended) {
             Self::New(new) => {
@@ -303,12 +304,12 @@ impl<Id: NodeId, W: Write + Seek> Export<Id, W> {
     }
 }
 
-struct RunningExport<Id, W> {
-    offline: Offline<Id>,
+struct RunningExport<Id, F: SessionSample, W> {
+    offline: Offline<Id, F>,
     beats: Range<Beat>,
     tracker: BeatRangeTracker,
     stage: Stage,
-    file: SongFile<W>,
+    file: SongFile<W, F>,
 }
 
 /// How far an export is.
@@ -325,9 +326,9 @@ enum Stage {
     Ringing,
 }
 
-impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
+impl<Id: NodeId, F: SessionSample, W: Write + Seek> RunningExport<Id, F, W> {
     fn start(
-        offline: Offline<Id>,
+        offline: Offline<Id, F>,
         config: ExportConfig,
         writer: W,
     ) -> Result<Self, ExportError<Id>> {
@@ -503,16 +504,16 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
     }
 }
 
-struct SongFile<W> {
-    exporter: Exporter<W, f32>,
-    tail: TailTrimmer<f32>,
+struct SongFile<W, F: SessionSample> {
+    exporter: Exporter<W, F>,
+    tail: TailTrimmer<F>,
 }
 
-impl<W: Write + Seek> SongFile<W> {
+impl<W: Write + Seek, F: SessionSample> SongFile<W, F> {
     /// Writes the frames `song` of `block`. What comes after them, if anything, is the tail.
     fn write(
         &mut self,
-        block: Planes<'_, f32>,
+        block: Planes<'_, F>,
         song: &Range<usize>,
     ) -> Result<(), tutti_export::ExportError> {
         self.exporter.write(block.slice(song.clone()))?;

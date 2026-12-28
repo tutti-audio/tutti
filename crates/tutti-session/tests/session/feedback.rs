@@ -1,5 +1,8 @@
 //! Sound that goes in a circle.
 
+use crate::TestSample;
+use crate::support::as_f32;
+use crate::support::to_f32;
 use crate::support::{TestId, add, add_node, level, level_node, session};
 use tutti_nodes_gain::{Gain, GainControls};
 use tutti_session::tutti_graph::{ChannelMap, Samples};
@@ -21,10 +24,10 @@ fn mono() -> FeedbackConfig {
     FeedbackConfig::new(ChannelMap::MONO)
 }
 
-fn render(offline: &mut Offline<TestId>, frames: usize) -> Vec<f32> {
+fn render(offline: &mut Offline<TestId, TestSample>, frames: usize) -> Vec<f32> {
     let mut heard = Vec::new();
     offline.render(Samples::new(frames), |block| {
-        heard.extend_from_slice(block.plane(0));
+        heard.extend(to_f32(block.plane(0)));
     });
     heard
 }
@@ -45,7 +48,7 @@ fn the_config_of_a_loop_can_be_saved() {
 }
 
 /// Counts the rounds: it plays 1 until the sound has come back, then 2, and so on.
-fn counting_loop(config: FeedbackConfig) -> impl IntoPatch<TestId> {
+fn counting_loop(config: FeedbackConfig) -> impl IntoPatch<TestId, TestSample> {
     (
         level_node(1, 0.0),
         feedback(LOOP, config),
@@ -140,5 +143,6 @@ fn what_comes_back_can_be_recorded() {
         recorded.append(&mut block.into_vec());
     }
     let expected = (0..2 * MAX_BLOCK).map(|frame| (frame / MAX_BLOCK) as f32);
-    assert!(recorded.into_iter().eq(expected));
+    let recorded = recorded.into_iter().map(as_f32);
+    assert!(recorded.eq(expected));
 }

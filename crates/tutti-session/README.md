@@ -15,6 +15,7 @@ what is playing to match, without a break in the sound.
 * Play MIDI keyboards and synthesizers, and follow the MIDI Clock or Time Code of another device.
 * Carry on by itself when the headphones are unplugged.
 * Play on the device that the user chose, and return to it when it is plugged in again.
+* Compute in `f32`, or in `f64` where rounding would add up.
 
 Most apps depend on [`tutti`](https://github.com/tutti-audio/tutti/tree/main/crates/tutti), which
 has this crate in it.

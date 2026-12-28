@@ -15,6 +15,7 @@ use tutti_timeline::tutti_units::{Losses, Seconds};
 use tutti_timeline::{BeatRangeTracker, Pass, Transport};
 
 use crate::input::InputControls;
+use crate::sample::SessionSample;
 use crate::waitable::Waitable;
 
 /// The most frames that a recording gives at once.
@@ -76,14 +77,16 @@ const DELAY_TIMEOUT: Seconds = Seconds::new(1.0);
 /// # Examples
 ///
 /// See [`Session::record`](crate::Session::record).
+///
+/// `F` is the type of the session's samples, and of those that this yields.
 #[must_use = "the recording stops when this is dropped"]
-pub struct Recording {
-    active: Arc<ActiveRecording>,
+pub struct Recording<F: SessionSample = f32> {
+    active: Arc<ActiveRecording<F>>,
     spec: SignalSpec,
 }
 
-impl Recording {
-    pub(crate) const fn new(active: Arc<ActiveRecording>, spec: SignalSpec) -> Self {
+impl<F: SessionSample> Recording<F> {
+    pub(crate) const fn new(active: Arc<ActiveRecording<F>>, spec: SignalSpec) -> Self {
         Self { active, spec }
     }
 
@@ -95,7 +98,7 @@ impl Recording {
 
     /// Returns the next block if there is one now.
     #[must_use]
-    pub fn try_next(&mut self) -> Option<InterleavedBuf> {
+    pub fn try_next(&mut self) -> Option<InterleavedBuf<F>> {
         match self.active.0.lock().read() {
             Poll::Ready(block) => block,
             Poll::Pending => None,
@@ -113,7 +116,7 @@ impl Recording {
     /// Panics if it has to wait inside the function that finds the devices, or in a web page, which
     /// cannot wait. Read it as a stream there.
     #[must_use]
-    pub fn wait(&mut self) -> Option<InterleavedBuf> {
+    pub fn wait(&mut self) -> Option<InterleavedBuf<F>> {
         self.active.0.wait(RecordingState::read)
     }
 
@@ -145,22 +148,22 @@ impl Recording {
     }
 }
 
-impl Stream for Recording {
-    type Item = InterleavedBuf;
+impl<F: SessionSample> Stream for Recording<F> {
+    type Item = InterleavedBuf<F>;
 
-    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<InterleavedBuf>> {
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<InterleavedBuf<F>>> {
         self.active.0.poll(cx, RecordingState::read)
     }
 }
 
-impl Drop for Recording {
+impl<F: SessionSample> Drop for Recording<F> {
     fn drop(&mut self) {
         self.active.0.lock().is_finished = true;
         self.active.0.drop_waker();
     }
 }
 
-impl fmt::Debug for Recording {
+impl<F: SessionSample> fmt::Debug for Recording<F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Recording")
             .field("spec", &self.spec)
@@ -197,9 +200,36 @@ pub enum RecordError<Id: fmt::Debug> {
 }
 
 /// What the [`Recording`] of the app and the session share.
-pub(crate) struct ActiveRecording(Waitable<RecordingState>);
+pub(crate) struct ActiveRecording<F: SessionSample>(Waitable<RecordingState<F>>);
 
-impl ActiveRecording {
+/// A recording as the transport has it, which needs no sample type.
+pub(crate) trait FollowedRecording: Send + Sync {
+    fn is_finished(&self) -> bool;
+    fn follow(&self, transport: &Transport, frames: Range<Frame>);
+    fn follow_input(&self, output_clock: Option<&OutputClock>);
+    fn wake_if_ready(&self);
+    fn close(&self);
+}
+
+impl<F: SessionSample> FollowedRecording for ActiveRecording<F> {
+    fn is_finished(&self) -> bool {
+        self.is_finished()
+    }
+    fn follow(&self, transport: &Transport, frames: Range<Frame>) {
+        self.follow(transport, frames);
+    }
+    fn follow_input(&self, output_clock: Option<&OutputClock>) {
+        self.follow_input(output_clock);
+    }
+    fn wake_if_ready(&self) {
+        self.wake_if_ready();
+    }
+    fn close(&self) {
+        self.close();
+    }
+}
+
+impl<F: SessionSample> ActiveRecording<F> {
     /// Creates the recording of `beats`, and the tap that has to be connected to the node.
     ///
     /// `input` is that node if it is an input.
@@ -207,7 +237,7 @@ impl ActiveRecording {
         beats: BeatRangeTracker,
         spec: SignalSpec,
         input: Option<InputControls>,
-    ) -> (Self, AudioTap<f32>) {
+    ) -> (Self, AudioTap<F>) {
         let capacity = QUEUE_LENGTH.to_samples_ceil(spec.sample_rate);
         let (tap, reader) = AudioTap::new(spec.channels, capacity);
         let state = RecordingState {
@@ -278,7 +308,7 @@ impl ActiveRecording {
     }
 }
 
-struct RecordingState {
+struct RecordingState<F: SessionSample> {
     tracker: BeatRangeTracker,
     /// The frame where the start beat was played.
     start: Option<Frame>,
@@ -298,10 +328,10 @@ struct RecordingState {
     /// How far the song was then.
     losses_counted_to: Frame,
     input_losses: Losses,
-    tap: AudioTapReader<f32>,
-    buffer: PlanesBuf<f32>,
+    tap: AudioTapReader<F>,
+    buffer: PlanesBuf<F>,
     /// The block that the app gets next, read ahead of it.
-    next_block: Option<TapBlock>,
+    next_block: Option<TapBlock<F>>,
     /// The frame that the app gets next, once it is known where to start.
     next: Option<Frame>,
     losses: Losses,
@@ -311,8 +341,8 @@ struct RecordingState {
 }
 
 /// A block of sound, and how many of its frames were lost.
-struct TapBlock {
-    sound: InterleavedBuf,
+struct TapBlock<F: SessionSample> {
+    sound: InterleavedBuf<F>,
     lost: Samples,
 }
 
@@ -325,7 +355,7 @@ enum NextSound {
     Ended,
 }
 
-impl RecordingState {
+impl<F: SessionSample> RecordingState<F> {
     /// Looks for the start and the end in `frames`, in which `transport` has no change.
     fn follow(&mut self, transport: &Transport, frames: Range<Frame>) {
         // Behind a lost device, what is followed next can end before what was.
@@ -422,7 +452,7 @@ impl RecordingState {
 
     /// Reads at most `length` frames from frame `from` on, with silence where they were lost.
     /// Returns `None` if nothing is known about `from` yet.
-    fn read_tap(&mut self, from: Frame, length: Samples) -> Option<TapBlock> {
+    fn read_tap(&mut self, from: Frame, length: Samples) -> Option<TapBlock<F>> {
         let mut into = self.buffer.as_planes_mut();
         let Pull::Ready(read) = self.tap.read_from(from, into.slice_mut(..length.get())) else {
             return None;
@@ -455,7 +485,7 @@ impl RecordingState {
     }
 
     /// Returns the next block, or `None` if no more come. It is pending while one may come.
-    fn read(&mut self) -> Poll<Option<InterleavedBuf>> {
+    fn read(&mut self) -> Poll<Option<InterleavedBuf<F>>> {
         match self.prepare_next() {
             NextSound::Block => {}
             NextSound::Nothing => return Poll::Pending,

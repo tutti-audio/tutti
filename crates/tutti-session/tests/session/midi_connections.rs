@@ -1,5 +1,7 @@
 //! What the session tells of its connections to MIDI ports, on the test system of `tutti-midi-os`.
 
+use crate::TestSample;
+use crate::support::session_builder;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::sync::{Arc, mpsc};
@@ -37,8 +39,8 @@ fn saved(name: &str) -> SavedPort {
 }
 
 struct Studio {
-    session: Session<TestId>,
-    driver: Driver<TestId>,
+    session: Session<TestId, TestSample>,
+    driver: Driver<TestId, TestSample>,
     events: Events<Event>,
     system: TestSystem,
     ports: MidiPorts,
@@ -48,7 +50,7 @@ impl Studio {
     fn new() -> Self {
         let system = TestSystem::new();
         let ports = MidiPorts::open_with(system.builder()).unwrap();
-        let builder = Session::builder().output_devices(|| [TestDevice::new("speakers")]);
+        let builder = session_builder().output_devices(|| [TestDevice::new("speakers")]);
         let (session, driver) = builder.build().unwrap();
         Self {
             events: session.events(),
@@ -218,7 +220,7 @@ fn an_input_takes_another_config_and_stays() {
 fn there_is_no_midi_state_offline() {
     let system = TestSystem::new();
     let ports = MidiPorts::open_with(system.builder()).unwrap();
-    let (session, _offline) = Session::builder().offline::<TestId>().unwrap();
+    let (session, _offline) = session_builder().offline::<TestId>().unwrap();
     let synth = midi_output(SYNTH, &ports, MidiOutputConfig::port(saved("Synth")));
     let keys = midi_input(KEYBOARD, &ports, MidiInputConfig::default());
     session.patch((synth, keys)).unwrap();
@@ -277,7 +279,7 @@ fn a_config_that_comes_before_the_connection_is_not_lost() {
         studio.system.plug_in("second", PortDirection::Output);
         // Several nodes, so that the last one is connected late.
         let key = |number: u32| Key::<MidiOutputControls, TestId>::new(TestId::Other(100 + number));
-        let patch = |last: &str| -> Vec<Patch<TestId>> {
+        let patch = |last: &str| -> Vec<Patch<TestId, TestSample>> {
             (0..12_u32)
                 .map(|number| {
                     let name = if number == 11 { last } else { "first" };

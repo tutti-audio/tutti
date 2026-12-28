@@ -1,5 +1,8 @@
 //! Clips on the timeline of the session.
 
+use crate::TestSample;
+use crate::support::session_builder;
+use crate::support::{mono_sound, to_f32};
 use tutti_session::tutti_buffers::{AudioBuf, ChannelCount};
 use tutti_session::tutti_graph::{SampleRate, Samples};
 use tutti_session::tutti_nodes_clip::{ClipError, ClipFade, ClipInterpolation, Law, SampleLayout};
@@ -17,7 +20,7 @@ use std::thread;
 use crate::support::Delay;
 use tutti_rt_lock::Mutex;
 
-const CLIP: Key<ClipControls> = Key::new(1);
+const CLIP: Key<ClipControls<TestSample>> = Key::new(1);
 
 /// The frames of a beat at 120 beats a minute.
 const BEAT: usize = 24_000;
@@ -27,40 +30,37 @@ fn ramp_value(frame: usize) -> f32 {
     (frame + 1) as f32 / 65_536.0
 }
 
-fn ramp() -> ClipSound {
+fn ramp() -> ClipSound<TestSample> {
     let values: Vec<f32> = (0..2 * BEAT).map(ramp_value).collect();
-    ClipSound::from(AudioBuf::from_mono(SampleRate::HZ_48000, &values))
+    ClipSound::from(mono_sound(SampleRate::HZ_48000, &values))
 }
 
 /// Ten beats of `value`.
-fn steady(value: f32) -> ClipSound {
-    ClipSound::from(AudioBuf::from_mono(
-        SampleRate::HZ_48000,
-        &vec![value; 10 * BEAT],
-    ))
+fn steady(value: f32) -> ClipSound<TestSample> {
+    ClipSound::from(mono_sound(SampleRate::HZ_48000, &vec![value; 10 * BEAT]))
 }
 
-fn at(sound: &ClipSound, beat: f64) -> ClipConfig {
+fn at(sound: &ClipSound<TestSample>, beat: f64) -> ClipConfig<TestSample> {
     ClipConfig::new(sound.clone(), Beat::new(beat))
 }
 
-fn song(config: ClipConfig) -> impl IntoPatch<u32> {
+fn song(config: ClipConfig<TestSample>) -> impl IntoPatch<u32, TestSample> {
     (clip(CLIP, config), wire(CLIP, Speakers))
 }
 
 /// A session that plays `config` from beat 0 on.
-fn playing(config: ClipConfig) -> (Session<u32>, Offline<u32>) {
-    let (session, offline) = Session::builder().offline().unwrap();
+fn playing(config: ClipConfig<TestSample>) -> (Session<u32, TestSample>, Offline<u32, TestSample>) {
+    let (session, offline) = session_builder().offline().unwrap();
     session.patch(song(config)).unwrap();
     session.transport().play(At::NextBlock).unwrap();
     (session, offline)
 }
 
 /// Returns the next `frames` frames of the left speaker.
-fn render(offline: &mut Offline<u32>, frames: usize) -> Vec<f32> {
+fn render(offline: &mut Offline<u32, TestSample>, frames: usize) -> Vec<f32> {
     let mut left = Vec::new();
     offline.render(Samples::new(frames), |block| {
-        left.extend_from_slice(block.plane(0));
+        left.extend(to_f32(block.plane(0)));
     });
     left
 }
@@ -136,7 +136,7 @@ fn each_part_of_the_configuration_is_heard() {
 #[test]
 fn the_interpolation_is_heard() {
     let values: Vec<f32> = (0..BEAT).map(|frame| (frame as f32 * 1.7).sin()).collect();
-    let sound = ClipSound::from(AudioBuf::from_mono(SampleRate::HZ_48000, &values));
+    let sound = ClipSound::from(mono_sound(SampleRate::HZ_48000, &values));
     let slower = TimeMap::<Beat>::new([Segment {
         start: BeatDuration::ZERO,
         source: Seconds::ZERO,
@@ -205,7 +205,7 @@ fn what_the_app_sets_stays_until_a_patch_gives_another_value() {
     let sound = steady(0.5);
     let gained = |gain: f64| at(&sound, 0.0).with_gain(Gain::new(gain));
     let (session, mut offline) = playing(at(&sound, 0.0));
-    let mut heard = |session: &Session<u32>, config: ClipConfig| {
+    let mut heard = |session: &Session<u32, TestSample>, config: ClipConfig<TestSample>| {
         session.patch(song(config)).unwrap();
         render(&mut offline, 1_000)[999]
     };
@@ -236,7 +236,7 @@ fn what_the_app_sets_stays_until_a_patch_gives_another_value() {
 fn a_sound_with_other_channels_makes_a_new_node() {
     let (session, mut offline) = playing(at(&steady(0.5), 0.0));
     let (left, right) = (vec![0.25; BEAT], vec![0.75; BEAT]);
-    let interleaved: Vec<f32> = left
+    let interleaved: Vec<TestSample> = left
         .iter()
         .zip(&right)
         .flat_map(|(left, right)| [*left, *right])
@@ -255,7 +255,7 @@ fn a_sound_with_other_channels_makes_a_new_node() {
 
 #[test]
 fn a_clip_that_cannot_play_is_refused() {
-    let (session, _offline) = Session::builder().offline::<u32>().unwrap();
+    let (session, _offline) = session_builder().offline::<u32>().unwrap();
     let refuse = |config| match session.patch(song(config)) {
         Err(refused @ PatchError::Clip { id: 1, .. }) => {
             assert!(std::error::Error::source(&refused).is_some());
@@ -266,12 +266,12 @@ fn a_clip_that_cannot_play_is_refused() {
         }
         other => panic!("{other:?}"),
     };
-    let empty = ClipSound::from(AudioBuf::<f32>::from_mono(SampleRate::HZ_48000, &[]));
+    let empty = ClipSound::from(AudioBuf::<TestSample>::from_mono(SampleRate::HZ_48000, &[]));
     assert!(matches!(
         refuse(at(&empty, 0.0)),
         ClipError::InvalidLayout(_)
     ));
-    let slow = ClipSound::from(AudioBuf::from_mono(SampleRate::HZ_44100, &[0.0; 10]));
+    let slow = ClipSound::from(mono_sound(SampleRate::HZ_44100, &[0.0; 10]));
     assert!(matches!(refuse(at(&slow, 0.0)), ClipError::Rate { .. }));
     let nowhere = refuse(at(&ramp(), f64::NAN));
     assert!(matches!(nowhere, ClipError::Start));
@@ -323,7 +323,7 @@ fn what_a_faster_tempo_silences_is_counted() {
 #[test]
 fn a_change_that_the_clip_refused_after_all_is_asked_for_again() {
     const OTHER: Key<NoControls> = Key::new(2);
-    let (session, offline) = Session::builder().offline().unwrap();
+    let (session, offline) = session_builder().offline().unwrap();
     let sound = steady(0.5);
     let map = TimeMap::<Beat>::new([Segment {
         start: BeatDuration::ZERO,
@@ -359,7 +359,7 @@ fn a_change_that_the_clip_refused_after_all_is_asked_for_again() {
 #[test]
 fn what_is_set_while_a_patch_runs_stays() {
     const OTHER: Key<NoControls> = Key::new(2);
-    let (session, _offline) = Session::builder().offline().unwrap();
+    let (session, _offline) = session_builder().offline().unwrap();
     let sound = steady(0.5);
     session.patch(song(at(&sound, 0.0))).unwrap();
     let controls = session.controls(CLIP).unwrap().now().clone();

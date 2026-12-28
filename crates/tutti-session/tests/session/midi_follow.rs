@@ -2,12 +2,14 @@
 //!
 //! What is heard goes on in real time, so the tests render and send clocks in real time too.
 
+use crate::TestSample;
+use crate::support::mono_sound;
+use crate::support::session_builder;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use tutti_session::MidiConnectionState;
 use tutti_session::tutti_audio_device::TestDevice;
-use tutti_session::tutti_buffers::AudioBuf;
 use tutti_session::tutti_graph::{Frame, SampleRate};
 use tutti_session::tutti_midi_connection::tutti_midi_os::PortId;
 use tutti_session::tutti_sync::{Following, Freewheel};
@@ -147,8 +149,8 @@ fn common(message: Common) -> Ump {
 
 /// A session that plays on speakers of the test, and a keyboard that it can follow.
 struct Studio {
-    session: Session<TestId>,
-    driver: Driver<TestId>,
+    session: Session<TestId, TestSample>,
+    driver: Driver<TestId, TestSample>,
     keyboard: Keyboard,
     ports: MidiPorts,
     speakers: TestDevice,
@@ -165,7 +167,7 @@ impl Studio {
         let ports = keyboard.open();
         let speakers = TestDevice::new("speakers");
         let plugged_in = speakers.clone();
-        let builder = Session::builder()
+        let builder = session_builder()
             .speakers(SPEAKERS)
             .output_devices(move || [plugged_in.clone()]);
         let (session, driver) = builder.build().unwrap();
@@ -274,7 +276,7 @@ impl Studio {
         let values: Vec<f32> = (0..480_000)
             .map(|frame| (frame + 1) as f32 * STEP)
             .collect();
-        let sound = ClipSound::from(AudioBuf::from_mono(SampleRate::HZ_48000, &values));
+        let sound = ClipSound::from(mono_sound(SampleRate::HZ_48000, &values));
         let config = ClipConfig::new(sound, Beat::new(2.0));
         let patch = (clip(CLIP, config), wire(CLIP, Speakers));
         self.session.patch(patch.into_patch()).unwrap();
@@ -347,7 +349,7 @@ impl Studio {
     }
 }
 
-const CLIP: Key<ClipControls, TestId> = Key::new(TestId::Other(100));
+const CLIP: Key<ClipControls<TestSample>, TestId> = Key::new(TestId::Other(100));
 /// What the ramp goes up from one frame to the next.
 const STEP: f32 = 1.0 / 1_048_576.0;
 

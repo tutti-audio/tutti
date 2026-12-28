@@ -10,6 +10,7 @@ use tutti_param::{Controls, Param, ParamCell, ParamList, ParamValue};
 
 use crate::controls::AnyControls;
 use crate::key::{Key, NodeId};
+use crate::sample::SessionSample;
 use crate::transport::SessionTransport;
 use crate::values::Values;
 
@@ -20,19 +21,24 @@ use crate::values::Values;
 /// tuple, a `Vec` or an `Option` ([`IntoPatch`]) or with `collect`.
 /// [`Session::patch`](crate::Session::patch) compares it with what sounds now, and changes only the
 /// difference.
+///
+/// `F` is the type of the samples of the session that the patch is for. Where no type is written, the
+/// session that the patch is handed to says which it is. A written type without it, such as
+/// `Patch<Part>` in the signature of a function, means [`f32`]: an `f64` app writes
+/// `Patch<Part, f64>`.
 #[must_use = "a patch does nothing until a session gets it"]
-pub struct Patch<Id = u32> {
-    pub(crate) nodes: Vec<PatchNode<Id>>,
+pub struct Patch<Id = u32, F: SessionSample = f32> {
+    pub(crate) nodes: Vec<PatchNode<Id, F>>,
     pub(crate) wires: Vec<PatchWire<Id>>,
     pub(crate) values: Vec<Values<Id>>,
 }
 
-pub(crate) struct PatchNode<Id> {
+pub(crate) struct PatchNode<Id, F: SessionSample> {
     pub(crate) id: Id,
     /// Leaves with the node that gets them.
     pub(crate) settings: Option<Box<dyn AnySettings>>,
     /// Takes the settings above. It is called only if they are not those of the running node.
-    pub(crate) plan: PlanNode,
+    pub(crate) plan: PlanNode<F>,
 }
 
 pub(crate) struct PatchWire<Id> {
@@ -44,12 +50,12 @@ pub(crate) struct PatchWire<Id> {
 /// with equal settings is not taken for this one.
 type NodeSettings<S, C, F> = (S, PhantomData<fn() -> (C, F)>);
 
-type PlanNode = Box<
+type PlanNode<F> = Box<
     dyn Fn(
             &dyn AnySettings,
             Option<RunningNode<'_>>,
             &NodeContext,
-        ) -> Result<PlannedNode, PlanError>
+        ) -> Result<PlannedNode<F>, PlanError>
         + Send,
 >;
 
@@ -86,8 +92,8 @@ impl<'a> RunningNode<'a> {
 }
 
 /// What becomes of a node in a patch.
-pub(crate) enum PlannedNode {
-    New(BuiltNode),
+pub(crate) enum PlannedNode<F: SessionSample> {
+    New(BuiltNode<F>),
     /// The running node stays. The function gives it the settings, once the patch is accepted.
     Kept(ChangeNode),
 }
@@ -95,26 +101,26 @@ pub(crate) enum PlannedNode {
 pub(crate) type ChangeNode = Box<dyn FnOnce() -> bool>;
 
 /// A node that is built and not yet in the graph.
-pub(crate) struct BuiltNode {
+pub(crate) struct BuiltNode<F: SessionSample = f32> {
     pub(crate) controls: Arc<dyn AnyControls>,
-    pub(crate) add: NodeToAdd,
+    pub(crate) add: NodeToAdd<F>,
     pub(crate) when_accepted: Option<Box<dyn FnOnce()>>,
 }
 
 /// Puts a node into the graph, where it can be two nodes: then the first has the inputs, and the
 /// second the outputs.
-pub(crate) struct NodeToAdd {
-    pub(crate) input_part: AddToGraph,
-    pub(crate) output_part: Option<AddToGraph>,
+pub(crate) struct NodeToAdd<F: SessionSample = f32> {
+    pub(crate) input_part: AddToGraph<F>,
+    pub(crate) output_part: Option<AddToGraph<F>>,
 }
 
-pub(crate) type AddToGraph =
-    Box<dyn FnOnce(&mut Graph<f32>, NodeKey) -> Result<Declaration, PrepareError>>;
+pub(crate) type AddToGraph<F> =
+    Box<dyn FnOnce(&mut Graph<F>, NodeKey) -> Result<Declaration, PrepareError>>;
 
-impl BuiltNode {
+impl<F: SessionSample> BuiltNode<F> {
     pub(crate) fn new<N, C>(node: N, controls: C) -> Self
     where
-        N: Node<f32> + 'static,
+        N: Node<F> + 'static,
         C: Controls + Any + Send + Sync,
     {
         Self {
@@ -130,8 +136,8 @@ impl BuiltNode {
     /// Makes one node of two, which know of each other: `input` takes the sound in, and `output`
     /// puts it out.
     pub(crate) fn with_two_parts<C>(
-        input: impl Node<f32> + 'static,
-        output: impl Node<f32> + 'static,
+        input: impl Node<F> + 'static,
+        output: impl Node<F> + 'static,
         controls: C,
     ) -> Self
     where
@@ -153,7 +159,7 @@ impl BuiltNode {
     }
 }
 
-fn add_to_graph(node: impl Node<f32> + 'static) -> AddToGraph {
+fn add_to_graph<F: SessionSample>(node: impl Node<F> + 'static) -> AddToGraph<F> {
     Box::new(move |graph, key| {
         graph.add(key, node).map_err(|error| match error {
             AddError::Prepare(error, _) => error,
@@ -216,22 +222,23 @@ fn add_to_graph(node: impl Node<f32> + 'static) -> AddToGraph {
 /// The same is true of the node's `prepare`, and of what runs when the node is dropped. What runs
 /// when its controls or its settings are dropped may do both. If `build` panics, so does `patch`,
 /// and nothing changes.
-pub fn node<C, Id, S, N, F>(key: Key<C, Id>, settings: S, build: F) -> Patch<Id>
+pub fn node<C, Id, S, N, B, F>(key: Key<C, Id>, settings: S, build: B) -> Patch<Id, F>
 where
     C: Controls + Any + Send + Sync,
     Id: NodeId,
     S: PartialEq + Send + 'static,
-    N: Node<f32> + 'static,
-    F: Fn(&S) -> (N, C) + Send + 'static,
+    N: Node<F> + 'static,
+    B: Fn(&S) -> (N, C) + Send + 'static,
+    F: SessionSample,
 {
     const {
         assert!(
-            size_of::<F>() == 0,
+            size_of::<B>() == 0,
             "`build` uses a variable from around it: put it into the settings, which are compared"
         );
     }
-    let settings = (settings, PhantomData::<fn() -> (C, F)>);
-    let plan = move |(settings, _): &NodeSettings<S, C, F>,
+    let settings = (settings, PhantomData::<fn() -> (C, B)>);
+    let plan = move |(settings, _): &NodeSettings<S, C, B>,
                      _: Option<RunningNode<'_>>,
                      _: &NodeContext| {
         let (node, controls) = build(settings);
@@ -338,7 +345,10 @@ impl Controls for NoControls {
 /// );
 /// # let _: tutti_session::Patch = tutti_session::IntoPatch::into_patch(wires);
 /// ```
-pub fn wire<Id>(from: impl Into<Source<Id>>, to: impl Into<Target<Id>>) -> Patch<Id> {
+pub fn wire<Id, F: SessionSample>(
+    from: impl Into<Source<Id>>,
+    to: impl Into<Target<Id>>,
+) -> Patch<Id, F> {
     Patch {
         wires: vec![PatchWire {
             from: from.into(),
@@ -461,7 +471,7 @@ impl<S: PartialEq + Send + 'static> AnySettings for S {
     }
 }
 
-impl<Id> Patch<Id> {
+impl<Id, F: SessionSample> Patch<Id, F> {
     /// Creates a patch with nothing in it: silence.
     pub const fn new() -> Self {
         Self {
@@ -472,10 +482,10 @@ impl<Id> Patch<Id> {
     }
 
     /// Creates a patch with one node, of which `plan` says what becomes of it.
-    pub(crate) fn with_node<S, F>(id: Id, settings: S, plan: F) -> Self
+    pub(crate) fn with_node<S, B>(id: Id, settings: S, plan: B) -> Self
     where
         S: PartialEq + Send + 'static,
-        F: Fn(&S, Option<RunningNode<'_>>, &NodeContext) -> Result<PlannedNode, PlanError>
+        B: Fn(&S, Option<RunningNode<'_>>, &NodeContext) -> Result<PlannedNode<F>, PlanError>
             + Send
             + 'static,
     {
@@ -501,13 +511,13 @@ impl<Id> Patch<Id> {
     }
 }
 
-impl<Id> Default for Patch<Id> {
+impl<Id, F: SessionSample> Default for Patch<Id, F> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<Id: fmt::Debug> fmt::Debug for Patch<Id> {
+impl<Id: fmt::Debug, F: SessionSample> fmt::Debug for Patch<Id, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let nodes: Vec<_> = self.nodes.iter().map(|node| &node.id).collect();
         let wires: Vec<_> = self
@@ -525,19 +535,27 @@ impl<Id: fmt::Debug> fmt::Debug for Patch<Id> {
 
 /// What can be made into a [`Patch`]: a patch, [`Values`], and a tuple, an array, a `Vec` or an
 /// `Option` of them. A tuple has up to eight, and can hold other tuples.
-pub trait IntoPatch<Id> {
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a patch for this session",
+    label = "not a patch for this session",
+    note = "a patch is a `Patch`, `Values`, or a tuple of up to eight, an array, a `Vec` or an \
+            `Option` of them",
+    note = "in an `f64` session, a `Patch<Id>`, which is of `f32`, does not fit, nor a node that \
+            takes `f32` alone: see `SessionBuilder::sample_type`"
+)]
+pub trait IntoPatch<Id, F: SessionSample = f32> {
     /// Returns the patch.
-    fn into_patch(self) -> Patch<Id>;
+    fn into_patch(self) -> Patch<Id, F>;
 }
 
-impl<Id> IntoPatch<Id> for Patch<Id> {
-    fn into_patch(self) -> Patch<Id> {
+impl<Id, F: SessionSample> IntoPatch<Id, F> for Patch<Id, F> {
+    fn into_patch(self) -> Patch<Id, F> {
         self
     }
 }
 
-impl<Id> IntoPatch<Id> for Values<Id> {
-    fn into_patch(self) -> Patch<Id> {
+impl<Id, F: SessionSample> IntoPatch<Id, F> for Values<Id> {
+    fn into_patch(self) -> Patch<Id, F> {
         Patch {
             values: vec![self],
             ..Patch::new()
@@ -545,25 +563,25 @@ impl<Id> IntoPatch<Id> for Values<Id> {
     }
 }
 
-impl<Id, P: IntoPatch<Id>> IntoPatch<Id> for Vec<P> {
-    fn into_patch(self) -> Patch<Id> {
+impl<Id, F: SessionSample, P: IntoPatch<Id, F>> IntoPatch<Id, F> for Vec<P> {
+    fn into_patch(self) -> Patch<Id, F> {
         self.into_iter().collect()
     }
 }
 
-impl<Id, P: IntoPatch<Id>, const N: usize> IntoPatch<Id> for [P; N] {
-    fn into_patch(self) -> Patch<Id> {
+impl<Id, F: SessionSample, P: IntoPatch<Id, F>, const N: usize> IntoPatch<Id, F> for [P; N] {
+    fn into_patch(self) -> Patch<Id, F> {
         self.into_iter().collect()
     }
 }
 
-impl<Id, P: IntoPatch<Id>> IntoPatch<Id> for Option<P> {
-    fn into_patch(self) -> Patch<Id> {
+impl<Id, F: SessionSample, P: IntoPatch<Id, F>> IntoPatch<Id, F> for Option<P> {
+    fn into_patch(self) -> Patch<Id, F> {
         self.into_iter().collect()
     }
 }
 
-impl<Id, P: IntoPatch<Id>> FromIterator<P> for Patch<Id> {
+impl<Id, F: SessionSample, P: IntoPatch<Id, F>> FromIterator<P> for Patch<Id, F> {
     fn from_iter<I: IntoIterator<Item = P>>(parts: I) -> Self {
         let mut patch = Self::new();
         patch.extend(parts);
@@ -571,7 +589,7 @@ impl<Id, P: IntoPatch<Id>> FromIterator<P> for Patch<Id> {
     }
 }
 
-impl<Id, P: IntoPatch<Id>> Extend<P> for Patch<Id> {
+impl<Id, F: SessionSample, P: IntoPatch<Id, F>> Extend<P> for Patch<Id, F> {
     fn extend<I: IntoIterator<Item = P>>(&mut self, parts: I) {
         for part in parts {
             let part = part.into_patch();
@@ -584,8 +602,8 @@ impl<Id, P: IntoPatch<Id>> Extend<P> for Patch<Id> {
 
 macro_rules! impl_into_patch {
     ($($name:ident)*) => {
-        impl<Id, $($name: IntoPatch<Id>),*> IntoPatch<Id> for ($($name,)*) {
-            fn into_patch(self) -> Patch<Id> {
+        impl<Id, Sample: SessionSample, $($name: IntoPatch<Id, Sample>),*> IntoPatch<Id, Sample> for ($($name,)*) {
+            fn into_patch(self) -> Patch<Id, Sample> {
                 #[allow(non_snake_case, reason = "each field has the name of its type")]
                 let ($($name,)*) = self;
                 Patch::from_iter([$($name.into_patch()),*])

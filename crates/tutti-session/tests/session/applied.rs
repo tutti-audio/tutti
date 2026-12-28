@@ -1,5 +1,6 @@
 //! When a change is heard, and what its future says.
 
+use crate::TestSample;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
@@ -10,7 +11,7 @@ use tutti_session::tutti_graph::Samples;
 use tutti_session::tutti_timeline::At;
 use tutti_session::{ApplyError, ChangeResult, Patch, Session, Speakers, wire};
 
-fn plays(value: f64) -> (Patch<TestId>, Patch<TestId>) {
+fn plays(value: f64) -> (Patch<TestId, TestSample>, Patch<TestId, TestSample>) {
     (level_node(1, value), wire(level(1), Speakers))
 }
 
@@ -64,7 +65,7 @@ fn another_thread_can_wait() {
 }
 
 /// Uses the session when it is woken, as an executor does that runs the task at once.
-struct UseSession(Session<TestId>, AtomicBool);
+struct UseSession(Session<TestId, TestSample>, AtomicBool);
 
 impl Wake for UseSession {
     fn wake(self: Arc<Self>) {
