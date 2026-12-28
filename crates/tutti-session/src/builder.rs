@@ -2,8 +2,11 @@ use std::fmt;
 use std::sync::Arc;
 
 use tutti_audio_device::{GraphOutput, InputDevice, OutputDevice};
-use tutti_graph::{ChannelMap, Graph, GraphBuildError, MaxBlock, RenderMode, Renderer, SampleRate};
+use tutti_graph::{
+    ChannelMap, Graph, GraphBuildError, MaxBlock, RenderMode, Renderer, SampleRate, WorkQueue,
+};
 
+use crate::background_threads;
 use crate::completion::IS_WEB_PAGE;
 use crate::driver::Driver;
 use crate::input::InputDevices;
@@ -13,7 +16,6 @@ use crate::offline::Offline;
 use crate::output::{OutputConfig, OutputDevices, OutputState, SessionOutput};
 use crate::session::{Session, SessionState};
 use crate::speakers::add_speakers;
-use crate::streaming::StreamQueue;
 
 /// The settings of a [`Session`], from [`Session::builder`].
 #[derive(Clone)]
@@ -32,6 +34,7 @@ struct SessionParts<Id> {
     session_state: Arc<SessionState<Id>>,
     renderer: Renderer<f32>,
     graph_outputs: Vec<GraphOutput>,
+    work_queue: WorkQueue,
 }
 
 impl SessionBuilder {
@@ -161,12 +164,13 @@ impl SessionBuilder {
             graph,
             Nodes::new(speaker_inputs),
             output,
-            Arc::new(StreamQueue::new(is_for_device && !IS_WEB_PAGE)),
+            graph_parts.work_queue.clone(),
         );
         Ok(SessionParts {
             session_state: Arc::new(session_state),
             renderer: graph_parts.renderer,
             graph_outputs,
+            work_queue: graph_parts.work_queue,
         })
     }
 }
@@ -294,13 +298,16 @@ impl SessionBuilder {
             session_state,
             renderer,
             graph_outputs,
+            work_queue,
         } = self.build_parts(RenderMode::Realtime)?;
+        let has_threads = !IS_WEB_PAGE && background_threads::start(&work_queue, &session_state);
         let driver = Driver::new(
             renderer,
             graph_outputs,
             &self.output_devices,
             self.input_devices.clone(),
             Arc::clone(&session_state),
+            !has_threads,
         );
         Ok((Session::new(session_state), driver))
     }

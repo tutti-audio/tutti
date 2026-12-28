@@ -12,7 +12,6 @@ use tutti_graph::RenderMode;
 use tutti_midi_connection::tutti_midi_os::{Error, Port};
 use tutti_midi_connection::web_time::Instant;
 use tutti_midi_connection::{OutputConfig, OutputConnection, OutputEvent, Ports};
-use tutti_nodes_clip::ClipError;
 use tutti_nodes_tap::{EventTap, EventTapReader, Pull};
 use tutti_param::{Controls, ParamList};
 use tutti_rt_lock::Mutex;
@@ -23,7 +22,7 @@ use tutti_ump::sender::Record;
 
 use crate::key::{Key, NodeId};
 use crate::midi_connection::NodeConnection;
-use crate::patch::{BuiltNode, NodeContext, Patch, PlannedNode, RunningNode};
+use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, RunningNode};
 use crate::transport::SessionTransport;
 
 /// How many messages can wait to be sent. They wait only until the thread wakes up.
@@ -159,11 +158,11 @@ impl Drop for MidiOutputSettings {
     }
 }
 
-fn plan_node<Id>(
+fn plan_node(
     settings: &MidiOutputSettings,
     _: Option<RunningNode<'_>>,
-    context: &NodeContext<Id>,
-) -> Result<PlannedNode, ClipError> {
+    context: &NodeContext,
+) -> Result<PlannedNode, PlanError> {
     let (tap, reader) = EventTap::<f32>::new(CAPACITY);
     let connection = NodeConnection::new();
     if context.config.mode() == RenderMode::Offline {
@@ -197,7 +196,7 @@ fn plan_node<Id>(
     });
     let (ports, config) = (settings.ports.clone(), settings.config.clone());
     let transport = Arc::clone(&context.transport);
-    let built = BuiltNode::new(tap.with_notify(notifier), controls);
+    let built = BuiltNode::new(tap.with_notifier(notifier), controls);
     Ok(PlannedNode::New(built.when_accepted(move || {
         let sender_to_release = Arc::downgrade(&sender);
         let new_connection = ports.connect_output(config, move |event| {

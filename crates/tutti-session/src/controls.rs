@@ -93,14 +93,39 @@ impl<C> Deref for CurrentControls<'_, C> {
     }
 }
 
-/// Controls of any type.
-pub(crate) trait AnyControls: Any + Send + Sync {
-    fn named_params(&self) -> Vec<NamedParam>;
+/// The controls of a node, of any type, with their parameters.
+#[derive(Clone)]
+pub(crate) struct AnyControls {
+    value: AnyArc,
+    named_params: fn(&(dyn Any + Send + Sync)) -> Vec<NamedParam>,
 }
 
-impl<C: Controls + Any + Send + Sync> AnyControls for C {
-    fn named_params(&self) -> Vec<NamedParam> {
-        self.params()
+impl AnyControls {
+    pub(crate) fn new<C: Controls + Any + Send + Sync>(controls: C) -> Self {
+        Self {
+            value: Arc::new(controls),
+            named_params: |value| {
+                let controls = value.downcast_ref::<C>();
+                controls.expect("the type they were made with").params()
+            },
+        }
+    }
+
+    /// Wraps controls that have no parameters, such as those of a lower crate that does not list
+    /// any.
+    pub(crate) fn without_params<C: Any + Send + Sync>(controls: C) -> Self {
+        Self {
+            value: Arc::new(controls),
+            named_params: |_| Vec::new(),
+        }
+    }
+
+    pub(crate) fn value(&self) -> &(dyn Any + Send + Sync) {
+        &*self.value
+    }
+
+    pub(crate) fn named_params(&self) -> Vec<NamedParam> {
+        (self.named_params)(self.value())
     }
 }
 
@@ -125,7 +150,7 @@ impl<C: Any + Send + Sync> AnyControlsCell for ControlsCell<C> {
 
 /// The controls of each node of the last patch.
 pub(crate) struct ControlsMap<Id> {
-    current_controls: BTreeMap<Id, Arc<dyn AnyControls>>,
+    current_controls: BTreeMap<Id, AnyControls>,
     /// The cell of each key that the app has a handle for.
     cells: BTreeMap<(Id, TypeId), Weak<dyn AnyControlsCell>>,
 }
@@ -140,7 +165,7 @@ impl<Id> ControlsMap<Id> {
 }
 
 impl<Id: NodeId> ControlsMap<Id> {
-    pub(crate) const fn current_controls(&self) -> &BTreeMap<Id, Arc<dyn AnyControls>> {
+    pub(crate) const fn current_controls(&self) -> &BTreeMap<Id, AnyControls> {
         &self.current_controls
     }
 
@@ -148,7 +173,7 @@ impl<Id: NodeId> ControlsMap<Id> {
         &mut self,
         id: &Id,
     ) -> Option<NodeControls<C>> {
-        let controls: AnyArc = Arc::clone(self.current_controls.get(id)?) as _;
+        let controls = Arc::clone(&self.current_controls.get(id)?.value);
         let controls = controls.downcast().ok()?;
         let key = (id.clone(), TypeId::of::<C>());
         let cell: Option<AnyArc> = self
@@ -174,7 +199,7 @@ impl<Id: NodeId> ControlsMap<Id> {
     pub(crate) fn replace<'a>(
         &mut self,
         removed: impl Iterator<Item = &'a Id>,
-        added: Vec<(Id, Arc<dyn AnyControls>)>,
+        added: Vec<(Id, AnyControls)>,
     ) -> Vec<AnyArc> {
         let mut to_drop: Vec<AnyArc> = Vec::new();
         for id in removed {
@@ -182,9 +207,9 @@ impl<Id: NodeId> ControlsMap<Id> {
             self.current_controls.remove(id);
         }
         for (id, controls) in added {
-            let key = (id.clone(), (*controls).type_id());
+            let key = (id.clone(), controls.value().type_id());
             if let Some(cell) = self.cells.get(&key).and_then(Weak::upgrade) {
-                to_drop.push(cell.replace(Arc::clone(&controls) as _));
+                to_drop.push(cell.replace(Arc::clone(&controls.value)));
                 // The app can have dropped its last handle by now.
                 to_drop.push(cell);
             }

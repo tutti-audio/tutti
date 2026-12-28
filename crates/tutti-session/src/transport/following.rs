@@ -93,7 +93,6 @@ impl SessionTransport {
         for change in left {
             change.finish(Ok(ChangeResult::LeftToDevice));
         }
-        self.stream_queue.wake();
         Some(id)
     }
 
@@ -105,8 +104,6 @@ impl SessionTransport {
         }
         state.update_from_clock();
         state.unfollow();
-        drop(state);
-        self.stream_queue.wake();
     }
 
     /// Takes what happened on the port of the following with the number `id`, and steps at once,
@@ -123,11 +120,7 @@ impl SessionTransport {
             return;
         }
         state.update_from_clock();
-        let has_commands = state.step_follower();
-        drop(state);
-        if has_commands {
-            self.stream_queue.wake();
-        }
+        state.step_follower();
     }
 
     /// Brings the transport to the device that it follows, if any. Returns whether it follows one.
@@ -138,11 +131,7 @@ impl SessionTransport {
         };
         follower.check_silence(Instant::now());
         state.update_from_clock();
-        let has_commands = state.step_follower();
-        drop(state);
-        if has_commands {
-            self.stream_queue.wake();
-        }
+        state.step_follower();
         true
     }
 

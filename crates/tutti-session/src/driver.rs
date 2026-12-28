@@ -8,14 +8,20 @@ use tutti_audio_device::{ConnectionEvent, GraphOutput, OutputConnection};
 use tutti_graph::Renderer;
 use tutti_rt_lock::Mutex;
 
-use crate::completion::IS_WEB_PAGE;
 use crate::completion::assert_not_in_page;
 use crate::input::{InputConnections, InputDevices};
 use crate::key::NodeId;
 use crate::output::{Event, OutputConfig, OutputDevices, OutputState};
 use crate::session::SessionState;
-use crate::streaming::StreamReader;
 use crate::transport::SentNotesGuard;
+
+/// How long a call of [`Driver::poll`] does the work of the nodes where there is no thread for it.
+/// It is a quarter of the time between two pictures of a web page.
+const NODE_WORK_TIME: Duration = Duration::from_millis(4);
+
+/// How long the work of the nodes is left alone at most where [`Driver::poll`] does it, because a
+/// node cannot wake it. It is a quarter of how far ahead a streamed clip reads.
+const MAX_NODE_WORK_DELAY: Duration = Duration::from_millis(250);
 
 /// Between two looks while a change is on its way to the audio thread.
 const CHANGE_INTERVAL: Duration = Duration::from_millis(2);
@@ -71,7 +77,8 @@ pub struct Driver<Id> {
     had_device: bool,
     inputs: InputConnections<Id>,
     /// Reads for the clips where there is no thread for it.
-    stream_reader: Option<StreamReader>,
+    /// Whether no thread does the work of the nodes, so that [`poll`](Self::poll) does it.
+    must_serve_node_work: bool,
     session_state: Arc<SessionState<Id>>,
     /// After the connection, so that nothing is rendered any more.
     _sent_notes: SentNotesGuard,
@@ -84,6 +91,7 @@ impl<Id: NodeId> Driver<Id> {
         output_devices: &OutputDevices,
         input_devices: InputDevices,
         session_state: Arc<SessionState<Id>>,
+        must_serve_node_work: bool,
     ) -> Self {
         let max_block = renderer.config().max_block().samples();
         let config = Arc::new(Mutex::new(session_state.output.config()));
@@ -97,7 +105,7 @@ impl<Id: NodeId> Driver<Id> {
             config,
             waiting_since: None,
             had_device: false,
-            stream_reader: IS_WEB_PAGE.then(|| session_state.stream_reader()),
+            must_serve_node_work,
             _sent_notes: SentNotesGuard(session_state.shared_transport()),
             session_state,
         }
@@ -194,17 +202,21 @@ impl<Id: NodeId> Driver<Id> {
             // The last one was closed for another one, which can take long to open.
             self.session_state.output.set_state(OutputState::Opening);
         }
+        if !has_device {
+            self.session_state.transport().end_commands_without_device();
+        }
         self.session_state.free_unused();
         let event_sender = &self.session_state.output.event_sender;
         let next_input_poll = self
             .inputs
             .poll(self.session_state.inputs(), now, event_sender);
         let next_poll = next_input_poll.map_or(next_poll, |next| next.min(next_poll));
-        let next_read = self
-            .stream_reader
-            .as_mut()
-            .and_then(StreamReader::poll_in_page);
-        let next_poll = next_read.map_or(next_poll, |next| next.min(next_poll));
+        let next_poll = if self.must_serve_node_work {
+            let idle = self.session_state.serve_node_work(NODE_WORK_TIME);
+            next_poll.min(now + idle.min(MAX_NODE_WORK_DELAY))
+        } else {
+            next_poll
+        };
         if self.session_state.worker.poll() {
             return Some(now);
         }
@@ -248,9 +260,13 @@ impl<Id: NodeId> Driver<Id> {
             ConnectionEvent::NotOpened { name, id, error } => {
                 self.send_event(Event::OutputNotOpened { name, id, error });
             }
-            ConnectionEvent::Lost { error, unheard } => {
+            ConnectionEvent::Lost {
+                error,
+                unheard_frames,
+            } => {
                 self.send_event(Event::OutputLost { error });
-                self.session_state.complete_before_loss(unheard.start);
+                self.session_state
+                    .complete_before_loss(unheard_frames.start);
             }
             ConnectionEvent::Notice(error) => self.send_event(Event::OutputNotice(error)),
             ConnectionEvent::Ended { error, .. } => {

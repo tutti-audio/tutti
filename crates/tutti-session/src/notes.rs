@@ -67,7 +67,7 @@ const CAPACITY: usize = 256;
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn notes<Id: NodeId>(key: Key<NotesControls, Id>) -> Patch<Id> {
-    let plan = |(): &(), _: Option<RunningNode<'_>>, context: &NodeContext<Id>| {
+    let plan = |(): &(), _: Option<RunningNode<'_>>, context: &NodeContext| {
         let (inlet, writer) = EventInlet::new(CAPACITY);
         let controls = NotesControls {
             writer: Arc::new(Mutex::new(writer)),

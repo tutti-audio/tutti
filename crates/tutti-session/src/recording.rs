@@ -580,7 +580,7 @@ impl RecordingState {
     }
 
     fn lost_by_tap(&self) -> Samples {
-        Samples::saturating_from(self.tap.losses().lost)
+        self.tap.losses()
     }
 
     /// Drops the sound before `frame`, and pulls what comes then.

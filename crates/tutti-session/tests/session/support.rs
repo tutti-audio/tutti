@@ -7,11 +7,16 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use tutti_dsp_interpolation::Offset;
 use tutti_nodes_control::{Control, Ports};
 use tutti_param::{Controls, Param};
+use tutti_session::tutti_buffers::AudioBuf;
 use tutti_session::tutti_graph::{
     AudioInPlace, AudioInput, AudioOutput, ChannelMap, Declaration, Io, Latency, Node,
     PrepareContext, PrepareError, Processor, Samples,
 };
-use tutti_session::{Key, NoControls, Offline, Patch, Session, node};
+use tutti_session::tutti_timeline::At;
+use tutti_session::{
+    ClipAudio, ClipConfig, ClipControls, ClipSound, Key, NoControls, Offline, Patch, Session,
+    Speakers, clip, node, wire,
+};
 use tutti_units::Gain;
 
 pub(crate) const SPEAKERS: ChannelMap = ChannelMap::MONO;
@@ -280,4 +285,22 @@ pub(crate) fn numbers_node(id: u32, channels: ChannelMap) -> Patch<TestId> {
     node(numbers(id), channels, |channels| {
         (ChannelNumbers(*channels), NoControls)
     })
+}
+
+/// Returns the frames of a sound that is in memory.
+pub(crate) fn loaded(sound: &ClipSound) -> &AudioBuf<f32> {
+    match sound.audio() {
+        Some(ClipAudio::Float(audio)) => audio,
+        _ => panic!("{sound:?} is not in memory"),
+    }
+}
+
+/// Plays `config` for a moment in a session of its own.
+pub(crate) fn play_once(config: &ClipConfig) {
+    let (session, mut offline) = Session::builder().offline::<u32>().unwrap();
+    let key: Key<ClipControls> = Key::new(1);
+    let patch = (clip(key, config.clone()), wire(key, Speakers));
+    session.patch(patch).unwrap();
+    session.transport().play(At::NextBlock).unwrap();
+    offline.render(Samples::new(64), |_| {});
 }

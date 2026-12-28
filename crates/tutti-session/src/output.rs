@@ -15,7 +15,7 @@ use tutti_rt_lock::Mutex;
 use crate::completion::while_finding_devices;
 use crate::events::EventSender;
 use crate::input::InputState;
-use crate::streaming::StreamError;
+use tutti_nodes_clip::tutti_graph_node::WorkError;
 
 /// Which device a session plays on, and how, for
 /// [`SessionBuilder::output`](crate::SessionBuilder::output) and
@@ -294,7 +294,7 @@ pub enum OutputState {
 /// Something that happened to a session, from [`Session::events`](crate::Session::events).
 ///
 /// `Id` is what the app names its nodes with.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum Event<Id = u32> {
     /// The browser holds the sound back until the user clicks on the page or presses a key. Show
@@ -352,7 +352,7 @@ pub enum Event<Id = u32> {
         /// The node.
         clip: Id,
         /// Why.
-        error: StreamError,
+        error: WorkError,
     },
     /// Another device records for an [`input`](crate::input) from now on, or none does.
     #[non_exhaustive]

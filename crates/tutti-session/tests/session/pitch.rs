@@ -1,17 +1,19 @@
 //! Clips that keep their pitch at another speed.
 
+use std::io;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use crate::support::play_once;
 use tutti_session::tutti_buffers::AudioBuf;
 use tutti_session::tutti_graph::{SampleRate, Samples};
 use tutti_session::tutti_nodes_clip::{ClipError, ClipInterpolation};
 use tutti_session::tutti_nodes_stream::MemorySource;
 use tutti_session::tutti_timeline::{At, SecondsPerBeat, Segment, TimeMap};
 use tutti_session::{
-    ClipConfig, ClipControls, ClipPitch, ClipState, IntoPatch, Key, Offline, PatchError, Session,
-    Sound, Speakers, clip, wire,
+    ClipConfig, ClipControls, ClipLosses, ClipPitch, ClipSound, IntoPatch, Key, Offline,
+    PatchError, Session, Speakers, VocoderSettings, clip, wire,
 };
-use tutti_units::{Beat, BeatDuration, Gain, Losses, Seconds};
+use tutti_units::{Beat, BeatDuration, Gain, Seconds};
 
 const CLIP: Key<ClipControls> = Key::new(1);
 
@@ -36,15 +38,15 @@ fn tone() -> AudioBuf<f32> {
 }
 
 /// `sound` from beat 0 on, `speed` times as fast as it was recorded.
-fn at_speed(sound: &Sound, speed: f64, pitch: ClipPitch) -> ClipConfig {
+fn at_speed(sound: &ClipSound, speed: f64, pitch: ClipPitch) -> ClipConfig {
     let map = TimeMap::<Beat>::new([Segment {
         start: BeatDuration::ZERO,
         source: Seconds::ZERO,
         slope: SecondsPerBeat::new(0.5 * speed).unwrap(),
     }]);
     ClipConfig::new(sound.clone(), Beat::ZERO)
-        .map(map.unwrap())
-        .pitch(pitch)
+        .with_map(map.unwrap())
+        .with_pitch(pitch)
 }
 
 fn song(config: ClipConfig) -> impl IntoPatch<u32> {
@@ -62,10 +64,10 @@ fn render(offline: &mut Offline<u32>, frames: usize) -> Vec<f32> {
 /// Waits until the clip is ready, and plays the song.
 fn play(session: &Session<u32>, offline: &mut Offline<u32>) {
     let clip = session.controls(CLIP).unwrap();
-    assert_eq!(clip.now().state(), ClipState::Preparing);
+    assert!(!clip.now().is_ready());
     for _ in 0..20 {
         render(offline, 512);
-        if clip.now().state() == ClipState::Ready {
+        if clip.now().is_ready() {
             session.transport().play(At::NextBlock).unwrap();
             return;
         }
@@ -81,15 +83,19 @@ fn count_waves(values: &[f32]) -> usize {
 
 #[test]
 fn a_kept_pitch_is_the_same_at_any_speed() {
-    let sound = Sound::from(tone());
+    let sound = ClipSound::from(tone());
     for speed in [0.5, 1.0, 2.0] {
-        let waves = [ClipPitch::Kept, ClipPitch::FollowsSpeed].map(|pitch| {
+        let waves = [
+            ClipPitch::Kept(VocoderSettings::new()),
+            ClipPitch::FollowsSpeed(ClipInterpolation::default()),
+        ]
+        .map(|pitch| {
             let (session, mut offline) = Session::builder().offline().unwrap();
             session.patch(song(at_speed(&sound, speed, pitch))).unwrap();
             play(&session, &mut offline);
             let heard = render(&mut offline, BEAT);
             let losses = session.controls(CLIP).unwrap().now().losses();
-            assert_eq!(losses, Losses::ZERO);
+            assert_eq!(losses, ClipLosses::default());
             count_waves(&heard) as f64
         });
         let as_recorded = (BEAT / WAVE) as f64;
@@ -105,9 +111,9 @@ fn a_kept_pitch_is_the_same_at_any_speed() {
 #[test]
 fn a_clip_with_a_kept_pitch_lasts_as_long_as_its_map_says() {
     // Two beats of tone and then silence, at half speed.
-    let sound = Sound::from(tone_until(2 * BEAT));
+    let sound = ClipSound::from(tone_until(2 * BEAT));
     let (session, mut offline) = Session::builder().offline().unwrap();
-    let config = at_speed(&sound, 0.5, ClipPitch::Kept);
+    let config = at_speed(&sound, 0.5, ClipPitch::Kept(VocoderSettings::new()));
     session.patch(song(config)).unwrap();
     play(&session, &mut offline);
     let heard = render(&mut offline, 6 * BEAT);
@@ -117,10 +123,10 @@ fn a_clip_with_a_kept_pitch_lasts_as_long_as_its_map_says() {
 
 #[test]
 fn a_streamed_clip_with_a_kept_pitch_sounds_as_a_loaded_one() {
-    let render_all = |to_sound: &dyn Fn(&Session<u32>) -> Sound| {
+    let render_all = |to_sound: &dyn Fn(&Session<u32>) -> ClipSound| {
         let (session, mut offline) = Session::builder().offline().unwrap();
         let sound = to_sound(&session);
-        let config = at_speed(&sound, 1.5, ClipPitch::Kept);
+        let config = at_speed(&sound, 1.5, ClipPitch::Kept(VocoderSettings::new()));
         session.patch(song(config.clone())).unwrap();
         play(&session, &mut offline);
         let mut heard = render(&mut offline, 2 * BEAT);
@@ -129,28 +135,31 @@ fn a_streamed_clip_with_a_kept_pitch_sounds_as_a_loaded_one() {
             .seek(Beat::new(7.0), At::NextBlock)
             .unwrap();
         heard.extend(render(&mut offline, BEAT));
-        session.patch(song(config.gain(Gain::new(0.5)))).unwrap();
+        session
+            .patch(song(config.with_gain(Gain::new(0.5))))
+            .unwrap();
         heard.extend(render(&mut offline, BEAT));
         let losses = session.controls(CLIP).unwrap().now().losses();
-        assert_eq!(losses, Losses::ZERO);
-        heard
+        assert_eq!(losses.not_loaded, Samples::ZERO);
+        (heard, losses)
     };
-    let loaded = render_all(&|_| Sound::from(tone()));
-    let streamed = render_all(&|session| {
+    let (loaded, losses) = render_all(&|_| ClipSound::from(tone()));
+    let (streamed, streamed_losses) = render_all(&|session| {
         let audio = tone();
-        let open = move || Ok(MemorySource::new(audio.clone()));
+        let open = move || Ok::<_, io::Error>(MemorySource::new(audio.clone()));
         session.stream(open).unwrap()
     });
     assert!(loaded.iter().any(|value| value.abs() > 0.4));
     let first_other = loaded.iter().zip(&streamed).position(|(a, b)| a != b);
     assert_eq!(first_other, None);
+    assert_eq!(streamed_losses, losses);
 }
 
 #[test]
 fn another_pitch_or_speed_is_heard_in_the_song_that_plays() {
-    let sound = Sound::from(tone());
+    let sound = ClipSound::from(tone());
     let (session, mut offline) = Session::builder().offline().unwrap();
-    let kept = at_speed(&sound, 2.0, ClipPitch::Kept);
+    let kept = at_speed(&sound, 2.0, ClipPitch::Kept(VocoderSettings::new()));
     session.patch(song(kept.clone())).unwrap();
     play(&session, &mut offline);
     let mut count = |config: ClipConfig| {
@@ -159,7 +168,11 @@ fn another_pitch_or_speed_is_heard_in_the_song_that_plays() {
         count_waves(&render(&mut offline, BEAT))
     };
     let as_recorded = BEAT / WAVE;
-    let follows_speed = count(at_speed(&sound, 2.0, ClipPitch::FollowsSpeed));
+    let follows_speed = count(at_speed(
+        &sound,
+        2.0,
+        ClipPitch::FollowsSpeed(ClipInterpolation::default()),
+    ));
     assert!(
         follows_speed.abs_diff(2 * as_recorded) <= 3,
         "{follows_speed}"
@@ -167,7 +180,7 @@ fn another_pitch_or_speed_is_heard_in_the_song_that_plays() {
     let is_kept_again = count(kept.clone());
     assert!(is_kept_again.abs_diff(as_recorded) <= 3, "{is_kept_again}");
     // A refused change leaves the clip as it is.
-    let too_fast = at_speed(&sound, 5.0, ClipPitch::Kept);
+    let too_fast = at_speed(&sound, 5.0, ClipPitch::Kept(VocoderSettings::new()));
     let refused = session.patch(song(too_fast)).unwrap_err();
     assert!(matches!(
         refused,
@@ -178,7 +191,7 @@ fn another_pitch_or_speed_is_heard_in_the_song_that_plays() {
     ));
     let heard = render(&mut offline, BEAT);
     assert!(count_waves(&heard).abs_diff(as_recorded) <= 3);
-    session.patch(song(kept.gain(Gain::new(0.0)))).unwrap();
+    session.patch(song(kept.with_gain(Gain::new(0.0)))).unwrap();
     assert_eq!(render(&mut offline, 1_000)[999], 0.0);
 }
 
@@ -190,24 +203,27 @@ fn what_cannot_be_read_is_counted() {
     // It opens once, to be looked at.
     let open = move || match open_count.fetch_add(1, Ordering::SeqCst) {
         0 => Ok(MemorySource::new(audio.clone())),
-        _ => Err("the disk is gone".into()),
+        _ => Err(io::Error::other("the disk is gone")),
     };
     let sound = session.stream(open).unwrap();
-    let config = at_speed(&sound, 1.5, ClipPitch::Kept);
+    let config = at_speed(&sound, 1.5, ClipPitch::Kept(VocoderSettings::new()));
+    // The sound keeps the source that it was looked at with for the first clip: one of another
+    // session takes it, so that the clip of the song has to open its own.
+    play_once(&config);
     session.patch(song(config)).unwrap();
     session.transport().play(At::NextBlock).unwrap();
     assert_eq!(render(&mut offline, 1_000), [0.0; 1_000]);
     let clip = session.controls(CLIP).unwrap();
-    assert!(matches!(clip.now().state(), ClipState::Failed(_)));
-    assert_ne!(clip.now().losses(), Losses::ZERO);
+    assert!(clip.now().fault().is_some());
+    assert_ne!(clip.now().losses(), ClipLosses::default());
 }
 
 #[test]
 fn another_gain_does_not_start_a_clip_again() {
     let render_with = |change: fn(ClipConfig) -> ClipConfig| {
-        let sound = Sound::from(tone());
+        let sound = ClipSound::from(tone());
         let (session, mut offline) = Session::builder().offline().unwrap();
-        let config = at_speed(&sound, 1.3, ClipPitch::Kept);
+        let config = at_speed(&sound, 1.3, ClipPitch::Kept(VocoderSettings::new()));
         session.patch(song(config.clone())).unwrap();
         play(&session, &mut offline);
         render(&mut offline, BEAT);
@@ -215,9 +231,7 @@ fn another_gain_does_not_start_a_clip_again() {
         render(&mut offline, BEAT)
     };
     let unchanged = render_with(|config| config);
-    let same = render_with(|config| config.interpolation(ClipInterpolation::Sinc));
-    assert!(same == unchanged, "the interpolation is not used");
-    let quieter = render_with(|config| config.gain(Gain::new(0.5)));
+    let quieter = render_with(|config| config.with_gain(Gain::new(0.5)));
     // The old gain fades out first.
     let pairs = unchanged.iter().zip(&quieter).skip(2_000);
     let first_other = pairs

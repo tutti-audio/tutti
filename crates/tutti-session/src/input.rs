@@ -1,6 +1,5 @@
 //! Microphones and line inputs as nodes.
 
-use std::any::Any;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
@@ -256,7 +255,8 @@ impl InputControls {
     #[must_use]
     pub fn losses(&self) -> Losses {
         let readings = self.0.lock().readings.clone();
-        readings.map_or(Losses::lost(0), |readings| readings.losses())
+        let lost = readings.map_or(Samples::ZERO, |readings| readings.losses());
+        Losses::lost(lost.get() as u64)
     }
 
     pub(crate) fn clock(&self) -> Option<InputClock> {
@@ -282,9 +282,8 @@ impl fmt::Debug for InputControls {
 }
 
 /// Returns the controls of an input, or `None` if `controls` are of another node.
-pub(crate) fn find_input_controls(controls: &dyn AnyControls) -> Option<InputControls> {
-    let controls: &dyn Any = controls;
-    controls.downcast_ref().cloned()
+pub(crate) fn find_input_controls(controls: &AnyControls) -> Option<InputControls> {
+    controls.value().downcast_ref().cloned()
 }
 
 /// Which device an [`input`] records from, from [`InputControls::state`].

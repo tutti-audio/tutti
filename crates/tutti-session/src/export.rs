@@ -1,6 +1,5 @@
 //! Writing a song to a file.
 
-use std::any::Any;
 use std::cmp::Ordering;
 use std::fmt;
 use std::io::{Seek, Write};
@@ -12,15 +11,14 @@ use tutti_audio_device::web_time::Instant;
 use tutti_buffers::{Planes, SignalSpec};
 use tutti_export::{ExportOptions, Exporter, Report, TailTrimmer};
 use tutti_graph::{Frame, Samples};
+use tutti_nodes_clip::tutti_graph_node::WorkError;
 use tutti_rt_panic::catch;
 use tutti_timeline::tutti_units::{Beat, Db, Seconds};
 use tutti_timeline::{At, Command, CommandError, Jumps, Position, StopMode};
 
 use crate::applied::Applied;
-use crate::clip::{ClipControls, ClipState};
 use crate::key::NodeId;
 use crate::offline::Offline;
-use crate::streaming::StreamError;
 use crate::task::{Task, TaskReporter};
 use crate::worker::{Job, Worker};
 
@@ -127,7 +125,7 @@ pub enum ExportError<Id: fmt::Debug> {
         clip: Id,
         /// What went wrong.
         #[source]
-        error: StreamError,
+        error: WorkError,
     },
     /// The file could not be written, or cannot store this sound.
     #[error("the file could not be written")]
@@ -413,7 +411,7 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
             }
             Stage::Preparing(frames_left) => {
                 *frames_left = frames_left.saturating_sub(max_block);
-                if frames_left.is_zero() || !self.is_preparing() {
+                if frames_left.is_zero() || self.offline.session_state.is_ready() {
                     self.stage = Stage::Starting(self.play()?);
                 }
             }
@@ -468,25 +466,10 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
         Ok(Some(to_offset(playing.start)..to_offset(playing.end)))
     }
 
-    /// Returns the clips of the song, with their states.
-    fn clip_states(&self) -> impl Iterator<Item = (Id, ClipState)> + use<Id, W> {
-        let controls = self.offline.session_state.all_controls();
-        controls.into_iter().filter_map(|(id, controls)| {
-            let controls: &dyn Any = &*controls;
-            let clip = controls.downcast_ref::<ClipControls>()?;
-            Some((id, clip.state()))
-        })
-    }
-
-    fn is_preparing(&self) -> bool {
-        let mut states = self.clip_states();
-        states.any(|(_, state)| matches!(state, ClipState::Preparing))
-    }
-
     /// Returns an error if the sound of a clip could not be read.
     fn check_clips(&self) -> Result<(), ExportError<Id>> {
-        for (clip, state) in self.clip_states() {
-            if let ClipState::Failed(error) = state {
+        for (clip, controls) in self.offline.session_state.clips() {
+            if let Some(error) = controls.fault() {
                 return Err(ExportError::Clip { clip, error });
             }
         }

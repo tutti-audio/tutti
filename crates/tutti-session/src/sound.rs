@@ -1,121 +1,38 @@
-//! Recorded sound, and how it is loaded.
+//! How recorded sound is loaded, and what can go wrong with one that is streamed.
 
 use std::collections::TryReserveError;
 use std::error::Error;
-use std::fmt;
 use std::ops::ControlFlow;
-use std::sync::Arc;
 
 use tutti_buffers::{AudioBuf, Origin, SignalSpec};
-use tutti_graph::{SampleRate, Samples};
+use tutti_graph::SampleRate;
+use tutti_nodes_clip::ClipSound;
+use tutti_nodes_clip::tutti_graph_node::WorkError;
 use tutti_nodes_stream::{Cause, ClipSource, Conversion, ConversionError, ConversionFailure};
 use tutti_rt_panic::catch;
 
-use crate::streaming::StreamedSound;
 use crate::task::TaskReporter;
 use crate::worker::Job;
 
-/// Recorded sound that clips can play.
-///
-/// [`Session::load`](crate::Session::load) reads a file into memory.
-/// [`Session::stream`](crate::Session::stream) leaves it on the disk, and it is read while it
-/// plays.
-///
-/// A clone is the same sound and takes no more memory. Two are equal if they are clones of one, so
-/// comparing them does not look at the frames.
-///
-/// # Examples
-///
-/// Sound that a program makes itself:
-///
-/// ```
-/// use tutti_session::Sound;
-/// use tutti_session::tutti_buffers::AudioBuf;
-/// use tutti_session::tutti_graph::{SampleRate, Samples};
-///
-/// let click = AudioBuf::from_mono(SampleRate::HZ_48000, &[1.0, 0.5, 0.25]);
-/// let click = Sound::from(click);
-/// assert_eq!(click.frames(), Samples::new(3));
-/// assert_eq!(click, click.clone());
-/// ```
-#[derive(Clone)]
-pub struct Sound(SoundKind);
-
-#[derive(Clone)]
-pub(crate) enum SoundKind {
-    Loaded(Arc<AudioBuf<f32>>),
-    Streamed(Arc<StreamedSound>),
+/// Why a sound cannot be read while it plays, from [`Session::stream`](crate::Session::stream).
+#[derive(Clone, Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum StreamError {
+    /// The source could not be opened.
+    #[error("the sound could not be opened")]
+    Open(#[source] WorkError),
+    /// The sound has another sample rate than the session.
+    /// [`Session::load`](crate::Session::load) converts it.
+    #[error("the sound has {sound} frames a second, and the session {session}")]
+    Rate {
+        /// The rate of the sound.
+        sound: SampleRate,
+        /// The rate of the session.
+        session: SampleRate,
+    },
 }
 
-impl Sound {
-    /// Returns the length in frames.
-    #[must_use]
-    pub fn frames(&self) -> Samples {
-        match &self.0 {
-            SoundKind::Loaded(audio) => audio.frames(),
-            SoundKind::Streamed(sound) => sound.frames(),
-        }
-    }
-
-    /// Returns the channels and the sample rate.
-    #[must_use]
-    pub fn spec(&self) -> SignalSpec {
-        match &self.0 {
-            SoundKind::Loaded(audio) => audio.spec(),
-            SoundKind::Streamed(sound) => sound.spec(),
-        }
-    }
-
-    pub(crate) fn from_stream(sound: StreamedSound) -> Self {
-        Self(SoundKind::Streamed(Arc::new(sound)))
-    }
-
-    pub(crate) const fn kind(&self) -> &SoundKind {
-        &self.0
-    }
-
-    /// Returns the frames, for example to draw them, or `None` for sound that is read while it
-    /// plays.
-    #[must_use]
-    pub fn as_audio(&self) -> Option<&AudioBuf<f32>> {
-        match &self.0 {
-            SoundKind::Loaded(audio) => Some(audio),
-            SoundKind::Streamed(_) => None,
-        }
-    }
-}
-
-/// The frames are taken as they are. If they do not have the sample rate of the session,
-/// [`load`](crate::Session::load) a `MemorySource` with them instead, which converts them.
-impl From<AudioBuf<f32>> for Sound {
-    fn from(audio: AudioBuf<f32>) -> Self {
-        Self(SoundKind::Loaded(Arc::new(audio)))
-    }
-}
-
-impl PartialEq for Sound {
-    fn eq(&self, other: &Self) -> bool {
-        match (&self.0, &other.0) {
-            (SoundKind::Loaded(audio), SoundKind::Loaded(other)) => Arc::ptr_eq(audio, other),
-            (SoundKind::Streamed(sound), SoundKind::Streamed(other)) => Arc::ptr_eq(sound, other),
-            _ => false,
-        }
-    }
-}
-
-impl Eq for Sound {}
-
-impl fmt::Debug for Sound {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Sound")
-            .field("frames", &self.frames())
-            .field("spec", &self.spec())
-            .field("is_streamed", &self.as_audio().is_none())
-            .finish()
-    }
-}
-
-/// Why a [`Sound`] could not be loaded.
+/// Why a [`ClipSound`](crate::ClipSound) could not be loaded.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum LoadError {
@@ -145,7 +62,7 @@ pub enum LoadError {
 pub(crate) fn load_job<S>(
     source: S,
     sample_rate: SampleRate,
-    mut reporter: TaskReporter<Sound, LoadError>,
+    mut reporter: TaskReporter<ClipSound, LoadError>,
 ) -> Job
 where
     S: ClipSource<f32, Error: Send + Sync> + Send + 'static,
@@ -187,7 +104,7 @@ enum Loading<S> {
 enum Step {
     /// How much is read, from 0 to 1.
     Read(f32),
-    Done(Sound),
+    Done(ClipSound),
 }
 
 impl<S: ClipSource<f32, Error: Send + Sync>> Loading<S> {
@@ -206,7 +123,7 @@ impl<S: ClipSource<f32, Error: Send + Sync>> Loading<S> {
         };
         if conversion.step().map_err(read_error)?.is_break() {
             let (_, audio) = conversion.into_parts();
-            return Ok(Step::Done(Sound::from(audio)));
+            return Ok(Step::Done(ClipSound::from(audio)));
         }
         let (written, length) = (conversion.written().get(), conversion.length().get());
         *self = Self::Converting(conversion);

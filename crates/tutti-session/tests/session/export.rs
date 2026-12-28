@@ -14,13 +14,13 @@ use tutti_session::tutti_nodes_stream::{ClipSource, MemorySource, WavSource};
 use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_session::tutti_timeline::{At, LoopRegion, SecondsPerBeat, Segment, StopMode, TimeMap};
 use tutti_session::{
-    ClipConfig, ClipControls, ClipPitch, Event, ExportConfig, ExportError, ExportTail,
-    FeedbackConfig, IntoPatch, Key, NoControls, Offline, Session, Sound, Speakers,
-    TransportControls, clip, feedback, node, wire,
+    ClipConfig, ClipControls, ClipPitch, ClipSound, Event, ExportConfig, ExportError, ExportTail,
+    FeedbackConfig, IntoPatch, Key, NoControls, Offline, Session, Speakers, TransportControls,
+    VocoderSettings, clip, feedback, node, wire,
 };
 use tutti_units::{Beat, BeatDuration, Bpm, Db};
 
-use crate::support::Delay;
+use crate::support::{Delay, loaded, play_once};
 
 const CLIP: Key<ClipControls> = Key::new(1);
 const ECHO: Key<NoControls> = Key::new(2);
@@ -41,7 +41,7 @@ fn song(config: ClipConfig) -> impl IntoPatch<u32> {
 }
 
 fn numbered_song() -> impl IntoPatch<u32> {
-    song(ClipConfig::new(Sound::from(numbered()), Beat::ZERO))
+    song(ClipConfig::new(ClipSound::from(numbered()), Beat::ZERO))
 }
 
 fn offline(patch: impl IntoPatch<u32>) -> (Session<u32>, Offline<u32>) {
@@ -73,7 +73,7 @@ fn export_samples(offline: Offline<u32>, config: ExportConfig) -> Vec<f32> {
     let source = WavSource::new(file).unwrap();
     assert_eq!(source.spec().sample_rate, SampleRate::HZ_48000);
     let sound = session.load(source).wait().unwrap();
-    let samples = sound.as_audio().unwrap().as_planes().plane(0).to_vec();
+    let samples = loaded(&sound).as_planes().plane(0).to_vec();
     assert_eq!(samples.len() as u64, report.output_frames.get());
     samples
 }
@@ -118,7 +118,7 @@ fn a_file_has_exactly_what_is_played_in_its_beats() {
 fn late_song(latency: usize) -> impl IntoPatch<u32> {
     const LATE: Key<NoControls> = Key::new(3);
     let late = node(LATE, latency, |latency| (Delay(*latency), NoControls));
-    let config = ClipConfig::new(Sound::from(numbered()), Beat::ZERO);
+    let config = ClipConfig::new(ClipSound::from(numbered()), Beat::ZERO);
     (
         clip(CLIP, config),
         late,
@@ -168,8 +168,12 @@ fn a_clip_that_keeps_its_pitch_is_ready_on_the_first_beat() {
             source: Seconds::ZERO,
             slope: SecondsPerBeat::new(0.75).unwrap(),
         }]);
-        let config = ClipConfig::new(Sound::from(numbered()), Beat::ZERO);
-        song(config.map(faster.unwrap()).pitch(ClipPitch::Kept))
+        let config = ClipConfig::new(ClipSound::from(numbered()), Beat::ZERO);
+        song(
+            config
+                .with_map(faster.unwrap())
+                .with_pitch(ClipPitch::Kept(VocoderSettings::new())),
+        )
     };
     let (_session, offline_export) = offline(song());
     let exported = export_samples(offline_export, beats(1.0, 2.0));
@@ -192,7 +196,7 @@ fn echo_song(delay: usize) -> impl IntoPatch<u32> {
     let echo = FeedbackConfig::new(ChannelMap::MONO).delay(Samples::new(delay));
     let loud = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5; BEAT]);
     (
-        clip(CLIP, ClipConfig::new(Sound::from(loud), Beat::ZERO)),
+        clip(CLIP, ClipConfig::new(ClipSound::from(loud), Beat::ZERO)),
         feedback(ECHO, echo),
         node(HALF, ChannelMap::MONO, |channels| {
             Gain::new(*channels, Db::new(-6.0206))
@@ -399,13 +403,16 @@ fn unreliable_song() -> (Session<u32>, Offline<u32>, Arc<AtomicBool>) {
     let is_there = Arc::new(AtomicBool::new(true));
     let is_disk_there = Arc::clone(&is_there);
     let open = move || match is_disk_there.load(Ordering::SeqCst) {
-        true => Ok(MemorySource::new(numbered())),
-        false => Err("the disk is gone".into()),
+        true => Ok::<_, io::Error>(MemorySource::new(numbered())),
+        false => Err(io::Error::other("the disk is gone")),
     };
     let sound = session.stream(open).unwrap();
+    // The sound keeps the source that it was looked at with for the first clip: one of another
+    // session takes it, so that the clip of the song opens its own.
     let config = ClipConfig::new(sound, Beat::ZERO);
-    session.patch(song(config)).unwrap();
+    play_once(&config);
     is_there.store(false, Ordering::SeqCst);
+    session.patch(song(config)).unwrap();
     (session, offline, is_there)
 }
 

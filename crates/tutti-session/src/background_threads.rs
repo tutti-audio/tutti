@@ -1,0 +1,33 @@
+//! The threads that do what the nodes need done away from the audio thread, such as reading the
+//! files of streamed clips.
+
+use std::sync::{Arc, Weak};
+use std::thread;
+
+use tutti_graph::WorkQueue;
+
+use crate::key::NodeId;
+use crate::session::SessionState;
+
+/// How many threads serve a session. With one, a file that is slow to read would hold up the others.
+const THREAD_COUNT: usize = 2;
+
+/// Starts the threads that serve `work_queue` until it is closed, and returns whether one runs.
+pub(crate) fn start<Id: NodeId>(work_queue: &WorkQueue, session: &Arc<SessionState<Id>>) -> bool {
+    let started = (0..THREAD_COUNT).filter(|_| {
+        let (work_queue, session) = (work_queue.clone(), Arc::downgrade(session));
+        thread::Builder::new()
+            .name("tutti-node-work".to_owned())
+            .spawn(move || serve(&work_queue, &session))
+            .is_ok()
+    });
+    started.count() > 0
+}
+
+fn serve<Id: NodeId>(work_queue: &WorkQueue, session: &Weak<SessionState<Id>>) {
+    work_queue.run(|key, error| {
+        if let Some(session) = session.upgrade() {
+            session.report_failure(key, error);
+        }
+    });
+}

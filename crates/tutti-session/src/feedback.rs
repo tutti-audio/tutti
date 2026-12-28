@@ -3,7 +3,9 @@
 use tutti_graph::{ChannelMap, Samples};
 
 use crate::key::{Key, NodeId};
-use crate::patch::{BuiltNode, NoControls, NodeContext, Patch, PlannedNode, RunningNode};
+use crate::patch::{
+    BuiltNode, NoControls, NodeContext, Patch, PlanError, PlannedNode, RunningNode,
+};
 
 /// How a [`feedback`] loop is built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,10 +99,11 @@ impl FeedbackConfig {
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn feedback<Id: NodeId>(key: Key<NoControls, Id>, config: FeedbackConfig) -> Patch<Id> {
-    let plan = |config: &FeedbackConfig, _: Option<RunningNode<'_>>, context: &NodeContext<Id>| {
+    let plan = |config: &FeedbackConfig, _: Option<RunningNode<'_>>, context: &NodeContext| {
         let shortest_delay = context.config.max_block().samples();
         let delay = config.delay.unwrap_or(shortest_delay);
-        let (send, back) = tutti_nodes_feedback::feedback(config.channels, delay);
+        let ends = tutti_nodes_feedback::feedback(config.channels, delay);
+        let (send, back) = ends.map_err(PlanError::Feedback)?;
         let built = BuiltNode::with_two_parts(send, back, NoControls);
         Ok(PlannedNode::New(built))
     };

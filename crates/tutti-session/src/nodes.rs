@@ -1,6 +1,6 @@
 //! The nodes and wires in the graph, and how a patch changes them.
 
-use std::any::{Any, TypeId};
+use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
@@ -8,8 +8,9 @@ use std::sync::atomic::Ordering;
 
 use tutti_graph::port::{AudioSink, AudioSource, EventSink, EventSource, PortLabel};
 use tutti_graph::{ChannelMap, Declaration, EditError, Graph, NodeKey, Port, PrepareError, Wire};
-use tutti_nodes_clip::ClipError;
+use tutti_nodes_clip::{ClipControls, ClipError};
 use tutti_nodes_control::control_label;
+use tutti_nodes_feedback::DelayTooLong;
 use tutti_nodes_tap::AudioTap;
 use tutti_param::{NamedParam, ParamCell};
 
@@ -17,8 +18,8 @@ use crate::controls::AnyControls;
 use crate::input::{InputControls, find_input_controls};
 use crate::key::NodeId;
 use crate::patch::{
-    AddToGraph, AnySettings, ChangeNode, NodeContext, NodeToAdd, Patch, PatchNode, PlannedNode,
-    PortChoice, RunningNode, Source, TargetKind,
+    AddToGraph, AnySettings, ChangeNode, NodeContext, NodeToAdd, Patch, PatchNode, PlanError,
+    PlannedNode, PortChoice, RunningNode, Source, TargetKind,
 };
 use crate::recording::{ActiveRecording, RecordError};
 use crate::speakers::{FIRST_NODE_KEY, SpeakerInputs};
@@ -81,6 +82,15 @@ pub enum PatchError<Id: fmt::Debug> {
         from: Id,
         /// The node where the wire ends, or `None` for the speakers.
         to: Option<Id>,
+    },
+    /// The delay of a [`feedback`](crate::feedback()) is longer than one can be.
+    #[error("the delay of {id:?} is too long")]
+    Feedback {
+        /// The node.
+        id: Id,
+        /// Why.
+        #[source]
+        source: DelayTooLong,
     },
     /// A wire names a node with a key that has another type of controls than the node.
     #[error("a wire names {0:?} with a key for other controls")]
@@ -166,7 +176,7 @@ pub(crate) struct GraphNode {
     /// What has the outputs, for a node that is two in the graph.
     output_part: Option<GraphPart>,
     settings: Box<dyn AnySettings>,
-    controls: Arc<dyn AnyControls>,
+    controls: AnyControls,
     /// The parameters, each with the value it was built with.
     params: Vec<(NamedParam, f64)>,
 }
@@ -201,8 +211,7 @@ impl GraphPart {
 
 impl GraphNode {
     fn controls_type(&self) -> TypeId {
-        let controls: &dyn Any = &*self.controls;
-        controls.type_id()
+        self.controls.value().type_id()
     }
 
     fn graph_parts(&self) -> impl Iterator<Item = &GraphPart> {
@@ -296,7 +305,7 @@ type WireEnds<Id> = (Id, Option<Id>);
 /// The nodes that a patch took out of the graph, and the controls of those it put in.
 pub(crate) struct NodeChanges<Id> {
     pub(crate) removed: BTreeMap<Id, GraphNode>,
-    pub(crate) added: Vec<(Id, Arc<dyn AnyControls>)>,
+    pub(crate) added: Vec<(Id, AnyControls)>,
 }
 
 /// The nodes and wires of the last patch.
@@ -355,7 +364,7 @@ impl<Id: NodeId> Nodes<Id> {
         &mut self,
         patch: &mut Patch<Id>,
         plan: &mut PatchPlan<Id>,
-        context: &NodeContext<Id>,
+        context: &NodeContext,
     ) -> Result<(), PatchError<Id>> {
         for node in &patch.nodes {
             if !plan.ids.insert(node.id.clone()) {
@@ -387,12 +396,15 @@ impl<Id: NodeId> Nodes<Id> {
             }
             let running = old.map(|old| RunningNode {
                 settings: &*old.settings,
-                controls: &*old.controls,
+                controls: &old.controls,
             });
             let planned = plan_node(new_settings, running, context);
-            let planned = planned.map_err(|source| PatchError::Clip {
-                id: id.clone(),
-                source,
+            let planned = planned.map_err(|error| {
+                let id = id.clone();
+                match error {
+                    PlanError::Clip(source) => PatchError::Clip { id, source },
+                    PlanError::Feedback(source) => PatchError::Feedback { id, source },
+                }
             })?;
             let built = match planned {
                 PlannedNode::New(built) => built,
@@ -443,7 +455,8 @@ impl<Id: NodeId> Nodes<Id> {
                     PlannedTarget::Input(id.clone(), *port)
                 }
                 TargetKind::Param(id, param) => {
-                    let Some(cell) = param.find_cell(&*self.find_node(plan, id).controls) else {
+                    let Some(cell) = param.find_cell(self.find_node(plan, id).controls.value())
+                    else {
                         return Err(PatchError::WrongControls(id.clone()));
                     };
                     PlannedTarget::Param(id.clone(), cell)
@@ -493,7 +506,7 @@ impl<Id: NodeId> Nodes<Id> {
         }
         let new_nodes = plan.new_nodes.iter();
         let added = new_nodes
-            .map(|(id, node)| (id.clone(), Arc::clone(&node.controls)))
+            .map(|(id, node)| (id.clone(), node.controls.clone()))
             .collect();
         self.nodes.append(&mut plan.new_nodes);
         for output in &self.recorded_outputs {
@@ -510,7 +523,7 @@ impl<Id: NodeId> Nodes<Id> {
 
     /// Returns the controls of the node at `source` if it is an input.
     pub(crate) fn find_input(&self, source: &Source<Id>) -> Option<InputControls> {
-        find_input_controls(&*self.nodes.get(&source.id)?.controls)
+        find_input_controls(&self.nodes.get(&source.id)?.controls)
     }
 
     fn find_recorded_port(
@@ -590,6 +603,14 @@ impl<Id: NodeId> Nodes<Id> {
             }
         }
         skipped
+    }
+
+    /// Returns the id and the controls of the clip that the graph has under `key`.
+    pub(crate) fn find_clip(&self, key: NodeKey) -> Option<(Id, ClipControls)> {
+        let mut nodes = self.nodes.iter();
+        let (id, node) = nodes.find(|(_, node)| node.input_part.key == key)?;
+        let clip: &ClipControls = node.controls.value().downcast_ref()?;
+        Some((id.clone(), clip.clone()))
     }
 
     /// Returns what tells the parameters of the nodes apart.
@@ -963,7 +984,7 @@ mod tests {
     #[test]
     fn a_node_of_two_parts_comes_and_goes_whole() {
         let mut graph = Graph::<f32>::builder().workers(0).build().unwrap().graph;
-        let (send, back) = feedback(ChannelMap::MONO, Samples::new(512));
+        let (send, back) = feedback(ChannelMap::MONO, Samples::new(512)).unwrap();
         let (mut node, add) = plan_two_parts(BuiltNode::with_two_parts(send, back, NoControls));
         node.add_to(&mut graph, add).unwrap();
         assert_eq!(are_in(&graph), [true, true]);
@@ -974,8 +995,8 @@ mod tests {
     #[test]
     fn a_node_whose_second_part_is_refused_leaves_nothing() {
         let mut graph = Graph::<f32>::builder().workers(0).build().unwrap().graph;
-        let (send, _) = feedback(ChannelMap::MONO, Samples::new(512));
-        let (_, too_short) = feedback(ChannelMap::MONO, Samples::new(1));
+        let (send, _) = feedback(ChannelMap::MONO, Samples::new(512)).unwrap();
+        let (_, too_short) = feedback(ChannelMap::MONO, Samples::new(1)).unwrap();
         let built = BuiltNode::with_two_parts(send, too_short, NoControls);
         let (mut node, add) = plan_two_parts(built);
         assert!(node.add_to(&mut graph, add).is_err());

@@ -2,17 +2,14 @@ use std::any::{Any, TypeId};
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU32;
 
 use tutti_graph::{AddError, Declaration, Graph, Node, NodeKey, PrepareError, RenderConfig};
 use tutti_nodes_clip::ClipError;
+use tutti_nodes_feedback::DelayTooLong;
 use tutti_param::{Controls, Param, ParamCell, ParamList, ParamValue};
 
 use crate::controls::AnyControls;
-use crate::events::EventSender;
 use crate::key::{Key, NodeId};
-use crate::output::Event;
-use crate::streaming::StreamQueue;
 use crate::transport::SessionTransport;
 use crate::values::Values;
 
@@ -35,7 +32,7 @@ pub(crate) struct PatchNode<Id> {
     /// Leaves with the node that gets them.
     pub(crate) settings: Option<Box<dyn AnySettings>>,
     /// Takes the settings above. It is called only if they are not those of the running node.
-    pub(crate) plan: PlanNode<Id>,
+    pub(crate) plan: PlanNode,
 }
 
 pub(crate) struct PatchWire<Id> {
@@ -47,36 +44,43 @@ pub(crate) struct PatchWire<Id> {
 /// with equal settings is not taken for this one.
 type NodeSettings<S, C, F> = (S, PhantomData<fn() -> (C, F)>);
 
-type PlanNode<Id> = Box<
+type PlanNode = Box<
     dyn Fn(
             &dyn AnySettings,
             Option<RunningNode<'_>>,
-            &NodeContext<Id>,
-        ) -> Result<PlannedNode, ClipError>
+            &NodeContext,
+        ) -> Result<PlannedNode, PlanError>
         + Send,
 >;
 
+/// Why a node cannot be made or changed.
+pub(crate) enum PlanError {
+    Clip(ClipError),
+    Feedback(DelayTooLong),
+}
+
+impl From<ClipError> for PlanError {
+    fn from(error: ClipError) -> Self {
+        Self::Clip(error)
+    }
+}
+
 /// What a session gives the nodes that it makes itself.
-pub(crate) struct NodeContext<Id> {
+pub(crate) struct NodeContext {
     pub(crate) config: RenderConfig,
     pub(crate) transport: Arc<SessionTransport>,
-    pub(crate) stream_queue: Arc<StreamQueue>,
-    /// The number of the next clip that keeps its pitch. Clips with different numbers do their work
-    /// in different blocks, where blocks are short.
-    pub(crate) next_stretched_clip: AtomicU32,
-    pub(crate) event_sender: Arc<EventSender<Event<Id>>>,
 }
 
 /// The node that runs under the id of a node in a patch.
 pub(crate) struct RunningNode<'a> {
     pub(crate) settings: &'a dyn AnySettings,
-    pub(crate) controls: &'a dyn AnyControls,
+    pub(crate) controls: &'a AnyControls,
 }
 
 impl<'a> RunningNode<'a> {
     /// Returns the settings and the controls, if they have these types.
     pub(crate) fn downcast<S: Any, C: Any>(self) -> Option<(&'a S, &'a C)> {
-        let (settings, controls): (&dyn Any, &dyn Any) = (self.settings, self.controls);
+        let (settings, controls): (&dyn Any, &dyn Any) = (self.settings, self.controls.value());
         settings.downcast_ref().zip(controls.downcast_ref())
     }
 }
@@ -92,7 +96,7 @@ pub(crate) type ChangeNode = Box<dyn FnOnce()>;
 
 /// A node that is built and not yet in the graph.
 pub(crate) struct BuiltNode {
-    pub(crate) controls: Arc<dyn AnyControls>,
+    pub(crate) controls: AnyControls,
     pub(crate) add: NodeToAdd,
     pub(crate) when_accepted: Option<Box<dyn FnOnce()>>,
 }
@@ -113,8 +117,21 @@ impl BuiltNode {
         N: Node<f32> + 'static,
         C: Controls + Any + Send + Sync,
     {
+        Self::with_controls(node, AnyControls::new(controls))
+    }
+
+    /// Like [`new`](Self::new), for controls that have no parameters.
+    pub(crate) fn without_params<N, C>(node: N, controls: C) -> Self
+    where
+        N: Node<f32> + 'static,
+        C: Any + Send + Sync,
+    {
+        Self::with_controls(node, AnyControls::without_params(controls))
+    }
+
+    fn with_controls<N: Node<f32> + 'static>(node: N, controls: AnyControls) -> Self {
         Self {
-            controls: Arc::new(controls),
+            controls,
             add: NodeToAdd {
                 input_part: add_to_graph(node),
                 output_part: None,
@@ -139,6 +156,7 @@ impl BuiltNode {
     }
 
     /// Calls `start` once the session has accepted the patch, outside its locks.
+    #[cfg(feature = "midi")]
     pub(crate) fn when_accepted(mut self, start: impl FnOnce() + 'static) -> Self {
         self.when_accepted = Some(Box::new(start));
         self
@@ -225,7 +243,7 @@ where
     let settings = (settings, PhantomData::<fn() -> (C, F)>);
     let plan = move |(settings, _): &NodeSettings<S, C, F>,
                      _: Option<RunningNode<'_>>,
-                     _: &NodeContext<Id>| {
+                     _: &NodeContext| {
         let (node, controls) = build(settings);
         Ok(PlannedNode::New(BuiltNode::new(node, controls)))
     };
@@ -467,13 +485,13 @@ impl<Id> Patch<Id> {
     pub(crate) fn with_node<S, F>(id: Id, settings: S, plan: F) -> Self
     where
         S: PartialEq + Send + 'static,
-        F: Fn(&S, Option<RunningNode<'_>>, &NodeContext<Id>) -> Result<PlannedNode, ClipError>
+        F: Fn(&S, Option<RunningNode<'_>>, &NodeContext) -> Result<PlannedNode, PlanError>
             + Send
             + 'static,
     {
         let plan = move |settings: &dyn AnySettings,
                          running: Option<RunningNode<'_>>,
-                         context: &NodeContext<Id>| {
+                         context: &NodeContext| {
             let settings: &dyn Any = settings;
             let settings = settings.downcast_ref();
             plan(

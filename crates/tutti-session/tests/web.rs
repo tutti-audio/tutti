@@ -16,8 +16,8 @@ use tutti_session::tutti_graph::{SampleRate, Samples};
 use tutti_session::tutti_nodes_stream::MemorySource;
 use tutti_session::tutti_timeline::tutti_units::Beat;
 use tutti_session::{
-    ChangeResult, ClipConfig, ClipControls, ClipState, Event, Key, LoadError, OutputState, Patch,
-    Session, StreamError, clip,
+    ChangeResult, ClipConfig, ClipControls, Event, Key, LoadError, OutputState, Patch, Session,
+    StreamError, clip,
 };
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 
@@ -75,7 +75,7 @@ async fn a_page_loads_sounds() {
     let short_task = load(1);
     assert!(!long_task.is_finished());
     let long_sound = long_task.await.unwrap();
-    let rate = long_sound.spec().sample_rate.get();
+    let rate = long_sound.sample_rate().get();
     assert_eq!(long_sound.frames(), Samples::new((10.0 * rate) as usize));
     assert!(short_task.await.is_ok());
 
@@ -95,7 +95,7 @@ async fn a_page_reads_streamed_sounds() {
         SampleRate::HZ_44100,
         &[0.0],
     )));
-    let rate = rate.await.unwrap().spec().sample_rate;
+    let rate = rate.await.unwrap().sample_rate();
     let open_count = AtomicUsize::new(0);
     let open = move || {
         if open_count.fetch_add(1, Ordering::Relaxed) > 0 {
@@ -115,6 +115,6 @@ async fn a_page_reads_streamed_sounds() {
             break;
         }
     }
-    let state = session.controls(CLIP).unwrap().now().state();
-    assert!(matches!(state, ClipState::Failed(_)));
+    let fault = session.controls(CLIP).unwrap().now().fault();
+    assert!(fault.is_some());
 }
