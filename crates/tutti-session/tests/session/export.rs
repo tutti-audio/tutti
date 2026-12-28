@@ -1,6 +1,7 @@
 //! Writing a song to a file.
 
 use std::io::{self, Cursor, Seek, SeekFrom, Write};
+use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -9,7 +10,7 @@ use std::time::Duration;
 use tutti_nodes_gain::{Gain, GainControls};
 use tutti_session::tutti_buffers::{AudioBuf, ChannelMap};
 use tutti_session::tutti_export::{self, ExportOptions, WavOptions, WavSampleFormat};
-use tutti_session::tutti_graph::{SampleRate, Samples, Seconds};
+use tutti_session::tutti_graph::{Frame, SampleRate, Samples, Seconds};
 use tutti_session::tutti_nodes_stream::{ClipSource, MemorySource, WavSource};
 use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_session::tutti_timeline::{At, LoopRegion, SecondsPerBeat, Segment, StopMode, TimeMap};
@@ -288,6 +289,15 @@ fn export_disturbed(
     nth: usize,
     disturb: impl Fn(&TransportControls) + Send + 'static,
 ) -> Result<(), ExportError<u32>> {
+    export_disturbed_beats(1.0..3.0, nth, disturb)
+}
+
+/// As [`export_disturbed`], for the beats `range`.
+fn export_disturbed_beats(
+    range: Range<f64>,
+    nth: usize,
+    disturb: impl Fn(&TransportControls) + Send + 'static,
+) -> Result<(), ExportError<u32>> {
     let (session, offline) = offline(numbered_song());
     let mut write_count = 0;
     let file = TestFile(Cursor::new(Vec::new()), move || {
@@ -297,7 +307,8 @@ fn export_disturbed(
         }
         Ok(())
     });
-    offline.export(beats(1.0, 3.0), file).wait().map(|_| ())
+    let config = beats(range.start, range.end);
+    offline.export(config, file).wait().map(|_| ())
 }
 
 #[test]
@@ -358,6 +369,22 @@ fn a_song_that_plays_on_in_the_tail_is_no_whole_file() {
     let tail = ExportTail::Length(Seconds::new(1.0));
     let result = offline.export(beats(0.0, 1.0).tail(tail), file).wait();
     assert!(matches!(result, Err(ExportError::Interrupted)));
+}
+
+/// A play that waits for a frame just behind the last beat takes effect after the stop of the
+/// export, in the same block. Without a tail no later block would show that the song went on.
+#[test]
+fn a_song_that_plays_on_right_after_the_last_beat_is_no_whole_file() {
+    // Where the song is when it plays depends on how long the clips take, so each block in turn.
+    let is_interrupted = (0..200).any(|block| {
+        let frame = Frame::new(block * 64 + 2 * BEAT as u64 + 1);
+        // The stop of the export is given by then, so it does not take the play back.
+        let result = export_disturbed_beats(0.0..2.0, 40, move |transport| {
+            transport.play(At::Frame(frame)).unwrap();
+        });
+        matches!(result, Err(ExportError::Interrupted))
+    });
+    assert!(is_interrupted);
 }
 
 /// With latency, the commands of the export take effect later, and the song plays until then.

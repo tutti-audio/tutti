@@ -559,42 +559,51 @@ fn a_loss_is_distinguished_from_a_change_of_latency() {
 /// The session connects the recording at the next poll, when the song has moved on already.
 #[test]
 fn an_open_recording_starts_after_a_jump_that_came_too_soon() {
-    let device = TestDevice::new("speakers");
-    let plugged_in = device.clone();
-    let builder = Session::builder().speakers(ChannelMap::MONO);
-    let builder = builder.output_devices(move || [plugged_in.clone()]);
-    let (session, mut driver) = builder.build::<TestId>().unwrap();
-    let source = session.transport().source();
-    session
-        .patch((beats(source), wire(BEATS, Speakers)))
-        .unwrap();
-    let mut now = Instant::now();
-    let mut play = |polls| {
-        for _ in 0..polls {
-            driver.poll(now).unwrap();
-            now += Duration::from_millis(1);
-        }
-        device.render(512).unwrap();
-    };
-    play(3);
-    play(3);
-    let mut recording = session.record(BEATS, ..).unwrap();
-    session.transport().play(At::NextBlock).unwrap();
-    play(0);
-    session.transport().seek(beat(5.0), At::NextBlock).unwrap();
-    for _ in 0..3 {
-        play(0);
-    }
-    for _ in 0..8 {
+    // An app that reads between two polls learns first that there is nothing before the jump.
+    for reads_at_once in [false, true] {
+        let device = TestDevice::new("speakers");
+        let plugged_in = device.clone();
+        let builder = Session::builder().speakers(ChannelMap::MONO);
+        let builder = builder.output_devices(move || [plugged_in.clone()]);
+        let (session, mut driver) = builder.build::<TestId>().unwrap();
+        let source = session.transport().source();
+        session
+            .patch((beats(source), wire(BEATS, Speakers)))
+            .unwrap();
+        let mut now = Instant::now();
+        let mut play = |polls| {
+            for _ in 0..polls {
+                driver.poll(now).unwrap();
+                now += Duration::from_millis(1);
+            }
+            device.render(512).unwrap();
+        };
         play(3);
+        play(3);
+        let mut recording = session.record(BEATS, ..).unwrap();
+        session.transport().play(At::NextBlock).unwrap();
+        play(0);
+        session.transport().seek(beat(5.0), At::NextBlock).unwrap();
+        for _ in 0..3 {
+            play(0);
+        }
+        // The driver learns of the jump, and the sound of the recording begins behind it.
+        play(1);
+        let mut samples = Vec::new();
+        if reads_at_once {
+            samples.append(&mut read_all(&mut recording));
+        }
+        for _ in 0..8 {
+            play(3);
+        }
+        play(3);
+        samples.append(&mut read_all(&mut recording));
+        assert!(!recording.is_finished());
+        assert!(samples.len() > 512, "{}", samples.len());
+        assert!(samples[0] > 5.0);
+        assert_beats(&samples, f64::from(samples[0]));
+        assert_eq!(recording.losses().lost, 0);
     }
-    play(3);
-    let samples = read_all(&mut recording);
-    assert!(!recording.is_finished());
-    assert!(samples.len() > 512, "{}", samples.len());
-    assert!(samples[0] > 5.0);
-    assert_beats(&samples, f64::from(samples[0]));
-    assert_eq!(recording.losses().lost, 0);
 }
 
 /// The nodes go on 1,000 frames ahead of what they had rendered.
