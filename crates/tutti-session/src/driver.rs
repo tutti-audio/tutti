@@ -33,8 +33,8 @@ const MIDI_SEND_INTERVAL: Duration = Duration::from_millis(10);
 /// How long a change waits for the user to click on a web page.
 const WAITING_CHANGE_LIMIT: Duration = Duration::from_millis(500);
 
-/// Keeps a session running: it opens the sound card, sends the changes to the audio thread and
-/// goes on with another device when one is lost.
+/// Keeps a session running: it opens the sound card, goes on with another device when one is
+/// lost, tells the app what was heard and frees what is no longer used.
 ///
 /// Most apps do not need it: [`SessionBuilder::start`](crate::SessionBuilder::start) runs it on a
 /// thread of its own. Take it from [`SessionBuilder::build`](crate::SessionBuilder::build) to
@@ -205,9 +205,6 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
                     change.has_waited(since, now, WAITING_CHANGE_LIMIT)
                 });
             }
-            // A device that was opened now starts at the next poll, and so has the change from its
-            // first frame on.
-            self.session_state.send_change();
         } else if matches!(state, ConnectionState::Lost(_)) {
             self.session_state.complete_as_not_heard(|_| true);
             // After that, or what nobody heard would be reported as applied. Commands go on to

@@ -9,19 +9,25 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::support::{
-    Add, AllPorts, Level, Salted, TestId, add, add_node, level, level_node, render_value, session,
+    Add, AllPorts, Level, SPEAKERS, Salted, TestId, add, add_node, level, level_node, render_value,
+    session,
 };
+use std::sync::mpsc;
+use std::time::Duration;
 use tutti_param::{Controls, Param};
 use tutti_rt_lock::Mutex;
 use tutti_session::NoControls;
+use tutti_session::tutti_audio_device::TestDevice;
 use tutti_session::tutti_buffers::ChannelMap;
 use tutti_session::tutti_graph::{
     AudioOutput, Declaration, ErrorReporter, Io, Node, NodeKey, PrepareContext, PrepareError,
     Processor, Samples,
 };
+use tutti_session::tutti_timeline::{At, StopMode};
+use tutti_session::web_time::Instant;
 use tutti_session::{
-    IntoPatch, Key, Patch, PatchError, Session, Speakers, Uncompared, UnknownNode, WorkError, node,
-    wire,
+    IntoPatch, Key, Patch, PatchError, Session, Speakers, TransportControls, Uncompared,
+    UnknownNode, WorkError, node, wire,
 };
 use tutti_units::Gain;
 
@@ -533,4 +539,163 @@ pub(crate) fn reports_node<Id: tutti_session::NodeId>(
     node(key, Uncompared(flag.clone()), |flag| {
         (Reports(flag.0.clone()), NoControls)
     })
+}
+
+/// A node whose processor reads and moves the transport when it is dropped, as an app's may.
+struct UsesTransport(TransportControls);
+
+struct UsesTransportProcessor {
+    transport: TransportControls,
+    out: AudioOutput,
+}
+
+impl Drop for UsesTransportProcessor {
+    fn drop(&mut self) {
+        let _ = (self.transport.position(), self.transport.tempo());
+        let _ = self.transport.play(At::NextBlock);
+        let _ = self.transport.stop(StopMode::Pause, At::NextBlock);
+    }
+}
+
+impl Node<TestSample> for UsesTransport {
+    fn prepare(
+        &mut self,
+        _: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<TestSample>>), PrepareError> {
+        let mut declaration = Declaration::new();
+        let out = declaration.audio_output(SPEAKERS);
+        let transport = self.0.clone();
+        Ok((
+            declaration,
+            Box::new(UsesTransportProcessor { transport, out }),
+        ))
+    }
+}
+
+impl Processor<TestSample> for UsesTransportProcessor {
+    fn process(&mut self, io: &mut Io<'_, '_, TestSample>) {
+        io.audio_output(self.out).plane_mut(0).fill(0.0);
+    }
+}
+
+fn uses_transport(transport: TransportControls) -> Patch<TestId, TestSample> {
+    const KEY: Key<NoControls, TestId> = Key::new(TestId::Other(8));
+    node(KEY, Uncompared(transport), |transport| {
+        (UsesTransport(transport.0.clone()), NoControls)
+    })
+}
+
+/// Runs `test` on a thread, and fails if it does not end: a lock that is taken twice waits for
+/// ever.
+#[track_caller]
+fn assert_ends(test: impl FnOnce() + Send + 'static) {
+    let (ended, end) = mpsc::channel();
+    std::thread::spawn(move || {
+        test();
+        let _ = ended.send(());
+    });
+    end.recv_timeout(Duration::from_secs(60))
+        .expect("the test ends, and does not panic");
+}
+
+/// The graph that had the processor was not taken: the patch that replaces it drops it.
+#[test]
+fn a_processor_that_uses_the_transport_in_its_drop_can_be_replaced() {
+    assert_ends(|| {
+        let (session, mut offline) = session();
+        offline.render(Samples::new(64), |_| {});
+        session.patch(uses_transport(session.transport())).unwrap();
+        session.patch(Patch::new()).unwrap();
+    });
+}
+
+/// The renderer gives the graph that had the processor back, and the next patch drops it, before
+/// the driver has had a turn.
+#[test]
+fn a_processor_that_uses_the_transport_in_its_drop_can_come_back_to_a_patch() {
+    assert_ends(|| {
+        let speakers = TestDevice::new("speakers").with_channels(ChannelMap::MONO);
+        let plugged = speakers.clone();
+        let builder = crate::support::session_builder().speakers(ChannelMap::MONO);
+        let builder = builder.output_devices(move || vec![plugged.clone()]);
+        let (session, mut driver) = builder.build::<TestId>().unwrap();
+        for _ in 0..5 {
+            driver.poll(Instant::now());
+            speakers.render(512);
+        }
+        session.patch(uses_transport(session.transport())).unwrap();
+        for _ in 0..3 {
+            speakers.render(512);
+            driver.poll(Instant::now());
+        }
+        session.patch(Patch::new()).unwrap();
+        for _ in 0..3 {
+            speakers.render(512);
+        }
+        session.patch(level_node(1, 0.0)).unwrap();
+        session.patch(Patch::new()).unwrap();
+    });
+}
+
+/// The renderer takes graphs while patches replace them, at moments that are left to chance: a
+/// graph that was taken while the next one was built is followed, not replaced.
+///
+/// It runs on a device, whose renderer waits for no lock of the session. The renders are a few
+/// hundred microseconds apart, about as long as a graph takes to build, so of the 300 patches many
+/// have their graph before them taken while they build.
+#[test]
+fn patches_while_the_renderer_runs_all_apply() {
+    assert_ends(|| {
+        let device = TestDevice::new("speakers").with_channels(ChannelMap::MONO);
+        let plugged_in = device.clone();
+        let builder = session_builder().speakers(ChannelMap::MONO);
+        let builder = builder.output_devices(move || [plugged_in.clone()]);
+        let (session, mut driver) = builder.build::<TestId>().unwrap();
+        let mut now = Instant::now();
+        let mut turn = move || {
+            driver.poll(now).unwrap();
+            now += Duration::from_millis(1);
+        };
+        for _ in 0..10 {
+            turn();
+            device.render(512);
+        }
+        // Silent, and there so that building the graph takes a while.
+        for id in 100..400 {
+            session.patch(level_node(id, 0.0)).unwrap();
+        }
+        let is_done = Arc::new(AtomicBool::new(false));
+        let done = Arc::clone(&is_done);
+        let speakers = device.clone();
+        let renders = std::thread::spawn(move || {
+            let mut pause = 0;
+            while !done.load(Ordering::SeqCst) {
+                speakers.render(64);
+                pause = (pause + 137) % 1_000;
+                std::thread::sleep(Duration::from_micros(pause));
+            }
+        });
+        let applied: Vec<_> = (0..300)
+            .map(|patch| {
+                let value = f64::from(patch % 7 + 1);
+                let tone = (
+                    level_node(patch % 7, value),
+                    wire(level(patch % 7), Speakers),
+                );
+                session.patch(tone).unwrap().applied
+            })
+            .collect();
+        is_done.store(true, Ordering::SeqCst);
+        renders.join().unwrap();
+        let mut heard = Vec::new();
+        for _ in 0..8 {
+            turn();
+            heard = device.render(64).expect("the speakers play");
+        }
+        turn();
+        assert_eq!(heard.last(), Some(&(f64::from(299 % 7 + 1) as f32)));
+        for applied in applied {
+            applied.wait().unwrap();
+        }
+    });
 }

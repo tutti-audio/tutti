@@ -20,7 +20,7 @@ use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_session::tutti_timeline::{At, LoopRegion, SecondsPerBeat, Segment, StopMode, TimeMap};
 use tutti_session::{
     ClipAudio, ClipConfig, ClipControls, ClipPitch, ClipSound, Event, Events, ExportConfig,
-    ExportError, ExportTail, FeedbackConfig, IntoPatch, Key, NoControls, Offline, Session,
+    ExportError, ExportTail, FeedbackConfig, IntoPatch, Key, NoControls, Offline, Patch, Session,
     Speakers, StreamCapacity, TransportControls, VocoderSettings, clip, feedback, node, wire,
 };
 use tutti_units::{Beat, BeatDuration, Bpm, Db};
@@ -157,6 +157,16 @@ fn the_latency_of_a_node_is_not_in_the_file() {
     let late = export_samples(offline_late, beats(1.0, 2.0));
     let (_session, offline_direct) = offline(numbered_song());
     assert_same(&late, &export_samples(offline_direct, beats(1.0, 2.0)));
+}
+
+#[test]
+fn a_patch_made_just_before_the_export_is_in_the_file_from_its_first_frame() {
+    let (session, mut offline_late) = offline(Patch::new());
+    offline_late.render(Samples::new(2_000), |_| {});
+    session.patch(late_song(777)).unwrap();
+    let late = export_samples(offline_late, beats(0.0, 1.0));
+    let (_session, offline_direct) = offline(numbered_song());
+    assert_same(&late, &export_samples(offline_direct, beats(0.0, 1.0)));
 }
 
 #[test]

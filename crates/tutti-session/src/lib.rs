@@ -150,8 +150,10 @@
 //!   by itself in Chrome. Other browsers may want a session that is started in the click.
 //! * A page cannot block, so [`Applied::wait`], [`Events::wait`] and [`Recording::wait`]
 //!   panic there. Use the futures and streams.
-//! * Browsers slow the timers of a page that is not seen, so a patch can take a second or more to
-//!   be heard then. What plays goes on.
+//! * Browsers slow the timers of a page that is not seen. A patch is heard all the same, as
+//!   [`Session::patch`] sends it itself, but what waits for a timer is late, by a second or more:
+//!   that an [`Applied`] finishes, the events, and the work of nodes, such as loading a sound. What
+//!   plays goes on.
 //! * An [`input`] finds no device.
 //!
 //! With the feature `midi`, MIDI devices work through the browser's Web MIDI:

@@ -53,8 +53,15 @@ use without_midi::{DeviceFollowing, SessionMidi};
 /// still between two calls that render, and its commands wait for the next one.
 ///
 /// [`At::NextBlock`] is the first frame that no node has rendered. Behind a node with latency,
-/// nodes render ahead of what is heard, so it is heard that much later. Patch first, and play then:
-/// if a later patch adds latency, the frames in between are never rendered, and the start is lost.
+/// nodes render ahead of what is heard, so it is heard that much later.
+///
+/// A command that follows a [patch](crate::Session::patch) or a [`record`](crate::Session::record),
+/// or that follows the session taking a finished recording out of the graph, takes effect only once
+/// the new graph is sure to run, up to three blocks of
+/// [`max_block`](crate::SessionBuilder::max_block) later than otherwise: about 32 ms with 512
+/// frames at 48 kHz, the default. So there is nothing to wait for between a patch and a play, and
+/// the sound starts with its first frame. Patch first, and play then: if a later patch adds
+/// latency, the frames in between are never rendered, and the start is lost.
 ///
 /// # Errors
 ///
@@ -240,13 +247,14 @@ impl TransportControls {
         self.0.command(Command::Meter { map, at })
     }
 
-    /// Returns the tempo of the whole song, as it is at the next block that is rendered.
+    /// Returns the tempo of the whole song, with what was given for [`At::NextBlock`].
     ///
     /// Use it to give another session the same song, or to show the tempo at every beat. The tempo
     /// of the beat that is heard is in [`position`](Self::position).
     ///
-    /// A change for [`At::NextBlock`] is in it at once, also while nothing renders, such as on a
-    /// computer without a sound card. One that waits for a later frame, beat or bar is not.
+    /// A change for [`At::NextBlock`] is in it at once: also while it waits for the graph of a
+    /// patch, and while nothing renders, such as on a computer without a sound card. One that waits
+    /// for a later frame, beat or bar is not.
     ///
     /// While the transport follows a device, it is the tempo that the device sets. The app's own
     /// is in `FollowedDevice::app_transport`: that is what an app saves.
@@ -271,8 +279,7 @@ impl TransportControls {
         self.0.read_next(|transport| transport.tempo_map().clone())
     }
 
-    /// Returns the time signatures of the whole song, as they are at the next block that is
-    /// rendered.
+    /// Returns the time signatures of the whole song, with what was given for [`At::NextBlock`].
     ///
     /// It is used like [`tempo`](Self::tempo), which has an example.
     #[must_use]
@@ -280,7 +287,7 @@ impl TransportControls {
         self.0.read_next(|transport| transport.meter_map().clone())
     }
 
-    /// Returns the loop, if one is set at the next block that is rendered.
+    /// Returns the loop of the song, with what was given for [`At::NextBlock`].
     ///
     /// As with [`tempo`](Self::tempo), a change that waits for later is not in it, and while the
     /// transport follows a device the app's own loop is in `FollowedDevice::app_transport`.
@@ -293,9 +300,11 @@ impl TransportControls {
     /// plays.
     ///
     /// Sound takes some time from the program to the ear. While a device plays that tells its
-    /// delay, a command shows here only once it is heard. When a device is lost, the song stands at
-    /// the place where the next one goes on, and commands show at once. It is cheap enough to read
-    /// for every frame of a user interface.
+    /// delay, a command shows here only once it is heard. While no device plays, before the first
+    /// and after one is lost, the song stands at the place where the next one goes on, and commands
+    /// show at once. What shows then stays until the next device has played up to it. It is cheap
+    /// enough to read for every frame of a user
+    /// interface.
     ///
     /// # Examples
     ///
@@ -318,7 +327,7 @@ impl TransportControls {
     pub fn position(&self) -> Position {
         let mut state = self.0.state.lock();
         state.update_from_clock();
-        state.heard_position()
+        state.shown_position()
     }
 
     /// Returns what a node takes that follows the transport, such as a metronome or a clip.
@@ -354,6 +363,14 @@ impl Drop for SentNotesGuard {
     }
 }
 
+/// A command whose effect is shown before it is heard.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ShownCommand {
+    Waiting(CommandId),
+    /// It took effect on this frame.
+    Applied(Frame),
+}
+
 struct TransportState {
     transport: TransportPublisher,
     /// The first frame that is not rendered yet.
@@ -362,6 +379,8 @@ struct TransportState {
     heard: Frame,
     /// The first frame at which a command that is given now can take effect.
     earliest_frame: Frame,
+    /// The last command for the next block that was given while no device played.
+    command_without_device: Option<ShownCommand>,
     waiting_commands: BTreeMap<CommandId, PendingChange>,
     /// The changes that took effect, each until the sound before its frame is heard. That sound has
     /// the change at its end.
@@ -402,6 +421,12 @@ impl TransportState {
         let mut finished = Vec::new();
         let ended: Vec<_> = self.transport.finished().to_vec();
         for command in ended {
+            if self.command_without_device == Some(ShownCommand::Waiting(command.id)) {
+                self.command_without_device = match command.result {
+                    CommandResult::Applied { frame } => Some(ShownCommand::Applied(frame)),
+                    CommandResult::Cancelled => None,
+                };
+            }
             let Some(change) = self.waiting_commands.remove(&command.id) else {
                 continue;
             };
@@ -436,10 +461,35 @@ impl TransportState {
         self.earliest_frame + self.transport.latency()
     }
 
-    fn heard_position(&self) -> Position {
-        let heard = self.transport.position_at(self.heard);
+    /// Returns the frame on which the command `id`, which waits, takes effect as things are. A
+    /// patch may move it, so it is asked for every time.
+    fn frame_of_waiting(&self, id: CommandId) -> Option<Frame> {
+        // No command for the next block is later than one given now would be.
+        let last = self.transport.earliest_command_frame(self.earliest_frame);
+        let mut ahead = self.transport.machine().clone();
+        ahead.advance(last);
+        ahead.finished().iter().find_map(|finished| {
+            let CommandResult::Applied { frame } = finished.result else {
+                return None;
+            };
+            (finished.id == id).then_some(frame)
+        })
+    }
+
+    /// Returns the position that is heard, but not one before the last command for the next block
+    /// that was given without a device. So what was given then shows at once, and still does when
+    /// a device comes and until what is heard has caught up.
+    fn shown_position(&self) -> Position {
+        let given = self
+            .command_without_device
+            .and_then(|command| match command {
+                ShownCommand::Waiting(id) => self.frame_of_waiting(id),
+                ShownCommand::Applied(frame) => Some(frame),
+            });
+        let frame = given.map_or(self.heard, |given| self.heard.max(given));
+        let position = self.transport.position_at(frame);
         // It is older than the past that is kept only if nothing has been rendered for long.
-        heard.unwrap_or_else(|| self.transport.transport().position_at(self.heard))
+        position.unwrap_or_else(|| self.transport.transport().position_at(frame))
     }
 }
 
@@ -461,6 +511,7 @@ impl SessionTransport {
                 rendered: Frame::ZERO,
                 heard: Frame::ZERO,
                 earliest_frame: Frame::ZERO,
+                command_without_device: None,
                 waiting_commands: BTreeMap::new(),
                 reached_changes: Vec::new(),
                 output_clock: None,
@@ -523,7 +574,7 @@ impl SessionTransport {
     fn read_next<R>(&self, read: impl FnOnce(&Transport) -> R) -> R {
         let mut state = self.state.lock();
         state.update_from_clock();
-        let from = state.earliest_frame + state.transport.latency();
+        let from = state.transport.earliest_command_frame(state.earliest_frame);
         read(state.transport.transport().at(from))
     }
 
@@ -552,7 +603,12 @@ impl SessionTransport {
             return Ok(applied);
         }
         state.update_from_clock();
+        let is_next_block = matches!(command.at(), At::NextBlock);
         let id = state.queue(command)?;
+        let clock = state.output_clock.as_ref();
+        if is_next_block && clock.is_some_and(|clock| clock.status().is_none()) {
+            state.command_without_device = id.map(ShownCommand::Waiting);
+        }
         let left = match id {
             Some(id) => {
                 state.waiting_commands.insert(id, change);
@@ -600,13 +656,14 @@ impl SessionTransport {
         let TransportState {
             transport,
             output_clock,
-            rendered,
+            earliest_frame,
             ..
         } = &mut *state;
         let reachable = || {
             let clock = output_clock.as_ref();
-            // Without a device, the graph is sent before the block at `rendered` is made.
-            clock.map_or(*rendered, |clock| clock.earliest_frame(Samples::ZERO))
+            // Without a device, the graph is sent for the first frame that a command reaches:
+            // a patch from a block's function is sent behind that block.
+            clock.map_or(*earliest_frame, |clock| clock.earliest_frame(Samples::ZERO))
         };
         transport.change_latency(latency, reachable, commit)
     }
@@ -623,8 +680,9 @@ impl SessionTransport {
         }
         state.update_from_clock();
         let (rendered, earliest_frame) = (state.rendered, state.earliest_frame);
-        // A command is due behind the latency of the graph, which nothing reaches by itself.
-        let due = rendered.max(earliest_frame + state.transport.latency());
+        // A command is due behind the latency of the graph, and after a patch behind the blocks
+        // that its graph may take, which nothing reaches by itself.
+        let due = rendered.max(state.transport.earliest_command_frame(earliest_frame));
         drop(state);
         self.advance(due + Samples::new(1), earliest_frame);
     }

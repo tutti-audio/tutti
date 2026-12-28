@@ -97,6 +97,17 @@ fn a_midi_clip_plays_its_notes_on_their_beats() {
     assert_down(&heard, BEAT..2 * BEAT);
 }
 
+/// Once the session has rendered, the play waits up to three blocks for the new graph.
+#[test]
+fn a_play_right_after_a_patch_plays_a_midi_clip_from_its_first_note() {
+    let (session, mut offline) = session();
+    notes_down(&mut offline, 2_000);
+    session.patch(song(one_note(1.0), at(0.0))).unwrap();
+    session.transport().play(At::NextBlock).unwrap();
+    let heard = notes_down(&mut offline, 2 * BEAT);
+    assert_down(&heard, 3 * 512..3 * 512 + BEAT);
+}
+
 #[test]
 fn the_tempo_of_the_transport_places_the_notes() {
     let (session, mut offline) = session();
