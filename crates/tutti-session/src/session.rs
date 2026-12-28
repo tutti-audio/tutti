@@ -705,7 +705,10 @@ impl<Id> SessionState<Id> {
     }
 
     /// Returns the controls of each clip of the song, with its id.
-    #[cfg(feature = "export")]
+    #[cfg_attr(
+        not(feature = "export"),
+        expect(dead_code, reason = "only the export asks")
+    )]
     pub(crate) fn clips(&self) -> Vec<(Id, ClipControls)>
     where
         Id: NodeId,
