@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use tutti_audio_device::web_time::Instant;
 use tutti_audio_device::{
-    ConnectionConfig, ConnectionState, DeviceId, InputClock, InputConnection, InputDevice,
-    ListedDevice,
+    ConnectionConfig, ConnectionEvent, ConnectionState, DeviceId, InputClock, InputConnection,
+    InputDevice, ListedDevice,
 };
 #[cfg(not(feature = "cpal"))]
 use tutti_audio_device::{DeviceError, InputCallback, Reporter, Stream, StreamConfig};
@@ -118,6 +118,7 @@ fn plan_node(
         state: None,
         devices: Vec::new(),
         must_reopen: false,
+        dropped_frames: 0,
         writer: None,
         readings: None,
         clock: None,
@@ -146,6 +147,8 @@ struct InputParts {
     devices: Vec<ListedDevice>,
     /// Whether the app asked to open the device again.
     must_reopen: bool,
+    /// The frames that the devices brought and the node had no room for.
+    dropped_frames: u64,
     /// Where the device puts its sound, until the driver takes it.
     writer: Option<InletWriter<f32>>,
     readings: Option<FollowReadings>,
@@ -189,14 +192,18 @@ impl InputControls {
         parts.must_reopen = parts.state.is_some();
     }
 
-    /// Returns how many frames of the node were silent because the device had not brought them.
+    /// Returns how many frames were lost: those of the node that were silent because the device
+    /// had not brought them, counted from the first sound of the node on, and those that the
+    /// device brought and the node had no room for, such as while the session has no sound card.
     ///
-    /// It counts from the first sound of the node on, and only grows.
+    /// It only grows.
     #[must_use]
     pub fn losses(&self) -> Losses {
-        let readings = self.0.lock().readings.clone();
-        let lost = readings.map_or(Samples::ZERO, |readings| readings.losses());
-        Losses::lost(lost.get() as u64)
+        let parts = self.0.lock();
+        let (readings, dropped_frames) = (parts.readings.clone(), parts.dropped_frames);
+        drop(parts);
+        let silent = readings.map_or(Samples::ZERO, |readings| readings.losses());
+        Losses::lost((silent.get() as u64).saturating_add(dropped_frames))
     }
 
     pub(crate) fn clock(&self) -> Option<InputClock> {
@@ -334,6 +341,10 @@ struct OpenInput {
     connection: InputConnection<f32>,
     /// What the connection was last told.
     config: ConnectionConfig,
+    /// What the devices before the open one had no room for. A device counts from zero.
+    dropped_before: u64,
+    /// The same of the open one, as it was last read.
+    dropped: u64,
     has_ended: bool,
 }
 
@@ -384,6 +395,8 @@ impl<Id: NodeId> InputConnections<Id> {
                 controls,
                 connection,
                 config,
+                dropped_before: 0,
+                dropped: 0,
                 has_ended: false,
             };
             self.connections.insert(id, open);
@@ -426,12 +439,23 @@ impl OpenInput {
         }
         drop(parts);
         while let Some(event) = self.connection.next_event() {
+            if matches!(event, ConnectionEvent::Opened(_)) {
+                self.dropped_before = self.dropped_before.saturating_add(self.dropped);
+                self.dropped = 0;
+            }
             self.controls.0.lock().state = Some(self.connection.state());
             let id = id.clone();
             event_sender.send(&Event::Input { id, event });
         }
-        // Some states come without an event.
-        self.controls.0.lock().state = Some(self.connection.state());
+        // Some states come without an event, and the counts have none.
+        let status = self.connection.clock().status();
+        if let Some(status) = status {
+            self.dropped = status.dropped_frames;
+        }
+        let mut parts = self.controls.0.lock();
+        parts.state = Some(self.connection.state());
+        parts.dropped_frames = self.dropped_before.saturating_add(self.dropped);
+        drop(parts);
         next_poll
     }
 }

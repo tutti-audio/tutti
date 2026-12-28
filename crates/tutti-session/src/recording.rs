@@ -126,8 +126,8 @@ impl Recording {
     /// Returns how many frames of the blocks so far are silence because the sound was lost.
     ///
     /// For an input these are also the frames that the device did not bring while it was recorded,
-    /// give or take a few blocks at the start and the end. They are counted before their block is
-    /// read.
+    /// or brought and the node had no room for, give or take a few blocks at the start and the
+    /// end. They are counted before their block is read.
     #[must_use]
     pub fn losses(&self) -> Losses {
         let state = self.active.0.lock();

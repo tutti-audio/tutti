@@ -430,6 +430,38 @@ fn what_the_device_does_not_bring_counts_as_lost() {
     assert!((4_800 - 2_048..=4_800 + 2_048).contains(&lost), "{lost}");
 }
 
+/// The graph takes nothing for a while, so what the microphone brings has no room.
+#[test]
+fn what_the_node_has_no_room_for_counts_as_lost() {
+    let microphone = microphone("microphone");
+    let mut room = Room::new(&[&microphone]);
+    room.patch(ConnectionConfig::new());
+    room.run(50);
+    let controls = room.session.controls(MICROPHONE).unwrap().now().clone();
+    let recording = room.session.record(MICROPHONE, Beat::ZERO..).unwrap();
+    room.session.transport().play(At::NextBlock).unwrap();
+    room.run(20);
+    assert_eq!(controls.losses().lost, 0);
+    let stall = |room: &mut Room| {
+        for _ in 0..100 {
+            microphone.record(&[0.5; BUFFER]);
+        }
+        room.poll();
+    };
+    stall(&mut room);
+    let first = controls.losses().lost;
+    // All but what the node keeps.
+    assert!((48_000 - 8_192..=48_000).contains(&first), "{first}");
+    room.run(20);
+    assert!(recording.losses().lost >= first);
+    // Another device counts from zero.
+    controls.reopen();
+    room.run(20);
+    stall(&mut room);
+    let second = controls.losses().lost;
+    assert!(second >= first + 40_000, "{first} {second}");
+}
+
 /// There is no microphone. The recording is silent, as long as asked, and says that it is not moved.
 #[test]
 fn a_recording_without_a_device_is_silent() {
