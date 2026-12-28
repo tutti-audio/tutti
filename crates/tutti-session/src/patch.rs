@@ -22,9 +22,10 @@ use crate::values::Values;
 /// [`Session::patch`](crate::Session::patch) compares it with what sounds now, and changes only the
 /// difference.
 ///
-/// `F` is the type of the samples of the session that the patch is for. It is seldom written: the
-/// session that gets the patch says which it is, also in a function that returns a `Patch`, where it
-/// is [`f32`] unless the signature names another.
+/// `F` is the type of the samples of the session that the patch is for. Where no type is written, the
+/// session that the patch is handed to says which it is. A written type without it, such as
+/// `Patch<Part>` in the signature of a function, means [`f32`]: an `f64` app writes
+/// `Patch<Part, f64>`.
 #[must_use = "a patch does nothing until a session gets it"]
 pub struct Patch<Id = u32, F: SessionSample = f32> {
     pub(crate) nodes: Vec<PatchNode<Id, F>>,
@@ -534,6 +535,14 @@ impl<Id: fmt::Debug, F: SessionSample> fmt::Debug for Patch<Id, F> {
 
 /// What can be made into a [`Patch`]: a patch, [`Values`], and a tuple, an array, a `Vec` or an
 /// `Option` of them. A tuple has up to eight, and can hold other tuples.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a patch for this session",
+    label = "not a patch for this session",
+    note = "a patch is a `Patch`, `Values`, or a tuple of up to eight, an array, a `Vec` or an \
+            `Option` of them",
+    note = "in an `f64` session, a `Patch<Id>`, which is of `f32`, does not fit, nor a node that \
+            takes `f32` alone: see `SessionBuilder::sample_type`"
+)]
 pub trait IntoPatch<Id, F: SessionSample = f32> {
     /// Returns the patch.
     fn into_patch(self) -> Patch<Id, F>;
