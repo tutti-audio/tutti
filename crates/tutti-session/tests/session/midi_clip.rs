@@ -44,13 +44,13 @@ fn one_note(beats: f64) -> ClipTimeline {
 }
 
 fn at(beat: f64) -> MidiClipConfig {
-    MidiClipConfig::new(one_note(1.0), Beat::new(beat))
+    MidiClipConfig::new(Beat::new(beat))
 }
 
 /// The clip into the node that puts out the number of notes that are down.
-fn song(config: MidiClipConfig) -> impl IntoPatch<TestId, TestSample> {
+fn song(notes: ClipTimeline, config: MidiClipConfig) -> impl IntoPatch<TestId, TestSample> {
     (
-        midi_clip(CLIP, config),
+        midi_clip(CLIP, notes, config),
         counter(COUNTER),
         wire(CLIP, COUNTER),
         wire(COUNTER, Speakers),
@@ -59,9 +59,9 @@ fn song(config: MidiClipConfig) -> impl IntoPatch<TestId, TestSample> {
 
 type Parts = (Session<TestId, TestSample>, Offline<TestId, TestSample>);
 
-fn playing(config: MidiClipConfig) -> Parts {
+fn playing(notes: ClipTimeline, config: MidiClipConfig) -> Parts {
     let (session, offline) = session();
-    session.patch(song(config)).unwrap();
+    session.patch(song(notes, config)).unwrap();
     session.transport().play(At::NextBlock).unwrap();
     (session, offline)
 }
@@ -86,7 +86,7 @@ fn assert_down(heard: &[f32], down: std::ops::Range<usize>) {
 
 #[test]
 fn a_midi_clip_plays_its_notes_on_their_beats() {
-    let (_session, mut offline) = playing(at(1.0));
+    let (_session, mut offline) = playing(one_note(1.0), at(1.0));
     let heard = notes_down(&mut offline, 3 * BEAT);
     assert_down(&heard, BEAT..2 * BEAT);
 }
@@ -96,7 +96,7 @@ fn the_tempo_of_the_transport_places_the_notes() {
     let (session, mut offline) = session();
     let slow = TempoMap::constant(Bpm::new(60.0).unwrap());
     session.transport().set_tempo(slow, At::NextBlock).unwrap();
-    session.patch(song(at(1.0))).unwrap();
+    session.patch(song(one_note(1.0), at(1.0))).unwrap();
     session.transport().play(At::NextBlock).unwrap();
     let heard = notes_down(&mut offline, 5 * BEAT);
     assert_down(&heard, 2 * BEAT..4 * BEAT);
@@ -104,7 +104,7 @@ fn the_tempo_of_the_transport_places_the_notes() {
 
 #[test]
 fn a_stop_ends_the_note_that_is_down() {
-    let (session, mut offline) = playing(at(0.0));
+    let (session, mut offline) = playing(one_note(1.0), at(0.0));
     assert_down(&notes_down(&mut offline, 1_000), 0..1_000);
     session
         .transport()
@@ -115,7 +115,7 @@ fn a_stop_ends_the_note_that_is_down() {
 
 #[test]
 fn a_seek_into_a_note_ends_it_and_does_not_start_it_again() {
-    let (session, mut offline) = playing(MidiClipConfig::new(one_note(2.0), Beat::ZERO));
+    let (session, mut offline) = playing(one_note(2.0), at(0.0));
     assert_down(&notes_down(&mut offline, 1_000), 0..1_000);
     let transport = session.transport();
     transport.seek(Beat::new(0.5), At::NextBlock).unwrap();
@@ -127,9 +127,7 @@ fn a_loop_ends_the_note_that_is_down_where_it_wraps() {
     let (session, mut offline) = session();
     let region = LoopRegion::new(Beat::new(1.0), Beat::new(1.5));
     session.transport().set_loop(region, At::NextBlock).unwrap();
-    session
-        .patch(song(MidiClipConfig::new(one_note(2.0), Beat::ZERO)))
-        .unwrap();
+    session.patch(song(one_note(2.0), at(0.0))).unwrap();
     session.transport().play(At::NextBlock).unwrap();
     // Beat 1 is in the middle of the note, which the loop does not start again.
     let heard = notes_down(&mut offline, 3 * BEAT);
@@ -138,32 +136,29 @@ fn a_loop_ends_the_note_that_is_down_where_it_wraps() {
 
 #[test]
 fn a_change_of_the_notes_or_of_their_place_ends_the_note_that_is_down() {
-    let first = MidiClipConfig::new(one_note(2.0), Beat::ZERO);
     // Moved one beat on, so that its note is still to come.
-    let moved = MidiClipConfig::new(one_note(2.0), Beat::new(1.0));
-    let (session, mut offline) = playing(first.clone());
+    let (session, mut offline) = playing(one_note(2.0), at(0.0));
     assert_down(&notes_down(&mut offline, 1_000), 0..1_000);
-    session.patch(song(moved)).unwrap();
+    session.patch(song(one_note(2.0), at(1.0))).unwrap();
     let heard = notes_down(&mut offline, 4 * BEAT);
     assert_down(&heard, BEAT - 1_000..3 * BEAT - 1_000);
 
     // One note more, and the one that is down as it was: it stays silent.
     let more = content(&[(60, 0.0, 2.0), (62, 3.0, 4.0)]);
-    let (session, mut offline) = playing(first);
+    let (session, mut offline) = playing(one_note(2.0), at(0.0));
     assert_down(&notes_down(&mut offline, 1_000), 0..1_000);
-    let longer = MidiClipConfig::new(more, Beat::ZERO);
-    session.patch(song(longer)).unwrap();
+    session.patch(song(more, at(0.0))).unwrap();
     let heard = notes_down(&mut offline, 5 * BEAT);
     assert_down(&heard, 3 * BEAT - 1_000..4 * BEAT - 1_000);
 }
 
 #[test]
 fn a_patch_changes_the_running_clip_and_keeps_what_its_controls_set() {
-    let (session, mut offline) = playing(at(1.0));
+    let (session, mut offline) = playing(one_note(1.0), at(1.0));
     let controls = session.controls(CLIP).unwrap().now().clone();
     let half = BeatDuration::new(0.5);
     controls.set(controls.config().with_length(half)).unwrap();
-    session.patch(song(at(2.0))).unwrap();
+    session.patch(song(one_note(1.0), at(2.0))).unwrap();
     let heard = notes_down(&mut offline, 4 * BEAT);
     // Moved by the patch, and as short as the controls made it: the clip's end ends the note, on
     // the frame before it.
@@ -177,13 +172,13 @@ fn a_patch_changes_the_running_clip_and_keeps_what_its_controls_set() {
 fn a_clip_or_a_wire_taken_out_ends_the_note_that_is_down() {
     let without_clip = (counter(COUNTER), wire(COUNTER, Speakers)).into_patch();
     let without_wire = (
-        midi_clip(CLIP, at(0.0)),
+        midi_clip(CLIP, one_note(1.0), at(0.0)),
         counter(COUNTER),
         wire(COUNTER, Speakers),
     )
         .into_patch();
     for patch in [without_clip, without_wire] {
-        let (session, mut offline) = playing(at(0.0));
+        let (session, mut offline) = playing(one_note(1.0), at(0.0));
         assert_down(&notes_down(&mut offline, 1_000), 0..1_000);
         session.patch(patch).unwrap();
         assert_down(&notes_down(&mut offline, 1_000), 0..0);
@@ -201,9 +196,17 @@ fn a_config_that_cannot_play_is_refused_and_changes_nothing() {
         assert_eq!(error, MidiClipError::Length { length: none });
     };
     let (session, _offline) = session();
-    assert_refused(session.patch(song(at(0.0).with_length(none))).unwrap_err());
+    assert_refused(
+        session
+            .patch(song(one_note(1.0), at(0.0).with_length(none)))
+            .unwrap_err(),
+    );
 
-    let (session, mut offline) = playing(at(0.0));
-    assert_refused(session.patch(song(at(2.0).with_length(none))).unwrap_err());
+    let (session, mut offline) = playing(one_note(1.0), at(0.0));
+    assert_refused(
+        session
+            .patch(song(one_note(1.0), at(2.0).with_length(none)))
+            .unwrap_err(),
+    );
     assert_down(&notes_down(&mut offline, 2 * BEAT), 0..BEAT);
 }

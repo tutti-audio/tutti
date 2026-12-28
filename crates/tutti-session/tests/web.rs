@@ -115,12 +115,12 @@ async fn a_page_reads_streamed_sounds() {
     // The sound keeps the source it was looked at with for the first clip. One that is not heard
     // takes it, so that the next one opens the file itself.
     let (other, mut offline) = Session::builder().offline::<u32>().unwrap();
-    let first = ClipConfig::new(sound.clone(), Beat::ZERO);
-    other.patch(clip(CLIP, first)).unwrap();
+    let first = ClipConfig::new(Beat::ZERO);
+    other.patch(clip(CLIP, sound.clone(), first)).unwrap();
     other.transport().play(At::NextBlock).unwrap();
     offline.render(Samples::new(64), |_| {});
     session
-        .patch(clip(CLIP, ClipConfig::new(sound, Beat::ZERO)))
+        .patch(clip(CLIP, sound, ClipConfig::new(Beat::ZERO)))
         .unwrap();
     loop {
         let event = poll_fn(|cx| Pin::new(&mut events).poll_next(cx)).await;

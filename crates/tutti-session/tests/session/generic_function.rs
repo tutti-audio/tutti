@@ -11,8 +11,8 @@ use tutti_session::tutti_graph::{SampleRate, Samples};
 use tutti_session::tutti_nodes_stream::MemorySource;
 use tutti_session::tutti_timeline::At;
 use tutti_session::{
-    ClipConfig, ClipControls, FeedbackConfig, IntoPatch, Key, NoControls, NotesControls, Patch,
-    Session, SessionSample, Speakers, clip, feedback, node, notes, wire,
+    ClipConfig, ClipControls, ClipSound, FeedbackConfig, IntoPatch, Key, NoControls, NotesControls,
+    Patch, Session, SessionSample, Speakers, clip, feedback, node, notes, wire,
 };
 use tutti_units::{Amplitude, Beat, Db, Hz, Q};
 
@@ -31,7 +31,7 @@ fn tone<F: SessionSample>() -> Patch<u32, F> {
 
 fn song_of_every_node<F: SessionSample>(
     drums: Key<ClipControls<F>>,
-    config: ClipConfig<F>,
+    sound: ClipSound<F>,
 ) -> Patch<u32, F> {
     let filter = node(FILTER, ChannelMap::MONO, |channels| {
         Svf::new(
@@ -52,7 +52,7 @@ fn song_of_every_node<F: SessionSample>(
             level,
             back,
             notes(NOTES),
-            clip(drums, config),
+            clip(drums, sound, ClipConfig::new(Beat::ZERO)),
         ),
         [wire(TONE, FILTER), wire(FILTER, LEVEL)],
         [wire(LEVEL, LOOP), wire(LOOP, Speakers)],
@@ -70,12 +70,7 @@ fn play_a_song<F: SessionSample>() {
     let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[i16::MAX / 2; 4_800]);
     let sound = session.load(MemorySource::new(audio)).wait().unwrap();
     let drums: Key<ClipControls<F>> = Key::new(DRUMS);
-    session
-        .patch(song_of_every_node(
-            drums,
-            ClipConfig::new(sound, Beat::ZERO),
-        ))
-        .unwrap();
+    session.patch(song_of_every_node(drums, sound)).unwrap();
     let mut recording = session.record(LEVEL, Beat::ZERO..Beat::new(0.01)).unwrap();
     session.transport().play(At::NextBlock).unwrap();
     let mut loudest = 0.0_f64;

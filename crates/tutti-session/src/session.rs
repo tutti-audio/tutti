@@ -457,7 +457,7 @@ impl<Id, F: SessionSample> Session<Id, F> {
     /// let open = || FlacSource::new(File::open("piano.flac")?).map_err(io::Error::other);
     /// let piano = session.stream(open).wait()?;
     /// session.patch((
-    ///     clip(PIANO, ClipConfig::new(piano, Beat::ZERO)),
+    ///     clip(PIANO, piano, ClipConfig::new(Beat::ZERO)),
     ///     wire(PIANO, Speakers),
     /// ))?;
     /// # }

@@ -33,9 +33,9 @@ fn song(
 ) -> (Session<TestId, TestSample>, Offline<TestId, TestSample>) {
     let (session, offline) = session();
     let key: Key<ClipControls<TestSample>, TestId> = Key::new(TestId::Other(1));
-    let config = ClipConfig::new(sound, Beat::ZERO);
+    let config = ClipConfig::new(Beat::ZERO);
     session
-        .patch((clip(key, config), wire(key, Speakers)))
+        .patch((clip(key, sound, config), wire(key, Speakers)))
         .unwrap();
     (session, offline)
 }

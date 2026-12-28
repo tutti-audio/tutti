@@ -71,6 +71,7 @@ serde = [
     "tutti-nodes-gain?/serde",
     "tutti-nodes-instrument?/serde",
     "tutti-nodes-metronome?/serde",
+    "tutti-nodes-midi?/serde",
     "tutti-nodes-modulation?/serde",
     "tutti-nodes-modulator?/serde",
     "tutti-nodes-oscillator?/serde",
@@ -79,6 +80,7 @@ serde = [
     "tutti-nodes-spatial?/serde",
     "tutti-nodes-spectral?/serde",
     "tutti-nodes-synthesis?/serde",
+    "tutti-param/serde",
     "tutti-session/serde",
     "tutti-timeline/serde",
     "tutti-units/serde",
@@ -110,3 +112,8 @@ tutti-param = { workspace = true }
 tutti-session = { workspace = true }
 tutti-timeline = { workspace = true }
 tutti-units = { workspace = true }
+
+[dev-dependencies]
+# The project of a test, which an app would save this way.
+serde = { workspace = true }
+serde_json = { workspace = true }

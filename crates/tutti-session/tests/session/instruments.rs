@@ -202,7 +202,7 @@ mod soundfont {
         let notes = ClipTimeline::try_from(&timeline).unwrap();
         let song = || {
             let (session, offline) = offline_session();
-            let clip = midi_clip(MELODY, MidiClipConfig::new(notes.clone(), Beat::ZERO));
+            let clip = midi_clip(MELODY, notes.clone(), MidiClipConfig::new(Beat::ZERO));
             let piano = node(PIANO, Uncompared(bank.clone()), |bank| {
                 soundfont_instrument(SoundFontConfig::default(), bank.0.clone())
             });
