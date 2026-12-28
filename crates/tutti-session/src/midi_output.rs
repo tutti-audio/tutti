@@ -451,7 +451,7 @@ impl MessageSender {
 /// Returns whether a receiver that does not get `packet` may go on sounding: it is a Note Off, a
 /// pedal lift, a Channel Mode message or the System Reset. A pedal press, a controller of any
 /// other kind, a bend, a pressure and a program change end nothing, so the notes go on.
-fn may_end_a_note(packet: Ump) -> bool {
+pub(crate) fn may_end_a_note(packet: Ump) -> bool {
     match packet.decode() {
         Ok(Message::System(_, message)) => message == System::RealTime(RealTime::Reset),
         Ok(Message::Midi1ChannelVoice(_, Midi1::ControlChange { controller, value })) => {

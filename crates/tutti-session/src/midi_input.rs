@@ -1,6 +1,7 @@
 //! MIDI keyboards and controllers as nodes.
 
 use std::fmt;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use tutti_audio_device::InputTiming;
@@ -15,19 +16,20 @@ use tutti_param::{Controls, ParamList};
 use tutti_rt_lock::Mutex;
 use tutti_timeline::tutti_units::Losses;
 use tutti_ump::Ump;
-use tutti_ump::sender::Record;
 
 use crate::events::Event;
 use crate::key::{Key, NodeId};
 use crate::midi_connection::{NodeConnection, event_sender};
+use crate::midi_output::may_end_a_note;
 use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, RunningNode};
 use crate::transport::SessionTransport;
 
-/// How many messages can wait for the next block. A part of it is kept free, to end all notes.
-const CAPACITY: usize = 1024;
+/// How many keyboards have a queue of their own into the node. More of them share.
+const WRITERS: NonZeroUsize = NonZeroUsize::new(8).expect("not zero");
 
-/// How many notes can be down on each port.
-const MAX_NOTES: usize = 128;
+/// How many messages of a keyboard can wait for the next block. With this, the writers cost an input
+/// about 370 kB.
+const CAPACITY: usize = 128;
 
 /// Makes a patch with one node that plays what comes from MIDI keyboards and other controllers.
 ///
@@ -48,10 +50,13 @@ const MAX_NOTES: usize = 128;
 /// messages are not kept for later.
 ///
 /// If too many messages come and one is lost, all notes and pedals that are down on its device are
-/// let go, because it can have been the end of one. No more than 128 notes can sound at once: the
-/// ones after them are not played, and count as [lost](MidiInputControls::losses). Devices share
-/// the notes: if two of them hold the same key of the same channel, the first that lets it go ends
-/// the note.
+/// let go if it could have been the end of one. No more than 128 notes of a device can sound at
+/// once: the ones after them are not played, and count as [lost](MidiInputControls::losses). Two
+/// devices that hold the same key of the same channel sound one key, and the first that lets it go
+/// ends it.
+///
+/// Eight devices have a queue of their own into the node. From the ninth on, two share one:
+/// unplugging either of them, or a lost message of either, ends the notes of both.
 ///
 /// If the app also calls `connect_input` on these `ports` itself, its function must not use the
 /// session or the controls of this node: they can wait for that function to return.
@@ -144,12 +149,12 @@ fn plan_node<Id: NodeId>(
             true
         })));
     }
-    let (inlet, writer) = EventInlet::new(CAPACITY);
+    let (inlet, writers) = EventInlet::with_writers(WRITERS, CAPACITY);
     let receiver = Arc::new(Mutex::new(MessageReceiver {
-        writer,
+        writers,
         transport: Arc::clone(&context.transport),
         timing: context.transport.input_timing(),
-        notes: Vec::new(),
+        ports: Vec::new(),
         lost: Losses::default(),
     }));
     let is_offline = context.config.mode() == RenderMode::Offline;
@@ -259,7 +264,8 @@ impl MidiInputControls {
     #[must_use]
     pub fn losses(&self) -> Losses {
         let receiver = self.receiver.lock();
-        receiver.writer.losses() + receiver.lost
+        let writers = receiver.writers.iter().map(EventInletWriter::losses);
+        writers.fold(receiver.lost, |sum, losses| sum + losses)
     }
 }
 
@@ -276,87 +282,79 @@ impl fmt::Debug for MidiInputControls {
     }
 }
 
-/// Puts what the devices send into the queue of the node, on the thread that received it.
+/// Puts what the devices send into the queues of the node, on the thread that received it.
 struct MessageReceiver {
-    writer: EventInletWriter,
+    /// Each knows the notes and pedals that are down on what it has written, and ends them.
+    writers: Vec<EventInletWriter>,
     transport: Arc<SessionTransport>,
     /// Says when to play a message, unless the session plays on no device.
     timing: Option<InputTiming>,
-    /// The notes and pedals that are down on each open port. There is always room in the queue to
-    /// let all of them go.
-    notes: Vec<(PortId, Record)>,
+    /// Which writer each open port has.
+    ports: Vec<(PortId, usize)>,
     lost: Losses,
 }
 
 impl MessageReceiver {
     fn receive(&mut self, event: InputEvent) {
         match event {
-            InputEvent::Opened(port) => self.notes.push((port.id, Record::new(MAX_NOTES))),
+            InputEvent::Opened(port) => {
+                let writer = self.find_free_writer();
+                self.ports.push((port.id, writer));
+            }
             InputEvent::Received {
                 port, packet, at, ..
             } => self.play(port, packet, at),
-            InputEvent::PacketsLost { port, losses, .. } => self.lose(port, losses),
+            // The end of a note can have been among them.
+            InputEvent::PacketsLost { port, losses, .. } => {
+                self.lost += losses;
+                self.end_notes(port);
+            }
             InputEvent::Closed { port, .. } => {
-                self.release_notes(port.id);
-                self.notes.retain(|(id, _)| *id != port.id);
+                self.end_notes(port.id);
+                self.ports.retain(|(id, _)| *id != port.id);
             }
             _ => {}
         }
+    }
+
+    /// Returns a writer that no open port has, or else one that the fewest have.
+    fn find_free_writer(&self) -> usize {
+        let count_ports = |writer: &usize| {
+            let ports = self.ports.iter();
+            ports.filter(|(_, taken)| taken == writer).count()
+        };
+        (0..self.writers.len())
+            .min_by_key(count_ports)
+            .expect("there is at least one")
     }
 
     fn play(&mut self, port: PortId, packet: Ump, at: Instant) {
         let latency = self.transport.graph_latency();
         let timing = self.timing.as_mut();
         let frame = timing.and_then(|timing| timing.frame(at, latency));
-        // The message can start one more note, which has to end too.
-        let needed = self.count_releases() + 2;
-        let Some(frame) = frame.filter(|_| self.writer.remaining_capacity() >= needed) else {
-            self.refuse(port, packet);
-            return;
+        let writer = self.find_writer(port);
+        let is_sent = match (frame, writer) {
+            (Some(frame), Some(writer)) => writer.push(frame, packet).is_ok(),
+            _ => false,
         };
-        let mut notes = self.notes.iter_mut();
-        let is_sent = notes.find(|(id, _)| *id == port).is_some_and(|(_, notes)| {
-            notes.send(packet, |packet| self.writer.push(frame, packet).is_ok())
-        });
         if !is_sent {
             self.lost += Losses::lost(1);
+            if may_end_a_note(packet) {
+                self.end_notes(port);
+            }
         }
     }
 
-    /// Counts a message of the port that the queue does not take, and lets the port's notes go if
-    /// it would have ended one or lifted a pedal.
-    fn refuse(&mut self, port: PortId, packet: Ump) {
-        self.lost += Losses::lost(1);
-        let mut notes = self.notes.iter_mut();
-        let is_pending = notes.find(|(id, _)| *id == port).is_some_and(|(_, notes)| {
-            // Refused, so that the record counts what it would have ended.
-            let _ = notes.send(packet, |_| false);
-            notes.pending() != 0
-        });
-        if is_pending {
-            self.release_notes(port);
-        }
+    fn find_writer(&mut self, port: PortId) -> Option<&mut EventInletWriter> {
+        let (_, writer) = *self.ports.iter().find(|(id, _)| *id == port)?;
+        self.writers.get_mut(writer)
     }
 
-    fn count_releases(&self) -> usize {
-        self.notes
-            .iter()
-            .map(|(_, notes)| notes.release_count())
-            .sum()
-    }
-
-    /// Counts messages of the port that were lost unseen. One can have been the end of a note.
-    fn lose(&mut self, port: PortId, losses: Losses) {
-        self.lost += losses;
-        self.release_notes(port);
-    }
-
-    fn release_notes(&mut self, port: PortId) {
+    /// Lets go the notes and pedals of the port, and of those that share its writer.
+    fn end_notes(&mut self, port: PortId) {
         let frame = self.next_open_frame();
-        let mut notes = self.notes.iter_mut();
-        if let Some((_, notes)) = notes.find(|(id, _)| *id == port) {
-            // It fails only if the node is gone, which ends the notes too.
-            notes.release(|packet| self.writer.push(frame, packet).is_ok());
+        if let Some(writer) = self.find_writer(port) {
+            writer.end_notes(frame);
         }
     }
 

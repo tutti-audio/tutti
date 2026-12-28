@@ -300,6 +300,49 @@ fn only_a_lost_message_that_would_have_ended_a_note_ends_it() {
     assert_eq!(studio.count_notes(), 0.0);
 }
 
+/// Eight keyboards have a queue each, and the ninth shares that of the first.
+#[test]
+fn the_ninth_keyboard_shares_its_notes_with_another() {
+    let keyboard = Keyboard::default();
+    let ports = keyboard.open();
+    let numbered: Vec<_> = (1..=9).map(port).collect();
+    keyboard.list(numbered[..8].to_vec());
+    let mut studio = Studio::new();
+    studio.patch(&ports, MidiInputConfig::default());
+    wait_until(|| studio.controls().open_ports().len() == 8);
+    studio.render(3);
+    // One note on each, from the keyboard of that number.
+    let play_on_each = |count: usize| {
+        for (input, note) in keyboard.inputs().iter().zip(60..).take(count) {
+            input.push(Arrival::new(press(note).into(), input.now()));
+            input.notify();
+        }
+    };
+    play_on_each(8);
+    assert_eq!(studio.count_notes(), 8.0);
+    // Unplugging one ends its note alone, and leaves its queue to the next.
+    let without_third: Vec<_> = numbered[..8]
+        .iter()
+        .filter(|port| port.id != numbered[2].id)
+        .cloned()
+        .collect();
+    keyboard.list(without_third);
+    wait_until(|| studio.controls().open_ports().len() == 7);
+    assert_eq!(studio.count_notes(), 7.0);
+    keyboard.list(numbered[..8].to_vec());
+    wait_until(|| studio.controls().open_ports().len() == 8);
+    keyboard.list(numbered.clone());
+    wait_until(|| studio.controls().open_ports().len() == 9);
+    let ninth = keyboard.inputs().pop().unwrap();
+    ninth.push(Arrival::new(press(72).into(), ninth.now()));
+    ninth.notify();
+    assert_eq!(studio.count_notes(), 8.0);
+    keyboard.list(numbered[..8].to_vec());
+    wait_until(|| studio.controls().open_ports().len() == 8);
+    // Its note, and that of the keyboard whose queue it shared.
+    assert_eq!(studio.count_notes(), 6.0);
+}
+
 #[test]
 fn the_connection_lasts_as_long_as_the_node() {
     let keyboard = Keyboard::default();
