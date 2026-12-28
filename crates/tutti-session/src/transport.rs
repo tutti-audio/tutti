@@ -659,6 +659,10 @@ impl SessionTransport {
     }
 
     /// Ends every command: nothing is rendered any more.
+    pub(crate) fn is_closed(&self) -> bool {
+        self.state.lock().is_closed
+    }
+
     pub(crate) fn close(&self) {
         let mut state = self.state.lock();
         state.is_closed = true;

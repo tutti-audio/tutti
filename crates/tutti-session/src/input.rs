@@ -27,6 +27,7 @@ use crate::controls::AnyControls;
 use crate::events::{Event, EventSender};
 use crate::key::{Key, NodeId};
 use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, RunningNode};
+use crate::transport::SessionTransport;
 
 /// Creates a node that plays what a microphone or a line input records.
 ///
@@ -99,7 +100,7 @@ struct InputSettings(ConnectionConfig);
 fn plan_node(
     InputSettings(config): &InputSettings,
     running: Option<RunningNode<'_>>,
-    _: &NodeContext,
+    context: &NodeContext,
 ) -> Result<PlannedNode, PlanError> {
     let running = running.and_then(RunningNode::downcast::<InputSettings, InputControls>);
     if let Some((InputSettings(old), controls)) = running
@@ -116,6 +117,7 @@ fn plan_node(
     let controls = InputControls(Arc::new(Mutex::new(InputParts {
         config: config.clone(),
         state: None,
+        transport: Arc::clone(&context.transport),
         devices: Vec::new(),
         must_reopen: false,
         dropped_frames: 0,
@@ -143,6 +145,8 @@ struct InputParts {
     config: ConnectionConfig,
     /// `None` while there is no connection.
     state: Option<ConnectionState>,
+    /// Says whether the session is closed.
+    transport: Arc<SessionTransport>,
     /// What the last search of the connection found.
     devices: Vec<ListedDevice>,
     /// Whether the app asked to open the device again.
@@ -163,7 +167,11 @@ impl InputControls {
     /// [offline](crate::SessionBuilder::offline) or closed, or the node was taken out of the patch.
     #[must_use]
     pub fn state(&self) -> Option<ConnectionState> {
-        self.0.lock().state.clone()
+        let parts = self.0.lock();
+        let (state, transport) = (parts.state.clone(), Arc::clone(&parts.transport));
+        drop(parts);
+        // A closed session has no driver that would open a device, or say that it closed one.
+        state.filter(|state| matches!(state, ConnectionState::Ended(_)) || !transport.is_closed())
     }
 
     /// Returns which device the node is to record from, and how, as the last patch said.
@@ -367,6 +375,11 @@ impl<Id: NodeId> InputConnections<Id> {
             max_block,
             connections: BTreeMap::new(),
         }
+    }
+
+    /// Closes all devices.
+    pub(crate) fn close(&mut self) {
+        self.connections.clear();
     }
 
     /// Opens and closes devices, so that there is one for each of `inputs`. Returns when to call it

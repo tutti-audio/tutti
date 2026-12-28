@@ -1,6 +1,13 @@
 //! What the session tells of its connections to MIDI ports, on the test system of `tutti-midi-os`.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::pin::Pin;
+use std::sync::{Arc, mpsc};
+use std::task::{Context, Wake, Waker};
 use std::time::Duration;
+
+use futures_lite::Stream;
+use tutti_rt_lock::Mutex;
 
 use tutti_session::tutti_audio_device::TestDevice;
 use tutti_session::tutti_midi_connection::tutti_midi_os::testing::TestSystem;
@@ -9,9 +16,9 @@ use tutti_session::tutti_midi_connection::tutti_midi_os::{
 };
 use tutti_session::web_time::Instant;
 use tutti_session::{
-    Driver, Events, FollowConfig, Key, MidiConnectionState, MidiInputConfig, MidiInputControls,
-    MidiInputEvent, MidiOutputConfig, MidiOutputControls, MidiOutputEvent, MidiPorts, Session,
-    midi_input, midi_output,
+    ChangeResult, ConnectionConfig, Driver, Events, FollowConfig, InputControls, Key,
+    MidiConnectionState, MidiInputConfig, MidiInputControls, MidiInputEvent, MidiOutputConfig,
+    MidiOutputControls, MidiOutputEvent, MidiPorts, Patch, Session, input, midi_input, midi_output,
 };
 
 use crate::midi_support::wait_until;
@@ -20,6 +27,7 @@ use crate::support::TestId;
 type Event = tutti_session::Event<TestId>;
 
 const KEYBOARD: Key<MidiInputControls, TestId> = Key::new(TestId::Other(20));
+const MICROPHONE: Key<InputControls, TestId> = Key::new(TestId::Other(22));
 const SYNTH: Key<MidiOutputControls, TestId> = Key::new(TestId::Other(21));
 
 /// The port that the test system makes of a device of that name, as an app saves it.
@@ -130,7 +138,7 @@ fn a_midi_input_says_what_happens_to_it() {
         )
     });
 
-    studio.session.patch(tutti_session::Patch::new()).unwrap();
+    studio.session.patch(Patch::new()).unwrap();
     assert_eq!(controls.state().map(|_| ()), None, "the node is gone");
 }
 
@@ -256,4 +264,115 @@ fn a_followed_device_is_found_by_its_name_if_asked() {
     let device = studio.session.transport().follow(&studio.ports, config);
     studio.event(|event| matches!(event, Event::FollowedDevice(MidiInputEvent::Opened(_))));
     assert!(matches!(device.state(), Some(MidiConnectionState::Running)));
+}
+
+/// The second patch comes while the first still connects. Its config is not lost, nor is it made
+/// up for by the equal patches that follow.
+#[test]
+fn a_config_that_comes_before_the_connection_is_not_lost() {
+    for _ in 0..5 {
+        let studio = Studio::new();
+        studio.system.plug_in("first", PortDirection::Output);
+        studio.system.plug_in("second", PortDirection::Output);
+        // Several nodes, so that the last one is connected late.
+        let key = |number: u32| Key::<MidiOutputControls, TestId>::new(TestId::Other(100 + number));
+        let patch = |last: &str| -> Vec<Patch<TestId>> {
+            (0..12_u32)
+                .map(|number| {
+                    let name = if number == 11 { last } else { "first" };
+                    let config = MidiOutputConfig::port(saved(name));
+                    midi_output(key(number), &studio.ports, config)
+                })
+                .collect()
+        };
+        let (first, second) = (patch("first"), patch("second"));
+        let session = &studio.session;
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                session.patch(first).unwrap();
+            });
+            while session.controls(key(11)).is_err() {
+                std::hint::spin_loop();
+            }
+            session.patch(second).unwrap();
+        });
+        let controls = session.controls(key(11)).unwrap().now().clone();
+        assert_eq!(controls.config(), MidiOutputConfig::port(saved("second")));
+        wait_until(|| {
+            controls
+                .open_port()
+                .is_some_and(|port| port.name == "second")
+        });
+    }
+}
+
+/// Runs a function at its first wake.
+struct RunOnce(Mutex<Option<Box<dyn FnOnce() + Send>>>);
+
+impl Wake for RunOnce {
+    fn wake(self: Arc<Self>) {
+        let run = self.0.lock().take();
+        if let Some(run) = run {
+            run();
+        }
+    }
+}
+
+/// A waker is not to patch: it can run inside the function of a connection, where nothing can be
+/// connected. The patch panics, and does the rest of what it has to do all the same.
+#[test]
+fn a_patch_from_the_function_of_a_connection_finishes_what_it_can() {
+    let studio = Studio::new();
+    let session = Arc::new(studio.session);
+    let ports = studio.ports.clone();
+    let mut events = session.events();
+    while events.try_next().is_some() {}
+    let (has_panicked, panics) = mpsc::channel();
+    let (patching, patching_ports) = (Arc::clone(&session), ports.clone());
+    let run: Box<dyn FnOnce() + Send> = Box::new(move || {
+        let patch = (
+            midi_input(KEYBOARD, &patching_ports, MidiInputConfig::default()),
+            midi_output(SYNTH, &patching_ports, MidiOutputConfig::port(saved("out"))),
+        );
+        let patched = catch_unwind(AssertUnwindSafe(|| patching.patch(patch).map(drop)));
+        has_panicked.send(patched.is_err()).unwrap();
+    });
+    let waker = Waker::from(Arc::new(RunOnce(Mutex::new(Some(run)))));
+    let mut context = Context::from_waker(&waker);
+    assert!(Pin::new(&mut events).poll_next(&mut context).is_pending());
+    // Its port is missing, which its function is told.
+    let patch = midi_input(KEYBOARD, &ports, MidiInputConfig::port(saved("nothing")));
+    let first = session.patch(patch).unwrap().applied;
+    assert!(panics.recv_timeout(Duration::from_secs(30)).unwrap());
+    // The change that the panicking patch took the place of ends as that.
+    let ended = futures_lite::future::block_on(first);
+    assert!(matches!(ended, Ok(ChangeResult::Replaced)), "{ended:?}");
+}
+
+#[test]
+fn a_closed_session_opens_nothing() {
+    let studio = Studio::new();
+    let out = studio.system.plug_in("out", PortDirection::Output);
+    let keys = studio.system.plug_in("keys", PortDirection::Input);
+    drop(studio.driver);
+    let patch = (
+        input(MICROPHONE, ConnectionConfig::new()),
+        midi_input(
+            KEYBOARD,
+            &studio.ports,
+            MidiInputConfig::port(saved("keys")),
+        ),
+        midi_output(SYNTH, &studio.ports, MidiOutputConfig::port(saved("out"))),
+    );
+    studio.session.patch(patch).unwrap();
+    let microphone = studio.session.controls(MICROPHONE).unwrap().now().clone();
+    let keyboard = studio.session.controls(KEYBOARD).unwrap().now().clone();
+    let synth = studio.session.controls(SYNTH).unwrap().now().clone();
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(studio.session.output_state().is_none());
+    assert!(microphone.state().is_none(), "{microphone:?}");
+    assert!(keyboard.state().is_none());
+    assert!(synth.state().is_none());
+    assert_eq!(studio.system.open_count(&out), 0);
+    assert_eq!(studio.system.open_count(&keys), 0);
 }

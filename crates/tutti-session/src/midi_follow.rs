@@ -198,17 +198,19 @@ impl TransportControls {
         let transport = Arc::clone(self.session_transport());
         let follower = DeviceFollower::new(config.source, config.settings);
         let id = transport.start_following(follower);
-        let connection = id.map(|id| {
-            let receiver = Arc::clone(&transport);
+        // Made first, so that a panic of `connect_input` stops following.
+        let mut device = FollowedDevice {
+            transport,
+            id,
+            connection: None,
+        };
+        device.connection = id.map(|id| {
+            let receiver = Arc::clone(&device.transport);
             let mut input = InputConfig::port(config.port);
             input.accepts_same_name = config.accepts_same_name;
             ports.connect_input(input, move |event| receiver.follow_input(id, event))
         });
-        FollowedDevice {
-            transport,
-            id,
-            connection,
-        }
+        device
     }
 }
 

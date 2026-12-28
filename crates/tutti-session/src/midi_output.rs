@@ -158,8 +158,8 @@ fn plan_node<Id: NodeId>(
                     }
                 }
                 transport.midi_outputs().add(&sender);
-                start_thread(tick, listener, &sender);
-                new_connection
+                let failure = start_thread(tick, listener, &sender);
+                (new_connection, failure.map(OutputEvent::Ended))
             }),
             // Sends what has arrived.
             last: Some(Box::new(move || {
@@ -176,19 +176,43 @@ fn plan_node<Id: NodeId>(
     Ok(settings.plan_node::<MidiOutputControls>(running, context, make))
 }
 
-fn start_thread(tick: Option<Tick>, listener: Listener, sender: &Arc<Mutex<MessageSender>>) {
+/// Starts the thread that sends, and returns why it could not.
+fn start_thread(
+    tick: Option<Tick>,
+    listener: Listener,
+    sender: &Arc<Mutex<MessageSender>>,
+) -> Option<Error> {
     let sending_task = Arc::new(SendingTask {
         listener: Mutex::new(listener),
         sender: Arc::downgrade(sender),
     });
-    let Some(tick) = tick else {
-        return;
-    };
-    let thread = thread::Builder::new().name("tutti-midi-output".to_owned());
-    match thread.spawn(move || tick.run()) {
-        Ok(_) => sending_task.wake(),
-        Err(error) => sender.lock().thread_error = Some(Error::Thread(Arc::new(error))),
+    let tick = tick?;
+    match spawn_sending_thread(move || tick.run()) {
+        Ok(()) => {
+            sending_task.wake();
+            None
+        }
+        Err(error) => {
+            let error = Error::Thread(Arc::new(error));
+            sender.lock().thread_error = Some(error.clone());
+            Some(error)
+        }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Makes [`spawn_sending_thread`] fail on this thread, as a system with no room for one does.
+    static HAS_NO_THREADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn spawn_sending_thread(run: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+    #[cfg(test)]
+    if HAS_NO_THREADS.get() {
+        return Err(std::io::Error::other("no thread"));
+    }
+    let thread = thread::Builder::new().name("tutti-midi-output".to_owned());
+    thread.spawn(run).map(drop)
 }
 
 /// Sends what the node has taken whenever the thread wakes it.
@@ -415,5 +439,40 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod thread_tests {
+    use tutti_audio_device::TestDevice;
+    use tutti_midi_connection::tutti_midi_os::testing::TestSystem;
+    use tutti_midi_connection::tutti_midi_os::{OsPortIdentity, SavedPort};
+
+    use super::*;
+    use crate::{Event, Session};
+
+    #[test]
+    fn a_thread_that_cannot_be_started_is_told() {
+        const SYNTH: Key<MidiOutputControls, u32> = Key::new(1);
+        let system = TestSystem::new();
+        let ports = Ports::open_with(system.builder()).unwrap();
+        let builder = Session::builder().output_devices(|| [TestDevice::new("speakers")]);
+        let (session, _driver) = builder.build::<u32>().unwrap();
+        let mut events = session.events();
+        let port = SavedPort::new(OsPortIdentity::Other("synth".to_owned()), "synth");
+        HAS_NO_THREADS.set(true);
+        let patch = midi_output(SYNTH, &ports, OutputConfig::port(port));
+        session.patch(patch).unwrap();
+        HAS_NO_THREADS.set(false);
+        let controls = session.controls(SYNTH).unwrap().now().clone();
+        assert!(matches!(controls.state(), Some(MidiState::Ended(_))));
+        let mut told = std::iter::from_fn(|| events.try_next());
+        assert!(told.any(|event| matches!(
+            event,
+            Event::MidiOutput {
+                id: 1,
+                event: OutputEvent::Ended(Error::Thread(_)),
+            }
+        )));
     }
 }

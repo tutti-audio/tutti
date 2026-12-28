@@ -104,9 +104,17 @@ pub enum Event<Id = u32> {
 /// [`CAPACITY`](Self::CAPACITY) events: if the app reads too slowly, the oldest are
 /// [lost](Self::losses).
 ///
-/// Nothing that an event says is told only once. Where a connection is now, its `state` says, such
-/// as [`Session::output_state`](crate::Session::output_state): a reader that comes late or lost
-/// events reads that.
+/// Where a connection is now, its `state` says, such as
+/// [`Session::output_state`](crate::Session::output_state): a reader that comes late or lost events
+/// reads that. A clip keeps its [`fault`](crate::tutti_nodes_clip::ClipControls::fault). A
+/// [`Notice`](crate::ConnectionEvent::Notice) of an audio connection, and the failure of another
+/// node, are told by their event alone.
+///
+/// # Wakers
+///
+/// The waker of a task that waits for an event only wakes the task. It can run on a thread of the
+/// MIDI system, inside the function of a connection: a patch made there that adds a MIDI node
+/// panics, as a call of `follow` does, and the new node stays without a connection.
 ///
 /// # Reading the events
 ///

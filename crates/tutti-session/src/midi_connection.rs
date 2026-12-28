@@ -130,14 +130,19 @@ impl<Id: NodeId, C: MidiDevice> MidiSettings<Id, C> {
             let connecting = Arc::new(Mutex::new(()));
             let held = connecting.lock();
             let gate = Arc::clone(&connecting);
-            let connection = open(Box::new(move |event| {
+            let tell_events = Arc::clone(&events);
+            let tell_id = id.clone();
+            let (connection, failure) = open(Box::new(move |event| {
                 drop(gate.lock());
-                events.send(&C::event(id.clone(), event));
+                tell_events.send(&C::event(tell_id.clone(), event));
             }));
             // Before the connection can be dropped, as it is if the node is gone already: that
             // waits for the function, which may wait for this.
             drop(held);
             drop(connection);
+            if let Some(event) = failure {
+                events.send(&C::event(id, event));
+            }
         }))
     }
 }
@@ -150,14 +155,28 @@ impl<Id, C: MidiDevice> PartialEq for MidiSettings<Id, C> {
 
 /// What a new node does once its patch is accepted, and as it goes.
 pub(crate) struct Opening<C: MidiDevice> {
-    /// Connects, gives the connection to the [`NodeConnection`] and returns it. It gets what the
-    /// function of the connection calls to tell the app of an event.
-    pub(crate) open: Box<dyn FnOnce(TellEvent<C::Event>) -> Arc<C>>,
+    /// Connects, gives the connection to the [`NodeConnection`] and returns it, with an event to
+    /// tell the app if the node's side has failed already. It gets what the function of the
+    /// connection calls to tell the app of an event.
+    pub(crate) open: Box<OpenConnection<C>>,
     /// Runs when the node is gone, and returns what else to drop then.
     pub(crate) last: Option<LastStep<C>>,
 }
 
+pub(crate) type OpenConnection<C> =
+    dyn FnOnce(TellEvent<<C as MidiDevice>::Event>) -> (Arc<C>, Option<<C as MidiDevice>::Event>);
+
 pub(crate) type TellEvent<E> = Box<dyn Fn(E) + Send>;
+
+/// Returns what to tell the app of `event`: nothing of what a device sends, which is for the node
+/// or the follower that listens alone.
+pub(crate) fn clone_unless_data(event: &InputEvent) -> Option<InputEvent> {
+    let is_data = matches!(
+        event,
+        InputEvent::Received { .. } | InputEvent::PacketsLost { .. }
+    );
+    (!is_data).then(|| event.clone())
+}
 
 pub(crate) type LastStep<C> = Box<dyn FnOnce() -> Option<Arc<C>> + Send + Sync>;
 
@@ -196,15 +215,14 @@ impl<C: MidiDevice> NodeConnection<C> {
     /// Returns where the connection is: `None` if there is none, as once the session is closed.
     /// Why one ended stays to be read. `failure` has ended it on the session's side.
     pub(crate) fn state(&self, failure: Option<Error>) -> Option<MidiState> {
-        let connection = match &*self.state.lock() {
-            ConnectionState::Waiting => None,
-            ConnectionState::Connected(connection) => Some(Arc::clone(connection)),
+        let state = match &*self.state.lock() {
+            ConnectionState::Waiting => MidiState::Opening,
+            // A read does not wait for a function of the connection.
+            ConnectionState::Connected(connection) => {
+                failure.map_or_else(|| connection.state(), MidiState::Ended)
+            }
             ConnectionState::Removed => return None,
         };
-        // Without a lock, as a question to a connection can wait.
-        let state = connection.map_or(MidiState::Opening, |connection| {
-            failure.map_or_else(|| connection.state(), MidiState::Ended)
-        });
         let is_over = self.transport.is_closed() && !matches!(state, MidiState::Ended(_));
         (!is_over).then_some(state)
     }
@@ -214,18 +232,23 @@ impl<C: MidiDevice> NodeConnection<C> {
     }
 
     fn set_config(&self, config: C::Config) {
+        // Held, so that a connection that is being stored gets this config too.
+        let state = self.state.lock();
         self.config.lock().clone_from(&config);
-        if let Some(connection) = self.get() {
+        if let ConnectionState::Connected(connection) = &*state {
             connection.set_config(config);
         }
     }
 
-    /// Keeps `connection`, unless the node was removed by another thread in the meantime. Returns
-    /// whether it did.
+    /// Keeps `connection`, unless the node was removed by another thread in the meantime, and hands
+    /// it the config of the last patch: one can have come while it connected. Returns whether it
+    /// did.
     pub(crate) fn set(&self, connection: &Arc<C>) -> bool {
         let mut state = self.state.lock();
         let is_removed = matches!(*state, ConnectionState::Removed);
         if !is_removed {
+            // The same config does nothing.
+            connection.set_config(self.config());
             *state = ConnectionState::Connected(Arc::clone(connection));
         }
         !is_removed
@@ -238,8 +261,7 @@ impl<C: MidiDevice> NodeConnection<C> {
         }
     }
 
-    /// Returns the connection, if there is one. No lock is held then, because a question to it can
-    /// wait for a function that runs.
+    /// Returns the connection, if there is one.
     pub(crate) fn get(&self) -> Option<Arc<C>> {
         match &*self.state.lock() {
             ConnectionState::Connected(connection) => Some(Arc::clone(connection)),

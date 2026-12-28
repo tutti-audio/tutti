@@ -2,6 +2,7 @@ use std::any::Any;
 use std::error::Error;
 use std::fmt;
 use std::ops::RangeBounds;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -143,7 +144,8 @@ impl<Id: NodeId> Session<Id> {
         nodes.plan(&mut patch, &mut plan, &self.0.node_context)?;
         let mut graph_state = self.0.graph_state.lock();
         let node_changes = nodes.apply(&mut graph_state.graph, &mut plan)?;
-        let ended_change = if graph_state.is_closed {
+        let is_closed = graph_state.is_closed;
+        let ended_change = if is_closed {
             Some((change, Err(ApplyError::Closed)))
         } else {
             let replaced = graph_state.waiting_change.replace(change);
@@ -158,9 +160,17 @@ impl<Id: NodeId> Session<Id> {
         drop(graph_state);
         let skipped = nodes.skipped_values(&plan);
         drop(nodes);
-        // First, because the code of the app below may panic.
+        // First, because the code of the app below may panic. A closed session opens nothing.
+        let mut panic = None;
         for start in std::mem::take(&mut plan.when_accepted) {
-            start();
+            if is_closed {
+                break;
+            }
+            // `connect_*` panics if the patch is made in the function of a connection. The rest of
+            // the patch is done all the same.
+            if let Err(payload) = catch_unwind(AssertUnwindSafe(start)) {
+                panic.get_or_insert(payload);
+            }
         }
         // The end of a change, and a drop of what the app gave, can run code that calls the session.
         if let Some((change, result)) = ended_change {
@@ -169,6 +179,9 @@ impl<Id: NodeId> Session<Id> {
         drop(node_changes.removed);
         drop(old_controls);
         self.0.output.wake_driver();
+        if let Some(payload) = panic {
+            resume_unwind(payload);
+        }
         Ok(Patched { applied, skipped })
     }
 

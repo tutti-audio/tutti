@@ -115,7 +115,8 @@ pub enum ExportError<Id: fmt::Debug> {
     #[error("the song was stopped or moved during the export")]
     Interrupted,
     /// The background work of a node failed, such as reading the file of a clip, or a node
-    /// reported an error. It is what [`Event::NodeFailed`](crate::Event::NodeFailed) tells.
+    /// reported an error. It is what [`Event::NodeFailed`](crate::Event::NodeFailed) tells, of a
+    /// failure during the export, or else of a clip that failed before it.
     #[error("{} failed", .id.as_ref().map_or_else(
         || "a node of the session".to_owned(),
         |id| format!("the node {id:?}"),
@@ -156,8 +157,9 @@ impl<Id: NodeId + Send + Sync> Offline<Id> {
     /// Use a session that has rendered nothing before. In another one, a reverb or an echo can
     /// still sound from what it played, and that is in the file.
     ///
-    /// If a node fails, such as a clip whose sound cannot be read, the export fails with the first
-    /// failure. It also fails if, before the last
+    /// If a node fails while the export runs, such as a clip whose sound cannot be read, the export
+    /// fails with the first failure. It also fails for a clip that failed before and still has its
+    /// [`fault`](tutti_nodes_clip::ClipControls::fault), and if, before the last
     /// beat, the app stops the song, moves it, or puts it in a loop that is played, and if it plays
     /// it on in the [tail](ExportConfig::tail).
     ///

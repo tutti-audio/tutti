@@ -18,7 +18,7 @@ use tutti_timeline::tutti_units::Losses;
 use tutti_ump::Ump;
 
 use crate::key::{Key, NodeId};
-use crate::midi_connection::{MidiSettings, NodeConnection, Opening, TellEvent};
+use crate::midi_connection::{MidiSettings, NodeConnection, Opening, TellEvent, clone_unless_data};
 use crate::midi_output::may_end_a_note;
 use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, RunningNode};
 use crate::transport::SessionTransport;
@@ -121,12 +121,7 @@ fn plan_node<Id: NodeId>(
         let opening = (!is_offline).then(|| Opening {
             open: Box::new(move |tell: TellEvent<InputEvent>| {
                 let new_connection = ports.connect_input(config, move |event| {
-                    // What the devices send is for the node alone.
-                    let is_told = !matches!(
-                        event,
-                        InputEvent::Received { .. } | InputEvent::PacketsLost { .. }
-                    );
-                    let told = is_told.then(|| event.clone());
+                    let told = clone_unless_data(&event);
                     receiver.lock().receive(event);
                     if let Some(event) = told {
                         tell(event);
@@ -134,7 +129,7 @@ fn plan_node<Id: NodeId>(
                 });
                 let new_connection = Arc::new(new_connection);
                 connection.set(&new_connection);
-                new_connection
+                (new_connection, None)
             }),
             last: None,
         });

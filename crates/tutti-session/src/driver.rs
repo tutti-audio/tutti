@@ -173,6 +173,8 @@ impl<Id: NodeId> Driver<Id> {
         let state = self.connection.state();
         self.session_state.output.set_state(Some(state.clone()));
         if matches!(state, ConnectionState::Ended(_)) {
+            // The session is closed.
+            self.inputs.close();
             return None;
         }
         self.waiting_since = match state {

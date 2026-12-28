@@ -688,3 +688,23 @@ fn the_settings_can_be_saved() {
     let empty: ConnectionConfig = serde_json::from_str("{}").unwrap();
     assert_eq!(empty, ConnectionConfig::new());
 }
+
+/// The driver is polled by hand, and stays, after the output has ended the session.
+#[test]
+fn the_inputs_are_closed_when_the_output_ends_the_session() {
+    let microphone = microphone("microphone");
+    let mut room = Room::new(&[&microphone]);
+    room.patch(ConnectionConfig::new());
+    room.run(3);
+    let controls = room.session.controls(MICROPHONE).unwrap().now().clone();
+    assert!(matches!(
+        controls.state(),
+        Some(ConnectionState::Running(_))
+    ));
+    assert!(microphone.record(&[0.0]));
+    room.speakers.keep_callbacks();
+    room.speakers.unplug();
+    assert_eq!(room.driver.poll(room.now), None);
+    assert!(controls.state().is_none(), "{controls:?}");
+    assert!(!microphone.record(&[0.0]));
+}
