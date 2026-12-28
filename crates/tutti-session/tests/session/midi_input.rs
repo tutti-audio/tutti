@@ -1,5 +1,7 @@
 //! MIDI keyboards as nodes, with a MIDI system and speakers that the tests control.
 
+use crate::TestSample;
+use crate::support::session_builder;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -29,8 +31,8 @@ const BUFFER: usize = 480;
 
 /// A session that plays on speakers of the test.
 struct Studio {
-    session: Session<TestId>,
-    driver: Driver<TestId>,
+    session: Session<TestId, TestSample>,
+    driver: Driver<TestId, TestSample>,
     speakers: TestDevice,
     /// The frames of a buffer.
     buffer: usize,
@@ -41,7 +43,7 @@ impl Studio {
     fn new() -> Self {
         let speakers = TestDevice::new("speakers");
         let plugged_in = speakers.clone();
-        let builder = Session::builder()
+        let builder = session_builder()
             .speakers(ChannelMap::MONO)
             .output_devices(move || [plugged_in.clone()]);
         let (session, driver) = builder.build().unwrap();
@@ -88,7 +90,7 @@ impl Studio {
     }
 }
 
-fn one_keyboard(ports: &MidiPorts, config: MidiInputConfig) -> Patch<TestId> {
+fn one_keyboard(ports: &MidiPorts, config: MidiInputConfig) -> Patch<TestId, TestSample> {
     let wires = [wire(KEYBOARD, COUNTER), wire(COUNTER, Speakers)];
     (midi_input(KEYBOARD, ports, config), counter(COUNTER), wires).into_patch()
 }

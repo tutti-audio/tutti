@@ -1,5 +1,8 @@
 //! Clips whose sound is read while it plays.
 
+use crate::TestSample;
+use crate::support::session_builder;
+use crate::support::{mono_sound, to_f32};
 use std::error::Error;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -27,7 +30,7 @@ use tutti_units::{Amplitude, Beat, Gain, Hz};
 
 use crate::support::{Delay, Salted};
 
-const CLIP: Key<ClipControls> = Key::new(1);
+const CLIP: Key<ClipControls<TestSample>> = Key::new(1);
 
 /// The frames of a beat at 120 beats a minute.
 const BEAT: usize = 24_000;
@@ -41,13 +44,13 @@ const SLOW_READ: Duration = Duration::from_millis(100);
 /// Longer than anything here takes, even on a busy machine.
 const TIMEOUT: Duration = Duration::from_secs(20);
 
-fn ramp() -> AudioBuf<f32> {
+fn ramp() -> AudioBuf<TestSample> {
     ramp_of(FRAMES)
 }
 
-fn ramp_of(frames: usize) -> AudioBuf<f32> {
+fn ramp_of(frames: usize) -> AudioBuf<TestSample> {
     let values: Vec<f32> = (0..frames).map(ramp_value).collect();
-    AudioBuf::from_mono(SampleRate::HZ_48000, &values)
+    mono_sound(SampleRate::HZ_48000, &values)
 }
 
 /// The value of each frame, which is not 0 and exact in an `f32`.
@@ -60,7 +63,7 @@ fn ramp_value(frame: usize) -> f32 {
 struct TestFile(Arc<TestFileState>);
 
 struct TestFileState {
-    audio: AudioBuf<f32>,
+    audio: AudioBuf<TestSample>,
     behavior: tutti_rt_lock::Mutex<Behavior>,
     open_count: AtomicUsize,
     close_count: AtomicUsize,
@@ -93,7 +96,7 @@ impl TestFile {
     }
 
     /// A file with `audio` in it.
-    fn with_audio(audio: AudioBuf<f32>) -> Self {
+    fn with_audio(audio: AudioBuf<TestSample>) -> Self {
         Self(Arc::new(TestFileState {
             audio,
             behavior: tutti_rt_lock::Mutex::new(Behavior::Works),
@@ -142,7 +145,7 @@ impl TestFile {
         Arc::strong_count(&self.0) == 1
     }
 
-    fn stream(&self, session: &Session<u32>) -> ClipSound {
+    fn stream(&self, session: &Session<u32, TestSample>) -> ClipSound<TestSample> {
         let file = self.clone();
         session.stream(move || file.open()).wait().unwrap()
     }
@@ -151,7 +154,7 @@ impl TestFile {
 struct TestSource {
     file: TestFile,
     frames: Samples,
-    memory: MemorySource<f32>,
+    memory: MemorySource<TestSample>,
 }
 
 #[derive(Debug, PartialEq, thiserror::Error)]
@@ -185,7 +188,7 @@ impl Drop for TestSource {
     }
 }
 
-impl ClipSource<f32> for TestSource {
+impl ClipSource<TestSample> for TestSource {
     type Error = DiskError;
 
     fn spec(&self) -> SignalSpec {
@@ -204,7 +207,7 @@ impl ClipSource<f32> for TestSource {
         Ok(self.memory.seek(frame)?)
     }
 
-    fn read(&mut self, out: InterleavedMut<'_, f32>) -> Result<Samples, DiskError> {
+    fn read(&mut self, out: InterleavedMut<'_, TestSample>) -> Result<Samples, DiskError> {
         match self.file.behavior() {
             Behavior::CannotRead | Behavior::CannotReadAndPanicsInDrop => Err(DiskError::Gone),
             Behavior::HasPanickingError => Err(DiskError::Panicking(PanickingDrop)),
@@ -228,21 +231,21 @@ impl ClipSource<f32> for TestSource {
     }
 }
 
-fn song(config: ClipConfig) -> Patch {
+fn song(config: ClipConfig<TestSample>) -> Patch<u32, TestSample> {
     let mut patch = clip(CLIP, config);
     patch.extend([wire(CLIP, Speakers)]);
     patch
 }
 
-fn offline_session() -> (Session<u32>, Offline<u32>) {
-    Session::builder().offline().unwrap()
+fn offline_session() -> (Session<u32, TestSample>, Offline<u32, TestSample>) {
+    session_builder().offline().unwrap()
 }
 
 /// Returns the next `frames` frames of the left speaker.
-fn render(offline: &mut Offline<u32>, frames: usize) -> Vec<f32> {
+fn render(offline: &mut Offline<u32, TestSample>, frames: usize) -> Vec<f32> {
     let mut left = Vec::new();
     offline.render(Samples::new(frames), |block| {
-        left.extend_from_slice(block.plane(0));
+        left.extend(to_f32(block.plane(0)));
     });
     left
 }
@@ -257,7 +260,7 @@ fn wait_until(mut is_done: impl FnMut() -> bool) {
 }
 
 /// Whether the clip can go on: it has not failed, and has what it plays next.
-fn is_playable(clip: &NodeControls<ClipControls>) -> bool {
+fn is_playable(clip: &NodeControls<ClipControls<TestSample>>) -> bool {
     let clip = clip.now();
     clip.fault().is_none() && clip.is_ready()
 }
@@ -297,10 +300,10 @@ fn next_failure(events: &mut Events<Event>) -> WorkError {
 
 /// A session that plays on a device in the hands of the test.
 struct Playing {
-    session: Session<u32>,
-    driver: Driver<u32>,
+    session: Session<u32, TestSample>,
+    driver: Driver<u32, TestSample>,
     device: TestDevice,
-    clip: NodeControls<ClipControls>,
+    clip: NodeControls<ClipControls<TestSample>>,
 }
 
 impl Playing {
@@ -310,15 +313,15 @@ impl Playing {
     }
 
     /// As [`new`](Self::new), and returns the sound, for a patch that leaves the clip as it is.
-    fn with_sound(file: &TestFile) -> (Self, ClipSound) {
+    fn with_sound(file: &TestFile) -> (Self, ClipSound<TestSample>) {
         Self::reading(file, Behavior::Works)
     }
 
     /// As [`with_sound`](Self::with_sound), for a file that behaves so from when it is looked at.
-    fn reading(file: &TestFile, behavior: Behavior) -> (Self, ClipSound) {
+    fn reading(file: &TestFile, behavior: Behavior) -> (Self, ClipSound<TestSample>) {
         let device = TestDevice::new("speakers");
         let output = device.clone();
-        let builder = Session::builder().output_devices(move || [output.clone()]);
+        let builder = session_builder().output_devices(move || [output.clone()]);
         let (session, mut driver) = builder.build().unwrap();
         for _ in 0..3 {
             driver.poll(Instant::now());
@@ -384,7 +387,7 @@ fn a_clip_that_fails_on_a_thread_is_told_of() {
 
 #[test]
 fn offline_a_streamed_clip_sounds_as_a_loaded_one() {
-    let render_all = |to_sound: &dyn Fn(&Session<u32>) -> ClipSound| {
+    let render_all = |to_sound: &dyn Fn(&Session<u32, TestSample>) -> ClipSound<TestSample>| {
         let (session, mut offline) = offline_session();
         let sound = to_sound(&session);
         let at = |beat| ClipConfig::new(sound.clone(), Beat::new(beat));
@@ -431,7 +434,7 @@ fn offline_a_streamed_clip_sounds_as_a_loaded_one() {
 
 #[test]
 fn a_patch_opens_no_file_and_each_clip_opens_it_once() {
-    const OTHER: Key<ClipControls> = Key::new(2);
+    const OTHER: Key<ClipControls<TestSample>> = Key::new(2);
     let (session, mut offline) = offline_session();
     let file = TestFile::new();
     let sound = file.stream(&session);
@@ -462,7 +465,7 @@ fn a_patch_opens_no_file_and_each_clip_opens_it_once() {
 #[test]
 fn another_sound_takes_the_place_of_a_streamed_one() {
     let (session, mut offline) = offline_session();
-    let other = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.75; FRAMES]);
+    let other = mono_sound(SampleRate::HZ_48000, &[0.75; FRAMES]);
     let open_other = move || Ok::<_, BufferError>(MemorySource::new(other.clone()));
     let sounds = [
         TestFile::new().stream(&session),
@@ -503,7 +506,7 @@ fn a_refused_patch_leaves_a_streamed_clip_as_it_is() {
 #[test]
 fn opening_a_stream_can_fail_with_a_boxed_error() {
     let (session, _offline) = offline_session();
-    let open = || -> Result<MemorySource<f32>, Box<dyn Error + Send + Sync>> {
+    let open = || -> Result<MemorySource<TestSample>, Box<dyn Error + Send + Sync>> {
         Err(Box::new(io::Error::other("the file is gone")))
     };
     let Err(StreamError::Open(error)) = session.stream(open).wait() else {
@@ -539,7 +542,7 @@ fn a_sound_is_opened_on_a_thread_of_the_session() {
 #[test]
 fn a_source_that_panics_ends_the_task() {
     let (session, _offline) = offline_session();
-    let open = || -> Result<MemorySource<f32>, BufferError> { panic!("no such drive") };
+    let open = || -> Result<MemorySource<TestSample>, BufferError> { panic!("no such drive") };
     let Err(StreamError::Panicked(message)) = session.stream(open).wait() else {
         panic!("the panic is not told");
     };
@@ -620,8 +623,8 @@ fn a_session_that_closes_while_a_file_opens_ends_the_task_as_closed() {
 }
 
 /// Ten frames of silence at `rate`.
-fn short_silence(rate: SampleRate) -> AudioBuf<f32> {
-    AudioBuf::from_mono(rate, &[0.0; 10])
+fn short_silence(rate: SampleRate) -> AudioBuf<TestSample> {
+    mono_sound(rate, &[0.0; 10])
 }
 
 #[test]
@@ -636,7 +639,7 @@ fn a_sound_that_cannot_be_streamed_says_why() {
     assert_eq!(disk_error(source), Some(&DiskError::Gone));
     assert_eq!(source.to_string(), "the disk is gone");
 
-    let slow = AudioBuf::from_mono(SampleRate::HZ_44100, &[0.0; 10]);
+    let slow = mono_sound(SampleRate::HZ_44100, &[0.0; 10]);
     let open = move || Ok::<_, BufferError>(MemorySource::new(slow.clone()));
     let refused = session.stream(open).wait().unwrap_err();
     assert!(matches!(
@@ -651,7 +654,10 @@ fn a_sound_that_cannot_be_streamed_says_why() {
 /// Returns the sound of `file` once a clip of another session has played it. The sound keeps the
 /// source that it was looked at with for the first clip, so the clips after that one open the
 /// file themselves.
-fn stream_and_play_once(file: &TestFile, session: &Session<u32>) -> ClipSound {
+fn stream_and_play_once(
+    file: &TestFile,
+    session: &Session<u32, TestSample>,
+) -> ClipSound<TestSample> {
     let sound = file.stream(session);
     let (other, mut offline) = offline_session();
     let config = ClipConfig::new(sound.clone(), Beat::ZERO);
@@ -663,11 +669,11 @@ fn stream_and_play_once(file: &TestFile, session: &Session<u32>) -> ClipSound {
 
 /// A clip that starts to play while the file behaves in one way.
 struct FailedClip {
-    offline: Offline<u32>,
+    offline: Offline<u32, TestSample>,
     events: Events<Event>,
     file: TestFile,
-    controls: NodeControls<ClipControls>,
-    session: Session<u32>,
+    controls: NodeControls<ClipControls<TestSample>>,
+    session: Session<u32, TestSample>,
 }
 
 /// Plays such a clip, and checks that it says why it is silent, once.
@@ -884,7 +890,7 @@ fn a_sound_without_room_for_the_cues_is_refused() {
 #[test]
 fn a_file_that_is_whole_at_the_next_try_is_read() {
     let file = TestFile::new();
-    let (session, mut offline) = Session::builder().offline().unwrap();
+    let (session, mut offline) = session_builder().offline().unwrap();
     let sound = stream_and_play_once(&file, &session);
     file.set_behavior(Behavior::EndsEarlyWithSound);
     session
@@ -1010,7 +1016,7 @@ fn a_clip_is_read_while_the_device_plays() {
 /// block. That does not make it more urgent than a clip that has read ahead.
 #[test]
 fn a_clip_beside_a_slow_source_is_not_starved() {
-    const SLOW: Key<ClipControls> = Key::new(2);
+    const SLOW: Key<ClipControls<TestSample>> = Key::new(2);
     let slow_file = TestFile::new();
     let (mut playing, sound) = Playing::with_sound(&TestFile::new());
     let slow = slow_file.stream(&playing.session);
@@ -1128,7 +1134,7 @@ impl Drop for PanickingSettings {
 #[test]
 fn a_panic_in_the_drop_of_a_removed_node_does_not_stop_a_new_clip() {
     const TONE: Key<OscillatorControls> = Key::new(2);
-    let (session, mut offline) = Session::builder().offline().unwrap();
+    let (session, mut offline) = session_builder().offline().unwrap();
     let sound = TestFile::new().stream(&session);
     let tone = node(TONE, PanickingSettings, |_| {
         let amplitude = Amplitude::new(0.0).unwrap();
@@ -1148,16 +1154,17 @@ fn a_panic_in_the_drop_of_a_removed_node_does_not_stop_a_new_clip() {
 fn a_clip_that_is_kept_under_another_hash_still_says_that_it_failed() {
     let device = TestDevice::new("speakers");
     let output = device.clone();
-    let builder = Session::builder().output_devices(move || [output.clone()]);
-    let (session, mut driver): (Session<Salted>, Driver<Salted>) = builder.build().unwrap();
+    let builder = session_builder().output_devices(move || [output.clone()]);
+    let (session, mut driver): (Session<Salted, TestSample>, Driver<Salted, TestSample>) =
+        builder.build().unwrap();
     for _ in 0..3 {
         driver.poll(Instant::now());
     }
     let file = TestFile::new();
     let opened = file.clone();
-    let sound: ClipSound = session.stream(move || opened.open()).wait().unwrap();
+    let sound: ClipSound<TestSample> = session.stream(move || opened.open()).wait().unwrap();
     let song = |salt| {
-        let key: Key<ClipControls, Salted> = Key::new(Salted { name: 1, salt });
+        let key: Key<ClipControls<TestSample>, Salted> = Key::new(Salted { name: 1, salt });
         let config = ClipConfig::new(sound.clone(), Beat::ZERO);
         (clip(key.clone(), config), wire(key, Speakers))
     };
@@ -1183,7 +1190,7 @@ fn a_clip_that_is_kept_under_another_hash_still_says_that_it_failed() {
 
 /// A source whose first read waits until the test lets it fail.
 struct LateSource {
-    memory: MemorySource<f32>,
+    memory: MemorySource<TestSample>,
     state: Arc<LateState>,
 }
 
@@ -1200,7 +1207,7 @@ impl Drop for LateSource {
     }
 }
 
-impl ClipSource<f32> for LateSource {
+impl ClipSource<TestSample> for LateSource {
     type Error = DiskError;
 
     fn spec(&self) -> SignalSpec {
@@ -1219,7 +1226,7 @@ impl ClipSource<f32> for LateSource {
         Ok(self.memory.seek(frame)?)
     }
 
-    fn read(&mut self, _: InterleavedMut<'_, f32>) -> Result<Samples, DiskError> {
+    fn read(&mut self, _: InterleavedMut<'_, TestSample>) -> Result<Samples, DiskError> {
         self.state.is_reading.store(true, Ordering::SeqCst);
         wait_until(|| self.state.may_fail.load(Ordering::SeqCst));
         Err(DiskError::Gone)
@@ -1273,20 +1280,20 @@ fn a_late_error_of_a_replaced_clip_is_not_told() {
 /// A source that ends early the first time it is read, and asks its clip to try again as the clip
 /// closes it.
 struct EndsOnce {
-    memory: MemorySource<f32>,
+    memory: MemorySource<TestSample>,
     state: Arc<EndsOnceState>,
     has_ended: bool,
 }
 
 #[derive(Default)]
 struct EndsOnceState {
-    clip: tutti_rt_lock::Mutex<Option<ClipControls>>,
+    clip: tutti_rt_lock::Mutex<Option<ClipControls<TestSample>>>,
     was_read: AtomicBool,
     /// Whether the clip was trying again when its source had been closed.
     was_retrying: AtomicBool,
 }
 
-impl ClipSource<f32> for EndsOnce {
+impl ClipSource<TestSample> for EndsOnce {
     type Error = DiskError;
 
     fn spec(&self) -> SignalSpec {
@@ -1305,7 +1312,7 @@ impl ClipSource<f32> for EndsOnce {
         Ok(self.memory.seek(frame)?)
     }
 
-    fn read(&mut self, out: InterleavedMut<'_, f32>) -> Result<Samples, DiskError> {
+    fn read(&mut self, out: InterleavedMut<'_, TestSample>) -> Result<Samples, DiskError> {
         if self.state.was_read.swap(true, Ordering::SeqCst) {
             return Ok(self.memory.read(out)?);
         }
@@ -1372,12 +1379,12 @@ fn a_clip_that_is_retrying_still_says_that_it_failed() {
 
 /// A source whose read waits to be released, and then fails.
 struct FailsWhenReleased {
-    memory: MemorySource<f32>,
+    memory: MemorySource<TestSample>,
     is_reading: Arc<AtomicBool>,
     is_released: Arc<AtomicBool>,
 }
 
-impl ClipSource<f32> for FailsWhenReleased {
+impl ClipSource<TestSample> for FailsWhenReleased {
     type Error = DiskError;
 
     fn spec(&self) -> SignalSpec {
@@ -1396,7 +1403,7 @@ impl ClipSource<f32> for FailsWhenReleased {
         Ok(self.memory.seek(frame)?)
     }
 
-    fn read(&mut self, _: InterleavedMut<'_, f32>) -> Result<Samples, DiskError> {
+    fn read(&mut self, _: InterleavedMut<'_, TestSample>) -> Result<Samples, DiskError> {
         self.is_reading.store(true, Ordering::SeqCst);
         wait_until(|| self.is_released.load(Ordering::SeqCst));
         Err(DiskError::Gone)

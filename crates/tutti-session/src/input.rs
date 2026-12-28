@@ -27,6 +27,7 @@ use crate::controls::AnyControls;
 use crate::events::{Event, EventSender};
 use crate::key::{Key, NodeId};
 use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, RunningNode};
+use crate::sample::{SessionSample, value_for_sample_type};
 use crate::transport::SessionTransport;
 
 /// Creates a node that plays what a microphone or a line input records.
@@ -88,8 +89,11 @@ use crate::transport::SessionTransport;
 /// # }
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub fn input<Id: NodeId>(key: Key<InputControls, Id>, config: ConnectionConfig) -> Patch<Id> {
-    Patch::with_node(key.id().clone(), InputSettings(config), plan_node)
+pub fn input<Id: NodeId, F: SessionSample>(
+    key: Key<InputControls, Id>,
+    config: ConnectionConfig,
+) -> Patch<Id, F> {
+    Patch::with_node(key.id().clone(), InputSettings(config), plan_node::<F>)
 }
 
 #[derive(PartialEq)]
@@ -97,11 +101,11 @@ struct InputSettings(ConnectionConfig);
 
 /// Keeps the running node if its inlet suits the new config, which only its connection has to know
 /// then.
-fn plan_node(
+fn plan_node<F: SessionSample>(
     InputSettings(config): &InputSettings,
     running: Option<RunningNode<'_>>,
     context: &NodeContext,
-) -> Result<PlannedNode, PlanError> {
+) -> Result<PlannedNode<F>, PlanError> {
     let running = running.and_then(RunningNode::downcast::<InputSettings, InputControls>);
     if let Some((InputSettings(old), controls)) = running
         && (chosen_channels(old), old.buffer_size) == (chosen_channels(config), config.buffer_size)
@@ -125,7 +129,7 @@ fn plan_node(
         readings: None,
         clock: None,
     })));
-    let node = InputNode {
+    let node = InputNode::<F> {
         controls: controls.clone(),
         inlet: None,
     };
@@ -154,7 +158,7 @@ struct InputParts {
     /// The frames that the devices brought and the node had no room for.
     dropped_frames: u64,
     /// Where the device puts its sound, until the driver takes it.
-    writer: Option<InletWriter<f32>>,
+    writer: Option<Box<dyn Any + Send>>,
     readings: Option<FollowReadings>,
     /// Tells when the sound of the node was recorded, once the driver opens devices for it.
     clock: Option<InputClock>,
@@ -243,23 +247,23 @@ pub(crate) fn find_input_controls(controls: &dyn AnyControls) -> Option<InputCon
 }
 
 /// Makes its inlet when it is prepared, as it does not know the sample rate before.
-struct InputNode {
+struct InputNode<F: SessionSample> {
     controls: InputControls,
-    inlet: Option<FollowingInlet<f32>>,
+    inlet: Option<FollowingInlet<F>>,
 }
 
-impl Node<f32> for InputNode {
+impl<F: SessionSample> Node<F> for InputNode<F> {
     fn prepare(
         &mut self,
         cx: &mut PrepareContext<'_>,
-    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+    ) -> Result<(Declaration, Box<dyn Processor<F>>), PrepareError> {
         let inlet = self.inlet.get_or_insert_with(|| {
             let mut parts = self.controls.0.lock();
             let max_block = cx.config().max_block().samples();
             let made = parts
                 .config
-                .input_inlet(max_block, cx.config().sample_rate());
-            parts.writer = Some(made.writer);
+                .input_inlet::<F>(max_block, cx.config().sample_rate());
+            parts.writer = Some(Box::new(made.writer));
             if cx.config().mode() != RenderMode::Offline {
                 parts.state = Some(ConnectionState::Opening);
             }
@@ -270,12 +274,32 @@ impl Node<f32> for InputNode {
     }
 }
 
-type ConnectInput =
-    dyn Fn(InletWriter<f32>, Samples, ConnectionConfig) -> InputConnection<f32> + Send + Sync;
+type ConnectInput<F> =
+    dyn Fn(InletWriter<F>, Samples, ConnectionConfig) -> InputConnection<F> + Send + Sync;
 
-/// The devices that inputs can record from.
+/// The devices that the inputs of a session record from, with the system's as a case of their own
+/// for the same reason as for the outputs.
 #[derive(Clone)]
-pub(crate) struct InputDevices(Arc<ConnectInput>);
+pub(crate) enum InputDevices {
+    /// The devices of the system, which are none without the `cpal` feature.
+    System,
+    /// The devices of the app, with its function kept for both sample types.
+    OfApp {
+        for_f32: Arc<ConnectInput<f32>>,
+        for_f64: Arc<ConnectInput<f64>>,
+    },
+}
+
+fn input_connector<F: SessionSample, D: InputDevice + 'static>(
+    find_devices: Arc<impl Fn(Option<&DeviceId>) -> Vec<D> + Send + Sync + 'static>,
+) -> Arc<ConnectInput<F>> {
+    Arc::new(move |writer, max_block, connection_config| {
+        let find_devices = Arc::clone(&find_devices);
+        InputConnection::new(writer, max_block, connection_config, move |chosen| {
+            while_finding_devices(|| find_devices(chosen))
+        })
+    })
+}
 
 impl InputDevices {
     /// `find_devices` gets the chosen device, and returns the default one first.
@@ -283,31 +307,39 @@ impl InputDevices {
         find_devices: impl Fn(Option<&DeviceId>) -> Vec<D> + Send + Sync + 'static,
     ) -> Self {
         let find_devices = Arc::new(find_devices);
-        Self(Arc::new(move |writer, max_block, connection_config| {
-            let find_devices = Arc::clone(&find_devices);
-            InputConnection::new(writer, max_block, connection_config, move |chosen| {
-                while_finding_devices(|| find_devices(chosen))
-            })
-        }))
+        Self::OfApp {
+            for_f32: input_connector(Arc::clone(&find_devices)),
+            for_f64: input_connector(find_devices),
+        }
     }
 
-    /// The sound cards of the system, or no device without the feature `cpal`.
-    pub(crate) fn system() -> Self {
-        #[cfg(feature = "cpal")]
-        return Self::new(|chosen| {
-            // As for the outputs: the chosen one comes from the list if it is there.
-            let chosen_device = chosen.and_then(tutti_cpal::Device::input);
-            let default_device = tutti_cpal::Device::default_input();
-            let all_devices = tutti_cpal::Device::inputs().unwrap_or_default();
-            chosen_device
-                .into_iter()
-                .chain(default_device)
-                .chain(all_devices)
-                .collect()
-        });
-        #[cfg(not(feature = "cpal"))]
-        Self::new(|_| Vec::<NoDevice>::new())
+    /// Returns what connects the inlet of a node to one of these devices.
+    fn connector<F: SessionSample>(&self) -> Arc<ConnectInput<F>> {
+        match self {
+            Self::System => input_connector(Arc::new(system_inputs)),
+            Self::OfApp { for_f32, for_f64 } => Arc::clone(value_for_sample_type(for_f32, for_f64)),
+        }
     }
+}
+
+/// Returns the sound cards of the system, `chosen` or else the default one first.
+#[cfg(feature = "cpal")]
+fn system_inputs(chosen: Option<&DeviceId>) -> Vec<tutti_cpal::Device> {
+    // As for the outputs: the chosen one comes from the list if it is there.
+    let chosen_device = chosen.and_then(tutti_cpal::Device::input);
+    let default_device = tutti_cpal::Device::default_input();
+    let all_devices = tutti_cpal::Device::inputs().unwrap_or_default();
+    chosen_device
+        .into_iter()
+        .chain(default_device)
+        .chain(all_devices)
+        .collect()
+}
+
+/// Returns no device: the system's sound cards come with the `cpal` feature.
+#[cfg(not(feature = "cpal"))]
+fn system_inputs(_: Option<&DeviceId>) -> Vec<NoDevice> {
+    Vec::new()
 }
 
 /// The input of a session without the sound cards of the system. There is none.
@@ -338,21 +370,21 @@ impl InputDevice for NoDevice {
 }
 
 /// Keeps the devices of the inputs open that are in the patch.
-pub(crate) struct InputConnections<Id> {
+pub(crate) struct InputConnections<Id, F: SessionSample> {
     devices: InputDevices,
     max_block: Samples,
-    connections: BTreeMap<Id, OpenInput>,
+    connections: BTreeMap<Id, OpenInput<F>>,
 }
 
-struct OpenInput {
+struct OpenInput<F: SessionSample> {
     controls: InputControls,
-    connection: InputConnection<f32>,
+    connection: InputConnection<F>,
     /// What the connection was last told.
     config: ConnectionConfig,
     has_ended: bool,
 }
 
-impl Drop for OpenInput {
+impl<F: SessionSample> Drop for OpenInput<F> {
     /// The node is gone, or the session is closed. Why the connection ended stays to be read.
     fn drop(&mut self) {
         let mut parts = self.controls.0.lock();
@@ -364,7 +396,7 @@ impl Drop for OpenInput {
     }
 }
 
-impl<Id: NodeId> InputConnections<Id> {
+impl<Id: NodeId, F: SessionSample> InputConnections<Id, F> {
     pub(crate) const fn new(devices: InputDevices, max_block: Samples) -> Self {
         Self {
             devices,
@@ -396,8 +428,11 @@ impl<Id: NodeId> InputConnections<Id> {
             let Some(writer) = parts.writer.take() else {
                 continue;
             };
+            let writer = writer.downcast::<InletWriter<F>>();
+            let writer = *writer.expect("the node is of this session");
             let config = parts.config.clone();
-            let connection = (self.devices.0)(writer, self.max_block, config.clone());
+            let connection =
+                (self.devices.connector::<F>())(writer, self.max_block, config.clone());
             parts.clock = Some(connection.clock());
             drop(parts);
             let open = OpenInput {
@@ -415,7 +450,7 @@ impl<Id: NodeId> InputConnections<Id> {
     }
 }
 
-impl OpenInput {
+impl<F: SessionSample> OpenInput<F> {
     fn poll<Id: NodeId>(
         &mut self,
         id: &Id,

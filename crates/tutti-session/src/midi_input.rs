@@ -24,6 +24,7 @@ use tutti_ump::{Message, Ump};
 use crate::key::{Key, NodeId};
 use crate::midi_connection::{MidiSettings, NodeConnection, Opening, TellEvent, clone_unless_data};
 use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, RunningNode};
+use crate::sample::SessionSample;
 use crate::transport::SessionTransport;
 
 /// How many keyboards have a queue of their own into the node. More of them share.
@@ -101,19 +102,19 @@ const PEDALS: [ControllerNumber; 3] = [
 /// # Ok(())
 /// # }
 /// ```
-pub fn midi_input<Id: NodeId>(
+pub fn midi_input<Id: NodeId, F: SessionSample>(
     key: Key<MidiInputControls, Id>,
     ports: &Ports,
     config: InputConfig,
-) -> Patch<Id> {
-    MidiSettings::<Id, InputConnection>::patch(key, ports, config, plan_node)
+) -> Patch<Id, F> {
+    MidiSettings::<Id, InputConnection>::patch(key, ports, config, plan_node::<Id, F>)
 }
 
-fn plan_node<Id: NodeId>(
+fn plan_node<Id: NodeId, F: SessionSample>(
     settings: &MidiSettings<Id, InputConnection>,
     running: Option<RunningNode<'_>>,
     context: &NodeContext,
-) -> Result<PlannedNode, PlanError> {
+) -> Result<PlannedNode<F>, PlanError> {
     let make = |connection: NodeConnection<InputConnection>, is_offline: bool| {
         let (inlet, writers) = EventInlet::with_writers(WRITERS, CAPACITY);
         let receiver = Arc::new(Mutex::new(MessageReceiver {
@@ -145,7 +146,7 @@ fn plan_node<Id: NodeId>(
         });
         (BuiltNode::new(inlet, controls), opening)
     };
-    Ok(settings.plan_node::<MidiInputControls>(running, context, make))
+    Ok(settings.plan_node::<MidiInputControls, F>(running, context, make))
 }
 
 /// The controls of a [`midi_input`]. It has no parameters, and says how the devices are.

@@ -1,5 +1,7 @@
 //! Playing on a device, with a [`TestDevice`] and a clock that the test moves.
 
+use crate::TestSample;
+use crate::support::session_builder;
 use std::future::Future;
 use std::pin::{Pin, pin};
 use std::sync::Arc;
@@ -33,8 +35,8 @@ const FADE: usize = 480;
 
 /// A session on the devices that are plugged in, the default one first.
 struct TestSession {
-    session: Option<Session<TestId>>,
-    driver: Driver<TestId>,
+    session: Option<Session<TestId, TestSample>>,
+    driver: Driver<TestId, TestSample>,
     events: Events<Event>,
     devices: Arc<Mutex<Vec<TestDevice>>>,
     now: Instant,
@@ -42,10 +44,10 @@ struct TestSession {
 
 impl TestSession {
     fn new(devices: &[&TestDevice]) -> Self {
-        Self::with_builder(devices, Session::builder().speakers(ChannelMap::MONO))
+        Self::with_builder(devices, session_builder().speakers(ChannelMap::MONO))
     }
 
-    fn with_builder(devices: &[&TestDevice], builder: SessionBuilder) -> Self {
+    fn with_builder(devices: &[&TestDevice], builder: SessionBuilder<TestSample>) -> Self {
         let devices: Vec<_> = devices.iter().copied().cloned().collect();
         let devices = Arc::new(Mutex::new(devices));
         let plugged_in = Arc::clone(&devices);
@@ -60,7 +62,7 @@ impl TestSession {
         }
     }
 
-    fn session(&self) -> &Session<TestId> {
+    fn session(&self) -> &Session<TestId, TestSample> {
         self.session.as_ref().unwrap()
     }
 
@@ -702,7 +704,7 @@ fn a_function_that_waits_for_the_session_finds_nothing_instead() {
     let speakers = device("speakers");
     let taken = Arc::clone(&waits);
     // Without a device, so that each poll after a reopening looks for one at once.
-    let builder = Session::builder().output_devices(move || {
+    let builder = session_builder().output_devices(move || {
         let wait = taken.lock().take();
         // Lazily, as an iterator may be.
         let mut wait = Some(wait);
@@ -720,7 +722,7 @@ fn a_function_that_waits_for_the_session_finds_nothing_instead() {
         let later = At::Frame(Frame::new(9_999_999));
         session.transport().set_meter(meter, later).unwrap()
     };
-    let replaced = |session: &Session<TestId>| {
+    let replaced = |session: &Session<TestId, TestSample>| {
         let first = session.patch(level_node(1, 1.0)).unwrap().applied;
         session.patch(level_node(1, 2.0)).unwrap();
         first
@@ -770,7 +772,7 @@ fn a_function_that_panics_does_not_end_the_session() {
     let panics = Arc::new(AtomicBool::new(true));
     let speakers = device("speakers");
     let (is_panicking, found) = (Arc::clone(&panics), speakers.clone());
-    let builder = Session::builder().output_devices(move || {
+    let builder = session_builder().output_devices(move || {
         assert!(
             !is_panicking.load(Ordering::Relaxed),
             "in the function of the app"
@@ -837,7 +839,7 @@ fn another_device_plays_while_the_chosen_one_is_missing() {
     let headphones = device("headphones");
     let choice = ConnectionConfig::new().device(headphones.id());
     let mut test =
-        TestSession::with_builder(&[&speakers], Session::builder().output(choice.clone()));
+        TestSession::with_builder(&[&speakers], session_builder().output(choice.clone()));
     test.run(SECOND);
     let state = test.session().output_state();
     let is_instead = matches!(state, Some(ConnectionState::Running(device)) if device.is_fallback);
@@ -860,7 +862,7 @@ fn the_reason_is_reported_when_the_chosen_device_does_not_open() {
     let headphones = device("headphones");
     headphones.refuse_to_open(DeviceErrorKind::Busy);
     let choice = ConnectionConfig::new().device(headphones.id());
-    let builder = Session::builder().output(choice);
+    let builder = session_builder().output(choice);
     let mut test = TestSession::with_builder(&[&speakers, &headphones], builder);
     test.run(SECOND);
     let events = test.take_events();
@@ -968,7 +970,7 @@ fn a_device_without_the_rate_of_the_session_plays_the_same() {
         ["lost: the device has 44100 Hz, and the graph 48000 Hz"]
     );
     // A session with the rate of the device needs no conversion.
-    let builder = Session::builder().sample_rate(low).output(exact);
+    let builder = session_builder().sample_rate(low).output(exact);
     let mut test = TestSession::with_builder(&[&other], builder);
     test.start();
     assert_eq!(describe_events(&test.take_events()), ["running other"]);
@@ -981,7 +983,7 @@ fn the_app_can_choose_the_buffer_size_and_the_channels() {
     let config = ConnectionConfig::new()
         .buffer_size(Samples::new(64))
         .channels([2, 3]);
-    let mut test = TestSession::with_builder(&[&interface], Session::builder().output(config));
+    let mut test = TestSession::with_builder(&[&interface], session_builder().output(config));
     let patch = (
         numbers_node(1, ChannelMap::STEREO),
         wire(numbers(1), Speakers),
@@ -993,8 +995,7 @@ fn the_app_can_choose_the_buffer_size_and_the_channels() {
     assert_eq!(last_frame(&interface), [0.0, 0.0, 1.0, 2.0]);
 
     let max_block = tutti_session::tutti_graph::MaxBlock::new(Samples::new(128)).unwrap();
-    let mut test =
-        TestSession::with_builder(&[&interface], Session::builder().max_block(max_block));
+    let mut test = TestSession::with_builder(&[&interface], session_builder().max_block(max_block));
     test.start();
     let buffer_size = interface.opened_output_config().unwrap().buffer_size;
     assert_eq!(buffer_size, Some(Samples::new(128)));
@@ -1010,7 +1011,7 @@ fn another_fallback_does_not_interrupt_the_sound() {
         ConnectionConfig::new().device(speakers.id()),
     ] {
         let mut test =
-            TestSession::with_builder(&[&speakers], Session::builder().output(choice.clone()));
+            TestSession::with_builder(&[&speakers], session_builder().output(choice.clone()));
         test.run(SECOND);
         let open_count = speakers.open_count();
         test.session().set_output(choice.clone().without_fallback());
@@ -1028,7 +1029,7 @@ fn an_offset_that_is_no_number_is_left_out() {
     let speakers = device("speakers");
     let invalid = ConnectionConfig::new().latency_offset(Seconds::new(f64::NAN));
     let mut test =
-        TestSession::with_builder(&[&speakers], Session::builder().output(invalid.clone()));
+        TestSession::with_builder(&[&speakers], session_builder().output(invalid.clone()));
     test.session().set_output(invalid);
     test.run(SECOND);
     assert_eq!(speakers.open_count(), 1);
@@ -1042,7 +1043,7 @@ fn a_device_that_is_listed_twice_is_one() {
     let headphones = device("headphones");
     let choice = ConnectionConfig::new().device(speakers.id());
     let devices = [&headphones, &speakers, &headphones, &speakers];
-    let mut test = TestSession::with_builder(&devices, Session::builder().output(choice));
+    let mut test = TestSession::with_builder(&devices, session_builder().output(choice));
     test.run(5 * SECOND);
     assert_eq!(describe_events(&test.take_events()), ["running speakers"]);
     test.session().set_output(ConnectionConfig::new());
@@ -1074,13 +1075,13 @@ fn the_last_of_two_choices_counts() {
 fn the_state_says_that_the_next_device_is_being_opened() {
     let speakers = device("speakers");
     let states = Arc::new(Mutex::new(Vec::new()));
-    let session_for_search: Arc<Mutex<Option<Session<TestId>>>> = Arc::default();
+    let session_for_search: Arc<Mutex<Option<Session<TestId, TestSample>>>> = Arc::default();
     let (found, seen, session) = (
         speakers.clone(),
         Arc::clone(&states),
         Arc::clone(&session_for_search),
     );
-    let builder = Session::builder().output_devices(move || {
+    let builder = session_builder().output_devices(move || {
         if let Some(session) = &*session.lock() {
             seen.lock().push(session.output_state());
         }
@@ -1209,7 +1210,7 @@ fn a_device_that_is_never_closed_ends_the_session() {
 #[test]
 fn the_first_listener_hears_what_happened_since_the_start() {
     let speakers = device("speakers");
-    let builder = Session::builder().output_devices({
+    let builder = session_builder().output_devices({
         let speakers = speakers.clone();
         move || [speakers.clone()]
     });
@@ -1346,7 +1347,7 @@ fn a_waker_that_panics_ends_nothing_and_keeps_no_event_from_the_others() {
 fn a_started_session_runs_by_itself() {
     let speakers = device("speakers");
     let found = speakers.clone();
-    let builder = Session::builder().speakers(ChannelMap::MONO);
+    let builder = session_builder().speakers(ChannelMap::MONO);
     let builder = builder.output_devices(move || [found.clone()]);
     let session = builder.start::<TestId>().unwrap();
     let mut events = session.events();
@@ -1417,7 +1418,7 @@ fn a_command_during_a_change_of_the_device_starts_at_the_next_frame() {
     let speakers = device("speakers");
     let transport_for_search = Arc::new(Mutex::new(None::<TransportControls>));
     let (found, search_transport) = (speakers.clone(), Arc::clone(&transport_for_search));
-    let builder = Session::builder().output_devices(move || {
+    let builder = session_builder().output_devices(move || {
         if let Some(transport) = search_transport.lock().take() {
             transport.play(At::NextBlock).unwrap();
         }
@@ -1463,7 +1464,7 @@ fn a_device_that_does_not_play_is_tried_again() {
 fn an_unknown_id_plays_on_the_default_device() {
     let speakers = device("speakers");
     let choice = ConnectionConfig::new().device(DeviceId::new("gone"));
-    let mut test = TestSession::with_builder(&[&speakers], Session::builder().output(choice));
+    let mut test = TestSession::with_builder(&[&speakers], session_builder().output(choice));
     test.start();
     assert_eq!(
         describe_events(&test.take_events()),
@@ -1480,7 +1481,7 @@ fn speaker_map<const N: usize>(list: [Speaker; N]) -> ChannelMap {
 /// and so on, and returns one frame of it.
 fn play_one_frame(channels: ChannelMap, of_device: ChannelMap) -> Vec<f32> {
     let device = device("device").with_channels(of_device);
-    let mut test = TestSession::with_builder(&[&device], Session::builder().speakers(channels));
+    let mut test = TestSession::with_builder(&[&device], session_builder().speakers(channels));
     let patch = (numbers_node(1, channels), wire(numbers(1), Speakers));
     test.session().patch(patch).unwrap();
     test.start();
@@ -1648,7 +1649,7 @@ fn numbered_channels_play_in_order_and_are_not_mixed() {
     assert_eq!(play_one_frame(surround, numbered(4)).len(), 4);
 
     let narrow = device("narrow");
-    let mut test = TestSession::with_builder(&[&narrow], Session::builder().speakers(numbered(4)));
+    let mut test = TestSession::with_builder(&[&narrow], session_builder().speakers(numbered(4)));
     test.poll();
     let refused = "lost: the device has 2 channels, which do not fit the graph's 4";
     assert_eq!(describe_events(&test.take_events()), [refused]);
@@ -1673,7 +1674,7 @@ fn is_filled(channels: ChannelMap, speaker: Speaker) -> bool {
 #[test]
 fn a_mono_signal_is_mixed_down_too() {
     let device = device("device").with_channels(ChannelMap::MONO);
-    let mut test = TestSession::with_builder(&[&device], Session::builder());
+    let mut test = TestSession::with_builder(&[&device], session_builder());
     let patch = (
         numbers_node(1, ChannelMap::MONO),
         wire(numbers(1), Speakers),

@@ -1,5 +1,6 @@
 //! The part of the graph behind the [`Speakers`](crate::Speakers).
 
+use crate::sample::SessionSample;
 use tutti_audio_device::{GraphOutput, Routing};
 use tutti_buffers::SoundSystem;
 use tutti_graph::port::AudioSink;
@@ -50,8 +51,8 @@ impl SpeakerInputs {
 
 /// Adds speakers with `channels` to the empty `graph`. If they are for a device, there are outputs
 /// for one without these speakers too. The best comes first.
-pub(crate) fn add_speakers(
-    graph: &mut Graph<f32>,
+pub(crate) fn add_speakers<F: SessionSample>(
+    graph: &mut Graph<F>,
     channels: ChannelMap,
     is_for_device: bool,
 ) -> (SpeakerInputs, Vec<GraphOutput>) {
@@ -110,7 +111,7 @@ struct MixerPorts {
     output: Port<tutti_graph::AudioOutput>,
 }
 
-fn add_mixer(graph: &mut Graph<f32>, key: NodeKey, mixer: Fold<f32>) -> MixerPorts {
+fn add_mixer<F: SessionSample>(graph: &mut Graph<F>, key: NodeKey, mixer: Fold<F>) -> MixerPorts {
     let added = graph.add(key, mixer).map_err(|error| error.to_string());
     let declaration: Declaration = added.expect("the key is free, and a mixer can be prepared");
     let [input] = declaration.audio_inputs().indices().expect("one input");
@@ -121,12 +122,16 @@ fn add_mixer(graph: &mut Graph<f32>, key: NodeKey, mixer: Fold<f32>) -> MixerPor
     }
 }
 
-fn add_output(graph: &mut Graph<f32>, key: NodeKey, channels: ChannelMap) -> Port<AudioInput> {
+fn add_output<F: SessionSample>(
+    graph: &mut Graph<F>,
+    key: NodeKey,
+    channels: ChannelMap,
+) -> Port<AudioInput> {
     let output = graph.add_output(key, channels);
     output.expect("the key is free")
 }
 
-fn connect(graph: &mut Graph<f32>, from: MixerPorts, to: Port<AudioSink>) {
+fn connect<F: SessionSample>(graph: &mut Graph<F>, from: MixerPorts, to: Port<AudioSink>) {
     let wire = Wire::audio(from.output, to);
     graph
         .connect(wire)

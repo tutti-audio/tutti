@@ -15,6 +15,7 @@ use crate::events::Event;
 use crate::input::{InputConnections, InputDevices};
 use crate::key::NodeId;
 use crate::output::OutputDevices;
+use crate::sample::SessionSample;
 use crate::session::{SessionState, drop_error};
 use crate::transport::SentNotesGuard;
 
@@ -61,10 +62,12 @@ const WAITING_CHANGE_LIMIT: Duration = Duration::from_millis(500);
 /// thread.join().unwrap();
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub struct Driver<Id> {
+///
+/// `F` is the type of the session's samples.
+pub struct Driver<Id, F: SessionSample = f32> {
     // The connection holds the renderer and goes before `session_state`, which holds the graph: the graph
     // waits for its threads when it is dropped, and they end when the renderer is gone.
-    connection: OutputConnection<f32>,
+    connection: OutputConnection<F>,
     /// What the connection was last told. The function that finds the devices reads it too, and
     /// must not see a newer one before that.
     config: Arc<Mutex<ConnectionConfig>>,
@@ -72,21 +75,21 @@ pub struct Driver<Id> {
     waiting_since: Option<Instant>,
     /// Whether a device played at the last poll.
     had_device: bool,
-    inputs: InputConnections<Id>,
+    inputs: InputConnections<Id, F>,
     /// Whether no thread does the work of the nodes, so that [`poll`](Self::poll) does it.
     must_serve_node_work: bool,
-    session_state: Arc<SessionState<Id>>,
+    session_state: Arc<SessionState<Id, F>>,
     /// After the connection, so that nothing is rendered any more.
     _sent_notes: SentNotesGuard,
 }
 
-impl<Id: NodeId> Driver<Id> {
+impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
     pub(crate) fn new(
-        renderer: Renderer<f32>,
+        renderer: Renderer<F>,
         graph_outputs: Vec<GraphOutput>,
         output_devices: &OutputDevices,
         input_devices: InputDevices,
-        session_state: Arc<SessionState<Id>>,
+        session_state: Arc<SessionState<Id, F>>,
         must_serve_node_work: bool,
     ) -> Self {
         let max_block = renderer.config().max_block().samples();
@@ -294,7 +297,7 @@ impl<Id: NodeId> Driver<Id> {
     }
 }
 
-impl<Id> Drop for Driver<Id> {
+impl<Id, F: SessionSample> Drop for Driver<Id, F> {
     fn drop(&mut self) {
         // Why it ended stays to be read.
         let state = self.session_state.output.state();
@@ -310,7 +313,7 @@ impl<Id> Drop for Driver<Id> {
     }
 }
 
-impl<Id> fmt::Debug for Driver<Id> {
+impl<Id, F: SessionSample> fmt::Debug for Driver<Id, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Driver")
             .field("output", &self.session_state.output)

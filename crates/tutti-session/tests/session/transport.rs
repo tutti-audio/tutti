@@ -2,10 +2,11 @@
 
 use std::time::Instant;
 
-use tutti_session::Session;
 use tutti_session::tutti_audio_device::TestDevice;
 
+use crate::TestSample;
 use crate::support::{DELAY, SPEAKERS, TestId, delay_node, session};
+use crate::support::{session_builder, to_f32};
 use tutti_nodes_control::{SyncedTransport, TransportReadings};
 use tutti_session::NoControls;
 use tutti_session::tutti_graph::{
@@ -31,11 +32,11 @@ struct BeatNumberProcessor {
     out: AudioOutput,
 }
 
-impl Node<f32> for BeatNumber {
+impl Node<TestSample> for BeatNumber {
     fn prepare(
         &mut self,
         cx: &mut PrepareContext<'_>,
-    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+    ) -> Result<(Declaration, Box<dyn Processor<TestSample>>), PrepareError> {
         let mut declaration = Declaration::new();
         let out = declaration.audio_output(SPEAKERS);
         let (losses, _readings) = TransportReadings::new();
@@ -48,8 +49,8 @@ impl Node<f32> for BeatNumber {
     }
 }
 
-impl Processor<f32> for BeatNumberProcessor {
-    fn process(&mut self, io: &mut Io<'_, '_, f32>) {
+impl Processor<TestSample> for BeatNumberProcessor {
+    fn process(&mut self, io: &mut Io<'_, '_, TestSample>) {
         let first = io.output_frame();
         let mut out = io.audio_output(self.out);
         let frames = out.plane_mut(0);
@@ -60,7 +61,7 @@ impl Processor<f32> for BeatNumberProcessor {
                 let frame = first + Samples::new(index);
                 let at = transport.at(frame).position_at(frame);
                 *sample = match at.state {
-                    PlayState::Playing => at.beat.get() as f32,
+                    PlayState::Playing => at.beat.get() as TestSample,
                     PlayState::Stopped => 0.0,
                 };
             }
@@ -70,16 +71,16 @@ impl Processor<f32> for BeatNumberProcessor {
 
 pub(crate) const BEATS: Key<NoControls, TestId> = Key::new(TestId::Other(1));
 
-pub(crate) fn beats(source: TransportSource) -> Patch<TestId> {
+pub(crate) fn beats(source: TransportSource) -> Patch<TestId, TestSample> {
     node(BEATS, Uncompared(source), |source| {
         (BeatNumber(source.0.clone()), NoControls)
     })
 }
 
-fn render(offline: &mut Offline<TestId>, frames: usize) -> Vec<f32> {
+fn render(offline: &mut Offline<TestId, TestSample>, frames: usize) -> Vec<f32> {
     let mut all = Vec::new();
     offline.render(Samples::new(frames), |block| {
-        all.extend_from_slice(block.plane(0));
+        all.extend(to_f32(block.plane(0)));
     });
     all
 }
@@ -222,7 +223,7 @@ fn a_command_ends_when_the_session_is_closed() {
 fn latency_that_is_gone_delays_nothing() {
     let (session, mut offline) = session();
     let transport = session.transport();
-    let song = |last: Option<Patch<TestId>>| {
+    let song = |last: Option<Patch<TestId, TestSample>>| {
         let end = if last.is_some() {
             wire(DELAY, Speakers)
         } else {
@@ -341,7 +342,7 @@ fn the_song_is_returned_once_it_has_taken_effect() {
 /// exports it.
 #[test]
 fn the_song_is_returned_without_a_sound_card() {
-    let builder = Session::builder().output_devices(Vec::<TestDevice>::new);
+    let builder = session_builder().output_devices(Vec::<TestDevice>::new);
     let (session, mut driver) = builder.build::<TestId>().unwrap();
     driver.poll(Instant::now()).unwrap();
     let transport = session.transport();

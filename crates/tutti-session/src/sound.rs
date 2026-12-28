@@ -11,6 +11,7 @@ use tutti_nodes_clip::tutti_graph_node::WorkError;
 use tutti_nodes_stream::{Cause, ClipSource, Conversion, ConversionError, ConversionFailure};
 use tutti_rt_panic::catch;
 
+use crate::sample::SessionSample;
 use crate::task::TaskReporter;
 use crate::worker::Job;
 
@@ -66,14 +67,14 @@ pub enum LoadError {
 }
 
 /// Returns the work of opening a sound that is read while it plays, which reports to `reporter`.
-pub(crate) fn stream_job<S, E>(
+pub(crate) fn stream_job<F: SessionSample, S, E>(
     open: impl Fn() -> Result<S, E> + Send + Sync + 'static,
     sample_rate: SampleRate,
-    reporter: TaskReporter<ClipSound, StreamError>,
+    reporter: TaskReporter<ClipSound<F>, StreamError>,
     is_closed: impl Fn() -> bool + Send + 'static,
 ) -> Job
 where
-    S: ClipSource<f32, Error: Send + Sync> + Send + 'static,
+    S: ClipSource<F, Error: Send + Sync> + Send + 'static,
     E: Into<Box<dyn Error + Send + Sync>> + 'static,
 {
     let mut open = Some(open);
@@ -95,12 +96,12 @@ where
 }
 
 /// Opens a source once, to look at its length and its format.
-fn open_streamed_sound<S, E>(
+fn open_streamed_sound<F: SessionSample, S, E>(
     open: impl Fn() -> Result<S, E> + Send + Sync + 'static,
     sample_rate: SampleRate,
-) -> Result<ClipSound, StreamError>
+) -> Result<ClipSound<F>, StreamError>
 where
-    S: ClipSource<f32, Error: Send + Sync> + Send + 'static,
+    S: ClipSource<F, Error: Send + Sync> + Send + 'static,
     E: Into<Box<dyn Error + Send + Sync>> + 'static,
 {
     let sound =
@@ -115,13 +116,13 @@ where
 }
 
 /// Returns the work of loading `source`, which reports to `reporter`.
-pub(crate) fn load_job<S>(
+pub(crate) fn load_job<F: SessionSample, S>(
     source: S,
     sample_rate: SampleRate,
-    mut reporter: TaskReporter<ClipSound, LoadError>,
+    mut reporter: TaskReporter<ClipSound<F>, LoadError>,
 ) -> Job
 where
-    S: ClipSource<f32, Error: Send + Sync> + Send + 'static,
+    S: ClipSource<F, Error: Send + Sync> + Send + 'static,
 {
     let mut loading = Loading::New(source, sample_rate);
     Box::new(move || {
@@ -151,21 +152,21 @@ where
 }
 
 /// A sound that is being loaded.
-enum Loading<S> {
+enum Loading<S, F: SessionSample> {
     New(S, SampleRate),
-    Converting(Box<Conversion<f32, S, AudioBuf<f32>>>),
+    Converting(Box<Conversion<F, S, AudioBuf<F>>>),
     Ended,
 }
 
-enum Step {
+enum Step<F: SessionSample> {
     /// How much is read, from 0 to 1.
     Read(f32),
-    Done(ClipSound),
+    Done(ClipSound<F>),
 }
 
-impl<S: ClipSource<f32, Error: Send + Sync>> Loading<S> {
+impl<F: SessionSample, S: ClipSource<F, Error: Send + Sync>> Loading<S, F> {
     /// Reads a part of the source.
-    fn step(&mut self) -> Result<Step, LoadError> {
+    fn step(&mut self) -> Result<Step<F>, LoadError> {
         let mut conversion = match std::mem::replace(self, Self::Ended) {
             Self::New(source, sample_rate) => {
                 let audio = AudioBuf::with_spec(
@@ -179,7 +180,9 @@ impl<S: ClipSource<f32, Error: Send + Sync>> Loading<S> {
         };
         if conversion.step().map_err(read_error)?.is_break() {
             let (_, audio) = conversion.into_parts();
-            return Ok(Step::Done(ClipSound::from(audio)));
+            return Ok(Step::Done(ClipSound::from(
+                tutti_nodes_clip::ClipAudio::Float(std::sync::Arc::new(audio)),
+            )));
         }
         let (written, length) = (conversion.written().get(), conversion.length().get());
         *self = Self::Converting(conversion);
@@ -188,10 +191,10 @@ impl<S: ClipSource<f32, Error: Send + Sync>> Loading<S> {
 }
 
 /// Returns the conversion of `source` into the empty `audio`, with room for all of it.
-fn convert<S: ClipSource<f32>>(
+fn convert<F: SessionSample, S: ClipSource<F>>(
     source: S,
-    audio: AudioBuf<f32>,
-) -> Result<Conversion<f32, S, AudioBuf<f32>>, LoadError> {
+    audio: AudioBuf<F>,
+) -> Result<Conversion<F, S, AudioBuf<F>>, LoadError> {
     let conversion = Conversion::new(source, audio).map_err(LoadError::Convert)?;
     // The room is made at once, because a buffer that grows as it is filled ends up to twice as
     // large. Only the conversion knows the length.

@@ -36,7 +36,7 @@ use tutti_timeline::{
 use tutti_timeline::{BeatRangeTracker, Pass};
 
 use crate::applied::{Applied, ChangeResult, PendingChange};
-use crate::recording::ActiveRecording;
+use crate::recording::FollowedRecording;
 #[cfg(all(
     feature = "midi",
     not(all(target_arch = "wasm32", target_os = "unknown"))
@@ -392,7 +392,7 @@ struct TransportState {
     /// Tells what the device has rendered and what is heard by now, if the session plays on one.
     /// The driver knows it only from time to time.
     output_clock: Option<OutputClock>,
-    recordings: Vec<Arc<ActiveRecording>>,
+    recordings: Vec<Arc<dyn FollowedRecording>>,
     /// The recordings know the beats of the frames before this one.
     followed: Frame,
     is_closed: bool,
@@ -747,7 +747,7 @@ impl SessionTransport {
         }
     }
 
-    pub(crate) fn add_recording(&self, recording: Arc<ActiveRecording>) {
+    pub(crate) fn add_recording(&self, recording: Arc<dyn FollowedRecording>) {
         let mut state = self.state.lock();
         if state.is_closed {
             drop(state);

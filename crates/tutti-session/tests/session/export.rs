@@ -1,5 +1,8 @@
 //! Writing a song to a file.
 
+use crate::TestSample;
+use crate::support::session_builder;
+use crate::support::{mono_sound, to_f32};
 use std::io::{self, Cursor, Seek, SeekFrom, Write};
 use std::num::NonZeroUsize;
 use std::ops::Range;
@@ -16,16 +19,16 @@ use tutti_session::tutti_nodes_stream::{ClipSource, MemorySource, WavSource};
 use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_session::tutti_timeline::{At, LoopRegion, SecondsPerBeat, Segment, StopMode, TimeMap};
 use tutti_session::{
-    ClipConfig, ClipControls, ClipPitch, ClipSound, Event, Events, ExportConfig, ExportError,
-    ExportTail, FeedbackConfig, IntoPatch, Key, NoControls, Offline, Session, Speakers,
-    StreamCapacity, TransportControls, VocoderSettings, clip, feedback, node, wire,
+    ClipAudio, ClipConfig, ClipControls, ClipPitch, ClipSound, Event, Events, ExportConfig,
+    ExportError, ExportTail, FeedbackConfig, IntoPatch, Key, NoControls, Offline, Session,
+    Speakers, StreamCapacity, TransportControls, VocoderSettings, clip, feedback, node, wire,
 };
 use tutti_units::{Beat, BeatDuration, Bpm, Db};
 
 use crate::patch::reports_node;
-use crate::support::{Delay, loaded, play_once};
+use crate::support::{Delay, play_once};
 
-const CLIP: Key<ClipControls> = Key::new(1);
+const CLIP: Key<ClipControls<TestSample>> = Key::new(1);
 const ECHO: Key<NoControls> = Key::new(2);
 
 /// The frames of a beat at 120 beats a minute.
@@ -34,21 +37,23 @@ const BEAT: usize = 24_000;
 const FRAMES: usize = 8 * BEAT;
 
 /// Each frame of this sound says which one it is.
-fn numbered() -> AudioBuf<f32> {
+fn numbered() -> AudioBuf<TestSample> {
     let values: Vec<f32> = (0..FRAMES).map(|frame| frame as f32 / 1e6).collect();
-    AudioBuf::from_mono(SampleRate::HZ_48000, &values)
+    mono_sound(SampleRate::HZ_48000, &values)
 }
 
-fn song(config: ClipConfig) -> impl IntoPatch<u32> {
+fn song(config: ClipConfig<TestSample>) -> impl IntoPatch<u32, TestSample> {
     (clip(CLIP, config), wire(CLIP, Speakers))
 }
 
-fn numbered_song() -> impl IntoPatch<u32> {
+fn numbered_song() -> impl IntoPatch<u32, TestSample> {
     song(ClipConfig::new(ClipSound::from(numbered()), Beat::ZERO))
 }
 
-fn offline(patch: impl IntoPatch<u32>) -> (Session<u32>, Offline<u32>) {
-    let (session, offline) = Session::builder().offline().unwrap();
+fn offline(
+    patch: impl IntoPatch<u32, TestSample>,
+) -> (Session<u32, TestSample>, Offline<u32, TestSample>) {
+    let (session, offline) = session_builder().offline().unwrap();
     session.patch(patch).unwrap();
     (session, offline)
 }
@@ -65,31 +70,44 @@ fn beats(start: f64, end: f64) -> ExportConfig {
 
 type Written = (Cursor<Vec<u8>>, tutti_export::Report);
 
-fn export(offline: Offline<u32>, config: ExportConfig) -> Result<Written, ExportError<u32>> {
+fn export(
+    offline: Offline<u32, TestSample>,
+    config: ExportConfig,
+) -> Result<Written, ExportError<u32>> {
     offline.export(config, Cursor::new(Vec::new())).wait()
 }
 
-fn export_samples(offline: Offline<u32>, config: ExportConfig) -> Vec<f32> {
+fn export_samples(offline: Offline<u32, TestSample>, config: ExportConfig) -> Vec<f32> {
     let (mut file, report) = export(offline, config).unwrap();
     file.set_position(0);
+    // The file is of 32-bit floats whatever the sample type of the session that wrote it, and an
+    // `f32` session reads it.
     let (session, _offline) = Session::builder().offline::<u32>().unwrap();
     let source = WavSource::new(file).unwrap();
     assert_eq!(source.spec().sample_rate, SampleRate::HZ_48000);
     let sound = session.load(source).wait().unwrap();
-    let samples = loaded(&sound).as_planes().plane(0).to_vec();
+    let Some(ClipAudio::Float(audio)) = sound.audio() else {
+        panic!("{sound:?} is not in memory");
+    };
+    let samples = audio.as_planes().plane(0).to_vec();
     assert_eq!(samples.len() as u64, report.output_frames.get());
     samples
 }
 
 /// Renders as an app does that plays the song from beat `start` on.
-fn play(session: &Session<u32>, mut offline: Offline<u32>, start: f64, frames: usize) -> Vec<f32> {
+fn play(
+    session: &Session<u32, TestSample>,
+    mut offline: Offline<u32, TestSample>,
+    start: f64,
+    frames: usize,
+) -> Vec<f32> {
     let transport = session.transport();
     transport.seek(Beat::new(start), At::NextBlock).unwrap();
     offline.render(Samples::new(512), |_| {});
     transport.play(At::NextBlock).unwrap();
     let mut left = Vec::new();
     offline.render(Samples::new(frames), |block| {
-        left.extend_from_slice(block.plane(0));
+        left.extend(to_f32(block.plane(0)));
     });
     left
 }
@@ -118,7 +136,7 @@ fn a_file_has_exactly_what_is_played_in_its_beats() {
 }
 
 /// The numbered song through a node with this latency.
-fn late_song(latency: usize) -> impl IntoPatch<u32> {
+fn late_song(latency: usize) -> impl IntoPatch<u32, TestSample> {
     const LATE: Key<NoControls> = Key::new(3);
     let late = node(LATE, latency, |latency| (Delay(*latency), NoControls));
     let config = ClipConfig::new(ClipSound::from(numbered()), Beat::ZERO);
@@ -187,17 +205,17 @@ fn a_clip_that_keeps_its_pitch_is_ready_on_the_first_beat() {
     transport.play(At::NextBlock).unwrap();
     let mut played = Vec::new();
     offline_play.render(Samples::new(BEAT), |block| {
-        played.extend_from_slice(block.plane(0));
+        played.extend(to_f32(block.plane(0)));
     });
     assert_same(&exported, &played);
 }
 
 /// A beat of sound, and its echoes, this many frames apart. The first is as loud, and then each is
 /// half as loud as the one before.
-fn echo_song(delay: usize) -> impl IntoPatch<u32> {
+fn echo_song(delay: usize) -> impl IntoPatch<u32, TestSample> {
     const HALF: Key<GainControls> = Key::new(4);
     let echo = FeedbackConfig::new(ChannelMap::MONO).delay(Samples::new(delay));
-    let loud = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5; BEAT]);
+    let loud = mono_sound(SampleRate::HZ_48000, &[0.5; BEAT]);
     (
         clip(CLIP, ClipConfig::new(ClipSound::from(loud), Beat::ZERO)),
         feedback(ECHO, echo),
@@ -439,8 +457,12 @@ fn a_command_that_waited_for_its_beat_interrupts_the_export() {
 }
 
 /// Patches a clip whose sound can be opened again only while the returned flag is set.
-fn unreliable_song() -> (Session<u32>, Offline<u32>, Arc<AtomicBool>) {
-    let (session, offline) = Session::builder().offline().unwrap();
+fn unreliable_song() -> (
+    Session<u32, TestSample>,
+    Offline<u32, TestSample>,
+    Arc<AtomicBool>,
+) {
+    let (session, offline) = session_builder().offline().unwrap();
     let is_there = Arc::new(AtomicBool::new(true));
     let is_disk_there = Arc::clone(&is_there);
     let open = move || match is_disk_there.load(Ordering::SeqCst) {
@@ -552,12 +574,12 @@ impl<F> Seek for TestFile<F> {
 
 /// Fails at the frame `fails_at`, and sets `has_failed` as it does.
 struct FailsLater {
-    memory: MemorySource<f32>,
+    memory: MemorySource<TestSample>,
     fails_at: u64,
     has_failed: Arc<AtomicBool>,
 }
 
-impl ClipSource<f32> for FailsLater {
+impl ClipSource<TestSample> for FailsLater {
     type Error = io::Error;
 
     fn spec(&self) -> SignalSpec {
@@ -576,7 +598,7 @@ impl ClipSource<f32> for FailsLater {
         self.memory.seek(frame).map_err(io::Error::other)
     }
 
-    fn read(&mut self, out: InterleavedMut<'_, f32>) -> io::Result<Samples> {
+    fn read(&mut self, out: InterleavedMut<'_, TestSample>) -> io::Result<Samples> {
         if self.memory.position().get() >= self.fails_at {
             self.has_failed.store(true, Ordering::SeqCst);
             return Err(io::Error::other("the disk is gone"));
@@ -597,7 +619,7 @@ fn a_clip_that_fails_in_the_block_that_the_file_refuses_is_told_of() {
         ..StreamCapacity::default()
     };
     for blocks in 0..8 {
-        let (session, offline) = Session::builder().offline().unwrap();
+        let (session, offline) = session_builder().offline().unwrap();
         let has_failed = Arc::new(AtomicBool::new(false));
         let has_source_failed = Arc::clone(&has_failed);
         let open = move || {

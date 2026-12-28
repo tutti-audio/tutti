@@ -1,5 +1,7 @@
 //! Synthesizers as nodes, with a MIDI system and speakers that the tests control.
 
+use crate::TestSample;
+use crate::support::session_builder;
 use std::fmt;
 use std::sync::Arc;
 use std::sync::mpsc::TrySendError;
@@ -175,8 +177,8 @@ impl OutputInterface for SynthesizerInput {
 
 /// A session that plays on speakers of the test.
 struct Studio {
-    session: Session<TestId>,
-    driver: Driver<TestId>,
+    session: Session<TestId, TestSample>,
+    driver: Driver<TestId, TestSample>,
     speakers: TestDevice,
     now: Instant,
 }
@@ -189,7 +191,7 @@ impl Studio {
 
     fn on(speakers: TestDevice, synthesizer: &Synthesizer, ports: &MidiPorts) -> Self {
         let plugged_in = speakers.clone();
-        let builder = Session::builder().output_devices(move || [plugged_in.clone()]);
+        let builder = session_builder().output_devices(move || [plugged_in.clone()]);
         let (session, driver) = builder.build().unwrap();
         let mut studio = Self {
             session,
@@ -255,11 +257,11 @@ struct ShortNoteProcessor {
     is_over: bool,
 }
 
-impl Node<f32> for ShortNote {
+impl Node<TestSample> for ShortNote {
     fn prepare(
         &mut self,
         _: &mut PrepareContext<'_>,
-    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+    ) -> Result<(Declaration, Box<dyn Processor<TestSample>>), PrepareError> {
         let mut declaration = Declaration::new();
         let processor = ShortNoteProcessor {
             output: declaration.event_output(FixedRate::new(2).unwrap()),
@@ -269,8 +271,8 @@ impl Node<f32> for ShortNote {
     }
 }
 
-impl Processor<f32> for ShortNoteProcessor {
-    fn process(&mut self, io: &mut Io<'_, '_, f32>) {
+impl Processor<TestSample> for ShortNoteProcessor {
+    fn process(&mut self, io: &mut Io<'_, '_, TestSample>) {
         if !std::mem::replace(&mut self.is_over, true) {
             let mut output = io.event_output(self.output);
             output.push_at(Samples::ZERO, press(60).into()).unwrap();

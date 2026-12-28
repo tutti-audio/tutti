@@ -1,5 +1,6 @@
 //! Notes that the app plays, and wires that carry events.
 
+use crate::TestSample;
 use std::sync::mpsc::TrySendError;
 
 use crate::support::{
@@ -34,11 +35,11 @@ struct NoteCounterProcessor {
     sum: f32,
 }
 
-impl Node<f32> for NoteCounter {
+impl Node<TestSample> for NoteCounter {
     fn prepare(
         &mut self,
         _: &mut PrepareContext<'_>,
-    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+    ) -> Result<(Declaration, Box<dyn Processor<TestSample>>), PrepareError> {
         let mut declaration = Declaration::new();
         let processor = NoteCounterProcessor {
             other_input: declaration.event_input(),
@@ -60,8 +61,8 @@ fn change(event: Ump) -> f32 {
     }
 }
 
-impl Processor<f32> for NoteCounterProcessor {
-    fn process(&mut self, io: &mut Io<'_, '_, f32>) {
+impl Processor<TestSample> for NoteCounterProcessor {
+    fn process(&mut self, io: &mut Io<'_, '_, TestSample>) {
         let frames = io.block_frames().get();
         let mut changes = vec![0.0; frames];
         for event in io.event_in_place(self.notes).as_events().iter() {
@@ -80,12 +81,12 @@ impl Processor<f32> for NoteCounterProcessor {
         let mut sound = io.audio_in_place(self.sound);
         for (sample, change) in sound.plane_mut(0).iter_mut().zip(changes) {
             self.sum += change;
-            *sample += self.sum;
+            *sample += self.sum as TestSample;
         }
     }
 }
 
-pub(crate) fn counter(key: Key<NoControls, TestId>) -> Patch<TestId> {
+pub(crate) fn counter(key: Key<NoControls, TestId>) -> Patch<TestId, TestSample> {
     node(key, (), |()| (NoteCounter, NoControls))
 }
 
@@ -100,7 +101,7 @@ pub(crate) fn release(note: u8) -> Message {
     Message::midi2(MidiChannel::MIN, off)
 }
 
-fn one_counter() -> Patch<TestId> {
+fn one_counter() -> Patch<TestId, TestSample> {
     let wires = [wire(NOTES, FIRST), wire(FIRST, Speakers)];
     (notes(NOTES), counter(FIRST), wires).into_patch()
 }
@@ -258,7 +259,7 @@ fn wires_that_do_not_fit_are_refused() {
         .now()
         .send(press(60))
         .unwrap();
-    let refuse = |wire: Patch<TestId>| {
+    let refuse = |wire: Patch<TestId, TestSample>| {
         let nodes = (
             (notes(NOTES), counter(FIRST), counter(SECOND)),
             (level_node(1, 0.0), add_node(1, 0.0)),

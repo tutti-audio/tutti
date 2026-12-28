@@ -21,6 +21,7 @@ use tutti_timeline::tutti_units::Losses;
 use crate::key::{Key, NodeId};
 use crate::midi_connection::{MidiSettings, NodeConnection, Opening, TellEvent};
 use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, RunningNode};
+use crate::sample::SessionSample;
 
 /// How many messages can wait to be sent. They wait only until the thread wakes up.
 const CAPACITY: usize = 1024;
@@ -96,21 +97,21 @@ const CAPACITY: usize = 1024;
 /// # Ok(())
 /// # }
 /// ```
-pub fn midi_output<Id: NodeId>(
+pub fn midi_output<Id: NodeId, F: SessionSample>(
     key: Key<MidiOutputControls, Id>,
     ports: &Ports,
     config: OutputConfig,
-) -> Patch<Id> {
-    MidiSettings::<Id, OutputConnection>::patch(key, ports, config, plan_node)
+) -> Patch<Id, F> {
+    MidiSettings::<Id, OutputConnection>::patch(key, ports, config, plan_node::<Id, F>)
 }
 
-fn plan_node<Id: NodeId>(
+fn plan_node<Id: NodeId, F: SessionSample>(
     settings: &MidiSettings<Id, OutputConnection>,
     running: Option<RunningNode<'_>>,
     context: &NodeContext,
-) -> Result<PlannedNode, PlanError> {
+) -> Result<PlannedNode<F>, PlanError> {
     let make = |connection: NodeConnection<OutputConnection>, is_offline: bool| {
-        let (tap, reader) = EventTap::<f32>::new(CAPACITY);
+        let (tap, reader) = EventTap::<F>::new(CAPACITY);
         if is_offline {
             let controls = MidiOutputControls {
                 connection,
@@ -165,7 +166,7 @@ fn plan_node<Id: NodeId>(
         let built = BuiltNode::new(tap.with_notifier(notifier), controls);
         (built, Some(opening))
     };
-    Ok(settings.plan_node::<MidiOutputControls>(running, context, make))
+    Ok(settings.plan_node::<MidiOutputControls, F>(running, context, make))
 }
 
 /// Starts the thread that sends, and returns why it could not.

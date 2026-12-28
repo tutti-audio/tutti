@@ -12,6 +12,7 @@ use tutti_ump::Ump;
 
 use crate::key::{Key, NodeId};
 use crate::patch::{BuiltNode, NodeContext, Patch, PlannedNode, RunningNode};
+use crate::sample::SessionSample;
 use crate::transport::SessionTransport;
 
 /// How many messages can wait for the next block.
@@ -66,7 +67,7 @@ const CAPACITY: usize = 256;
 /// keys.now().send(Message::midi2(MidiChannel::MIN, released))?;
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub fn notes<Id: NodeId>(key: Key<NotesControls, Id>) -> Patch<Id> {
+pub fn notes<Id: NodeId, F: SessionSample>(key: Key<NotesControls, Id>) -> Patch<Id, F> {
     let plan = |(): &(), _: Option<RunningNode<'_>>, context: &NodeContext| {
         let (inlet, writer) = EventInlet::new(CAPACITY);
         let controls = NotesControls {

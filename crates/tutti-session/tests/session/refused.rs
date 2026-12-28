@@ -1,5 +1,6 @@
 //! A patch that does not fit together is refused, and what sounded before goes on.
 
+use crate::TestSample;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -19,7 +20,7 @@ const BLOCK_COUNTER: Key<NoControls, TestId> = Key::new(TestId::Other(99));
 /// Plays a 2 through an adder of 10, tries `patch`, and checks that the 12 goes on, that the graph
 /// is as it was and that the next patch works. `patch` gets a node that must never run.
 #[track_caller]
-fn refuse(patch: impl IntoPatch<TestId>) -> PatchError<TestId> {
+fn refuse(patch: impl IntoPatch<TestId, TestSample>) -> PatchError<TestId> {
     let good = |value| {
         (
             (level_node(1, value), add_node(1, 10.0)),
@@ -123,11 +124,11 @@ fn a_circle() {
 
 struct Broken;
 
-impl Node<f32> for Broken {
+impl Node<TestSample> for Broken {
     fn prepare(
         &mut self,
         _: &mut PrepareContext<'_>,
-    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+    ) -> Result<(Declaration, Box<dyn Processor<TestSample>>), PrepareError> {
         Err(PrepareError::Failed("no such file".into()))
     }
 }

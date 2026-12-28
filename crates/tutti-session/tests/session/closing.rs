@@ -1,5 +1,7 @@
 //! What closing a session does with its threads and with the sources of its sounds.
 
+use crate::TestSample;
+use crate::support::session_builder;
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -18,7 +20,7 @@ use tutti_units::Beat;
 /// Longer than anything here takes, even on a busy machine.
 const TIMEOUT: Duration = Duration::from_secs(20);
 
-const CLIPS: [Key<ClipControls>; 2] = [Key::new(1), Key::new(2)];
+const CLIPS: [Key<ClipControls<TestSample>>; 2] = [Key::new(1), Key::new(2)];
 
 /// Where the reads of two sources wait, and what tells of them and of their threads.
 struct Gate {
@@ -89,11 +91,11 @@ fn thread_name() -> String {
 
 /// A source whose reads wait at a [`Gate`].
 struct GatedSource {
-    memory: MemorySource<f32>,
+    memory: MemorySource<TestSample>,
     gate: Arc<Gate>,
 }
 
-impl ClipSource<f32> for GatedSource {
+impl ClipSource<TestSample> for GatedSource {
     type Error = BufferError;
 
     fn spec(&self) -> SignalSpec {
@@ -112,7 +114,7 @@ impl ClipSource<f32> for GatedSource {
         self.memory.seek(frame)
     }
 
-    fn read(&mut self, out: InterleavedMut<'_, f32>) -> Result<Samples, BufferError> {
+    fn read(&mut self, out: InterleavedMut<'_, TestSample>) -> Result<Samples, BufferError> {
         THREAD_END.with_borrow_mut(|end| {
             end.get_or_insert_with(|| ThreadEnd(self.gate.thread_ended.clone()));
         });
@@ -130,8 +132,13 @@ impl Drop for GatedSource {
 
 /// A session on a device that plays nothing, with two streamed clips that are both being read: one
 /// on each thread that reads.
-fn reading_session() -> (Session<u32>, Driver<u32>, Arc<Gate>, Reports) {
-    let builder = Session::builder().output_devices(|| [SilentDevice]);
+fn reading_session() -> (
+    Session<u32, TestSample>,
+    Driver<u32, TestSample>,
+    Arc<Gate>,
+    Reports,
+) {
+    let builder = session_builder().output_devices(|| [SilentDevice]);
     let (session, mut driver) = builder.build().unwrap();
     let (gate, reports) = Gate::new();
     let patch = CLIPS.map(|key| {

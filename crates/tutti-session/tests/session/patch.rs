@@ -1,5 +1,7 @@
 //! What a patch keeps, builds, removes and wires.
 
+use crate::TestSample;
+use crate::support::session_builder;
 use std::error::Error;
 use std::fmt;
 use std::hash::{Hash, Hasher};
@@ -79,11 +81,11 @@ type Keys = Arc<Mutex<Vec<Option<NodeKey>>>>;
 
 struct Silence;
 
-impl Node<f32> for Numbered {
+impl Node<TestSample> for Numbered {
     fn prepare(
         &mut self,
         context: &mut PrepareContext<'_>,
-    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+    ) -> Result<(Declaration, Box<dyn Processor<TestSample>>), PrepareError> {
         self.0.lock().push(context.key());
         let mut declaration = Declaration::new();
         declaration.audio_output(ChannelMap::MONO);
@@ -91,11 +93,11 @@ impl Node<f32> for Numbered {
     }
 }
 
-impl Processor<f32> for Silence {
-    fn process(&mut self, _: &mut Io<'_, '_, f32>) {}
+impl Processor<TestSample> for Silence {
+    fn process(&mut self, _: &mut Io<'_, '_, TestSample>) {}
 }
 
-fn numbered_node(id: u32, keys: &Keys, version: u32) -> Patch<u32> {
+fn numbered_node(id: u32, keys: &Keys, version: u32) -> Patch<u32, TestSample> {
     let key: Key<NoControls> = Key::new(id);
     node(key, (Uncompared(Arc::clone(keys)), version), |settings| {
         (Numbered(Arc::clone(&(settings.0).0)), NoControls)
@@ -107,11 +109,11 @@ fn numbered_node(id: u32, keys: &Keys, version: u32) -> Patch<u32> {
 #[test]
 fn a_node_has_the_number_of_its_id_whatever_was_patched_before() {
     let keys = Keys::default();
-    let (first, _offline) = Session::builder().offline().unwrap();
+    let (first, _offline) = session_builder().offline().unwrap();
     first.patch(numbered_node(7, &keys, 0)).unwrap();
     // Built again, with the old one still running.
     first.patch(numbered_node(7, &keys, 1)).unwrap();
-    let (second, _offline) = Session::builder().offline().unwrap();
+    let (second, _offline) = session_builder().offline().unwrap();
     let others = (
         numbered_node(1, &Keys::default(), 0),
         numbered_node(2, &Keys::default(), 0),
@@ -133,7 +135,7 @@ impl Hash for Alike {
 
 #[test]
 fn two_ids_with_one_number_are_refused() {
-    let (session, _offline) = Session::builder().offline().unwrap();
+    let (session, _offline) = session_builder().offline().unwrap();
     let silent = |id| {
         let key: Key<NoControls, Alike> = Key::new(Alike(id));
         node(key, (), |()| (Numbered(Keys::default()), NoControls))
@@ -304,9 +306,12 @@ fn the_direction_of_a_wire_can_be_turned_around() {
 fn parts_can_be_collected_and_left_out() {
     let (session, mut offline) = session();
     let tracks = (1..=3).map(|id| (level_node(id, 1.0), wire(level(id), Speakers)));
-    let metronome: Option<Patch<TestId>> = None;
+    let metronome: Option<Patch<TestId, TestSample>> = None;
     session
-        .patch((tracks.collect::<Patch<_>>(), metronome.into_patch()))
+        .patch((
+            tracks.collect::<Patch<_, TestSample>>(),
+            metronome.into_patch(),
+        ))
         .unwrap();
     assert_eq!(render_value(&mut offline), 3.0);
 }
@@ -332,7 +337,7 @@ fn ports_in_place_are_counted_first() {
 #[test]
 fn what_a_patch_calls_may_read_the_session() {
     #[derive(Clone)]
-    struct Reads(Session<TestId>);
+    struct Reads(Session<TestId, TestSample>);
 
     impl PartialEq for Reads {
         fn eq(&self, _: &Self) -> bool {
@@ -368,7 +373,7 @@ fn a_value_set_while_a_patch_is_made_is_kept() {
         .unwrap();
     let handle = session.clone();
     // The second node is built after the first, which has taken over its value by then.
-    let sets = |handle: &Uncompared<Session<TestId>>| {
+    let sets = |handle: &Uncompared<Session<TestId, TestSample>>| {
         let controls = handle.0.controls(level(1)).unwrap();
         controls.now().level.store(Gain::new(7.0));
         Level::new(0.0)
@@ -424,7 +429,7 @@ fn another_kind_of_node_starts_with_its_own_values() {
 
 #[test]
 fn a_kept_node_has_its_number_when_an_equal_id_hashes_another_way() {
-    let (session, _offline) = Session::builder().offline().unwrap();
+    let (session, _offline) = session_builder().offline().unwrap();
     let silent = |name, salt| {
         let key: Key<NoControls, Salted> = Key::new(Salted { name, salt });
         node(key, (), |()| (Numbered(Keys::default()), NoControls))
@@ -471,11 +476,11 @@ struct ReportsProcessor {
     error: Option<WorkError>,
 }
 
-impl Node<f32> for Reports {
+impl Node<TestSample> for Reports {
     fn prepare(
         &mut self,
         context: &mut PrepareContext<'_>,
-    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+    ) -> Result<(Declaration, Box<dyn Processor<TestSample>>), PrepareError> {
         let mut declaration = Declaration::new();
         let out = declaration.audio_output(ChannelMap::MONO);
         let processor = ReportsProcessor {
@@ -487,8 +492,8 @@ impl Node<f32> for Reports {
     }
 }
 
-impl Processor<f32> for ReportsProcessor {
-    fn process(&mut self, io: &mut Io<'_, '_, f32>) {
+impl Processor<TestSample> for ReportsProcessor {
+    fn process(&mut self, io: &mut Io<'_, '_, TestSample>) {
         if let Some(error) = self.error.take() {
             self.reporter.report(error);
         }
@@ -524,7 +529,7 @@ fn what_a_node_reports_in_the_last_block_is_told_by_the_render() {
 pub(crate) fn reports_node<Id: tutti_session::NodeId>(
     key: Key<NoControls, Id>,
     flag: &Arc<AtomicBool>,
-) -> Patch<Id> {
+) -> Patch<Id, TestSample> {
     node(key, Uncompared(flag.clone()), |flag| {
         (Reports(flag.0.clone()), NoControls)
     })
