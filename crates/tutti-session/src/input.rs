@@ -12,7 +12,7 @@ use tutti_audio_device::{
 };
 #[cfg(not(feature = "cpal"))]
 use tutti_audio_device::{DeviceError, InputCallback, Reporter, Stream, StreamConfig};
-use tutti_graph::{Declaration, Node, PrepareContext, PrepareError, Processor, Samples, Seconds};
+use tutti_graph::{Declaration, Node, PrepareContext, PrepareError, Processor, Samples};
 #[cfg(not(feature = "cpal"))]
 use tutti_graph::{Float, SampleRate};
 use tutti_nodes_inlet::{FollowReadings, FollowingInlet, InletWriter};
@@ -27,155 +27,6 @@ use crate::key::{Key, NodeId};
 use crate::output::Event;
 use crate::patch::{Patch, node};
 
-/// Which device an [`input`] records from, and how.
-///
-/// It is plain data that an app can keep in its settings. With the `serde` feature it can be saved.
-/// A field that is missing in a format with names, such as JSON, gets its default.
-///
-/// The default is the first channel of the default input of the system. If another one becomes the
-/// default, the session records from that.
-///
-/// A device that does not have the session's sample rate is converted, unless
-/// [`exact_sample_rate`](Self::exact_sample_rate) refuses it.
-///
-/// # Examples
-///
-/// The device that the user chose, in stereo:
-///
-/// ```
-/// use tutti_session::{DeviceId, InputConfig};
-///
-/// # let id = DeviceId::new("alsa:hw:CARD=Audio,DEV=0");
-/// let config = InputConfig::device(id).channels([0, 1]);
-/// ```
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(default))]
-#[non_exhaustive]
-pub struct InputConfig {
-    /// The device to record from, or `None` for the default one.
-    pub device: Option<DeviceId>,
-    /// Whether another device records while the chosen one is missing or does not open.
-    pub has_fallback: bool,
-    /// How many frames the device brings at once, at the sample rate of the session, or `None` for
-    /// the session's largest block.
-    pub buffer_size: Option<Samples>,
-    /// The channels of the device to record, counted from 0, or `None` for the first one.
-    pub channels: Option<Vec<u16>>,
-    /// What to add to the delay that the device states.
-    pub latency_offset: Seconds,
-    /// Whether a device is refused that does not have the sample rate of the session.
-    pub is_sample_rate_exact: bool,
-}
-
-impl InputConfig {
-    /// Creates the configuration for the device with this id.
-    ///
-    /// While it is missing or does not open, the default one records, or else any other. The
-    /// session changes to the chosen one when it is plugged in.
-    ///
-    /// The ids of the sound cards are those of `tutti_cpal::Device::inputs`.
-    #[must_use]
-    pub fn device(id: DeviceId) -> Self {
-        Self {
-            device: Some(id),
-            ..Self::default()
-        }
-    }
-
-    /// Records from no other device while the chosen one is missing or does not open.
-    ///
-    /// Without a chosen device this changes nothing.
-    #[must_use]
-    pub const fn without_fallback(mut self) -> Self {
-        self.has_fallback = false;
-        self
-    }
-
-    /// Sets how many frames the device brings at once, at the sample rate of the session. Fewer
-    /// mean less delay, and more risk of dropouts.
-    ///
-    /// A device that refuses the size is opened with its own.
-    #[must_use]
-    pub const fn buffer_size(mut self, frames: Samples) -> Self {
-        self.buffer_size = Some(frames);
-        self
-    }
-
-    /// Sets which channels of the device are recorded, counted from 0.
-    ///
-    /// The node has as many: one is mono, two are stereo, and more are numbered channels. No
-    /// channels count as the first one. A device that lacks one of them does not fit, so stereo
-    /// does not open a microphone with one channel.
-    #[must_use]
-    pub fn channels(mut self, channels: impl IntoIterator<Item = u16>) -> Self {
-        self.channels = Some(channels.into_iter().collect());
-        self
-    }
-
-    /// Adds `offset` to the delay that the device states, which places a
-    /// [recording](crate::Session::record). Use it when recordings come out late by the same time
-    /// again and again.
-    ///
-    /// An offset that is not finite counts as none. If the delay is less than zero with it, or more
-    /// than a second, recordings are not moved at all.
-    #[must_use]
-    pub const fn latency_offset(mut self, offset: Seconds) -> Self {
-        self.latency_offset = offset;
-        self
-    }
-
-    /// Refuses a device that does not have the sample rate of the session, instead of converting
-    /// what it records.
-    #[must_use]
-    pub const fn exact_sample_rate(mut self) -> Self {
-        self.is_sample_rate_exact = true;
-        self
-    }
-
-    /// Removes an offset that is infinite or not a number. NaN differs from itself, and so would
-    /// open the device again with each patch.
-    const fn without_invalid_offset(mut self) -> Self {
-        if !self.latency_offset.get().is_finite() {
-            self.latency_offset = Seconds::new(0.0);
-        }
-        self
-    }
-
-    fn to_connection_config(&self) -> ConnectionConfig {
-        let mut config = ConnectionConfig::new().latency_offset(self.latency_offset);
-        if let Some(frames) = self.buffer_size {
-            config = config.buffer_size(frames);
-        }
-        if let Some(channels) = &self.channels {
-            config = config.channels(channels.iter().copied());
-        }
-        if self.is_sample_rate_exact {
-            config = config.exact_sample_rate();
-        }
-        if let Some(device) = &self.device {
-            config = config.device(device.clone());
-        }
-        if !self.has_fallback {
-            config = config.without_fallback();
-        }
-        config
-    }
-}
-
-impl Default for InputConfig {
-    fn default() -> Self {
-        Self {
-            device: None,
-            has_fallback: true,
-            buffer_size: None,
-            channels: None,
-            latency_offset: Seconds::new(0.0),
-            is_sample_rate_exact: false,
-        }
-    }
-}
-
 /// Creates a node that plays what a microphone or a line input records.
 ///
 /// It is heard only if a [`wire`](crate::wire) leads it to the [`Speakers`](crate::Speakers). From
@@ -186,6 +37,25 @@ impl Default for InputConfig {
 /// taken out. If the device is unplugged, the node is silent until there is another one.
 /// [`InputControls::state`] says which one records. Another `config` closes the device and opens it
 /// again.
+///
+/// # The config
+///
+/// The default is the first channel of the default input of the system. If another one becomes the
+/// default, the node records from that. Without [`device`](ConnectionConfig::device)'s choice
+/// being there, another one records, unless the config is
+/// [`without_fallback`](ConnectionConfig::without_fallback). The ids of the sound cards are those
+/// of `tutti_cpal::Device::inputs`.
+///
+/// The node has as many channels as [`channels`](ConnectionConfig::channels) chooses: one is mono,
+/// two are stereo, and more are numbered channels. A device that lacks one of them does not fit,
+/// so stereo does not open a microphone with one channel. A device that does not have the
+/// session's sample rate is converted, unless
+/// [`exact_sample_rate`](ConnectionConfig::exact_sample_rate) refuses it.
+///
+/// A [latency offset](ConnectionConfig::latency_offset) is added to the delay that the device
+/// states, which places a [recording](crate::Session::record). Use it when recordings come out
+/// late by the same time again and again. If the delay is less than zero with it, or more than a
+/// second, recordings are not moved at all.
 ///
 /// The sound comes later than it was made: by the delay of the device, and by what the node keeps
 /// so that it does not run out, which is 2 of the device's buffers and 2 of the session's largest
@@ -199,21 +69,21 @@ impl Default for InputConfig {
 ///
 /// ```no_run
 /// # #[cfg(feature = "cpal")] {
-/// use tutti_session::{InputConfig, InputControls, Key, Session, Speakers, input, wire};
+/// use tutti_session::{ConnectionConfig, InputControls, Key, Session, Speakers, input, wire};
 ///
 /// const MICROPHONE: Key<InputControls> = Key::new(1);
 ///
 /// let session = Session::start()?;
 /// session.patch((
-///     input(MICROPHONE, InputConfig::default()),
+///     input(MICROPHONE, ConnectionConfig::new()),
 ///     wire(MICROPHONE, Speakers),
 /// ))?;
 /// let recording = session.record(MICROPHONE, ..)?;
 /// # }
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub fn input<Id: NodeId>(key: Key<InputControls, Id>, config: InputConfig) -> Patch<Id> {
-    node(key, config.without_invalid_offset(), |config| {
+pub fn input<Id: NodeId>(key: Key<InputControls, Id>, config: ConnectionConfig) -> Patch<Id> {
+    node(key, config, |config| {
         let controls = InputControls(Arc::new(Mutex::new(InputParts {
             config: config.clone(),
             state: InputState::Opening,
@@ -234,7 +104,7 @@ pub fn input<Id: NodeId>(key: Key<InputControls, Id>, config: InputConfig) -> Pa
 pub struct InputControls(Arc<Mutex<InputParts>>);
 
 struct InputParts {
-    config: InputConfig,
+    config: ConnectionConfig,
     state: InputState,
     /// Where the device puts its sound, until the driver takes it.
     writer: Option<InletWriter<f32>>,
@@ -303,7 +173,7 @@ pub enum InputState {
     Running {
         /// The device.
         device: OpenDevice,
-        /// Whether it records in place of the one that [`InputConfig::device`] chose.
+        /// Whether it records in place of the one that [`ConnectionConfig::device`] chose.
         is_fallback: bool,
     },
     /// The node is silent. The session goes on looking for a device.
@@ -312,7 +182,7 @@ pub enum InputState {
         /// Why.
         error: ConnectionError,
     },
-    /// The node stays silent. Another [`InputConfig`] in a patch, or another node, opens a device
+    /// The node stays silent. Another [`ConnectionConfig`] in a patch, or another node, opens a device
     /// again.
     #[non_exhaustive]
     Ended {
@@ -337,7 +207,6 @@ impl Node<f32> for InputNode {
             let max_block = cx.config().max_block().samples();
             let made = parts
                 .config
-                .to_connection_config()
                 .input_inlet(max_block, cx.config().sample_rate());
             parts.writer = Some(made.writer);
             parts.readings = Some(made.readings);
@@ -455,8 +324,7 @@ impl<Id: NodeId> InputConnections<Id> {
                 continue;
             };
             let config = parts.config.clone();
-            let connection_config = config.to_connection_config();
-            let connection = (self.devices.0)(writer, self.max_block, connection_config);
+            let connection = (self.devices.0)(writer, self.max_block, config);
             parts.clock = Some(connection.clock());
             drop(parts);
             let open = OpenInput {

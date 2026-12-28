@@ -128,8 +128,9 @@
 //! To choose where it plays:
 //!
 //! * [`Session::builder`] has the sample rate, the speakers and the device.
-//! * [`OutputConfig`] is the user's choice of a device, to keep in the settings of the app.
-//!   [`Session::set_output`] changes it while the session plays.
+//! * [`ConnectionConfig`] is the user's choice of a device, for the output and for each
+//!   [`input`], to keep in the settings of the app. [`Session::set_output`] changes the output's
+//!   while the session plays.
 //! * [`SessionBuilder::output_devices`] is for devices of the app's own.
 //! * [`Driver`] is for an app that runs the session on a thread of its own.
 //!
@@ -161,8 +162,8 @@
 //! * `export`: writing a song to a file, with `Offline::export`.
 //! * `midi`: MIDI devices, with `midi_input`, `midi_output` and `TransportControls::follow`. On
 //!   Linux it needs the ALSA headers. In a web page it adds nothing.
-//! * `serde`: saving and loading of [`Values`], [`OutputConfig`], [`InputConfig`],
-//!   `MidiInputConfig`, `MidiOutputConfig` and `FollowConfig`, and of the types of
+//! * `serde`: saving and loading of [`Values`], [`ConnectionConfig`], `MidiInputConfig`,
+//!   `MidiOutputConfig` and `FollowConfig`, and of the types of
 //!   `tutti-audio-device`, `tutti-param` and `tutti-timeline`.
 //! * `pipewire`, `pulseaudio`: on Linux, a session plays through PipeWire or PulseAudio where it
 //!   runs, and through ALSA elsewhere. With both features, PipeWire comes first. They turn on
@@ -244,7 +245,7 @@ pub use events::Events;
 #[cfg(feature = "export")]
 pub use export::{ExportConfig, ExportError, ExportTail};
 pub use feedback::{FeedbackConfig, feedback};
-pub use input::{InputConfig, InputControls, InputState, input};
+pub use input::{InputControls, InputState, input};
 pub use key::{Key, NodeId};
 #[cfg(all(
     feature = "midi",
@@ -264,14 +265,16 @@ pub use midi_output::{MidiOutputControls, midi_output};
 pub use nodes::PatchError;
 pub use notes::{NotesControls, SendError, notes};
 pub use offline::Offline;
-pub use output::{Event, OutputConfig, OutputState};
+pub use output::{Event, OutputState};
 pub use patch::{IntoPatch, NoControls, Patch, Source, Speakers, Target, Uncompared, node, wire};
 pub use recording::{RecordError, Recording};
 pub use session::{Session, UnknownNode};
 pub use sound::{LoadError, StreamError};
 pub use task::Task;
 pub use transport::TransportControls;
-pub use tutti_audio_device::{self, ConnectionError, DeviceId, OpenDevice, web_time};
+pub use tutti_audio_device::{
+    self, ConnectionConfig, ConnectionError, DeviceId, OpenDevice, web_time,
+};
 pub use tutti_buffers;
 #[cfg(feature = "cpal")]
 pub use tutti_cpal;

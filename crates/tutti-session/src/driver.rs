@@ -4,14 +4,14 @@ use std::thread;
 use std::time::Duration;
 
 use tutti_audio_device::web_time::Instant;
-use tutti_audio_device::{ConnectionEvent, GraphOutput, OutputConnection};
+use tutti_audio_device::{ConnectionConfig, ConnectionEvent, GraphOutput, OutputConnection};
 use tutti_graph::Renderer;
 use tutti_rt_lock::Mutex;
 
 use crate::completion::assert_not_in_page;
 use crate::input::{InputConnections, InputDevices};
 use crate::key::NodeId;
-use crate::output::{Event, OutputConfig, OutputDevices, OutputState};
+use crate::output::{Event, OutputDevices, OutputState};
 use crate::session::SessionState;
 use crate::transport::SentNotesGuard;
 
@@ -66,7 +66,7 @@ pub struct Driver<Id> {
     connection: OutputConnection<f32>,
     /// What the connection was last told. The function that finds the devices reads it too, and
     /// must not see a newer one before that.
-    config: Arc<Mutex<OutputConfig>>,
+    config: Arc<Mutex<ConnectionConfig>>,
     /// Since when a web page waits for the user to click.
     waiting_since: Option<Instant>,
     /// Whether a device played at the last poll.
@@ -232,9 +232,8 @@ impl<Id: NodeId> Driver<Id> {
     fn update_config(&mut self, now: Instant) {
         let config = self.session_state.output.config();
         if config != *self.config.lock() {
-            let connection_config = config.to_connection_config();
-            *self.config.lock() = config;
-            self.connection.set_config(connection_config, now);
+            self.config.lock().clone_from(&config);
+            self.connection.set_config(config, now);
         }
         if self.session_state.output.take_reopen_request() {
             self.connection.reopen(now);

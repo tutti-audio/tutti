@@ -5,6 +5,7 @@ use std::ops::RangeBounds;
 use std::sync::Arc;
 use std::time::Duration;
 
+use tutti_audio_device::ConnectionConfig;
 use tutti_buffers::SignalSpec;
 use tutti_graph::{CommitError, Frame, Generation, Graph, NodeKey, SampleRate, WorkQueue};
 use tutti_nodes_clip::tutti_graph_node::WorkError;
@@ -23,7 +24,7 @@ use crate::events::Events;
 use crate::input::{InputControls, find_input_controls};
 use crate::key::{Key, NodeId};
 use crate::nodes::{Nodes, PatchError, PatchPlan};
-use crate::output::{Event, OutputConfig, OutputState, SessionOutput};
+use crate::output::{Event, OutputState, SessionOutput};
 use crate::patch::{IntoPatch, NodeContext, Source};
 use crate::recording::{ActiveRecording, RecordError, Recording};
 use crate::sound::{LoadError, StreamError, load_job};
@@ -548,7 +549,7 @@ impl<Id> Session<Id> {
     ///
     /// Another one can play now, if that one is missing: see [`output_state`](Self::output_state).
     #[must_use]
-    pub fn output_config(&self) -> OutputConfig {
+    pub fn output_config(&self) -> ConnectionConfig {
         self.0.output.config()
     }
 
@@ -562,7 +563,7 @@ impl<Id> Session<Id> {
     /// There is no event if nothing changes for the listener:
     ///
     /// - The device that plays goes on, for example because only the
-    ///   [`latency_offset`](OutputConfig::latency_offset) is another one, or only what may play
+    ///   [`latency_offset`](ConnectionConfig::latency_offset) is another one, or only what may play
     ///   instead of a chosen device that is there.
     /// - No device played before, and none opens now for the same reason.
     ///
@@ -574,7 +575,7 @@ impl<Id> Session<Id> {
     ///
     /// ```
     /// use tutti_session::tutti_audio_device::DeviceId;
-    /// use tutti_session::{OutputConfig, Session};
+    /// use tutti_session::{ConnectionConfig, Session};
     ///
     /// fn choose_device(session: &Session, id: Option<DeviceId>) {
     ///     let mut config = session.output_config();
@@ -582,7 +583,7 @@ impl<Id> Session<Id> {
     ///     session.set_output(config);
     /// }
     /// ```
-    pub fn set_output(&self, config: OutputConfig) {
+    pub fn set_output(&self, config: ConnectionConfig) {
         self.0.output.set_config(config);
     }
 

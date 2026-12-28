@@ -16,7 +16,7 @@ use tutti_session::tutti_timeline::tutti_music::MeterMap;
 use tutti_session::tutti_timeline::{At, PlayState, StopMode, tutti_units::Beat};
 use tutti_session::web_time::Instant;
 use tutti_session::{
-    Applied, ApplyError, ChangeResult, ConnectionError, DeviceId, Driver, Events, OutputConfig,
+    Applied, ApplyError, ChangeResult, ConnectionConfig, ConnectionError, DeviceId, Driver, Events,
     OutputState, Session, SessionBuilder, Speakers, TransportControls, node, wire,
 };
 use tutti_units::{Gain, Losses};
@@ -642,7 +642,7 @@ fn the_position_does_not_go_back_when_the_delay_grows() {
     speakers.render(24_000);
     let before = transport.position().beat;
     assert!(before > Beat::new(1.0));
-    let config = OutputConfig::default().latency_offset(Seconds::new(0.5));
+    let config = ConnectionConfig::new().latency_offset(Seconds::new(0.5));
     test.session().set_output(config);
     test.poll();
     speakers.render(4_800);
@@ -794,8 +794,8 @@ fn the_user_can_choose_another_device() {
     let mut test = TestSession::new(&[&speakers, &headphones]);
     test.play(2.0);
     test.run(SECOND);
-    assert_eq!(test.session().output_config(), OutputConfig::default());
-    let choice = OutputConfig::device(headphones.id());
+    assert_eq!(test.session().output_config(), ConnectionConfig::new());
+    let choice = ConnectionConfig::new().device(headphones.id());
     test.session().set_output(choice.clone());
     assert_eq!(test.session().output_config(), choice);
     test.run(SECOND);
@@ -810,7 +810,7 @@ fn the_user_can_choose_another_device() {
     test.session().set_output(choice);
     test.run(SECOND);
     assert_eq!(headphones.open_count(), 1);
-    test.session().set_output(OutputConfig::default());
+    test.session().set_output(ConnectionConfig::new());
     test.run(SECOND);
     assert_eq!(describe_events(&test.take_events()), ["running speakers"]);
 }
@@ -819,7 +819,7 @@ fn the_user_can_choose_another_device() {
 fn another_device_plays_while_the_chosen_one_is_missing() {
     let speakers = device("speakers");
     let headphones = device("headphones");
-    let choice = OutputConfig::device(headphones.id());
+    let choice = ConnectionConfig::new().device(headphones.id());
     let mut test =
         TestSession::with_builder(&[&speakers], Session::builder().output(choice.clone()));
     test.run(SECOND);
@@ -843,7 +843,7 @@ fn the_reason_is_reported_when_the_chosen_device_does_not_open() {
     let speakers = device("speakers");
     let headphones = device("headphones");
     headphones.refuse_to_open(DeviceErrorKind::Busy);
-    let choice = OutputConfig::device(headphones.id());
+    let choice = ConnectionConfig::new().device(headphones.id());
     let builder = Session::builder().output(choice);
     let mut test = TestSession::with_builder(&[&speakers, &headphones], builder);
     test.run(SECOND);
@@ -870,7 +870,7 @@ fn the_reason_is_reported_when_the_chosen_device_does_not_open() {
 fn without_a_fallback_only_the_chosen_device_plays() {
     let speakers = device("speakers");
     let headphones = device("headphones");
-    let choice = OutputConfig::device(headphones.id());
+    let choice = ConnectionConfig::new().device(headphones.id());
     let mut test = TestSession::new(&[&speakers]);
     test.session().set_output(choice.clone());
     test.run(SECOND);
@@ -940,7 +940,7 @@ fn a_device_without_the_rate_of_the_session_plays_the_same() {
     let beats = end - start;
     assert!((beats - 1.0).abs() < tolerance, "{beats}, {delay:?}");
 
-    let exact = OutputConfig::default().exact_sample_rate();
+    let exact = ConnectionConfig::new().exact_sample_rate();
     test.session().set_output(exact.clone());
     test.run(SECOND);
     assert_eq!(
@@ -958,7 +958,7 @@ fn a_device_without_the_rate_of_the_session_plays_the_same() {
 fn the_app_can_choose_the_buffer_size_and_the_channels() {
     let numbered = ChannelMap::Discrete(ChannelCount::from_count(4));
     let interface = device("interface").with_channels(numbered);
-    let config = OutputConfig::default()
+    let config = ConnectionConfig::new()
         .buffer_size(Samples::new(64))
         .channels([2, 3]);
     let mut test = TestSession::with_builder(&[&interface], Session::builder().output(config));
@@ -985,7 +985,10 @@ fn the_app_can_choose_the_buffer_size_and_the_channels() {
 #[test]
 fn another_fallback_does_not_interrupt_the_sound() {
     let speakers = device("speakers");
-    for choice in [OutputConfig::default(), OutputConfig::device(speakers.id())] {
+    for choice in [
+        ConnectionConfig::new(),
+        ConnectionConfig::new().device(speakers.id()),
+    ] {
         let mut test =
             TestSession::with_builder(&[&speakers], Session::builder().output(choice.clone()));
         test.run(SECOND);
@@ -1003,13 +1006,13 @@ fn another_fallback_does_not_interrupt_the_sound() {
 #[test]
 fn an_offset_that_is_no_number_is_left_out() {
     let speakers = device("speakers");
-    let invalid = OutputConfig::default().latency_offset(Seconds::new(f64::NAN));
+    let invalid = ConnectionConfig::new().latency_offset(Seconds::new(f64::NAN));
     let mut test =
         TestSession::with_builder(&[&speakers], Session::builder().output(invalid.clone()));
     test.session().set_output(invalid);
     test.run(SECOND);
     assert_eq!(speakers.open_count(), 1);
-    assert_eq!(test.session().output_config(), OutputConfig::default());
+    assert_eq!(test.session().output_config(), ConnectionConfig::new());
 }
 
 /// The system can list the default device twice: as the default one, and by its own name.
@@ -1017,12 +1020,12 @@ fn an_offset_that_is_no_number_is_left_out() {
 fn a_device_that_is_listed_twice_is_one() {
     let speakers = device("speakers");
     let headphones = device("headphones");
-    let choice = OutputConfig::device(speakers.id());
+    let choice = ConnectionConfig::new().device(speakers.id());
     let devices = [&headphones, &speakers, &headphones, &speakers];
     let mut test = TestSession::with_builder(&devices, Session::builder().output(choice));
     test.run(5 * SECOND);
     assert_eq!(describe_events(&test.take_events()), ["running speakers"]);
-    test.session().set_output(OutputConfig::default());
+    test.session().set_output(ConnectionConfig::new());
     test.run(5 * SECOND);
     assert_eq!(describe_events(&test.take_events()), ["running headphones"]);
     assert_eq!((speakers.open_count(), headphones.open_count()), (1, 1));
@@ -1036,10 +1039,10 @@ fn the_last_of_two_choices_counts() {
     let mut test = TestSession::new(&[&speakers, &headphones]);
     test.run(SECOND);
     test.session()
-        .set_output(OutputConfig::device(headphones.id()));
+        .set_output(ConnectionConfig::new().device(headphones.id()));
     test.poll();
     test.session()
-        .set_output(OutputConfig::device(speakers.id()));
+        .set_output(ConnectionConfig::new().device(speakers.id()));
     test.run(SECOND);
     let events = describe_events(&test.take_events());
     assert_eq!(events, ["running speakers", "running speakers"]);
@@ -1092,11 +1095,11 @@ fn another_latency_offset_does_not_interrupt_the_sound() {
     let speakers = device("speakers");
     let mut test = TestSession::new(&[&speakers]);
     test.run(SECOND);
-    let offset = OutputConfig::default().latency_offset(Seconds::new(0.01));
+    let offset = ConnectionConfig::new().latency_offset(Seconds::new(0.01));
     test.session().set_output(offset);
     test.run(SECOND);
     assert_eq!(speakers.open_count(), 1);
-    let small_buffer = OutputConfig::default().buffer_size(Samples::new(64));
+    let small_buffer = ConnectionConfig::new().buffer_size(Samples::new(64));
     test.session().set_output(small_buffer);
     test.run(SECOND);
     assert_eq!(speakers.open_count(), 2);
@@ -1378,7 +1381,7 @@ fn a_device_that_does_not_play_is_tried_again() {
 #[test]
 fn an_unknown_id_plays_on_the_default_device() {
     let speakers = device("speakers");
-    let choice = OutputConfig::device(DeviceId::new("gone"));
+    let choice = ConnectionConfig::new().device(DeviceId::new("gone"));
     let mut test = TestSession::with_builder(&[&speakers], Session::builder().output(choice));
     test.start();
     assert_eq!(
@@ -1668,7 +1671,8 @@ fn the_driver_wakes_up_for_the_next_command() {
 #[cfg(feature = "serde")]
 #[test]
 fn the_choice_of_the_user_can_be_saved() {
-    let config = OutputConfig::device(DeviceId::new("alsa:hw:CARD=Audio,DEV=0"))
+    let config = ConnectionConfig::new()
+        .device(DeviceId::new("alsa:hw:CARD=Audio,DEV=0"))
         .without_fallback()
         .buffer_size(Samples::new(256))
         .channels([2, 3])
@@ -1677,9 +1681,9 @@ fn the_choice_of_the_user_can_be_saved() {
     let saved = serde_json::to_string(&config).unwrap();
     let expected = r#"{"device":"alsa:hw:CARD=Audio,DEV=0","has_fallback":false,"buffer_size":256,"channels":[2,3],"latency_offset":0.01,"is_sample_rate_exact":true}"#;
     assert_eq!(saved, expected);
-    let loaded: OutputConfig = serde_json::from_str(&saved).unwrap();
+    let loaded: ConnectionConfig = serde_json::from_str(&saved).unwrap();
     assert_eq!(loaded, config);
     // A file from before there were settings for it.
-    let loaded: OutputConfig = serde_json::from_str("{}").unwrap();
-    assert_eq!(loaded, OutputConfig::default());
+    let loaded: ConnectionConfig = serde_json::from_str("{}").unwrap();
+    assert_eq!(loaded, ConnectionConfig::new());
 }
