@@ -243,7 +243,7 @@ pub use controls::{CurrentControls, NodeControls};
 pub use driver::Driver;
 pub use events::{Event, Events};
 #[cfg(feature = "export")]
-pub use export::{ExportConfig, ExportError, ExportTail};
+pub use export::{ExportConfig, ExportError};
 pub use feedback::{FeedbackConfig, feedback};
 pub use input::{InputControls, input};
 pub use key::{Key, NodeId};
@@ -280,6 +280,9 @@ pub use tutti_buffers;
 pub use tutti_cpal;
 #[cfg(feature = "export")]
 pub use tutti_export;
+#[cfg(feature = "export")]
+#[doc(inline)]
+pub use tutti_export::ExportTail;
 pub use tutti_graph;
 #[cfg(all(
     feature = "midi",
