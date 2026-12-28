@@ -14,23 +14,26 @@ mod midi_devices;
 )))]
 mod without_midi;
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::fmt;
+#[cfg(feature = "export")]
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
 
 use tutti_audio_device::OutputClock;
 use tutti_graph::{RenderConfig, Samples};
-use tutti_nodes_control::{PublishedTransport, TransportPublisher, TransportSource};
+use tutti_nodes_control::{TransportPublisher, TransportSource};
 use tutti_rt_lock::Mutex;
 use tutti_timeline::tutti_music::MeterMap;
 use tutti_timeline::tutti_tempo::TempoMap;
 use tutti_timeline::tutti_units::{Beat, Bpm, Frame};
 use tutti_timeline::{
-    At, Command, CommandError, CommandId, CommandResult, Locates, LoopRegion, Position, StopMode,
+    At, Command, CommandError, CommandId, CommandResult, LoopRegion, Machine, Position, StopMode,
     Transport,
 };
+#[cfg(feature = "export")]
+use tutti_timeline::{BeatRangeTracker, Pass};
 
 use crate::applied::{Applied, ChangeResult, PendingChange};
 #[cfg(all(
@@ -39,7 +42,6 @@ use crate::applied::{Applied, ChangeResult, PendingChange};
 ))]
 use crate::midi_output::MidiOutputs;
 use crate::recording::ActiveRecording;
-use crate::streaming::StreamQueue;
 #[cfg(all(
     feature = "midi",
     not(all(target_arch = "wasm32", target_os = "unknown"))
@@ -305,7 +307,6 @@ impl fmt::Debug for TransportControls {
 
 /// The transport of a session. Its lock is held only for moments, never while a patch is made.
 pub(crate) struct SessionTransport {
-    stream_queue: Arc<StreamQueue>,
     midi_outputs: MidiOutputs,
     state: Mutex<TransportState>,
     source: TransportSource,
@@ -326,9 +327,6 @@ struct TransportState {
     rendered: Frame,
     /// The frame that is heard. What is rendered from there on is still on its way to the ear.
     heard: Frame,
-    /// The transports of the frames up to `followed` that are not heard yet. `transport` has
-    /// forgotten them.
-    unheard_transports: VecDeque<(Range<Frame>, Transport)>,
     /// The first frame at which a command that is given now can take effect.
     earliest_frame: Frame,
     waiting_commands: BTreeMap<CommandId, PendingChange>,
@@ -339,8 +337,7 @@ struct TransportState {
     /// The driver knows it only from time to time.
     output_clock: Option<OutputClock>,
     recordings: Vec<Arc<ActiveRecording>>,
-    /// The recordings know the beats of the frames before this one, and `unheard_transports` has
-    /// their transports.
+    /// The recordings know the beats of the frames before this one.
     followed: Frame,
     is_closed: bool,
     following: DeviceFollowing,
@@ -352,11 +349,6 @@ impl TransportState {
     fn follow(&mut self, end: Frame) {
         let frames = self.followed..end;
         self.followed = end.max(self.followed);
-        for (span, transport) in self.transport.transport().spans(frames.clone()) {
-            self.unheard_transports.push_back((span, transport.clone()));
-        }
-        let heard = self.heard;
-        self.unheard_transports.retain(|(span, _)| span.end > heard);
         self.recordings.retain(|recording| !recording.is_finished());
         for recording in &self.recordings {
             recording.follow(self.transport.transport(), frames.clone());
@@ -413,20 +405,14 @@ impl TransportState {
     }
 
     fn heard_position(&self) -> Position {
-        let heard = self.heard;
-        let unheard = self
-            .unheard_transports
-            .iter()
-            .find(|(span, _)| span.contains(&heard));
-        match unheard {
-            Some((_, transport)) => transport.position_at(heard),
-            None => self.transport.position_at(heard),
-        }
+        let heard = self.transport.position_at(self.heard);
+        // It is older than the past that is kept only if nothing has been rendered for long.
+        heard.unwrap_or_else(|| self.transport.transport().position_at(self.heard))
     }
 }
 
 impl SessionTransport {
-    pub(crate) fn new(config: &RenderConfig, stream_queue: Arc<StreamQueue>) -> Self {
+    pub(crate) fn new(config: &RenderConfig) -> Self {
         let tempo = TempoMap::constant(Bpm::new(120.0).expect("120 is a tempo"));
         let initial_transport = Transport::new(
             tempo,
@@ -436,14 +422,12 @@ impl SessionTransport {
         );
         let transport = TransportPublisher::new(initial_transport);
         Self {
-            stream_queue,
             midi_outputs: MidiOutputs::default(),
             source: transport.source(),
             state: Mutex::new(TransportState {
                 transport,
                 rendered: Frame::ZERO,
                 heard: Frame::ZERO,
-                unheard_transports: VecDeque::new(),
                 earliest_frame: Frame::ZERO,
                 waiting_commands: BTreeMap::new(),
                 reached_changes: Vec::new(),
@@ -457,46 +441,49 @@ impl SessionTransport {
     }
 
     /// Returns what a clip follows.
-    pub(crate) fn published(&self) -> PublishedTransport {
-        self.state.lock().transport.published()
+    pub(crate) fn source(&self) -> TransportSource {
+        self.source.clone()
     }
 
     /// Returns the first frame that is not rendered yet.
+    #[cfg(feature = "export")]
     pub(crate) fn rendered(&self) -> Frame {
         let mut state = self.state.lock();
         state.update_from_clock();
         state.rendered
     }
 
-    /// Returns the first frames in `frames`, which are the next to render, in which the song plays.
+    /// Returns where the passes of `tracker` begin and end in `frames`, the next to render.
     #[cfg(feature = "export")]
-    pub(crate) fn find_playing(&self, frames: Range<Frame>) -> Option<Range<Frame>> {
+    pub(crate) fn follow_range(
+        &self,
+        tracker: &mut BeatRangeTracker,
+        frames: Range<Frame>,
+    ) -> Vec<Pass> {
         let state = self.state.lock();
-        let spans = state.transport.transport().spans(frames);
-        let is_playing = |(_, transport): &(Range<Frame>, &Transport)| {
+        let passes = tracker.follow(state.transport.transport(), frames);
+        passes.collect()
+    }
+
+    /// Returns whether the song plays anywhere in `frames`, which are the next to render.
+    #[cfg(feature = "export")]
+    pub(crate) fn plays_in(&self, frames: Range<Frame>) -> bool {
+        let state = self.state.lock();
+        let mut spans = state.transport.transport().spans(frames);
+        spans.any(|(_, transport)| {
             matches!(
                 transport.playback(),
                 tutti_timeline::Playback::Playing { .. }
             )
-        };
-        let spans = spans.skip_while(|span| !is_playing(span));
-        let spans = spans.take_while(is_playing).map(|(span, _)| span);
-        spans.reduce(|first, last| first.start..last.end)
+        })
     }
 
     /// Returns the position on `frame`, which is one of the next to render.
     #[cfg(feature = "export")]
     pub(crate) fn position_at(&self, frame: Frame) -> Position {
         let state = self.state.lock();
-        state.transport.transport().at(frame).position_at(frame)
-    }
-
-    /// Returns the count of the places that the song has gone to, once the commands for the next
-    /// block have taken effect.
-    pub(crate) fn next_locates(&self) -> Locates {
-        let mut state = self.state.lock();
-        let next_block = state.next_open_frame();
-        state.transport.transport().at(next_block).locates()
+        let position = state.transport.position_at(frame);
+        position.unwrap_or_else(|| state.transport.transport().position_at(frame))
     }
 
     /// Returns the first frame of the graph's outputs that an event sent now can still reach.
@@ -509,14 +496,9 @@ impl SessionTransport {
         self.midi_outputs.release_all();
     }
 
-    /// Tries again to end the notes that a MIDI device could not take the ends of.
-    pub(crate) fn retry_releases(&self) {
-        self.midi_outputs.retry_releases();
-    }
-
     /// Ends the notes on MIDI devices for the last time, because the driver is gone.
     fn close_midi_outputs(&self) {
-        self.midi_outputs.close();
+        self.midi_outputs.release_all();
     }
 
     pub(crate) fn command(&self, command: Command) -> Result<Applied, CommandError> {
@@ -544,8 +526,6 @@ impl SessionTransport {
         state.app_queued(id, &command);
         state.give_follower_intent(intent);
         drop(state);
-        // What a clip needs next depends on where the song is.
-        self.stream_queue.wake();
         Ok(applied)
     }
 
@@ -566,16 +546,45 @@ impl SessionTransport {
         Duration::try_from_secs_f64(frames.to_seconds(sample_rate).get()).ok()
     }
 
-    /// Sets how far a node may be ahead of what is heard.
-    pub(crate) fn set_latency(&self, latency: Samples) {
-        self.state.lock().transport.set_latency(latency);
+    /// Sends a graph with `latency`, which `commit` does: no command that waits takes effect in a
+    /// frame that the nodes of that graph have computed by then.
+    pub(crate) fn change_latency<T, E>(
+        &self,
+        latency: Samples,
+        commit: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        let mut state = self.state.lock();
+        state.update_from_clock();
+        let TransportState {
+            transport,
+            output_clock,
+            rendered,
+            ..
+        } = &mut *state;
+        let reachable = || {
+            let clock = output_clock.as_ref();
+            // Without a device, the graph is sent before the block at `rendered` is made.
+            clock.map_or(*rendered, |clock| clock.earliest_frame(Samples::ZERO))
+        };
+        transport.change_latency(latency, reachable, commit)
     }
 
-    /// Says that a graph with `latency` may run soon, beside the one that runs now.
-    pub(crate) fn raise_latency(&self, latency: Samples) {
+    /// Ends commands that wait while nothing renders, once they take up half of the room. The
+    /// song is then where they put it when a device comes.
+    ///
+    /// Before that they wait, so that a graph that is sent first can still move them behind its
+    /// latency.
+    pub(crate) fn end_commands_without_device(&self) {
         let mut state = self.state.lock();
-        let latency = state.transport.latency().max(latency);
-        state.transport.set_latency(latency);
+        if state.transport.pending() <= Machine::CAPACITY / 2 {
+            return;
+        }
+        state.update_from_clock();
+        let (rendered, earliest_frame) = (state.rendered, state.earliest_frame);
+        // A command is due behind the latency of the graph, which nothing reaches by itself.
+        let due = rendered.max(earliest_frame + state.transport.latency());
+        drop(state);
+        self.advance(due + Samples::new(1), earliest_frame);
     }
 
     /// Completes `change`, which the renderer has made by now, when what it renders next is heard.
@@ -604,17 +613,11 @@ impl SessionTransport {
 
     fn advance(&self, rendered: Frame, earliest_frame: Frame) {
         let mut state = self.state.lock();
-        let waiting_count = state.waiting_commands.len();
         let finished = state.advance(rendered, earliest_frame);
         // A command that ended leaves room.
-        let has_restored = state.retry_restore();
-        let has_command_ended = state.waiting_commands.len() < waiting_count;
+        state.retry_restore();
         let recordings = state.recordings.clone();
         drop(state);
-        if has_command_ended || has_restored {
-            // The song is at another place now, which the clips have to get ready for.
-            self.stream_queue.wake();
-        }
         for recording in recordings {
             recording.wake_if_ready();
         }

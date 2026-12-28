@@ -21,15 +21,15 @@ use crate::completion::Completion;
 /// A user interface that draws frames shows how far a file is:
 ///
 /// ```
-/// use tutti_session::{LoadError, Sound, Task};
+/// use tutti_session::{ClipSound, LoadError, Task};
 ///
 /// struct Loading {
-///     task: Option<Task<Sound, LoadError>>,
+///     task: Option<Task<ClipSound, LoadError>>,
 /// }
 ///
 /// impl Loading {
 ///     /// Draws a frame, and returns the sound when it is there.
-///     fn show(&mut self, draw_bar: impl FnOnce(f32)) -> Option<Result<Sound, LoadError>> {
+///     fn show(&mut self, draw_bar: impl FnOnce(f32)) -> Option<Result<ClipSound, LoadError>> {
 ///         let task = self.task.take_if(|task| task.is_finished());
 ///         if let Some(task) = &self.task {
 ///             draw_bar(task.progress());

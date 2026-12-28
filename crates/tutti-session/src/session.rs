@@ -3,12 +3,15 @@ use std::error::Error;
 use std::fmt;
 use std::ops::RangeBounds;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU32;
+use std::time::Duration;
 
 use tutti_buffers::SignalSpec;
-use tutti_graph::{CommitError, Frame, Generation, Graph, SampleRate};
+use tutti_graph::{CommitError, Frame, Generation, Graph, NodeKey, SampleRate, WorkQueue};
+use tutti_nodes_clip::tutti_graph_node::WorkError;
+use tutti_nodes_clip::{ClipControls, ClipSound};
 use tutti_nodes_stream::ClipSource;
 use tutti_rt_lock::Mutex;
+use tutti_rt_panic::catch;
 use tutti_timeline::tutti_units::Beat;
 
 use crate::applied::{Applied, ApplyError, ChangeResult, Patched, PendingChange};
@@ -22,13 +25,13 @@ use crate::key::{Key, NodeId};
 use crate::nodes::{Nodes, PatchError, PatchPlan};
 use crate::output::{Event, OutputConfig, OutputState, SessionOutput};
 use crate::patch::{IntoPatch, NodeContext, Source};
-use crate::recording::{ActiveRecording, BeatRange, RecordError, Recording};
-use crate::sound::{LoadError, Sound, load_job};
-use crate::streaming::{StreamError, StreamQueue, StreamReader, StreamedSound};
+use crate::recording::{ActiveRecording, RecordError, Recording};
+use crate::sound::{LoadError, StreamError, load_job};
 use crate::task::Task;
 use crate::transport::{SessionTransport, TransportControls};
 use crate::values::{NodeValues, Values};
 use crate::worker::Worker;
+use tutti_timeline::BeatRangeTracker;
 
 /// A running graph that follows the descriptions an app gives it.
 ///
@@ -37,6 +40,10 @@ use crate::worker::Worker;
 /// of id.
 ///
 /// The [crate page](crate) shows how to use one, with a sound card and without.
+///
+/// Dropping the last handle returns at once, and does not wait for a file. The session closes at
+/// the next poll of its [`Driver`](crate::Driver). A read that hangs keeps its thread and its
+/// source until it returns.
 #[must_use = "the sound stops when the last handle of a session is dropped"]
 pub struct Session<Id = u32>(Arc<SessionState<Id>>);
 
@@ -132,8 +139,6 @@ impl<Id: NodeId> Session<Id> {
         nodes.plan(&mut patch, &mut plan, &self.0.node_context)?;
         let mut graph_state = self.0.graph_state.lock();
         let node_changes = nodes.apply(&mut graph_state.graph, &mut plan)?;
-        let latency = graph_state.graph.topology().timing().alignment();
-        self.0.transport.raise_latency(latency.get());
         let ended_change = if graph_state.is_closed {
             Some((change, Err(ApplyError::Closed)))
         } else {
@@ -160,7 +165,6 @@ impl<Id: NodeId> Session<Id> {
         drop(node_changes.removed);
         drop(old_controls);
         self.0.output.wake_driver();
-        self.0.node_context.stream_queue.wake();
         Ok(Patched { applied, skipped })
     }
 
@@ -291,7 +295,7 @@ impl<Id: NodeId> Session<Id> {
         beats: impl RangeBounds<Beat>,
     ) -> Result<Recording, RecordError<Id>> {
         let source = from.into();
-        let beats = BeatRange::new(&beats).ok_or(RecordError::EmptyRange)?;
+        let beats = BeatRangeTracker::new(beats).ok_or(RecordError::EmptyRange)?;
         let mut nodes = self.0.nodes.lock();
         let channels = nodes.find_channels(&source)?;
         let mut graph_state = self.0.graph_state.lock();
@@ -362,7 +366,7 @@ impl<Id> Session<Id> {
     /// # })?;
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn load<S>(&self, source: S) -> Task<Sound, LoadError>
+    pub fn load<S>(&self, source: S) -> Task<ClipSound, LoadError>
     where
         S: ClipSource<f32, Error: Send + Sync> + Send + 'static,
     {
@@ -376,22 +380,23 @@ impl<Id> Session<Id> {
     /// Returns sound that is read from its file while it plays, for recordings that are too long to
     /// [`load`](Self::load).
     ///
-    /// `open` opens the file. It is called once here, to look at the sound, and once for each clip
-    /// that plays it, on a thread of the session. A clip keeps about a second of the sound in
-    /// memory, and more for a loop or a seek that is about to come. The formats are those of
-    /// [`load`](Self::load).
+    /// `open` opens the file. It is called once here, to look at the sound, again for every further
+    /// clip that plays it, and after a failure when [`ClipControls::retry`] asks for it. All but
+    /// the call here are made on a thread of the session, where it has one:
+    /// [`Offline`](crate::Offline) makes them while it renders, and a web page between its other
+    /// work. A clip keeps about a second of the sound in memory, and more for a loop or a seek
+    /// that is about to come. The formats are those of [`load`](Self::load).
     ///
-    /// One thread reads for all clips. If `open` or a read takes long, the other clips wait for it.
+    /// Two threads read for all clips. If `open` or a read takes long in both, the other clips
+    /// wait.
     ///
     /// After a seek, a clip whose sound is not in memory at the new place is silent for the moment
     /// that it takes to read it, and then fades in. The song goes on. A song that is stopped
     /// reads ahead, so it starts with all clips once each one is
-    /// [ready](crate::ClipState::Ready). [`Offline`](crate::Offline) reads first and misses
+    /// [ready](ClipControls::is_ready). [`Offline`](crate::Offline) reads first and misses
     /// nothing.
     ///
     /// If a file cannot be read later, [`Event::ClipFailed`] says so.
-    ///
-    /// In a web page, which has no threads, the sound is read between the other work of the page.
     ///
     /// # Errors
     ///
@@ -407,6 +412,7 @@ impl<Id> Session<Id> {
     /// ```no_run
     /// # #[cfg(feature = "flac")] {
     /// use std::fs::File;
+    /// use std::io;
     /// use tutti_session::tutti_nodes_stream::FlacSource;
     /// use tutti_session::tutti_timeline::tutti_units::Beat;
     /// use tutti_session::{ClipConfig, ClipControls, Key, Session, Speakers, clip, wire};
@@ -414,7 +420,9 @@ impl<Id> Session<Id> {
     /// const PIANO: Key<ClipControls> = Key::new(1);
     ///
     /// # let (session, _offline) = Session::builder().offline()?;
-    /// let piano = session.stream(|| Ok(FlacSource::new(File::open("piano.flac")?)?))?;
+    /// let piano = session.stream(|| {
+    ///     FlacSource::new(File::open("piano.flac")?).map_err(io::Error::other)
+    /// })?;
     /// session.patch((
     ///     clip(PIANO, ClipConfig::new(piano, Beat::ZERO)),
     ///     wire(PIANO, Speakers),
@@ -422,22 +430,24 @@ impl<Id> Session<Id> {
     /// # }
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn stream<S>(
+    pub fn stream<S, E>(
         &self,
-        open: impl Fn() -> Result<S, Box<dyn Error + Send + Sync>> + Send + Sync + 'static,
-    ) -> Result<Sound, StreamError>
+        open: impl Fn() -> Result<S, E> + Send + Sync + 'static,
+    ) -> Result<ClipSound, StreamError>
     where
         S: ClipSource<f32, Error: Send + Sync> + Send + 'static,
+        E: Into<Box<dyn Error + Send + Sync>> + 'static,
     {
-        let sound = StreamedSound::new(open)?;
-        let (rate, session) = (sound.spec().sample_rate, self.0.sample_rate());
+        let sound =
+            ClipSound::streamed(open).map_err(|error| StreamError::Open(WorkError::new(error)))?;
+        let (rate, session) = (sound.sample_rate(), self.0.sample_rate());
         if rate != session {
             return Err(StreamError::Rate {
                 sound: rate,
                 session,
             });
         }
-        Ok(Sound::from_stream(sound))
+        Ok(sound)
     }
 }
 
@@ -616,7 +626,7 @@ pub struct UnknownNode<Id: fmt::Debug>(pub Id);
 ///
 /// Where several locks are held, they are taken in the order of the fields.
 pub(crate) struct SessionState<Id> {
-    node_context: NodeContext<Id>,
+    node_context: NodeContext,
     /// Held while a patch is made, with code of the app in it.
     nodes: Mutex<Nodes<Id>>,
     graph_state: Mutex<GraphState>,
@@ -626,6 +636,7 @@ pub(crate) struct SessionState<Id> {
     controls: Mutex<ControlsMap<Id>>,
     pub(crate) worker: Worker,
     pub(crate) output: SessionOutput<Id>,
+    work_queue: WorkQueue,
 }
 
 struct GraphState {
@@ -650,10 +661,6 @@ impl<Id: NodeId> SessionState<Id> {
 
 #[cfg(test)]
 impl<Id> Session<Id> {
-    pub(crate) fn stream_reader(&self) -> StreamReader {
-        self.0.stream_reader()
-    }
-
     /// Returns how many nodes the graph has, with those that the session adds itself.
     pub(crate) fn graph_node_count(&self) -> usize {
         self.0.graph_state.lock().graph.topology().nodes().len()
@@ -665,18 +672,15 @@ impl<Id> SessionState<Id> {
         graph: Graph<f32>,
         nodes: Nodes<Id>,
         output: SessionOutput<Id>,
-        stream_queue: Arc<StreamQueue>,
+        work_queue: WorkQueue,
     ) -> Self {
         // The empty graph is the first change: the renderer renders nothing before it has one.
         let (first_change, _) = Applied::new();
         let config = *graph.config();
-        let transport = Arc::new(SessionTransport::new(&config, Arc::clone(&stream_queue)));
+        let transport = Arc::new(SessionTransport::new(&config));
         let node_context = NodeContext {
             config,
             transport: Arc::clone(&transport),
-            stream_queue,
-            next_stretched_clip: AtomicU32::new(0),
-            event_sender: Arc::clone(&output.event_sender),
         };
         Self {
             node_context,
@@ -691,27 +695,71 @@ impl<Id> SessionState<Id> {
             controls: Mutex::new(ControlsMap::new()),
             worker: Worker::new(),
             output,
+            work_queue,
         }
     }
 
-    /// Returns what reads the sound of clips, for a session without a thread for it.
-    pub(crate) fn stream_reader(&self) -> StreamReader {
-        StreamReader::new(Arc::clone(&self.node_context.stream_queue))
-    }
-
+    /// Returns the sample rate of the session.
     pub(crate) const fn sample_rate(&self) -> SampleRate {
         self.node_context.config.sample_rate()
     }
 
-    /// Returns the controls of each node in the last patch.
-    #[cfg(feature = "export")]
-    pub(crate) fn all_controls(
-        &self,
-    ) -> std::collections::BTreeMap<Id, Arc<dyn crate::controls::AnyControls>>
+    /// Returns the controls of each clip of the song, with its id.
+    #[cfg_attr(
+        not(feature = "export"),
+        expect(dead_code, reason = "only the export asks")
+    )]
+    pub(crate) fn clips(&self) -> Vec<(Id, ClipControls)>
     where
         Id: NodeId,
     {
-        self.controls.lock().current_controls().clone()
+        let controls = self.controls.lock();
+        let nodes = controls.current_controls().iter();
+        nodes
+            .filter_map(|(id, controls)| {
+                let controls: &dyn Any = &**controls;
+                let clip: &ClipControls = controls.downcast_ref()?;
+                Some((id.clone(), clip.clone()))
+            })
+            .collect()
+    }
+
+    /// Returns whether all nodes of the graph have what a play from here starts with.
+    #[cfg(feature = "export")]
+    pub(crate) fn is_ready(&self) -> bool {
+        self.graph_state.lock().graph.is_ready()
+    }
+
+    /// Does the due work of the nodes on this thread, where no thread of the session does it: in a
+    /// web page, and offline. Returns how long nothing is due, which is zero if `budget` ran out.
+    pub(crate) fn serve_node_work(&self, budget: Duration) -> Duration
+    where
+        Id: NodeId,
+    {
+        self.work_queue
+            .run_for(budget, |key, error| self.report_failure(key, error))
+    }
+
+    /// Tells the app that a clip failed. Errors of other nodes' work have no event.
+    pub(crate) fn report_failure(&self, key: Option<NodeKey>, error: WorkError)
+    where
+        Id: NodeId,
+    {
+        let clip = key.and_then(|key| self.nodes.lock().find_clip(key));
+        if let Some(clip) = clip {
+            self.send_clip_failed(clip, error);
+        }
+    }
+
+    pub(crate) fn send_clip_failed(&self, clip: Id, error: WorkError)
+    where
+        Id: NodeId,
+    {
+        let event = Event::ClipFailed { clip, error };
+        // It wakes who waits for the events, and the last of the error can be dropped here: both
+        // are code of the app, which must not end the thread that runs this.
+        let _ = catch(|| self.output.event_sender.send(&event));
+        let _ = catch(|| drop(event));
     }
 
     pub(crate) fn shared_transport(&self) -> Arc<SessionTransport> {
@@ -757,21 +805,13 @@ impl<Id> SessionState<Id> {
 
     /// Returns the change that the renderer has taken since the last call.
     fn take_applied_change(&self) -> Option<PendingChange> {
-        let mut graph_state = self.graph_state.lock();
-        let applied_change = graph_state.take_applied_change();
-        if applied_change.is_some() {
-            // What ran before is gone, and with it its latency.
-            let graph_latency = graph_state.graph.topology().timing().alignment();
-            let latency = graph_latency.max(graph_state.graph.output_latency());
-            self.transport.set_latency(latency.get());
-        }
-        applied_change
+        self.graph_state.lock().take_applied_change()
     }
 
     /// Sends the latest change to the renderer. Call it only when a block is rendered next: a later
     /// change has to wait until that block has taken this one.
     pub(crate) fn send_change(&self) {
-        let failed = self.graph_state.lock().send_waiting_change();
+        let failed = self.graph_state.lock().send_waiting_change(&self.transport);
         if let Some((change, error)) = failed {
             change.finish(Err(error));
         }
@@ -820,7 +860,7 @@ impl<Id> SessionState<Id> {
         drop(changes);
         self.transport.close();
         self.worker.close();
-        self.node_context.stream_queue.close();
+        self.work_queue.close();
         self.output.event_sender.close();
     }
 }
@@ -843,12 +883,16 @@ impl GraphState {
     }
 
     /// Sends the latest change, unless the one before it is still on its way.
-    fn send_waiting_change(&mut self) -> Option<(PendingChange, ApplyError)> {
+    fn send_waiting_change(
+        &mut self,
+        transport: &SessionTransport,
+    ) -> Option<(PendingChange, ApplyError)> {
         if self.sent_change.is_some() {
             return None;
         }
         let change = self.waiting_change.take()?;
-        match self.graph.commit() {
+        let latency = self.graph.topology().timing().alignment();
+        match transport.change_latency(latency.get(), || self.graph.commit()) {
             Ok(generation) => {
                 self.sent_change = Some((generation, change));
                 None

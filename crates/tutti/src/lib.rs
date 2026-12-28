@@ -173,9 +173,9 @@ pub use tutti_units as units;
 
 #[doc(inline)]
 pub use tutti_session::{
-    Applied, ClipConfig, ClipControls, ClipPitch, FeedbackConfig, IntoPatch, Key, NoControls,
-    NodeControls, NotesControls, Patch, Session, SessionBuilder, Sound, Speakers, Task, Uncompared,
-    Values, clip, feedback, node, notes, wire,
+    Applied, ClipConfig, ClipControls, ClipPitch, ClipSound, FeedbackConfig, IntoPatch, Key,
+    NoControls, NodeControls, NotesControls, Patch, Session, SessionBuilder, Speakers, Task,
+    Uncompared, Values, clip, feedback, node, notes, wire,
 };
 #[cfg(all(
     feature = "midi",

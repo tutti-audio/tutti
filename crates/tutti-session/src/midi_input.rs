@@ -8,7 +8,6 @@ use tutti_graph::{Frame, RenderMode};
 use tutti_midi_connection::tutti_midi_os::{Error, Port, PortId};
 use tutti_midi_connection::web_time::Instant;
 use tutti_midi_connection::{InputConfig, InputConnection, InputEvent, Ports};
-use tutti_nodes_clip::ClipError;
 use tutti_nodes_inlet::{EventInlet, EventInletWriter};
 use tutti_param::{Controls, ParamList};
 use tutti_rt_lock::Mutex;
@@ -18,7 +17,7 @@ use tutti_ump::sender::Record;
 
 use crate::key::{Key, NodeId};
 use crate::midi_connection::NodeConnection;
-use crate::patch::{BuiltNode, NodeContext, Patch, PlannedNode, RunningNode};
+use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, RunningNode};
 use crate::transport::SessionTransport;
 
 /// How many messages can wait for the next block. A part of it is kept free, to end all notes.
@@ -115,11 +114,11 @@ impl Drop for MidiInputSettings {
     }
 }
 
-fn plan_node<Id>(
+fn plan_node(
     settings: &MidiInputSettings,
     _: Option<RunningNode<'_>>,
-    context: &NodeContext<Id>,
-) -> Result<PlannedNode, ClipError> {
+    context: &NodeContext,
+) -> Result<PlannedNode, PlanError> {
     let (inlet, writer) = EventInlet::new(CAPACITY);
     let receiver = Arc::new(Mutex::new(MessageReceiver {
         writer,

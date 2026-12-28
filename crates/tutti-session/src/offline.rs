@@ -1,11 +1,16 @@
 use std::fmt;
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tutti_graph::{ChannelMap, Frame, Planes, Renderer, Samples};
 
+use crate::key::NodeId;
 use crate::session::SessionState;
-use crate::streaming::StreamReader;
+
+/// How long an offline render does the work of the nodes before a block, at most, so that a work
+/// that is always due cannot stop it.
+const MAX_NODE_WORK_TIME: Duration = Duration::from_secs(1);
 
 /// The sound of a session that plays on no device, from
 /// [`SessionBuilder::offline`](crate::SessionBuilder::offline).
@@ -15,13 +20,12 @@ pub struct Offline<Id> {
     // Before `session_state`, which holds the graph: the graph waits for its threads when it is dropped,
     // and they end when the renderer is gone.
     pub(crate) renderer: Renderer<f32>,
-    stream_reader: StreamReader,
     pub(crate) session_state: Arc<SessionState<Id>>,
     /// The channels of what it renders.
     pub(crate) speakers: ChannelMap,
 }
 
-impl<Id> Offline<Id> {
+impl<Id: NodeId> Offline<Id> {
     pub(crate) fn new(
         renderer: Renderer<f32>,
         session_state: Arc<SessionState<Id>>,
@@ -29,7 +33,6 @@ impl<Id> Offline<Id> {
     ) -> Self {
         Self {
             renderer,
-            stream_reader: session_state.stream_reader(),
             session_state,
             speakers,
         }
@@ -91,7 +94,7 @@ impl<Id> Offline<Id> {
         self.session_state
             .complete_rendered(frames.start, frames.end);
         self.session_state.send_change();
-        self.stream_reader.read_all();
+        self.session_state.serve_node_work(MAX_NODE_WORK_TIME);
         frames
     }
 
@@ -101,6 +104,9 @@ impl<Id> Offline<Id> {
         self.session_state.free_unused();
         // Where there are no threads, sounds are loaded here.
         self.session_state.worker.poll();
+        // What the nodes reported in the last block, which only this thread takes, and the graph
+        // may be dropped next.
+        self.session_state.serve_node_work(MAX_NODE_WORK_TIME);
     }
 }
 

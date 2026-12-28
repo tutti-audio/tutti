@@ -1,15 +1,25 @@
 //! What a patch keeps, builds, removes and wires.
 
+use std::error::Error;
+use std::fmt;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use crate::support::{
-    Add, AllPorts, Level, TestId, add, add_node, level, level_node, render_value, session,
+    Add, AllPorts, Level, Salted, TestId, add, add_node, level, level_node, render_value, session,
 };
 use tutti_param::{Controls, Param};
+use tutti_rt_lock::Mutex;
 use tutti_session::NoControls;
+use tutti_session::tutti_buffers::ChannelMap;
+use tutti_session::tutti_graph::{
+    AudioOutput, Declaration, ErrorReporter, Io, Node, NodeKey, PrepareContext, PrepareError,
+    Processor, Samples,
+};
 use tutti_session::{
-    IntoPatch, Key, Patch, Session, Speakers, Uncompared, UnknownNode, node, wire,
+    IntoPatch, Key, Patch, PatchError, Session, Speakers, Uncompared, UnknownNode, WorkError, node,
+    wire,
 };
 use tutti_units::Gain;
 
@@ -17,6 +27,133 @@ use tutti_units::Gain;
 fn an_empty_session_is_silent() {
     let (_session, mut offline) = session();
     assert_eq!(render_value(&mut offline), 0.0);
+}
+
+#[test]
+fn a_refused_patch_takes_back_only_its_own_changes() {
+    let (session, mut offline) = session();
+    let play = |id, value| (level_node(id, value), wire(level(id), Speakers));
+    // Nothing is rendered in between: the first of these is on its way, and the second waits in the
+    // graph.
+    session.patch(play(1, 1.0)).unwrap();
+    let second = session.patch(play(2, 2.0)).unwrap();
+    let circle = (
+        play(3, 4.0),
+        add_node(1, 0.0),
+        add_node(2, 0.0),
+        [wire(add(1), add(2)), wire(add(2), add(1))],
+    );
+    assert!(session.patch(circle).is_err());
+    let mut heard = 0.0;
+    for _ in 0..3 {
+        heard = render_value(&mut offline);
+    }
+    assert_eq!(heard, 2.0);
+    assert!(second.applied.is_finished());
+}
+
+/// The node that was to be built again is the one that goes on.
+#[test]
+fn a_refused_patch_leaves_a_node_that_it_would_have_built_again() {
+    let (session, mut offline) = session();
+    session
+        .patch((level_node(1, 1.0), wire(level(1), Speakers)))
+        .unwrap();
+    let level_then = session.controls(level(1)).unwrap().now().level.load();
+    let circle = (
+        (level_node(1, 2.0), wire(level(1), Speakers)),
+        add_node(1, 0.0),
+        add_node(2, 0.0),
+        [wire(add(1), add(2)), wire(add(2), add(1))],
+    );
+    assert!(session.patch(circle).is_err());
+    assert_eq!(render_value(&mut offline), 1.0);
+    let level_now = session.controls(level(1)).unwrap().now().level.load();
+    assert_eq!(level_now, level_then);
+}
+
+/// Puts out silence, and writes down the number it has in the graph.
+struct Numbered(Keys);
+
+type Keys = Arc<Mutex<Vec<Option<NodeKey>>>>;
+
+struct Silence;
+
+impl Node<f32> for Numbered {
+    fn prepare(
+        &mut self,
+        context: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+        self.0.lock().push(context.key());
+        let mut declaration = Declaration::new();
+        declaration.audio_output(ChannelMap::MONO);
+        Ok((declaration, Box::new(Silence)))
+    }
+}
+
+impl Processor<f32> for Silence {
+    fn process(&mut self, _: &mut Io<'_, '_, f32>) {}
+}
+
+fn numbered_node(id: u32, keys: &Keys, version: u32) -> Patch<u32> {
+    let key: Key<NoControls> = Key::new(id);
+    node(key, (Uncompared(Arc::clone(keys)), version), |settings| {
+        (Numbered(Arc::clone(&(settings.0).0)), NoControls)
+    })
+}
+
+/// The order of sums and of merged events is that of the numbers, so it does not depend on what
+/// was patched before.
+#[test]
+fn a_node_has_the_number_of_its_id_whatever_was_patched_before() {
+    let keys = Keys::default();
+    let (first, _offline) = Session::builder().offline().unwrap();
+    first.patch(numbered_node(7, &keys, 0)).unwrap();
+    // Built again, with the old one still running.
+    first.patch(numbered_node(7, &keys, 1)).unwrap();
+    let (second, _offline) = Session::builder().offline().unwrap();
+    let others = (
+        numbered_node(1, &Keys::default(), 0),
+        numbered_node(2, &Keys::default(), 0),
+    );
+    second.patch(others).unwrap();
+    second.patch(numbered_node(7, &keys, 0)).unwrap();
+    let keys = keys.lock();
+    assert!(keys[0].is_some());
+    assert_eq!(keys[..], [keys[0]; 3]);
+}
+
+/// An id that hashes like any other.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Alike(u32);
+
+impl Hash for Alike {
+    fn hash<H: Hasher>(&self, _: &mut H) {}
+}
+
+#[test]
+fn two_ids_with_one_number_are_refused() {
+    let (session, _offline) = Session::builder().offline().unwrap();
+    let silent = |id| {
+        let key: Key<NoControls, Alike> = Key::new(Alike(id));
+        node(key, (), |()| (Numbered(Keys::default()), NoControls))
+    };
+    session.patch(silent(1)).unwrap();
+    // One takes the place of the other: they are not there at once.
+    session.patch(silent(2)).unwrap();
+    let refused = session.patch((silent(2), silent(3))).unwrap_err();
+    assert!(matches!(
+        refused,
+        PatchError::SameNodeKey {
+            first: Alike(2),
+            second: Alike(3),
+        }
+    ));
+    assert!(
+        session
+            .controls(Key::<NoControls, _>::new(Alike(2)))
+            .is_ok()
+    );
 }
 
 #[test]
@@ -283,4 +420,94 @@ fn another_kind_of_node_starts_with_its_own_values() {
     });
     session.patch(other).unwrap();
     assert_eq!(session.controls(key).unwrap().now().level.load().get(), 2.0);
+}
+
+#[test]
+fn a_kept_node_has_its_number_when_an_equal_id_hashes_another_way() {
+    let (session, _offline) = Session::builder().offline().unwrap();
+    let silent = |name, salt| {
+        let key: Key<NoControls, Salted> = Key::new(Salted { name, salt });
+        node(key, (), |()| (Numbered(Keys::default()), NoControls))
+    };
+    session.patch(silent(1, 10)).unwrap();
+    session.patch(silent(1, 20)).unwrap();
+    // The new node would get the number that the kept one has had from the start.
+    let refused = session.patch((silent(1, 20), silent(2, 10))).unwrap_err();
+    assert!(
+        matches!(
+            &refused,
+            PatchError::SameNodeKey { first, second } if first.name == 1 && second.name == 2
+        ),
+        "{refused:?}"
+    );
+    // And the number that the hash of the kept one now gives is free.
+    session.patch((silent(1, 20), silent(2, 20))).unwrap();
+}
+
+/// An error that sets a flag when it is dropped.
+#[derive(Debug)]
+struct FlagOnDrop(Arc<AtomicBool>);
+
+impl fmt::Display for FlagOnDrop {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a test error")
+    }
+}
+
+impl Error for FlagOnDrop {}
+
+impl Drop for FlagOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Reports one error, in the first block it runs in.
+struct Reports(Arc<AtomicBool>);
+
+struct ReportsProcessor {
+    out: AudioOutput,
+    reporter: ErrorReporter,
+    error: Option<WorkError>,
+}
+
+impl Node<f32> for Reports {
+    fn prepare(
+        &mut self,
+        context: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+        let mut declaration = Declaration::new();
+        let out = declaration.audio_output(ChannelMap::MONO);
+        let processor = ReportsProcessor {
+            out,
+            reporter: context.error_reporter(),
+            error: Some(WorkError::new(FlagOnDrop(self.0.clone()))),
+        };
+        Ok((declaration, Box::new(processor)))
+    }
+}
+
+impl Processor<f32> for ReportsProcessor {
+    fn process(&mut self, io: &mut Io<'_, '_, f32>) {
+        if let Some(error) = self.error.take() {
+            self.reporter.report(error);
+        }
+        io.audio_output(self.out).plane_mut(0).fill(0.0);
+    }
+}
+
+/// Offline no thread takes what the nodes report, so a render takes it after its last block. The
+/// session has no event for it yet, and drops it.
+#[test]
+fn what_a_node_reports_in_the_last_block_is_taken_by_the_render() {
+    const REPORTS: Key<NoControls, TestId> = Key::new(TestId::Other(7));
+    let (session, mut offline) = session();
+    let is_dropped = Arc::new(AtomicBool::new(false));
+    let settings = Uncompared(is_dropped.clone());
+    let reports = node(REPORTS, settings, |flag| {
+        (Reports(flag.0.clone()), NoControls)
+    });
+    session.patch((reports, wire(REPORTS, Speakers))).unwrap();
+    offline.render(Samples::new(64), |_| {});
+    assert!(is_dropped.load(Ordering::SeqCst));
 }

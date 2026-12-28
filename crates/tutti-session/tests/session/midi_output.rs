@@ -23,8 +23,9 @@ use tutti_session::tutti_midi_connection::tutti_midi_os::{
 use tutti_session::tutti_sync_midi::tutti_midi1::system::{Message as SystemMessage, RealTime};
 use tutti_session::tutti_timeline::At;
 use tutti_session::tutti_ump::midi1::MidiChannel;
+use tutti_session::tutti_ump::midi1::U7;
 use tutti_session::tutti_ump::midi1::control_change::ControllerNumber;
-use tutti_session::tutti_ump::midi2::{ChannelVoice, ControlValue};
+use tutti_session::tutti_ump::midi2::{BendValue, ChannelVoice, ControlValue};
 use tutti_session::tutti_ump::{Group, Message, Ump};
 use tutti_session::{
     Driver, Key, MidiOutputConfig, MidiOutputControls, MidiPorts, NoControls, NotesControls, Patch,
@@ -679,4 +680,50 @@ fn assert_ends_note(packet: Ump, note: u8) {
     let message = packet.decode().unwrap();
     let ended = message.ended_note().expect("it ends a note");
     assert_eq!(ended, release(note).ended_note().unwrap());
+}
+
+/// A wheel, a pedal press, a bend, a pressure or a program change that the device refuses is
+/// lost, and ends no note.
+#[test]
+fn a_refused_change_of_a_control_ends_no_note() {
+    let wheel = ControllerNumber::new(1).unwrap();
+    let changes = [
+        ChannelVoice::control_change(wheel, ControlValue::MAX),
+        ChannelVoice::control_change(ControllerNumber::DAMPER_PEDAL, ControlValue::MAX),
+        ChannelVoice::control_change(ControllerNumber::SOSTENUTO, ControlValue::CENTER),
+        ChannelVoice::control_change(ControllerNumber::HOLD_2, ControlValue::MAX),
+        ChannelVoice::PitchBend(BendValue::CENTER),
+        ChannelVoice::ChannelPressure(ControlValue::MAX),
+        ChannelVoice::ProgramChange {
+            program: U7::MIN,
+            bank: None,
+        },
+    ];
+    for change in changes {
+        let synthesizer = Synthesizer::default();
+        let ports = synthesizer.open();
+        let mut studio = Studio::new(&synthesizer, &ports);
+        studio.play(press(60));
+        studio.render(3);
+        synthesizer.wait_for(1);
+        synthesizer.0.lock().is_full = true;
+        studio.play(Message::midi2(MidiChannel::MIN, change));
+        studio.render(3);
+        wait_until(|| studio.controls().losses().total() == 1);
+        synthesizer.0.lock().is_full = false;
+        studio.driver.poll(studio.now).unwrap();
+        studio.play(press(64));
+        studio.render(3);
+        assert_eq!(synthesizer.wait_for(2)[1], press(64).into(), "{change:?}");
+    }
+}
+
+#[test]
+fn a_note_ends_later_if_all_notes_off_was_refused() {
+    refuse_the_end_of_a_note(|studio| {
+        let off = ChannelVoice::control_change(ControllerNumber::ALL_NOTES_OFF, ControlValue::MIN);
+        studio.play(Message::midi2(MidiChannel::MIN, off));
+        studio.render(3);
+        wait_until(|| studio.controls().losses().total() == 1);
+    });
 }

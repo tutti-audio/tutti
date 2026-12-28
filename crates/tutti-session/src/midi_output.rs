@@ -2,7 +2,6 @@
 
 use std::fmt;
 use std::pin::pin;
-use std::sync::mpsc::TrySendError;
 use std::sync::{Arc, Weak};
 use std::task::{Context, Wake, Waker};
 use std::thread;
@@ -11,26 +10,31 @@ use tutti_audio_device::OutputTiming;
 use tutti_graph::RenderMode;
 use tutti_midi_connection::tutti_midi_os::{Error, Port};
 use tutti_midi_connection::web_time::Instant;
-use tutti_midi_connection::{OutputConfig, OutputConnection, OutputEvent, Ports};
-use tutti_nodes_clip::ClipError;
+use tutti_midi_connection::{OutputConfig, OutputConnection, Ports};
 use tutti_nodes_tap::{EventTap, EventTapReader, Pull};
 use tutti_param::{Controls, ParamList};
 use tutti_rt_lock::Mutex;
 use tutti_rt_notify::{Listener, Notifiers, Tick};
 use tutti_timeline::tutti_units::Losses;
-use tutti_ump::Ump;
-use tutti_ump::sender::Record;
+use tutti_ump::midi1::channel_voice::Message as Midi1;
+use tutti_ump::midi1::control_change::ControllerNumber;
+use tutti_ump::midi1::system::{Message as System, RealTime};
+use tutti_ump::midi2::ChannelVoice as Midi2;
+use tutti_ump::{Message, Ump};
 
 use crate::key::{Key, NodeId};
 use crate::midi_connection::NodeConnection;
-use crate::patch::{BuiltNode, NodeContext, Patch, PlannedNode, RunningNode};
-use crate::transport::SessionTransport;
+use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, RunningNode};
+
+/// The pedals that keep a note sounding after its Note Off: the damper, the sostenuto and Hold 2.
+const PEDALS: [ControllerNumber; 3] = [
+    ControllerNumber::DAMPER_PEDAL,
+    ControllerNumber::SOSTENUTO,
+    ControllerNumber::HOLD_2,
+];
 
 /// How many messages can wait to be sent. They wait only until the thread wakes up.
 const CAPACITY: usize = 1024;
-
-/// How many notes can be down on the device.
-const MAX_NOTES: usize = 128;
 
 /// Makes a patch with one node that sends notes to a MIDI device, such as a synthesizer.
 ///
@@ -43,8 +47,9 @@ const MAX_NOTES: usize = 128;
 ///
 /// The session keeps the connection while the node is in the patch. If the device is unplugged, it
 /// is found again when it is back, and the notes that were down are let go then. They are also let
-/// go when the node is taken out, and when the sound card is gone. No more than 128 notes can sound
-/// at once: the ones after them are not sent, and count as [lost](MidiOutputControls::losses).
+/// go when the node is taken out, and when the sound card is gone. No more than 1024 notes can
+/// sound at once: the ones after them are not sent, and count as
+/// [lost](MidiOutputControls::losses).
 ///
 /// An [offline](crate::SessionBuilder::offline) session sends nothing.
 ///
@@ -144,26 +149,19 @@ impl Drop for MidiOutputSettings {
         };
         let mut sender = sending.sender.lock();
         sender.send_waiting();
-        sender.release_all();
-        let mut connections = [sending.connection.remove(), None];
-        if sender.can_release_later {
-            let transport = Arc::clone(&sender.transport);
-            drop(sender);
-            transport.midi_outputs().release_later(sending.sender);
-        } else {
-            connections[1] = sender.disconnect();
-            drop(sender);
-        }
-        // The drop of the last one waits for a function that runs, so no lock is held.
+        let connections = [sending.connection.remove(), sender.disconnect()];
+        drop(sender);
+        // The drop of the last one ends the notes that are down, and waits for a function that
+        // runs, so it comes after the lock.
         drop(connections);
     }
 }
 
-fn plan_node<Id>(
+fn plan_node(
     settings: &MidiOutputSettings,
     _: Option<RunningNode<'_>>,
-    context: &NodeContext<Id>,
-) -> Result<PlannedNode, ClipError> {
+    context: &NodeContext,
+) -> Result<PlannedNode, PlanError> {
     let (tap, reader) = EventTap::<f32>::new(CAPACITY);
     let connection = NodeConnection::new();
     if context.config.mode() == RenderMode::Offline {
@@ -175,11 +173,8 @@ fn plan_node<Id>(
     }
     let sender = Arc::new(Mutex::new(MessageSender {
         reader,
-        transport: Arc::clone(&context.transport),
         connection: None,
         timing: context.transport.output_timing(),
-        notes: Record::new(MAX_NOTES),
-        can_release_later: false,
         lost: Losses::default(),
         known_reader_losses: Losses::default(),
         thread_error: None,
@@ -197,15 +192,10 @@ fn plan_node<Id>(
     });
     let (ports, config) = (settings.ports.clone(), settings.config.clone());
     let transport = Arc::clone(&context.transport);
-    let built = BuiltNode::new(tap.with_notify(notifier), controls);
+    let built = BuiltNode::new(tap.with_notifier(notifier), controls);
     Ok(PlannedNode::New(built.when_accepted(move || {
-        let sender_to_release = Arc::downgrade(&sender);
-        let new_connection = ports.connect_output(config, move |event| {
-            if let (OutputEvent::Opened(_), Some(sender)) = (event, sender_to_release.upgrade()) {
-                // What was down when it was unplugged may still sound.
-                sender.lock().release_all();
-            }
-        });
+        // The connection ends by itself what was down when its device comes back.
+        let new_connection = ports.connect_output(config, |_| {});
         let new_connection = Arc::new(new_connection);
         {
             let mut sender = sender.lock();
@@ -323,95 +313,33 @@ impl fmt::Debug for MidiOutputControls {
 
 /// The nodes of a session that send to MIDI devices.
 #[derive(Default)]
-pub(crate) struct MidiOutputs(Mutex<MidiOutputList>);
-
-#[derive(Default)]
-struct MidiOutputList {
-    senders: Vec<Weak<Mutex<MessageSender>>>,
-    /// Those of removed nodes whose device could not take the ends of the notes yet.
-    removed: Vec<Arc<Mutex<MessageSender>>>,
-    /// Whether the driver is gone, so that nothing is tried again.
-    is_closed: bool,
-}
+pub(crate) struct MidiOutputs(Mutex<Vec<Weak<Mutex<MessageSender>>>>);
 
 impl MidiOutputs {
     fn add(&self, sender: &Arc<Mutex<MessageSender>>) {
-        let mut list = self.0.lock();
-        list.senders.retain(|sender| sender.strong_count() > 0);
-        list.senders.push(Arc::downgrade(sender));
-    }
-
-    /// Keeps the sender of a removed node until its notes have ended.
-    fn release_later(&self, sender: Arc<Mutex<MessageSender>>) {
-        let mut list = self.0.lock();
-        if !list.is_closed {
-            list.removed.push(sender);
-            return;
-        }
-        drop(list);
-        let connection = sender.lock().disconnect();
-        drop(connection);
-    }
-
-    fn senders(&self) -> Vec<Arc<Mutex<MessageSender>>> {
-        let list = self.0.lock();
-        list.senders.iter().filter_map(Weak::upgrade).collect()
+        let mut senders = self.0.lock();
+        senders.retain(|sender| sender.strong_count() > 0);
+        senders.push(Arc::downgrade(sender));
     }
 
     /// Lets all notes go, because nothing is rendered that could end them.
     pub(crate) fn release_all(&self) {
-        for sender in self.senders() {
+        let senders: Vec<_> = self.0.lock().iter().filter_map(Weak::upgrade).collect();
+        for sender in senders {
             let mut sender = sender.lock();
             sender.send_waiting();
-            sender.release_all();
+            sender.release();
         }
-    }
-
-    /// Tries again to end the notes that a device could not take the ends of.
-    pub(crate) fn retry_releases(&self) {
-        for sender in self.senders() {
-            // One that is sending is looked at the next time, so that the driver does not wait.
-            if let Some(mut sender) = sender.try_lock()
-                && sender.notes.pending() != 0
-            {
-                sender.release_all();
-            }
-        }
-        let removed = std::mem::take(&mut self.0.lock().removed);
-        for sender in removed {
-            let mut sender_guard = sender.lock();
-            sender_guard.release_all();
-            if sender_guard.can_release_later {
-                drop(sender_guard);
-                self.release_later(sender);
-            } else {
-                let connection = sender_guard.disconnect();
-                drop(sender_guard);
-                drop(connection);
-            }
-        }
-    }
-
-    /// Lets all notes go for the last time, because the driver is gone.
-    pub(crate) fn close(&self) {
-        self.0.lock().is_closed = true;
-        self.release_all();
-        self.retry_releases();
     }
 }
 
 /// Sends what the node takes from the graph.
 struct MessageSender {
     reader: EventTapReader,
-    transport: Arc<SessionTransport>,
     /// Empty before the patch is accepted, and after the node is gone.
     connection: Option<Arc<OutputConnection>>,
     /// Says when to send a message, unless the session plays on no device.
     timing: Option<OutputTiming>,
-    /// The notes and pedals that are down on the device.
-    notes: Record,
-    /// Whether the device is there, but could not take the ends of the notes.
-    can_release_later: bool,
     lost: Losses,
     /// The losses of `reader` after which all notes were let go.
     known_reader_losses: Losses,
@@ -421,40 +349,33 @@ struct MessageSender {
 impl MessageSender {
     fn send_waiting(&mut self) {
         while let Pull::Ready(event) = self.reader.pull() {
-            // What the device refused may have left a note or a pedal down.
-            if self.notes.pending() != 0 {
-                self.release_all();
-            }
             // Without a sound card nothing is heard, and nothing has to be on its beat.
             let timing = self.timing.as_mut();
             let heard = timing.and_then(|timing| timing.instant(event.frame));
             let time = heard.unwrap_or_else(|| self.now());
-            let is_sent = self.notes.send(event.event, |packet| {
-                send(self.connection.as_deref(), time, packet).is_ok()
-            });
+            let connection = self.connection.as_ref();
+            let is_sent = connection
+                .is_some_and(|connection| connection.send_at(time, &[event.event]).is_ok());
             if !is_sent {
                 self.lost += Losses::lost(1);
+                if may_end_a_note(event.event) {
+                    self.release();
+                }
             }
         }
         let reader_losses = self.reader.losses();
         if reader_losses != self.known_reader_losses {
             // The end of a note may be among them.
             self.known_reader_losses = reader_losses;
-            self.release_all();
+            self.release();
         }
     }
 
     /// Lets all notes and pedals go, after what was sent before.
-    fn release_all(&mut self) {
-        let time = self.now();
-        let mut result = Ok(());
-        self.notes.release(|packet| {
-            if result.is_ok() {
-                result = send(self.connection.as_deref(), time, packet);
-            }
-            result.is_ok()
-        });
-        self.can_release_later = matches!(result, Err(TrySendError::Full(())));
+    fn release(&self) {
+        if let Some(connection) = &self.connection {
+            connection.release();
+        }
     }
 
     /// Takes the connection out, and keeps its losses.
@@ -473,16 +394,46 @@ impl MessageSender {
     }
 }
 
-fn send(
-    connection: Option<&OutputConnection>,
-    time: Instant,
-    packet: Ump,
-) -> Result<(), TrySendError<()>> {
-    let connection = connection.ok_or(TrySendError::Disconnected(()))?;
-    connection
-        .send_at(time, &[packet])
-        .map_err(|error| match error {
-            TrySendError::Full(_) => TrySendError::Full(()),
-            TrySendError::Disconnected(_) => TrySendError::Disconnected(()),
-        })
+/// Returns whether a receiver that does not get `packet` may go on sounding: it is a Note Off, a
+/// pedal lift, a Channel Mode message or the System Reset. A pedal press, a controller of any
+/// other kind, a bend, a pressure and a program change end nothing, so the notes go on.
+fn may_end_a_note(packet: Ump) -> bool {
+    match packet.decode() {
+        Ok(Message::System(_, message)) => message == System::RealTime(RealTime::Reset),
+        Ok(Message::Midi1ChannelVoice(_, Midi1::ControlChange { controller, value })) => {
+            controller.is_channel_mode() || PEDALS.contains(&controller) && !value.is_on()
+        }
+        Ok(Message::Midi2ChannelVoice(_, Midi2::ControlChange { controller, value })) => {
+            controller.is_channel_mode() || PEDALS.contains(&controller) && !value.is_on()
+        }
+        Ok(message) => message.ended_note().is_some(),
+        Err(_) => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tutti_ump::midi1::{MidiChannel, U7};
+    use tutti_ump::midi2::ControlValue;
+
+    use super::*;
+
+    /// A port has one protocol, so the two are not both met through a session here.
+    #[test]
+    fn a_pedal_may_end_a_note_only_as_it_is_lifted_in_either_protocol() {
+        for (value, is_lift) in [(63, true), (64, false)] {
+            let value = U7::new(value).unwrap();
+            for pedal in PEDALS {
+                let one = Midi1::control_change(pedal, value);
+                let two = Midi2::control_change(pedal, ControlValue::from(value));
+                let messages = [
+                    Message::midi1(MidiChannel::MIN, one),
+                    Message::midi2(MidiChannel::MIN, two),
+                ];
+                for message in messages {
+                    assert_eq!(may_end_a_note(message.into()), is_lift, "{message:?}");
+                }
+            }
+        }
+    }
 }

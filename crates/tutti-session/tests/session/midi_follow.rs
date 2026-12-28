@@ -31,8 +31,8 @@ use tutti_session::tutti_timeline::{At, LoopRegion, PlayState, Position, StopMod
 use tutti_session::tutti_ump::sysex7::{Packets, Payload};
 use tutti_session::tutti_ump::{Group, Message, Ump};
 use tutti_session::{
-    Applied, ChangeResult, ClipConfig, ClipControls, Driver, FollowConfig, FollowedDevice,
-    IntoPatch, Key, MidiPorts, Session, Sound, Speakers, TransportControls, clip, wire,
+    Applied, ChangeResult, ClipConfig, ClipControls, ClipSound, Driver, FollowConfig,
+    FollowedDevice, IntoPatch, Key, MidiPorts, Session, Speakers, TransportControls, clip, wire,
 };
 
 use crate::midi_support::{Keyboard, port, wait_until};
@@ -273,7 +273,7 @@ impl Studio {
         let values: Vec<f32> = (0..480_000)
             .map(|frame| (frame + 1) as f32 * STEP)
             .collect();
-        let sound = Sound::from(AudioBuf::from_mono(SampleRate::HZ_48000, &values));
+        let sound = ClipSound::from(AudioBuf::from_mono(SampleRate::HZ_48000, &values));
         let config = ClipConfig::new(sound, Beat::new(2.0));
         let patch = (clip(CLIP, config), wire(CLIP, Speakers));
         self.session.patch(patch.into_patch()).unwrap();

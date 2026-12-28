@@ -175,9 +175,9 @@
 #![forbid(unsafe_code)]
 
 mod applied;
+mod background_threads;
 mod builder;
 mod clip;
-mod clip_node;
 mod completion;
 mod controls;
 mod driver;
@@ -207,6 +207,7 @@ mod midi_input;
     not(all(target_arch = "wasm32", target_os = "unknown"))
 ))]
 mod midi_output;
+mod node_key;
 mod nodes;
 mod notes;
 mod offline;
@@ -216,7 +217,6 @@ mod recording;
 mod session;
 mod sound;
 mod speakers;
-mod streaming;
 mod task;
 mod transport;
 mod values;
@@ -237,7 +237,7 @@ struct ReadmeDoctests;
 pub use applied::{Applied, ApplyError, ChangeResult, Patched};
 pub use builder::SessionBuilder;
 pub use builder::StartError;
-pub use clip::{ClipConfig, ClipControls, ClipPitch, ClipState, clip};
+pub use clip::clip;
 pub use controls::{CurrentControls, NodeControls};
 pub use driver::Driver;
 pub use events::Events;
@@ -268,8 +268,7 @@ pub use output::{Event, OutputConfig, OutputState};
 pub use patch::{IntoPatch, NoControls, Patch, Source, Speakers, Target, Uncompared, node, wire};
 pub use recording::{RecordError, Recording};
 pub use session::{Session, UnknownNode};
-pub use sound::{LoadError, Sound};
-pub use streaming::{SourceError, StreamError};
+pub use sound::{LoadError, StreamError};
 pub use task::Task;
 pub use transport::TransportControls;
 pub use tutti_audio_device::{self, ConnectionError, DeviceId, OpenDevice, web_time};
@@ -287,7 +286,15 @@ pub use tutti_midi_connection::{
     self, InputConfig as MidiInputConfig, OutputConfig as MidiOutputConfig, Ports as MidiPorts,
 };
 pub use tutti_nodes_clip;
+/// What the app sets through these controls stays until a patch gives another value.
+pub use tutti_nodes_clip::ClipControls;
+pub use tutti_nodes_clip::tutti_graph_node::WorkError;
+pub use tutti_nodes_clip::{
+    ClipAudio, ClipConfig, ClipFade, ClipInterpolation, ClipLosses, ClipMap, ClipPitch, ClipSound,
+};
+pub use tutti_nodes_clip::{ClipSourceError, StreamCapacity, VocoderSettings};
 pub use tutti_nodes_control::TransportSource;
+pub use tutti_nodes_feedback::DelayTooLong;
 pub use tutti_nodes_stream;
 pub use tutti_param;
 #[cfg(all(

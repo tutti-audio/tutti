@@ -256,7 +256,8 @@ impl InputControls {
     #[must_use]
     pub fn losses(&self) -> Losses {
         let readings = self.0.lock().readings.clone();
-        readings.map_or(Losses::lost(0), |readings| readings.losses())
+        let lost = readings.map_or(Samples::ZERO, |readings| readings.losses());
+        Losses::lost(lost.get() as u64)
     }
 
     pub(crate) fn clock(&self) -> Option<InputClock> {

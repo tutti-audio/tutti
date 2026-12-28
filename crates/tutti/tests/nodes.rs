@@ -33,7 +33,7 @@ fn tone() -> Patch {
 /// Renders a tenth of a second and returns its loudest sample.
 fn peak<Id>(offline: &mut Offline<Id>) -> f32
 where
-    Id: Clone + Ord + std::fmt::Debug + Send + Sync + 'static,
+    Id: tutti::session::NodeId,
 {
     let mut peak = 0.0_f32;
     offline.render(Samples::new(4_800), |block| {
@@ -97,7 +97,7 @@ fn an_app_builds_the_effects_that_can_fail() {
             SampleRate::HZ_48000,
             convolution::Partitioning::default(),
         );
-        let swap = convolution::Swap::default();
+        let swap = convolution::SwapSettings::default();
         convolution::Convolver::new(MONO, response.unwrap(), swap).unwrap()
     });
     let shift = node(SHIFT, (), |()| {

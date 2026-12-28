@@ -2,17 +2,14 @@ use std::any::{Any, TypeId};
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU32;
 
 use tutti_graph::{AddError, Declaration, Graph, Node, NodeKey, PrepareError, RenderConfig};
 use tutti_nodes_clip::ClipError;
+use tutti_nodes_feedback::DelayTooLong;
 use tutti_param::{Controls, Param, ParamCell, ParamList, ParamValue};
 
 use crate::controls::AnyControls;
-use crate::events::EventSender;
 use crate::key::{Key, NodeId};
-use crate::output::Event;
-use crate::streaming::StreamQueue;
 use crate::transport::SessionTransport;
 use crate::values::Values;
 
@@ -35,7 +32,7 @@ pub(crate) struct PatchNode<Id> {
     /// Leaves with the node that gets them.
     pub(crate) settings: Option<Box<dyn AnySettings>>,
     /// Takes the settings above. It is called only if they are not those of the running node.
-    pub(crate) plan: PlanNode<Id>,
+    pub(crate) plan: PlanNode,
 }
 
 pub(crate) struct PatchWire<Id> {
@@ -47,24 +44,31 @@ pub(crate) struct PatchWire<Id> {
 /// with equal settings is not taken for this one.
 type NodeSettings<S, C, F> = (S, PhantomData<fn() -> (C, F)>);
 
-type PlanNode<Id> = Box<
+type PlanNode = Box<
     dyn Fn(
             &dyn AnySettings,
             Option<RunningNode<'_>>,
-            &NodeContext<Id>,
-        ) -> Result<PlannedNode, ClipError>
+            &NodeContext,
+        ) -> Result<PlannedNode, PlanError>
         + Send,
 >;
 
+/// Why a node cannot be made or changed.
+pub(crate) enum PlanError {
+    Clip(ClipError),
+    Feedback(DelayTooLong),
+}
+
+impl From<ClipError> for PlanError {
+    fn from(error: ClipError) -> Self {
+        Self::Clip(error)
+    }
+}
+
 /// What a session gives the nodes that it makes itself.
-pub(crate) struct NodeContext<Id> {
+pub(crate) struct NodeContext {
     pub(crate) config: RenderConfig,
     pub(crate) transport: Arc<SessionTransport>,
-    pub(crate) stream_queue: Arc<StreamQueue>,
-    /// The number of the next clip that keeps its pitch. Clips with different numbers do their work
-    /// in different blocks, where blocks are short.
-    pub(crate) next_stretched_clip: AtomicU32,
-    pub(crate) event_sender: Arc<EventSender<Event<Id>>>,
 }
 
 /// The node that runs under the id of a node in a patch.
@@ -88,7 +92,7 @@ pub(crate) enum PlannedNode {
     Kept(ChangeNode),
 }
 
-pub(crate) type ChangeNode = Box<dyn FnOnce()>;
+pub(crate) type ChangeNode = Box<dyn FnOnce() -> bool>;
 
 /// A node that is built and not yet in the graph.
 pub(crate) struct BuiltNode {
@@ -139,6 +143,10 @@ impl BuiltNode {
     }
 
     /// Calls `start` once the session has accepted the patch, outside its locks.
+    #[cfg(all(
+        feature = "midi",
+        not(all(target_arch = "wasm32", target_os = "unknown"))
+    ))]
     pub(crate) fn when_accepted(mut self, start: impl FnOnce() + 'static) -> Self {
         self.when_accepted = Some(Box::new(start));
         self
@@ -225,7 +233,7 @@ where
     let settings = (settings, PhantomData::<fn() -> (C, F)>);
     let plan = move |(settings, _): &NodeSettings<S, C, F>,
                      _: Option<RunningNode<'_>>,
-                     _: &NodeContext<Id>| {
+                     _: &NodeContext| {
         let (node, controls) = build(settings);
         Ok(PlannedNode::New(BuiltNode::new(node, controls)))
     };
@@ -467,13 +475,13 @@ impl<Id> Patch<Id> {
     pub(crate) fn with_node<S, F>(id: Id, settings: S, plan: F) -> Self
     where
         S: PartialEq + Send + 'static,
-        F: Fn(&S, Option<RunningNode<'_>>, &NodeContext<Id>) -> Result<PlannedNode, ClipError>
+        F: Fn(&S, Option<RunningNode<'_>>, &NodeContext) -> Result<PlannedNode, PlanError>
             + Send
             + 'static,
     {
         let plan = move |settings: &dyn AnySettings,
                          running: Option<RunningNode<'_>>,
-                         context: &NodeContext<Id>| {
+                         context: &NodeContext| {
             let settings: &dyn Any = settings;
             let settings = settings.downcast_ref();
             plan(

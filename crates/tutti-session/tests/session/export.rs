@@ -1,26 +1,28 @@
 //! Writing a song to a file.
 
 use std::io::{self, Cursor, Seek, SeekFrom, Write};
+use std::num::NonZeroUsize;
+use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
 use tutti_nodes_gain::{Gain, GainControls};
-use tutti_session::tutti_buffers::{AudioBuf, ChannelMap};
+use tutti_session::tutti_buffers::{AudioBuf, ChannelMap, InterleavedMut, SignalSpec};
 use tutti_session::tutti_export::{self, ExportOptions, WavOptions, WavSampleFormat};
-use tutti_session::tutti_graph::{SampleRate, Samples, Seconds};
+use tutti_session::tutti_graph::{Frame, SampleRate, Samples, Seconds};
 use tutti_session::tutti_nodes_stream::{ClipSource, MemorySource, WavSource};
 use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_session::tutti_timeline::{At, LoopRegion, SecondsPerBeat, Segment, StopMode, TimeMap};
 use tutti_session::{
-    ClipConfig, ClipControls, ClipPitch, Event, ExportConfig, ExportError, ExportTail,
-    FeedbackConfig, IntoPatch, Key, NoControls, Offline, Session, Sound, Speakers,
-    TransportControls, clip, feedback, node, wire,
+    ClipConfig, ClipControls, ClipPitch, ClipSound, Event, Events, ExportConfig, ExportError,
+    ExportTail, FeedbackConfig, IntoPatch, Key, NoControls, Offline, Session, Speakers,
+    StreamCapacity, TransportControls, VocoderSettings, clip, feedback, node, wire,
 };
 use tutti_units::{Beat, BeatDuration, Bpm, Db};
 
-use crate::support::Delay;
+use crate::support::{Delay, loaded, play_once};
 
 const CLIP: Key<ClipControls> = Key::new(1);
 const ECHO: Key<NoControls> = Key::new(2);
@@ -41,7 +43,7 @@ fn song(config: ClipConfig) -> impl IntoPatch<u32> {
 }
 
 fn numbered_song() -> impl IntoPatch<u32> {
-    song(ClipConfig::new(Sound::from(numbered()), Beat::ZERO))
+    song(ClipConfig::new(ClipSound::from(numbered()), Beat::ZERO))
 }
 
 fn offline(patch: impl IntoPatch<u32>) -> (Session<u32>, Offline<u32>) {
@@ -73,7 +75,7 @@ fn export_samples(offline: Offline<u32>, config: ExportConfig) -> Vec<f32> {
     let source = WavSource::new(file).unwrap();
     assert_eq!(source.spec().sample_rate, SampleRate::HZ_48000);
     let sound = session.load(source).wait().unwrap();
-    let samples = sound.as_audio().unwrap().as_planes().plane(0).to_vec();
+    let samples = loaded(&sound).as_planes().plane(0).to_vec();
     assert_eq!(samples.len() as u64, report.output_frames.get());
     samples
 }
@@ -118,7 +120,7 @@ fn a_file_has_exactly_what_is_played_in_its_beats() {
 fn late_song(latency: usize) -> impl IntoPatch<u32> {
     const LATE: Key<NoControls> = Key::new(3);
     let late = node(LATE, latency, |latency| (Delay(*latency), NoControls));
-    let config = ClipConfig::new(Sound::from(numbered()), Beat::ZERO);
+    let config = ClipConfig::new(ClipSound::from(numbered()), Beat::ZERO);
     (
         clip(CLIP, config),
         late,
@@ -168,8 +170,12 @@ fn a_clip_that_keeps_its_pitch_is_ready_on_the_first_beat() {
             source: Seconds::ZERO,
             slope: SecondsPerBeat::new(0.75).unwrap(),
         }]);
-        let config = ClipConfig::new(Sound::from(numbered()), Beat::ZERO);
-        song(config.map(faster.unwrap()).pitch(ClipPitch::Kept))
+        let config = ClipConfig::new(ClipSound::from(numbered()), Beat::ZERO);
+        song(
+            config
+                .with_map(faster.unwrap())
+                .with_pitch(ClipPitch::Kept(VocoderSettings::new())),
+        )
     };
     let (_session, offline_export) = offline(song());
     let exported = export_samples(offline_export, beats(1.0, 2.0));
@@ -192,7 +198,7 @@ fn echo_song(delay: usize) -> impl IntoPatch<u32> {
     let echo = FeedbackConfig::new(ChannelMap::MONO).delay(Samples::new(delay));
     let loud = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.5; BEAT]);
     (
-        clip(CLIP, ClipConfig::new(Sound::from(loud), Beat::ZERO)),
+        clip(CLIP, ClipConfig::new(ClipSound::from(loud), Beat::ZERO)),
         feedback(ECHO, echo),
         node(HALF, ChannelMap::MONO, |channels| {
             Gain::new(*channels, Db::new(-6.0206))
@@ -284,6 +290,15 @@ fn export_disturbed(
     nth: usize,
     disturb: impl Fn(&TransportControls) + Send + 'static,
 ) -> Result<(), ExportError<u32>> {
+    export_disturbed_beats(1.0..3.0, nth, disturb)
+}
+
+/// As [`export_disturbed`], for the beats `range`.
+fn export_disturbed_beats(
+    range: Range<f64>,
+    nth: usize,
+    disturb: impl Fn(&TransportControls) + Send + 'static,
+) -> Result<(), ExportError<u32>> {
     let (session, offline) = offline(numbered_song());
     let mut write_count = 0;
     let file = TestFile(Cursor::new(Vec::new()), move || {
@@ -293,7 +308,8 @@ fn export_disturbed(
         }
         Ok(())
     });
-    offline.export(beats(1.0, 3.0), file).wait().map(|_| ())
+    let config = beats(range.start, range.end);
+    offline.export(config, file).wait().map(|_| ())
 }
 
 #[test]
@@ -356,6 +372,22 @@ fn a_song_that_plays_on_in_the_tail_is_no_whole_file() {
     assert!(matches!(result, Err(ExportError::Interrupted)));
 }
 
+/// A play that waits for a frame just behind the last beat takes effect after the stop of the
+/// export, in the same block. Without a tail no later block would show that the song went on.
+#[test]
+fn a_song_that_plays_on_right_after_the_last_beat_is_no_whole_file() {
+    // Where the song is when it plays depends on how long the clips take, so each block in turn.
+    let is_interrupted = (0..200).any(|block| {
+        let frame = Frame::new(block * 64 + 2 * BEAT as u64 + 1);
+        // The stop of the export is given by then, so it does not take the play back.
+        let result = export_disturbed_beats(0.0..2.0, 40, move |transport| {
+            transport.play(At::Frame(frame)).unwrap();
+        });
+        matches!(result, Err(ExportError::Interrupted))
+    });
+    assert!(is_interrupted);
+}
+
 /// With latency, the commands of the export take effect later, and the song plays until then.
 #[test]
 fn a_song_that_plays_through_a_late_node_can_be_exported() {
@@ -399,13 +431,16 @@ fn unreliable_song() -> (Session<u32>, Offline<u32>, Arc<AtomicBool>) {
     let is_there = Arc::new(AtomicBool::new(true));
     let is_disk_there = Arc::clone(&is_there);
     let open = move || match is_disk_there.load(Ordering::SeqCst) {
-        true => Ok(MemorySource::new(numbered())),
-        false => Err("the disk is gone".into()),
+        true => Ok::<_, io::Error>(MemorySource::new(numbered())),
+        false => Err(io::Error::other("the disk is gone")),
     };
     let sound = session.stream(open).unwrap();
+    // The sound keeps the source that it was looked at with for the first clip: one of another
+    // session takes it, so that the clip of the song opens its own.
     let config = ClipConfig::new(sound, Beat::ZERO);
-    session.patch(song(config)).unwrap();
+    play_once(&config);
     is_there.store(false, Ordering::SeqCst);
+    session.patch(song(config)).unwrap();
     (session, offline, is_there)
 }
 
@@ -414,6 +449,32 @@ fn a_clip_that_cannot_be_read_fails_the_export() {
     let (_session, offline, _) = unreliable_song();
     let result = export(offline, beats(0.0, 1.0));
     assert!(matches!(result, Err(ExportError::Clip { clip: 1, .. })));
+}
+
+/// Returns how many times the events say that a clip failed.
+fn count_failures(events: &mut Events<Event>) -> usize {
+    let events = std::iter::from_fn(|| events.try_next());
+    events
+        .filter(|event| matches!(event, Event::ClipFailed { .. }))
+        .count()
+}
+
+/// A clip reads for itself offline, and its graph is what hears of a failure, once.
+#[test]
+fn a_clip_that_fails_offline_is_told_of_once_by_a_render_and_by_an_export() {
+    let (session, mut offline, _) = unreliable_song();
+    let mut events = session.events();
+    session.transport().play(At::NextBlock).unwrap();
+    for _ in 0..3 {
+        offline.render(Samples::new(2_048), |_| {});
+    }
+    assert_eq!(count_failures(&mut events), 1);
+
+    let (session, offline, _) = unreliable_song();
+    let mut events = session.events();
+    let result = export(offline, beats(0.0, 1.0));
+    assert!(matches!(result, Err(ExportError::Clip { clip: 1, .. })));
+    assert_eq!(count_failures(&mut events), 1);
 }
 
 #[test]
@@ -455,6 +516,79 @@ impl<F: FnMut() -> io::Result<()>> Write for TestFile<F> {
 impl<F> Seek for TestFile<F> {
     fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
         self.0.seek(position)
+    }
+}
+
+/// Fails at the frame `fails_at`, and sets `has_failed` as it does.
+struct FailsLater {
+    memory: MemorySource<f32>,
+    fails_at: u64,
+    has_failed: Arc<AtomicBool>,
+}
+
+impl ClipSource<f32> for FailsLater {
+    type Error = io::Error;
+
+    fn spec(&self) -> SignalSpec {
+        self.memory.spec()
+    }
+
+    fn frames(&self) -> Samples {
+        self.memory.frames()
+    }
+
+    fn position(&self) -> Frame {
+        self.memory.position()
+    }
+
+    fn seek(&mut self, frame: Frame) -> io::Result<()> {
+        self.memory.seek(frame).map_err(io::Error::other)
+    }
+
+    fn read(&mut self, out: InterleavedMut<'_, f32>) -> io::Result<Samples> {
+        if self.memory.position().get() >= self.fails_at {
+            self.has_failed.store(true, Ordering::SeqCst);
+            return Err(io::Error::other("the disk is gone"));
+        }
+        self.memory.read(out).map_err(io::Error::other)
+    }
+}
+
+/// A disk that goes takes the source and the file with it. The clip reads only a little ahead, and
+/// the file is written once in a few blocks, so that for some of these starts both fail in one block.
+#[test]
+fn a_clip_that_fails_in_the_block_that_the_file_refuses_is_told_of() {
+    const BLOCK: usize = 512;
+    let capacity = StreamCapacity {
+        page: NonZeroUsize::new(1_024).unwrap(),
+        lookahead: Seconds::new(0.1),
+        margin: Seconds::ZERO,
+        ..StreamCapacity::default()
+    };
+    for blocks in 0..8 {
+        let (session, offline) = Session::builder().offline().unwrap();
+        let has_failed = Arc::new(AtomicBool::new(false));
+        let has_source_failed = Arc::clone(&has_failed);
+        let open = move || {
+            Ok::<_, io::Error>(FailsLater {
+                memory: MemorySource::new(numbered()),
+                fails_at: 6 * BEAT as u64,
+                has_failed: Arc::clone(&has_source_failed),
+            })
+        };
+        let sound = session.stream(open).unwrap().with_capacity(capacity);
+        let start = Beat::new((blocks * BLOCK) as f64 / BEAT as f64);
+        session.patch(song(ClipConfig::new(sound, start))).unwrap();
+        let mut events = session.events();
+        let file = TestFile(Cursor::new(Vec::new()), move || {
+            match has_failed.load(Ordering::SeqCst) {
+                true => Err(io::Error::other("the disk is gone")),
+                false => Ok(()),
+            }
+        });
+        let result = offline.export(beats(0.0, 8.0), file).wait();
+        assert!(result.is_err());
+        assert_eq!(count_failures(&mut events), 1, "{blocks} blocks");
     }
 }
 

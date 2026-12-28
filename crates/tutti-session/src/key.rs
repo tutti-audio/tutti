@@ -1,5 +1,6 @@
 use std::any::{Any, TypeId};
 use std::fmt;
+use std::hash::Hash;
 use std::marker::PhantomData;
 
 use tutti_param::{Controls, Param, ParamValue};
@@ -9,9 +10,15 @@ use crate::patch::{ParamFinder, PortChoice, Source, Target};
 /// What an app can use as its own id of a node: an enum, a number, a `uuid`.
 ///
 /// Every type with these traits has it.
-pub trait NodeId: Clone + Ord + fmt::Debug + Send + Sync + 'static {}
+///
+/// The session numbers each node from the [`Hash`] of its id, and the graph adds up the wires into
+/// one input in the order of those numbers. So a patch sounds the same in every session of a
+/// program, whatever was patched before. Equal ids have to hash the same; a running node keeps the
+/// number it was added under. Two ids that get one number are refused, with
+/// [`PatchError::SameNodeKey`](crate::PatchError::SameNodeKey).
+pub trait NodeId: Clone + Ord + Hash + fmt::Debug + Send + Sync + 'static {}
 
-impl<Id: Clone + Ord + fmt::Debug + Send + Sync + 'static> NodeId for Id {}
+impl<Id: Clone + Ord + Hash + fmt::Debug + Send + Sync + 'static> NodeId for Id {}
 
 /// The key of a node: the app's own id, a `u32` unless it says otherwise, with the type `C` of the
 /// node's controls.
@@ -28,7 +35,7 @@ impl<Id: Clone + Ord + fmt::Debug + Send + Sync + 'static> NodeId for Id {}
 /// use tutti_nodes_oscillator::OscillatorControls;
 /// use tutti_session::{Key, wire};
 ///
-/// #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+/// #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 /// enum Part {
 ///     Tone(u32),
 ///     Filter(u32),

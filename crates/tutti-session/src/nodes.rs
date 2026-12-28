@@ -8,17 +8,19 @@ use std::sync::atomic::Ordering;
 
 use tutti_graph::port::{AudioSink, AudioSource, EventSink, EventSource, PortLabel};
 use tutti_graph::{ChannelMap, Declaration, EditError, Graph, NodeKey, Port, PrepareError, Wire};
-use tutti_nodes_clip::ClipError;
+use tutti_nodes_clip::{ClipControls, ClipError};
 use tutti_nodes_control::control_label;
+use tutti_nodes_feedback::DelayTooLong;
 use tutti_nodes_tap::AudioTap;
 use tutti_param::{NamedParam, ParamCell};
 
 use crate::controls::AnyControls;
 use crate::input::{InputControls, find_input_controls};
 use crate::key::NodeId;
+use crate::node_key::{find_node_key, second_part_key};
 use crate::patch::{
-    AddToGraph, AnySettings, ChangeNode, NodeContext, NodeToAdd, Patch, PatchNode, PlannedNode,
-    PortChoice, RunningNode, Source, TargetKind,
+    AddToGraph, AnySettings, ChangeNode, NodeContext, NodeToAdd, Patch, PatchNode, PlanError,
+    PlannedNode, PortChoice, RunningNode, Source, TargetKind,
 };
 use crate::recording::{ActiveRecording, RecordError};
 use crate::speakers::{FIRST_NODE_KEY, SpeakerInputs};
@@ -31,6 +33,16 @@ pub enum PatchError<Id: fmt::Debug> {
     /// Two nodes have the same id.
     #[error("the patch has two nodes {0:?}")]
     DuplicateId(Id),
+    /// Two ids of the patch get the same number in the graph, which the session takes from their
+    /// [`Hash`](std::hash::Hash). Change one of them. It takes ids whose `Hash` gives the same for
+    /// both, or by chance one pair in some billions of billions.
+    #[error("{first:?} and {second:?} get the same number in the graph")]
+    SameNodeKey {
+        /// The one that comes first in the patch.
+        first: Id,
+        /// The other one.
+        second: Id,
+    },
     /// A wire names a node that is not in the patch.
     #[error("a wire names {0:?}, which is not in the patch")]
     MissingNode(Id),
@@ -81,6 +93,15 @@ pub enum PatchError<Id: fmt::Debug> {
         from: Id,
         /// The node where the wire ends, or `None` for the speakers.
         to: Option<Id>,
+    },
+    /// The delay of a [`feedback`](crate::feedback()) is longer than one can be.
+    #[error("the delay of {id:?} is too long")]
+    Feedback {
+        /// The node.
+        id: Id,
+        /// Why.
+        #[source]
+        source: DelayTooLong,
     },
     /// A wire names a node with a key that has another type of controls than the node.
     #[error("a wire names {0:?} with a key for other controls")]
@@ -179,9 +200,7 @@ struct GraphPart {
 }
 
 impl GraphPart {
-    fn new(next_key: &mut u64) -> Self {
-        let key = NodeKey::new(*next_key);
-        *next_key += 1;
+    fn new(key: NodeKey) -> Self {
         Self {
             key,
             declaration: Declaration::new(),
@@ -213,12 +232,13 @@ impl GraphNode {
 
     /// Adds all of the node to `graph`, or nothing.
     fn add_to(&mut self, graph: &mut Graph<f32>, add: NodeToAdd) -> Result<(), PrepareError> {
-        self.input_part.add_to(graph, add.input_part)?;
-        if let Some((part, add_part)) = self.output_part.as_mut().zip(add.output_part) {
-            let added = part.add_to(graph, add_part);
-            added.inspect_err(|_| self.input_part.remove_from(graph))?;
-        }
-        Ok(())
+        graph.transaction(|graph| {
+            self.input_part.add_to(graph, add.input_part)?;
+            if let Some((part, add_part)) = self.output_part.as_mut().zip(add.output_part) {
+                part.add_to(graph, add_part)?;
+            }
+            Ok(())
+        })
     }
 }
 
@@ -226,7 +246,9 @@ impl GraphNode {
 /// `Node::prepare`, whose panics the graph catches, and the drops of nodes.
 pub(crate) struct PatchPlan<Id> {
     ids: BTreeSet<Id>,
-    /// In the order of the patch, which is the order of their sums in the graph.
+    /// The number in the graph of each id.
+    keys: BTreeMap<NodeKey, Id>,
+    /// In the order of the patch.
     nodes_to_add: Vec<(Id, NodeToAdd)>,
     /// To call once the patch is accepted.
     pub(crate) when_accepted: Vec<Box<dyn FnOnce()>>,
@@ -263,6 +285,7 @@ impl<Id: NodeId> PatchPlan<Id> {
     pub(crate) const fn new() -> Self {
         Self {
             ids: BTreeSet::new(),
+            keys: BTreeMap::new(),
             nodes_to_add: Vec::new(),
             when_accepted: Vec::new(),
             new_nodes: BTreeMap::new(),
@@ -271,6 +294,17 @@ impl<Id: NodeId> PatchPlan<Id> {
             wires: Vec::new(),
             values: Vec::new(),
             running_params: BTreeSet::new(),
+        }
+    }
+
+    /// Gives `key` to the node `id` of the patch, unless another node of the patch has it.
+    fn take_key(&mut self, key: NodeKey, id: &Id) -> Result<(), PatchError<Id>> {
+        match self.keys.insert(key, id.clone()) {
+            None => Ok(()),
+            Some(first) => Err(PatchError::SameNodeKey {
+                first,
+                second: id.clone(),
+            }),
         }
     }
 
@@ -290,8 +324,9 @@ impl<Id: NodeId> PatchPlan<Id> {
     }
 }
 
-/// The nodes where a wire starts and ends, or `None` for the speakers.
-type WireEnds<Id> = (Id, Option<Id>);
+/// The place of a wire among those of its patch, and the nodes where it starts and ends, or `None`
+/// for the speakers.
+type WireEnds<Id> = (usize, Id, Option<Id>);
 
 /// The nodes that a patch took out of the graph, and the controls of those it put in.
 pub(crate) struct NodeChanges<Id> {
@@ -305,7 +340,10 @@ pub(crate) struct Nodes<Id> {
     wires: BTreeSet<Wire>,
     speaker_inputs: SpeakerInputs,
     recorded_outputs: Vec<RecordedOutput<Id>>,
-    next_key: u64,
+    /// The id of each number that a node of the last patch has.
+    keys: BTreeMap<NodeKey, Id>,
+    /// The number of the next tap.
+    next_tap_key: u64,
 }
 
 /// An output of a node with a tap at it, which belongs to no patch.
@@ -323,7 +361,8 @@ impl<Id> Nodes<Id> {
             wires: BTreeSet::new(),
             speaker_inputs,
             recorded_outputs: Vec::new(),
-            next_key: FIRST_NODE_KEY,
+            keys: BTreeMap::new(),
+            next_tap_key: FIRST_NODE_KEY,
         }
     }
 
@@ -355,7 +394,7 @@ impl<Id: NodeId> Nodes<Id> {
         &mut self,
         patch: &mut Patch<Id>,
         plan: &mut PatchPlan<Id>,
-        context: &NodeContext<Id>,
+        context: &NodeContext,
     ) -> Result<(), PatchError<Id>> {
         for node in &patch.nodes {
             if !plan.ids.insert(node.id.clone()) {
@@ -382,7 +421,13 @@ impl<Id: NodeId> Nodes<Id> {
         {
             let new_settings = settings.as_deref().expect("a patch is planned once");
             let old = self.nodes.get(id);
-            if old.is_some_and(|old| old.settings.is_equal(new_settings)) {
+            // A running node has the number that it was added under, which the hash of an equal id
+            // need not give again.
+            let running_key = old.map(|old| old.input_part.key);
+            if let Some(old) = old
+                && old.settings.is_equal(new_settings)
+            {
+                plan.take_key(old.input_part.key, id)?;
                 continue;
             }
             let running = old.map(|old| RunningNode {
@@ -390,13 +435,17 @@ impl<Id: NodeId> Nodes<Id> {
                 controls: &*old.controls,
             });
             let planned = plan_node(new_settings, running, context);
-            let planned = planned.map_err(|source| PatchError::Clip {
-                id: id.clone(),
-                source,
+            let planned = planned.map_err(|error| {
+                let id = id.clone();
+                match error {
+                    PlanError::Clip(source) => PatchError::Clip { id, source },
+                    PlanError::Feedback(source) => PatchError::Feedback { id, source },
+                }
             })?;
             let built = match planned {
                 PlannedNode::New(built) => built,
                 PlannedNode::Kept(change) => {
+                    plan.take_key(running_key.expect("only a running node is kept"), id)?;
                     plan.kept_nodes.push(KeptNode {
                         id: id.clone(),
                         settings: settings.take().expect("they are there"),
@@ -405,13 +454,15 @@ impl<Id: NodeId> Nodes<Id> {
                     continue;
                 }
             };
+            let key = find_node_key(id);
+            plan.take_key(key, id)?;
             let node = GraphNode {
-                input_part: GraphPart::new(&mut self.next_key),
+                input_part: GraphPart::new(key),
                 output_part: built
                     .add
                     .output_part
                     .is_some()
-                    .then(|| GraphPart::new(&mut self.next_key)),
+                    .then(|| GraphPart::new(second_part_key(key))),
                 settings: settings.take().expect("they are there"),
                 controls: built.controls,
                 params: Vec::new(),
@@ -463,37 +514,49 @@ impl<Id: NodeId> Nodes<Id> {
         graph: &mut Graph<f32>,
         plan: &mut PatchPlan<Id>,
     ) -> Result<NodeChanges<Id>, PatchError<Id>> {
-        // New nodes are added beside the old ones, so that a refusal only has to take them away.
-        let mut added = Vec::new();
-        let result = add_nodes(graph, plan, &mut added).and_then(|()| {
-            let wires = self.resolve_wires(plan)?;
-            change_wires(graph, &self.wires, &wires)?;
-            Ok(wires.into_keys().collect())
-        });
-        match result {
-            Ok(wires) => self.wires = wires,
-            Err(error) => {
-                for id in &added {
-                    remove_node(graph, &plan.new_nodes[id]);
-                }
-                return Err(error);
+        // A node that is built again has the number of the old one, so the old ones go first. The
+        // graph takes back all of it if any part is refused.
+        let is_removed = |id: &Id| plan.new_nodes.contains_key(id) || !plan.ids.contains(id);
+        let removed_ids: BTreeSet<_> = self
+            .nodes
+            .keys()
+            .filter(|id| is_removed(id))
+            .cloned()
+            .collect();
+        let wires = graph.transaction(|graph| {
+            for id in &removed_ids {
+                remove_node(graph, &self.nodes[id]);
             }
-        }
+            add_nodes(graph, plan)?;
+            let wires = self.resolve_wires(plan)?;
+            // The wires of a removed node went with it.
+            let is_there = |wire: &&Wire| graph.topology().contains_wire(**wire);
+            let old_wires = self.wires.iter().filter(is_there).copied().collect();
+            change_wires(graph, &old_wires, &wires)?;
+            Ok::<_, PatchError<Id>>(wires)
+        })?;
+        self.wires = wires.into_keys().collect();
         for kept in plan.kept_nodes.drain(..) {
-            (kept.change)();
+            let is_taken = (kept.change)();
             let node = self.nodes.get_mut(&kept.id);
             let node = node.expect("a node that is kept is there");
-            plan.old_settings
-                .push(std::mem::replace(&mut node.settings, kept.settings));
+            // Settings that the node did not take are not its own, so the next patch tries again.
+            let unused = if is_taken {
+                std::mem::replace(&mut node.settings, kept.settings)
+            } else {
+                kept.settings
+            };
+            plan.old_settings.push(unused);
         }
-        let is_removed = |id: &Id| plan.new_nodes.contains_key(id) || !plan.ids.contains(id);
-        let removed: BTreeMap<_, _> = self.nodes.extract_if(.., |id, _| is_removed(id)).collect();
-        for node in removed.values() {
-            remove_node(graph, node);
-        }
+        let removed: BTreeMap<_, _> = self
+            .nodes
+            .extract_if(.., |id, _| removed_ids.contains(id))
+            .collect();
+        // The old ids are dropped with the plan.
+        std::mem::swap(&mut self.keys, &mut plan.keys);
         let new_nodes = plan.new_nodes.iter();
         let added = new_nodes
-            .map(|(id, node)| (id.clone(), Arc::clone(&node.controls)))
+            .map(|(id, node)| (id.clone(), node.controls.clone()))
             .collect();
         self.nodes.append(&mut plan.new_nodes);
         for output in &self.recorded_outputs {
@@ -546,8 +609,8 @@ impl<Id: NodeId> Nodes<Id> {
         recording: Arc<ActiveRecording>,
     ) -> Result<(), RecordError<Id>> {
         let (port, channels) = self.find_recorded_port(&source)?;
-        let tap_key = NodeKey::new(self.next_key);
-        self.next_key += 1;
+        let tap_key = NodeKey::new(self.next_tap_key);
+        self.next_tap_key += 1;
         let added = graph.add(tap_key, tap).map_err(|error| error.to_string());
         let declaration = added.expect("the key is new, and a new tap can be prepared");
         let [input] = declaration.audio_inputs().indices().expect("one input");
@@ -590,6 +653,14 @@ impl<Id: NodeId> Nodes<Id> {
             }
         }
         skipped
+    }
+
+    /// Returns the clip with the number `key`, or `None` if the node with it is no clip.
+    pub(crate) fn find_clip(&self, key: NodeKey) -> Option<Id> {
+        let id = self.keys.get(&key)?;
+        let node = self.nodes.get(id)?;
+        let controls: &dyn Any = &*node.controls;
+        controls.is::<ClipControls>().then(|| id.clone())
     }
 
     /// Returns what tells the parameters of the nodes apart.
@@ -641,7 +712,8 @@ impl<Id: NodeId> Nodes<Id> {
                     (find_wire(from, node, id, *input, target)?, Some(id))
                 }
             };
-            wires.insert(wire, (from.id.clone(), id.cloned()));
+            let place = wires.len();
+            wires.insert(wire, (place, from.id.clone(), id.cloned()));
         }
         for output in &self.recorded_outputs {
             let source = &output.source;
@@ -653,7 +725,7 @@ impl<Id: NodeId> Nodes<Id> {
                 find_sound_output(source, None, self.find_node(plan, &source.id))
                 && channels == output.channels
             {
-                let ends = (source.id.clone(), None);
+                let ends = (wires.len(), source.id.clone(), None);
                 wires.insert(Wire::audio(port, output.tap_input), ends);
             }
         }
@@ -661,18 +733,16 @@ impl<Id: NodeId> Nodes<Id> {
     }
 }
 
-/// Adds the new nodes of `plan` to `graph`, and the id of each that is in it to `added`.
+/// Adds the new nodes of `plan` to `graph`.
 fn add_nodes<Id: NodeId>(
     graph: &mut Graph<f32>,
     plan: &mut PatchPlan<Id>,
-    added: &mut Vec<Id>,
 ) -> Result<(), PatchError<Id>> {
     for (id, add) in plan.nodes_to_add.drain(..) {
         let node = plan.new_nodes.get_mut(&id).expect("a new node is planned");
         if let Err(source) = node.add_to(graph, add) {
             return Err(PatchError::Prepare { id, source });
         }
-        added.push(id);
     }
     Ok(())
 }
@@ -879,37 +949,29 @@ fn find_param_input<Id: NodeId>(
     })
 }
 
-/// Replaces `old_wires` of `graph` with `new_wires`, or leaves them as they are.
+/// Replaces `old_wires` of `graph` with `new_wires`. After a refusal the graph has some of each,
+/// so it is called in a transaction.
 fn change_wires<Id: NodeId>(
     graph: &mut Graph<f32>,
     old_wires: &BTreeSet<Wire>,
     new_wires: &BTreeMap<Wire, WireEnds<Id>>,
 ) -> Result<(), PatchError<Id>> {
-    let disconnect = |graph: &mut Graph<f32>, wire| {
-        graph.disconnect(wire).expect("both ends are in the graph");
-    };
-    let removed = || {
-        old_wires
-            .iter()
-            .filter(|wire| !new_wires.contains_key(wire))
-    };
-    let added = || {
-        new_wires
-            .iter()
-            .filter(|(wire, _)| !old_wires.contains(wire))
-    };
     // The old ones go first: a new one may close a circle with them.
-    for wire in removed() {
-        disconnect(graph, *wire);
+    for wire in old_wires
+        .iter()
+        .filter(|wire| !new_wires.contains_key(wire))
+    {
+        let disconnected = graph.disconnect(*wire);
+        disconnected.expect("both ends are in the graph");
     }
-    for (count, (wire, (from, to))) in added().enumerate() {
+    let added = new_wires
+        .iter()
+        .filter(|(wire, _)| !old_wires.contains(wire));
+    // In the order of the patch, so that a refusal names the wire written last.
+    let mut added: Vec<_> = added.collect();
+    added.sort_by_key(|(_, (place, ..))| *place);
+    for (wire, (_, from, to)) in added {
         if let Err(refused) = graph.connect(*wire) {
-            for (wire, _) in added().take(count) {
-                disconnect(graph, *wire);
-            }
-            for wire in removed() {
-                graph.connect(*wire).expect("it was connected before");
-            }
             let from = from.clone();
             return Err(match (refused, to.clone()) {
                 (
@@ -944,10 +1006,9 @@ mod tests {
     const KEYS: [NodeKey; 2] = [NodeKey::new(1), NodeKey::new(2)];
 
     fn plan_two_parts(built: BuiltNode) -> (GraphNode, NodeToAdd) {
-        let mut next_key = 1;
         let node = GraphNode {
-            input_part: GraphPart::new(&mut next_key),
-            output_part: Some(GraphPart::new(&mut next_key)),
+            input_part: GraphPart::new(KEYS[0]),
+            output_part: Some(GraphPart::new(KEYS[1])),
             settings: Box::new(()),
             controls: built.controls,
             params: Vec::new(),
@@ -963,7 +1024,7 @@ mod tests {
     #[test]
     fn a_node_of_two_parts_comes_and_goes_whole() {
         let mut graph = Graph::<f32>::builder().workers(0).build().unwrap().graph;
-        let (send, back) = feedback(ChannelMap::MONO, Samples::new(512));
+        let (send, back) = feedback(ChannelMap::MONO, Samples::new(512)).unwrap();
         let (mut node, add) = plan_two_parts(BuiltNode::with_two_parts(send, back, NoControls));
         node.add_to(&mut graph, add).unwrap();
         assert_eq!(are_in(&graph), [true, true]);
@@ -974,8 +1035,8 @@ mod tests {
     #[test]
     fn a_node_whose_second_part_is_refused_leaves_nothing() {
         let mut graph = Graph::<f32>::builder().workers(0).build().unwrap().graph;
-        let (send, _) = feedback(ChannelMap::MONO, Samples::new(512));
-        let (_, too_short) = feedback(ChannelMap::MONO, Samples::new(1));
+        let (send, _) = feedback(ChannelMap::MONO, Samples::new(512)).unwrap();
+        let (_, too_short) = feedback(ChannelMap::MONO, Samples::new(1)).unwrap();
         let built = BuiltNode::with_two_parts(send, too_short, NoControls);
         let (mut node, add) = plan_two_parts(built);
         assert!(node.add_to(&mut graph, add).is_err());

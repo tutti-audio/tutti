@@ -9,11 +9,12 @@ use std::task::{Context, Wake, Waker};
 use std::thread;
 use std::time::Duration;
 
+use crate::support::loaded;
 use futures_lite::future::block_on;
 use tutti_nodes_stream::{ClipSource, MemorySource};
 use tutti_session::tutti_buffers::{AudioBuf, ChannelMap, InterleavedMut, SignalSpec};
 use tutti_session::tutti_graph::{Frame, SampleRate, Samples};
-use tutti_session::{LoadError, Offline, Session, Sound, Task};
+use tutti_session::{ClipSound, LoadError, Offline, Session, Task};
 
 /// Longer than anything here takes, even on a busy machine.
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -132,10 +133,11 @@ fn a_loaded_sound_has_the_frames_of_the_source() {
     assert_eq!(task.progress(), 1.0);
     let sound = task.wait().unwrap();
     assert_eq!(
-        sound.as_audio().unwrap().as_planes().plane(0),
+        loaded(&sound).as_planes().plane(0),
         audio.as_planes().plane(0)
     );
-    assert_eq!(sound.spec(), audio.spec());
+    assert_eq!(sound.channels(), audio.spec().channels);
+    assert_eq!(sound.sample_rate(), audio.spec().sample_rate);
 }
 
 #[test]
@@ -150,9 +152,9 @@ fn a_sound_is_converted_to_the_rate_of_the_session() {
     let (session, _offline) = offline_session();
     let level = AudioBuf::from_mono(SampleRate::HZ_44100, &[0.5; 44_100]);
     let sound = session.load(MemorySource::new(level)).wait().unwrap();
-    assert_eq!(sound.spec().sample_rate, SampleRate::HZ_48000);
+    assert_eq!(sound.sample_rate(), SampleRate::HZ_48000);
     assert_eq!(sound.frames(), Samples::new(48_000));
-    let middle = sound.as_audio().unwrap().as_planes().plane(0)[24_000];
+    let middle = loaded(&sound).as_planes().plane(0)[24_000];
     assert!((middle - 0.5).abs() < 1e-3, "{middle}");
 }
 
@@ -247,7 +249,7 @@ fn dropping_a_task_stops_the_work() {
 fn a_task_ends_with_the_session() {
     let (session, offline) = offline_session();
     let mut waiting = Vec::new();
-    let mut tasks: Vec<Task<Sound, LoadError>> = Vec::new();
+    let mut tasks: Vec<Task<ClipSound, LoadError>> = Vec::new();
     // Four that are read, and one that waits for them.
     for _ in 0..5 {
         let (mut source, is_read, go_on) = TestSource::waiting();

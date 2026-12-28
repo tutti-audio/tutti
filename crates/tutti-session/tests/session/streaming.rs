@@ -1,8 +1,10 @@
 //! Clips whose sound is read while it plays.
 
+use std::error::Error;
+use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -11,13 +13,17 @@ use tutti_nodes_stream::{ClipSource, MemorySource};
 use tutti_session::tutti_audio_device::TestDevice;
 use tutti_session::tutti_buffers::{AudioBuf, BufferError, InterleavedMut, SignalSpec};
 use tutti_session::tutti_graph::{Frame, SampleRate, Samples};
+use tutti_session::tutti_nodes_clip::ClipError;
 use tutti_session::tutti_nodes_clip::SampleLayout;
 use tutti_session::tutti_timeline::{At, LoopRegion, StopMode};
 use tutti_session::{
-    ClipConfig, ClipControls, ClipState, Driver, Event, Events, Key, NodeControls, Offline, Patch,
-    PatchError, Session, Sound, SourceError, Speakers, StreamError, Uncompared, clip, node, wire,
+    ClipConfig, ClipControls, ClipLosses, ClipPitch, ClipSound, ClipSourceError, Driver, Event,
+    Events, Key, NodeControls, Offline, Patch, PatchError, Session, Speakers, StreamCapacity,
+    StreamError, Uncompared, VocoderSettings, WorkError, clip, node, wire,
 };
-use tutti_units::{Amplitude, Beat, Gain, Hz, Losses};
+use tutti_units::{Amplitude, Beat, Gain, Hz};
+
+use crate::support::Salted;
 
 const CLIP: Key<ClipControls> = Key::new(1);
 
@@ -34,7 +40,11 @@ const SLOW_READ: Duration = Duration::from_millis(100);
 const TIMEOUT: Duration = Duration::from_secs(20);
 
 fn ramp() -> AudioBuf<f32> {
-    let values: Vec<f32> = (0..FRAMES).map(ramp_value).collect();
+    ramp_of(FRAMES)
+}
+
+fn ramp_of(frames: usize) -> AudioBuf<f32> {
+    let values: Vec<f32> = (0..frames).map(ramp_value).collect();
     AudioBuf::from_mono(SampleRate::HZ_48000, &values)
 }
 
@@ -52,6 +62,8 @@ struct TestFileState {
     behavior: tutti_rt_lock::Mutex<Behavior>,
     open_count: AtomicUsize,
     close_count: AtomicUsize,
+    /// The frame after the last one that was read, of all reads.
+    read_up_to: AtomicUsize,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -75,11 +87,17 @@ enum Behavior {
 
 impl TestFile {
     fn new() -> Self {
+        Self::with_audio(ramp())
+    }
+
+    /// A file with `audio` in it.
+    fn with_audio(audio: AudioBuf<f32>) -> Self {
         Self(Arc::new(TestFileState {
-            audio: ramp(),
+            audio,
             behavior: tutti_rt_lock::Mutex::new(Behavior::Works),
             open_count: AtomicUsize::new(0),
             close_count: AtomicUsize::new(0),
+            read_up_to: AtomicUsize::new(0),
         }))
     }
 
@@ -97,11 +115,16 @@ impl TestFile {
             return Err(DiskError::Gone);
         }
         let is_shorter = self.behavior() == Behavior::IsShorter;
+        let frames = self.0.audio.frames().get();
         Ok(TestSource {
             file: self.clone(),
-            frames: Samples::new(if is_shorter { FRAMES - 1 } else { FRAMES }),
+            frames: Samples::new(frames - usize::from(is_shorter)),
             memory: MemorySource::new(self.0.audio.clone()),
         })
+    }
+
+    fn read_up_to(&self) -> usize {
+        self.0.read_up_to.load(Ordering::SeqCst)
     }
 
     fn open_count(&self) -> usize {
@@ -117,9 +140,9 @@ impl TestFile {
         Arc::strong_count(&self.0) == 1
     }
 
-    fn stream(&self, session: &Session<u32>) -> Sound {
+    fn stream(&self, session: &Session<u32>) -> ClipSound {
         let file = self.clone();
-        session.stream(move || Ok(file.open()?)).unwrap()
+        session.stream(move || file.open()).unwrap()
     }
 }
 
@@ -193,7 +216,12 @@ impl ClipSource<f32> for TestSource {
                 thread::sleep(SLOW_READ);
                 Ok(self.memory.read(out)?)
             }
-            _ => Ok(self.memory.read(out)?),
+            _ => {
+                let frames = self.memory.read(out)?;
+                let end = self.memory.position().get() as usize;
+                self.file.0.read_up_to.fetch_max(end, Ordering::SeqCst);
+                Ok(frames)
+            }
         }
     }
 }
@@ -226,9 +254,37 @@ fn wait_until(mut is_done: impl FnMut() -> bool) {
     }
 }
 
+/// Whether the clip can go on: it has not failed, and has what it plays next.
+fn is_playable(clip: &NodeControls<ClipControls>) -> bool {
+    let clip = clip.now();
+    clip.fault().is_none() && clip.is_ready()
+}
+
+/// Returns the error of the disk that `error` is, if it is one.
+fn disk_error(error: &WorkError) -> Option<&DiskError> {
+    error.get_ref().downcast_ref()
+}
+
+/// Returns what the clip found wrong with its source, if that is what `error` is.
+fn source_error(error: &WorkError) -> Option<&ClipSourceError> {
+    error.get_ref().downcast_ref()
+}
+
+fn ended_early(error: &WorkError) -> bool {
+    matches!(
+        source_error(error),
+        Some(ClipSourceError::EndedEarly { .. })
+    )
+}
+
+/// Whether the two are one error.
+fn is_same_error(a: &WorkError, b: &WorkError) -> bool {
+    std::ptr::addr_eq(a.get_ref(), b.get_ref())
+}
+
 /// Returns the error of the next event, which says that the clip failed.
 #[track_caller]
-fn next_failure(events: &mut Events<Event>) -> StreamError {
+fn next_failure(events: &mut Events<Event>) -> WorkError {
     match events.try_next() {
         Some(Event::ClipFailed { clip: 1, error, .. }) => error,
         other => panic!("{other:?}"),
@@ -250,7 +306,12 @@ impl Playing {
     }
 
     /// As [`new`](Self::new), and returns the sound, for a patch that leaves the clip as it is.
-    fn with_sound(file: &TestFile) -> (Self, Sound) {
+    fn with_sound(file: &TestFile) -> (Self, ClipSound) {
+        Self::reading(file, Behavior::Works)
+    }
+
+    /// As [`with_sound`](Self::with_sound), for a file that behaves so from when it is looked at.
+    fn reading(file: &TestFile, behavior: Behavior) -> (Self, ClipSound) {
         let device = TestDevice::new("speakers");
         let output = device.clone();
         let builder = Session::builder().output_devices(move || [output.clone()]);
@@ -259,6 +320,7 @@ impl Playing {
             driver.poll(Instant::now());
         }
         let sound = file.stream(&session);
+        file.set_behavior(behavior);
         session
             .patch(song(ClipConfig::new(sound.clone(), Beat::ZERO)))
             .unwrap();
@@ -282,14 +344,40 @@ impl Playing {
     fn wait_until_ready(&mut self) {
         wait_until(|| {
             self.render();
-            self.clip.now().state() == ClipState::Ready
+            is_playable(&self.clip)
         });
     }
 }
 
+/// With a sound card, the threads of the session read, and tell of a clip that fails.
+#[test]
+fn a_clip_that_fails_on_a_thread_is_told_of() {
+    let mut playing = Playing::new(&TestFile::new());
+    let mut events = playing.session.events();
+    while events.try_next().is_some() {}
+    let file = TestFile::new();
+    let sound = file.stream(&playing.session);
+    file.set_behavior(Behavior::CannotRead);
+    playing
+        .session
+        .patch(song(ClipConfig::new(sound, Beat::ZERO)))
+        .unwrap();
+    let mut told = None;
+    wait_until(|| {
+        playing.render();
+        told = events.try_next();
+        told.is_some()
+    });
+    let Some(Event::ClipFailed { clip: 1, error, .. }) = told else {
+        panic!("{told:?}");
+    };
+    let fault = playing.clip.now().fault().expect("it has failed");
+    assert!(is_same_error(&error, &fault), "{error} and {fault}");
+}
+
 #[test]
 fn offline_a_streamed_clip_sounds_as_a_loaded_one() {
-    let render_all = |to_sound: &dyn Fn(&Session<u32>) -> Sound| {
+    let render_all = |to_sound: &dyn Fn(&Session<u32>) -> ClipSound| {
         let (session, mut offline) = offline_session();
         let sound = to_sound(&session);
         let at = |beat| ClipConfig::new(sound.clone(), Beat::new(beat));
@@ -302,7 +390,9 @@ fn offline_a_streamed_clip_sounds_as_a_loaded_one() {
         transport.seek(Beat::new(7.5), At::NextBlock).unwrap();
         heard.extend(render(&mut offline, BEAT));
         // The clip moves under the song.
-        session.patch(song(at(6.0).gain(Gain::new(0.5)))).unwrap();
+        session
+            .patch(song(at(6.0).with_gain(Gain::new(0.5))))
+            .unwrap();
         heard.extend(render(&mut offline, BEAT));
         let region = LoopRegion::new(Beat::new(7.0), Beat::new(7.25)).unwrap();
         transport.set_loop(Some(region), At::NextBlock).unwrap();
@@ -322,10 +412,10 @@ fn offline_a_streamed_clip_sounds_as_a_loaded_one() {
         transport.stop(StopMode::Pause, At::NextBlock).unwrap();
         heard.extend(render(&mut offline, 1_000));
         let losses = session.controls(CLIP).unwrap().now().losses();
-        assert_eq!(losses, Losses::ZERO);
+        assert_eq!(losses, ClipLosses::default());
         heard
     };
-    let loaded = render_all(&|_| Sound::from(ramp()));
+    let loaded = render_all(&|_| ClipSound::from(ramp()));
     let streamed = render_all(&|session| TestFile::new().stream(session));
     assert_eq!(loaded[BEAT + 500], ramp_value(500));
     let first_other = loaded.iter().zip(&streamed).position(|(a, b)| a != b);
@@ -338,9 +428,10 @@ fn a_patch_opens_no_file_and_each_clip_opens_it_once() {
     let (session, mut offline) = offline_session();
     let file = TestFile::new();
     let sound = file.stream(&session);
-    assert_eq!((file.open_count(), file.close_count()), (1, 1));
+    // The source that it was looked at with waits for the first clip.
+    assert_eq!((file.open_count(), file.close_count()), (1, 0));
     assert_eq!(sound.frames(), Samples::new(FRAMES));
-    assert!(sound.as_audio().is_none());
+    assert!(sound.is_streamed());
     let song = |beat| {
         let config = ClipConfig::new(sound.clone(), Beat::new(beat));
         let later = ClipConfig::new(sound.clone(), Beat::new(beat + 0.5));
@@ -349,27 +440,27 @@ fn a_patch_opens_no_file_and_each_clip_opens_it_once() {
     session.patch(song(0.0)).unwrap();
     assert_eq!(file.open_count(), 1);
     render(&mut offline, BEAT);
-    assert_eq!(file.open_count(), 3);
+    assert_eq!(file.open_count(), 2);
     // The clips are moved, not made again.
     session.patch(song(1.0)).unwrap();
     render(&mut offline, BEAT);
-    assert_eq!(file.open_count(), 3);
+    assert_eq!(file.open_count(), 2);
     // They close it when they are gone.
     session.patch(Patch::new()).unwrap();
     render(&mut offline, 1_000);
     render(&mut offline, 1_000);
-    assert_eq!(file.close_count(), 3);
+    assert_eq!(file.close_count(), 2);
 }
 
 #[test]
 fn another_sound_takes_the_place_of_a_streamed_one() {
     let (session, mut offline) = offline_session();
     let other = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.75; FRAMES]);
-    let open_other = move || Ok(MemorySource::new(other.clone()));
+    let open_other = move || Ok::<_, BufferError>(MemorySource::new(other.clone()));
     let sounds = [
         TestFile::new().stream(&session),
         session.stream(open_other).unwrap(),
-        Sound::from(ramp()),
+        ClipSound::from(ramp()),
     ];
     session.transport().play(At::NextBlock).unwrap();
     let heard = sounds.map(|sound| {
@@ -389,16 +480,29 @@ fn a_refused_patch_leaves_a_streamed_clip_as_it_is() {
     session.patch(song(config.clone())).unwrap();
     session.transport().play(At::NextBlock).unwrap();
     render(&mut offline, 1_000);
-    let mut patch = song(config.clone().gain(Gain::new(0.1)));
+    let mut patch = song(config.clone().with_gain(Gain::new(0.1)));
     patch.extend([wire(CLIP.output(1), Speakers)]);
     let refused = session.patch(patch).unwrap_err();
     assert!(matches!(refused, PatchError::MissingOutput { .. }));
     assert_eq!(render(&mut offline, 1_000)[999], ramp_value(1_999));
     // A sound of two frames is too short for the layout of the other one.
     let layout = SampleLayout::new(Samples::new(2)).unwrap();
-    let refused = session.patch(song(config.layout(layout))).unwrap_err();
+    let refused = session.patch(song(config.with_layout(layout))).unwrap_err();
     assert!(matches!(refused, PatchError::Clip { id: 1, .. }));
     assert_eq!(render(&mut offline, 1_000)[999], ramp_value(2_999));
+}
+
+/// An app with more than one kind of error boxes them, and tells them apart by their type.
+#[test]
+fn opening_a_stream_can_fail_with_a_boxed_error() {
+    let (session, _offline) = offline_session();
+    let open = || -> Result<MemorySource<f32>, Box<dyn Error + Send + Sync>> {
+        Err(Box::new(io::Error::other("the file is gone")))
+    };
+    let Err(StreamError::Open(error)) = session.stream(open) else {
+        panic!("it cannot be opened");
+    };
+    assert!(error.get_ref().is::<io::Error>(), "{error:?}");
 }
 
 #[test]
@@ -406,85 +510,255 @@ fn a_sound_that_cannot_be_streamed_is_refused_at_once() {
     let (session, _offline) = offline_session();
     let file = TestFile::new();
     file.set_behavior(Behavior::CannotOpen);
-    let error = session.stream(move || Ok(file.open()?)).unwrap_err();
+    let error = session.stream(move || file.open()).unwrap_err();
     let StreamError::Open(source) = &error else {
         panic!("{error:?}")
     };
-    let disk_error = source.as_error().downcast_ref::<DiskError>();
-    assert_eq!(disk_error, Some(&DiskError::Gone));
+    assert_eq!(disk_error(source), Some(&DiskError::Gone));
     assert_eq!(source.to_string(), "the disk is gone");
-    assert_eq!(error, error.clone());
 
     let slow = AudioBuf::from_mono(SampleRate::HZ_44100, &[0.0; 10]);
-    let open = move || Ok(MemorySource::new(slow.clone()));
+    let open = move || Ok::<_, BufferError>(MemorySource::new(slow.clone()));
     let refused = session.stream(open).unwrap_err();
-    let expected = StreamError::Rate {
-        sound: SampleRate::HZ_44100,
-        session: SampleRate::HZ_48000,
-    };
-    assert_eq!(refused, expected);
+    assert!(matches!(
+        refused,
+        StreamError::Rate {
+            sound: SampleRate::HZ_44100,
+            session: SampleRate::HZ_48000,
+        }
+    ));
 }
 
-/// A clip that starts to play while the file behaves in one way, and is tried again.
+/// Returns the sound of `file` once a clip of another session has played it. The sound keeps the
+/// source that it was looked at with for the first clip, so the clips after that one open the
+/// file themselves.
+fn stream_and_play_once(file: &TestFile, session: &Session<u32>) -> ClipSound {
+    let sound = file.stream(session);
+    let (other, mut offline) = offline_session();
+    let config = ClipConfig::new(sound.clone(), Beat::ZERO);
+    other.patch(song(config)).unwrap();
+    other.transport().play(At::NextBlock).unwrap();
+    render(&mut offline, 64);
+    sound
+}
+
+/// A clip that starts to play while the file behaves in one way.
+struct FailedClip {
+    offline: Offline<u32>,
+    events: Events<Event>,
+    file: TestFile,
+    controls: NodeControls<ClipControls>,
+    session: Session<u32>,
+}
+
+/// Plays such a clip, and checks that it says why it is silent, once.
 #[track_caller]
-fn assert_fails_and_recovers(behavior: Behavior, is_expected: impl Fn(&StreamError) -> bool) {
+fn assert_fails(behavior: Behavior, is_expected: &dyn Fn(&WorkError) -> bool) -> FailedClip {
     let (session, mut offline) = offline_session();
     let mut events = session.events();
     let file = TestFile::new();
-    let sound = file.stream(&session);
+    let sound = stream_and_play_once(&file, &session);
     let config = ClipConfig::new(sound, Beat::ZERO);
+    file.set_behavior(behavior);
     session.patch(song(config)).unwrap();
     session.transport().play(At::NextBlock).unwrap();
-    file.set_behavior(behavior);
     let controls = session.controls(CLIP).unwrap();
 
     assert_eq!(render(&mut offline, 1_000), [0.0; 1_000]);
     let error = next_failure(&mut events);
     assert!(is_expected(&error), "{error:?}");
-    assert_eq!(controls.now().state(), ClipState::Failed(error));
-    assert_ne!(controls.now().losses(), Losses::ZERO);
+    let fault = controls.now().fault().expect("it has failed");
+    assert!(is_same_error(&fault, &error));
+    assert_ne!(controls.now().losses(), ClipLosses::default());
     // It is said once.
     render(&mut offline, 1_000);
     assert!(events.try_next().is_none());
+    FailedClip {
+        offline,
+        events,
+        file,
+        controls,
+        session,
+    }
+}
 
+/// Tries the clip of [`assert_fails`] again, while the file behaves as before and then well.
+#[track_caller]
+fn assert_recovers(mut failed: FailedClip, is_expected: &dyn Fn(&WorkError) -> bool) {
     // It fails again.
-    controls.now().retry();
-    render(&mut offline, 1_000);
-    assert!(is_expected(&next_failure(&mut events)));
+    failed.controls.now().retry();
+    render(&mut failed.offline, 1_000);
+    assert!(is_expected(&next_failure(&mut failed.events)));
 
-    file.set_behavior(Behavior::Works);
-    controls.now().retry();
-    let heard = render(&mut offline, 1_000);
+    failed.file.set_behavior(Behavior::Works);
+    failed.controls.now().retry();
+    let heard = render(&mut failed.offline, 1_000);
     assert_eq!(heard[999], ramp_value(3_999));
     // Once to look at it. What cannot be read is closed, and opened again.
-    assert_eq!(file.open_count(), 4);
-    assert_eq!(controls.now().state(), ClipState::Ready);
-    assert!(events.try_next().is_none());
+    assert_eq!(failed.file.open_count(), 4);
+    assert!(is_playable(&failed.controls));
+    assert!(failed.events.try_next().is_none());
+    drop(failed.session);
+}
+
+/// Whether an error is the one of a way to fail.
+type IsItsError = fn(&WorkError) -> bool;
+
+/// Returns each way a file can fail, and whether an error is the one of that way.
+fn ways_to_fail() -> [(Behavior, IsItsError); 6] {
+    let is_gone: IsItsError = |error| disk_error(error) == Some(&DiskError::Gone);
+    [
+        (Behavior::CannotOpen, is_gone),
+        (Behavior::CannotRead, is_gone),
+        (Behavior::CannotReadAndPanicsInDrop, is_gone),
+        (Behavior::EndsEarly, ended_early),
+        (Behavior::IsShorter, |error| {
+            matches!(source_error(error), Some(ClipSourceError::Changed { .. }))
+        }),
+        (Behavior::PanicsInRead, |error| {
+            let message = "a bug in the source".to_owned();
+            source_error(error) == Some(&ClipSourceError::Panicked(message))
+        }),
+    ]
 }
 
 #[test]
-fn a_clip_that_fails_says_why_and_can_be_tried_again() {
-    let is_gone = |error: &SourceError| error.to_string() == "the disk is gone";
-    assert_fails_and_recovers(
+fn a_clip_that_fails_says_why() {
+    for (behavior, is_expected) in ways_to_fail() {
+        assert_fails(behavior, &is_expected);
+    }
+}
+
+/// The first clip of a sound reads the source that [`Session::stream`] looked at, so a failure of
+/// that one is told like any other. It cannot be one of opening, which `stream` refuses, or of
+/// another length than it was opened with.
+#[test]
+fn the_first_source_of_a_sound_can_fail() {
+    let pitches = [
+        ClipPitch::default(),
+        ClipPitch::Kept(VocoderSettings::new()),
+    ];
+    let ways = ways_to_fail();
+    let short_read: (Behavior, IsItsError) = (Behavior::EndsEarlyWithSound, ended_early);
+    let ways = ways
+        .into_iter()
+        .filter(|(behavior, _)| !matches!(behavior, Behavior::CannotOpen | Behavior::IsShorter));
+    for (behavior, is_expected) in ways.chain([short_read]) {
+        for pitch in pitches {
+            let (session, mut offline) = offline_session();
+            let mut events = session.events();
+            let file = TestFile::new();
+            let sound = file.stream(&session);
+            file.set_behavior(behavior);
+            let config = ClipConfig::new(sound, Beat::ZERO).with_pitch(pitch);
+            session.patch(song(config)).unwrap();
+            session.transport().play(At::NextBlock).unwrap();
+            assert_eq!(render(&mut offline, 1_000)[999], 0.0);
+            let error = next_failure(&mut events);
+            assert!(is_expected(&error), "{error:?}");
+            let controls = session.controls(CLIP).unwrap();
+            let fault = controls.now().fault().expect("it has failed");
+            assert!(is_same_error(&fault, &error));
+            // No other source was opened in place of the first.
+            assert_eq!(file.open_count(), 1);
+        }
+    }
+}
+
+#[test]
+fn a_clip_that_fails_can_be_tried_again() {
+    for (behavior, is_expected) in ways_to_fail() {
+        assert_recovers(assert_fails(behavior, &is_expected), &is_expected);
+    }
+}
+
+/// Its node is not called any more, so the frames that stay silent are not counted one by one.
+#[test]
+fn a_clip_that_failed_before_it_loaded_anything_counts_no_further_losses() {
+    for behavior in [
         Behavior::CannotOpen,
-        |error| matches!(error, StreamError::Open(source) if is_gone(source)),
-    );
-    assert_fails_and_recovers(
         Behavior::CannotRead,
-        |error| matches!(error, StreamError::Read(source) if is_gone(source)),
-    );
-    assert_fails_and_recovers(
-        Behavior::CannotReadAndPanicsInDrop,
-        |error| matches!(error, StreamError::Read(source) if is_gone(source)),
-    );
-    assert_fails_and_recovers(Behavior::EndsEarly, |error| {
-        *error == StreamError::EndedEarly
-    });
-    assert_fails_and_recovers(Behavior::IsShorter, |error| *error == StreamError::Changed);
-    assert_fails_and_recovers(
-        Behavior::PanicsInRead,
-        |error| matches!(error, StreamError::Panicked(message) if message == "a bug in the source"),
-    );
+        Behavior::EndsEarly,
+    ] {
+        let mut failed = assert_fails(behavior, &|_| true);
+        let lost = failed.controls.now().losses();
+        assert_eq!(lost.not_loaded, Samples::new(1_000));
+        assert_eq!(render(&mut failed.offline, 4_000), [0.0; 4_000]);
+        assert_eq!(failed.controls.now().losses(), lost);
+    }
+}
+
+/// A cue is a beat that the song may jump to, so what a clip plays there is kept in memory. It is
+/// what the app set through the controls, and stays when a patch builds the node anew.
+#[test]
+fn cues_stay_when_a_patch_makes_a_new_node() {
+    // Far into a sound that is much longer than a clip keeps in memory.
+    const CUE: usize = 100 * BEAT;
+    let capacity = StreamCapacity {
+        cues: 1,
+        ..StreamCapacity::default()
+    };
+    for is_new_node in [false, true] {
+        let (session, mut offline) = offline_session();
+        let long = || TestFile::with_audio(ramp_of(120 * BEAT));
+        let (first, second) = (long(), long());
+        let sound = first.stream(&session).with_capacity(capacity);
+        session
+            .patch(song(ClipConfig::new(sound.clone(), Beat::ZERO)))
+            .unwrap();
+        let cue = Beat::new((CUE / BEAT) as f64);
+        let controls = session.controls(CLIP).unwrap();
+        controls.now().set_cues(&[cue]).unwrap();
+        wait_until(|| {
+            render(&mut offline, 1_000);
+            first.read_up_to() >= CUE + 1_000
+        });
+        // Another streamed sound takes a new node.
+        let (sound, file) = if is_new_node {
+            (second.stream(&session).with_capacity(capacity), &second)
+        } else {
+            (sound, &first)
+        };
+        session
+            .patch(song(ClipConfig::new(sound, Beat::ZERO)))
+            .unwrap();
+        // Offline it reads a part before each block.
+        wait_until(|| {
+            render(&mut offline, 1_000);
+            file.read_up_to() >= CUE + 1_000
+        });
+        // From here on, only what is in memory can be heard.
+        file.set_behavior(Behavior::CannotRead);
+        session.transport().seek(cue, At::NextBlock).unwrap();
+        session.transport().play(At::NextBlock).unwrap();
+        let heard = render(&mut offline, 1_000);
+        assert_eq!(heard[999], ramp_value(CUE + 999), "new node: {is_new_node}");
+    }
+}
+
+#[test]
+fn a_sound_without_room_for_the_cues_is_refused() {
+    let (session, _offline) = offline_session();
+    let file = TestFile::new();
+    let capacity = StreamCapacity {
+        cues: 1,
+        ..StreamCapacity::default()
+    };
+    let sound = file.stream(&session).with_capacity(capacity);
+    session
+        .patch(song(ClipConfig::new(sound, Beat::ZERO)))
+        .unwrap();
+    let controls = session.controls(CLIP).unwrap();
+    controls.now().set_cues(&[Beat::new(1.0)]).unwrap();
+    let without_room = ClipConfig::new(file.stream(&session), Beat::ZERO);
+    let refused = session.patch(song(without_room)).unwrap_err();
+    assert!(matches!(
+        refused,
+        PatchError::Clip {
+            id: 1,
+            source: ClipError::Cues { cues: 1, most: 0 },
+        }
+    ));
 }
 
 /// Such as one that is still being copied.
@@ -492,7 +766,7 @@ fn a_clip_that_fails_says_why_and_can_be_tried_again() {
 fn a_file_that_is_whole_at_the_next_try_is_read() {
     let file = TestFile::new();
     let (session, mut offline) = Session::builder().offline().unwrap();
-    let sound = file.stream(&session);
+    let sound = stream_and_play_once(&file, &session);
     file.set_behavior(Behavior::EndsEarlyWithSound);
     session
         .patch(song(ClipConfig::new(sound, Beat::ZERO)))
@@ -500,12 +774,12 @@ fn a_file_that_is_whole_at_the_next_try_is_read() {
     session.transport().play(At::NextBlock).unwrap();
     assert_eq!(render(&mut offline, 1_000)[999], 0.0);
     let controls = session.controls(CLIP).unwrap();
-    let ended_early = ClipState::Failed(StreamError::EndedEarly);
-    assert_eq!(controls.now().state(), ended_early);
+    let fault = controls.now().fault().expect("it has failed");
+    assert!(ended_early(&fault), "{fault:?}");
     file.set_behavior(Behavior::Works);
     controls.now().retry();
     assert_eq!(render(&mut offline, 1_000)[999], ramp_value(1_999));
-    // To look at it, and for each try.
+    // To look at it, which the play before this one then read, and for each of the two tries.
     assert_eq!(file.open_count(), 3);
 }
 
@@ -513,16 +787,24 @@ fn a_file_that_is_whole_at_the_next_try_is_read() {
 fn a_failed_clip_that_is_removed_leaves_nothing() {
     for behavior in [Behavior::CannotRead, Behavior::EndsEarly] {
         let file = TestFile::new();
-        let mut playing = Playing::new(&file);
-        file.set_behavior(behavior);
+        let mut playing = Playing::reading(&file, behavior).0;
         wait_until(|| {
             playing.render();
-            matches!(playing.clip.now().state(), ClipState::Failed(_))
+            playing.clip.now().fault().is_some()
         });
         assert_eq!(file.open_count(), file.close_count());
         playing.session.patch(Patch::new()).unwrap();
+        // The controls of a clip have its sound, so the app lets go of them.
+        let Playing {
+            session: _session,
+            mut driver,
+            device,
+            clip,
+        } = playing;
+        drop(clip);
         wait_until(|| {
-            playing.render();
+            driver.poll(Instant::now());
+            device.render(64).unwrap();
             file.is_unused()
         });
     }
@@ -531,14 +813,13 @@ fn a_failed_clip_that_is_removed_leaves_nothing() {
 #[test]
 fn an_error_that_panics_in_its_drop_does_not_stop_the_reader() {
     let file = TestFile::new();
-    let mut playing = Playing::new(&file);
-    file.set_behavior(Behavior::HasPanickingError);
+    let mut playing = Playing::reading(&file, Behavior::HasPanickingError).0;
     // Nobody reads the events, so no event has a clone of the error.
     drop(playing.session.events());
     let clip = playing.clip.clone();
     wait_until(|| {
         playing.render();
-        matches!(clip.now().state(), ClipState::Failed(_))
+        clip.now().fault().is_some()
     });
     file.set_behavior(Behavior::Works);
     let open_count = file.open_count();
@@ -585,7 +866,7 @@ fn a_clip_goes_on_where_it_failed() {
     // What was read before still plays.
     assert_eq!(render(&mut offline, 1_000)[999], ramp_value(1_999));
     render(&mut offline, 4 * BEAT);
-    assert!(matches!(controls.now().state(), ClipState::Failed(_)));
+    assert!(controls.now().fault().is_some());
     file.set_behavior(Behavior::Works);
     controls.now().retry();
     let heard = render(&mut offline, 1_000);
@@ -603,7 +884,7 @@ fn a_clip_is_read_while_the_device_plays() {
         assert!(block < 2 || value > 0.0, "block {block} is silent");
         thread::sleep(Duration::from_secs_f64(64.0 / 48_000.0));
     }
-    assert_eq!(playing.clip.now().losses(), Losses::ZERO);
+    assert_eq!(playing.clip.now().losses(), ClipLosses::default());
 }
 
 /// One thread reads for all clips. A clip whose source is slow is behind, and says so in every
@@ -634,11 +915,14 @@ fn a_clip_beside_a_slow_source_is_not_starved() {
         playing.device.render(480).unwrap();
         thread::sleep(Duration::from_millis(10));
     }
-    assert!(slow.now().losses().lost > 0, "the slow one was behind");
+    assert!(
+        slow.now().losses().not_loaded > Samples::ZERO,
+        "the slow one was behind"
+    );
     // A read for the slow one can be in the way of one for this: a few blocks, not a part of the
     // song.
-    let lost = playing.clip.now().losses().lost;
-    assert!(lost < 6_000, "{lost} frames lost");
+    let lost = playing.clip.now().losses().not_loaded;
+    assert!(lost < Samples::new(6_000), "{lost:?} frames lost");
 }
 
 #[test]
@@ -650,7 +934,7 @@ fn a_seek_makes_the_thread_read_at_once() {
         let beat = Beat::new(f64::from(seek % 2) * 5.0);
         let transport = playing.session.transport();
         transport.seek(beat, At::NextBlock).unwrap();
-        assert_eq!(playing.clip.now().state(), ClipState::Preparing);
+        assert!(!playing.clip.now().is_ready());
         playing.wait_until_ready();
     }
     // Without that, each would take an eighth of a second or more.
@@ -691,11 +975,11 @@ fn a_closed_session_closes_the_files() {
     let file = TestFile::new();
     let mut playing = Playing::new(&file);
     playing.wait_until_ready();
-    assert_eq!((file.open_count(), file.close_count()), (2, 1));
+    assert_eq!((file.open_count(), file.close_count()), (1, 0));
     file.set_behavior(Behavior::PanicsInDrop);
     let mut events = playing.session.events();
     drop(playing);
-    wait_until(|| file.close_count() == 2);
+    wait_until(|| file.close_count() == 1);
     while events.try_next().is_some() {}
     assert!(events.is_closed());
 }
@@ -708,7 +992,7 @@ fn a_removed_clip_closes_its_file() {
     playing.session.patch(Patch::new()).unwrap();
     wait_until(|| {
         playing.render();
-        file.close_count() == 2
+        file.close_count() == 1
     });
 }
 
@@ -737,4 +1021,230 @@ fn a_panic_in_the_drop_of_a_removed_node_does_not_stop_a_new_clip() {
     assert!(patched.is_err());
     session.transport().play(At::NextBlock).unwrap();
     assert_eq!(render(&mut offline, 1_000)[999], ramp_value(999));
+}
+
+/// The clip is found by the number it was added under, so its failures are still told after a
+/// patch that names it with an equal id of another hash.
+#[test]
+fn a_clip_that_is_kept_under_another_hash_still_says_that_it_failed() {
+    let device = TestDevice::new("speakers");
+    let output = device.clone();
+    let builder = Session::builder().output_devices(move || [output.clone()]);
+    let (session, mut driver): (Session<Salted>, Driver<Salted>) = builder.build().unwrap();
+    for _ in 0..3 {
+        driver.poll(Instant::now());
+    }
+    let file = TestFile::new();
+    let opened = file.clone();
+    let sound: ClipSound = session.stream(move || opened.open()).unwrap();
+    let song = |salt| {
+        let key: Key<ClipControls, Salted> = Key::new(Salted { name: 1, salt });
+        let config = ClipConfig::new(sound.clone(), Beat::ZERO);
+        (clip(key.clone(), config), wire(key, Speakers))
+    };
+    file.set_behavior(Behavior::CannotRead);
+    let mut events = session.events();
+    session.patch(song(10)).unwrap();
+    session.patch(song(20)).unwrap();
+    // The threads of the session tell of it by the number of the node.
+    let mut told = None;
+    wait_until(|| {
+        driver.poll(Instant::now());
+        device.render(64).unwrap();
+        told = events
+            .try_next()
+            .filter(|e| matches!(e, Event::ClipFailed { .. }));
+        told.is_some()
+    });
+    assert!(
+        matches!(&told, Some(Event::ClipFailed { clip, .. }) if clip.name == 1),
+        "{told:?}"
+    );
+}
+
+/// A source whose first read waits until the test lets it fail.
+struct LateSource {
+    memory: MemorySource<f32>,
+    state: Arc<LateState>,
+}
+
+#[derive(Default)]
+struct LateState {
+    is_reading: AtomicBool,
+    may_fail: AtomicBool,
+    is_dropped: AtomicBool,
+}
+
+impl Drop for LateSource {
+    fn drop(&mut self) {
+        self.state.is_dropped.store(true, Ordering::SeqCst);
+    }
+}
+
+impl ClipSource<f32> for LateSource {
+    type Error = DiskError;
+
+    fn spec(&self) -> SignalSpec {
+        self.memory.spec()
+    }
+
+    fn frames(&self) -> Samples {
+        self.memory.frames()
+    }
+
+    fn position(&self) -> Frame {
+        self.memory.position()
+    }
+
+    fn seek(&mut self, frame: Frame) -> Result<(), DiskError> {
+        Ok(self.memory.seek(frame)?)
+    }
+
+    fn read(&mut self, _: InterleavedMut<'_, f32>) -> Result<Samples, DiskError> {
+        self.state.is_reading.store(true, Ordering::SeqCst);
+        wait_until(|| self.state.may_fail.load(Ordering::SeqCst));
+        Err(DiskError::Gone)
+    }
+}
+
+/// An error of a clip that a patch has replaced is not told as one of the new clip, which has the
+/// same key.
+#[test]
+fn a_late_error_of_a_replaced_clip_is_not_told() {
+    let good = TestFile::new();
+    let (mut playing, good_sound) = Playing::with_sound(&good);
+    playing.wait_until_ready();
+    let state = Arc::new(LateState::default());
+    let shared = Arc::clone(&state);
+    let audio = ramp();
+    let late = playing
+        .session
+        .stream(move || {
+            Ok::<_, DiskError>(LateSource {
+                memory: MemorySource::new(audio.clone()),
+                state: Arc::clone(&shared),
+            })
+        })
+        .unwrap();
+    let mut events = playing.session.events();
+    while events.try_next().is_some() {}
+    playing
+        .session
+        .patch(song(ClipConfig::new(late, Beat::ZERO)))
+        .unwrap();
+    wait_until(|| {
+        playing.render();
+        state.is_reading.load(Ordering::SeqCst)
+    });
+    playing
+        .session
+        .patch(song(ClipConfig::new(good_sound, Beat::ZERO)))
+        .unwrap();
+    state.may_fail.store(true, Ordering::SeqCst);
+    // The thread lets go of the source after it has told of the error.
+    wait_until(|| {
+        playing.render();
+        state.is_dropped.load(Ordering::SeqCst)
+    });
+    let told = events.try_next();
+    assert!(told.is_none(), "{told:?}");
+}
+
+/// A source that ends early the first time it is read, and asks its clip to try again as the clip
+/// closes it.
+struct EndsOnce {
+    memory: MemorySource<f32>,
+    state: Arc<EndsOnceState>,
+    has_ended: bool,
+}
+
+#[derive(Default)]
+struct EndsOnceState {
+    clip: tutti_rt_lock::Mutex<Option<ClipControls>>,
+    was_read: AtomicBool,
+    /// Whether the clip was trying again when its source had been closed.
+    was_retrying: AtomicBool,
+}
+
+impl ClipSource<f32> for EndsOnce {
+    type Error = DiskError;
+
+    fn spec(&self) -> SignalSpec {
+        self.memory.spec()
+    }
+
+    fn frames(&self) -> Samples {
+        self.memory.frames()
+    }
+
+    fn position(&self) -> Frame {
+        self.memory.position()
+    }
+
+    fn seek(&mut self, frame: Frame) -> Result<(), DiskError> {
+        Ok(self.memory.seek(frame)?)
+    }
+
+    fn read(&mut self, out: InterleavedMut<'_, f32>) -> Result<Samples, DiskError> {
+        if self.state.was_read.swap(true, Ordering::SeqCst) {
+            return Ok(self.memory.read(out)?);
+        }
+        wait_until(|| self.state.clip.lock().is_some());
+        self.has_ended = true;
+        Ok(Samples::ZERO)
+    }
+}
+
+impl Drop for EndsOnce {
+    fn drop(&mut self) {
+        if !self.has_ended {
+            return;
+        }
+        if let Some(clip) = self.state.clip.lock().take() {
+            clip.retry();
+            let was_retrying = clip.fault().is_none();
+            self.state
+                .was_retrying
+                .store(was_retrying, Ordering::SeqCst);
+        }
+    }
+}
+
+/// A clip can be asked to try again before the session has told of its failure. It is told all the
+/// same. Here the source asks as it is closed, which is before the clip's work returns its error.
+#[test]
+fn a_clip_that_is_retrying_still_says_that_it_failed() {
+    let mut playing = Playing::new(&TestFile::new());
+    let state = Arc::new(EndsOnceState::default());
+    let shared = Arc::clone(&state);
+    let audio = ramp();
+    let sound = playing
+        .session
+        .stream(move || {
+            Ok::<_, DiskError>(EndsOnce {
+                memory: MemorySource::new(audio.clone()),
+                state: Arc::clone(&shared),
+                has_ended: false,
+            })
+        })
+        .unwrap();
+    let mut events = playing.session.events();
+    while events.try_next().is_some() {}
+    playing
+        .session
+        .patch(song(ClipConfig::new(sound, Beat::ZERO)))
+        .unwrap();
+    let controls = playing.session.controls(CLIP).unwrap().now().clone();
+    *state.clip.lock() = Some(controls);
+    let mut told = None;
+    wait_until(|| {
+        playing.render();
+        told = events.try_next();
+        told.is_some()
+    });
+    assert!(state.was_retrying.load(Ordering::SeqCst));
+    assert!(
+        matches!(&told, Some(Event::ClipFailed { clip: 1, error, .. }) if ended_early(error)),
+        "{told:?}"
+    );
 }
