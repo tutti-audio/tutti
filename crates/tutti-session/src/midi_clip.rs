@@ -3,7 +3,6 @@
 use tutti_nodes_midi::tutti_midi_effects::MidiClipConfig;
 use tutti_nodes_midi::{MidiClip, MidiClipControls};
 
-use crate::clip::{RefusedClipChange, RunningClipControls, change_running_clip};
 use crate::key::{Key, NodeId};
 use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, RunningNode};
 use crate::sample::SessionSample;
@@ -104,28 +103,14 @@ fn plan_midi_clip<F: SessionSample>(
     if let Some((old, controls)) =
         running.and_then(RunningNode::downcast::<MidiClipConfig, MidiClipControls>)
     {
-        return change_running_clip(controls, old, config)
-            .map_err(|RefusedClipChange { error, .. }| error.into());
+        // As in `plan_clip`, whose comments say why.
+        let mut changed = controls.config();
+        changed.apply_changes(old, config);
+        controls.check(&changed)?;
+        let (controls, old, config) = (controls.clone(), old.clone(), config.clone());
+        let change = move || controls.set_changes(&old, &config).is_ok();
+        return Ok(PlannedNode::Kept(Box::new(change)));
     }
     let (node, controls) = MidiClip::new(context.transport.source(), config.clone())?;
     Ok(PlannedNode::New(BuiltNode::new(node, controls)))
-}
-
-impl RunningClipControls for MidiClipControls {
-    type Config = MidiClipConfig;
-    type Error = tutti_nodes_midi::tutti_midi_effects::MidiClipError;
-
-    fn config_with_changes(&self, from: &MidiClipConfig, to: &MidiClipConfig) -> MidiClipConfig {
-        let mut config = self.config();
-        config.apply_changes(from, to);
-        config
-    }
-
-    fn check_config(&self, config: &MidiClipConfig) -> Result<(), Self::Error> {
-        self.check(config)
-    }
-
-    fn apply_config_changes(&self, from: &MidiClipConfig, to: &MidiClipConfig) -> bool {
-        self.set_changes(from, to).is_ok()
-    }
 }

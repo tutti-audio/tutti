@@ -75,77 +75,22 @@ fn plan_clip<F: SessionSample>(
     if let Some((old, controls)) =
         running.and_then(RunningNode::downcast::<ClipConfig<F>, ClipControls<F>>)
     {
-        match change_running_clip(controls, old, &config) {
-            Ok(planned) => return Ok(planned),
-            Err(RefusedClipChange {
-                error: ClipError::NeedsNewNode,
-                changed_config,
-            }) => config = changed_config,
-            Err(refused) => return Err(refused.error.into()),
+        // What the clip has with what this patch changes, so that what was set through its
+        // controls stays.
+        let mut changed = controls.config();
+        changed.apply_changes(old, &config);
+        match controls.check(&changed) {
+            Ok(()) => {
+                let (controls, old) = (controls.clone(), old.clone());
+                // In one step with a `set` from another thread. It is refused only for what has
+                // changed since the check, such as the tempo.
+                let change = move || controls.set_changes(&old, &config).is_ok();
+                return Ok(PlannedNode::Kept(Box::new(change)));
+            }
+            Err(ClipError::NeedsNewNode) => config = changed,
+            Err(error) => return Err(error.into()),
         }
     }
     let (node, controls) = Clip::new(context.transport.source(), config)?;
     Ok(PlannedNode::New(BuiltNode::new(node, controls)))
-}
-
-/// What [`clip`] and [`midi_clip`](crate::midi_clip()) ask of a running node's controls.
-pub(crate) trait RunningClipControls: Clone + Send + 'static {
-    type Config: Clone + Send + 'static;
-    type Error;
-
-    /// Returns what the node has, with what `to` changes of `from`.
-    fn config_with_changes(&self, from: &Self::Config, to: &Self::Config) -> Self::Config;
-
-    /// Returns whether the node can play `config`.
-    fn check_config(&self, config: &Self::Config) -> Result<(), Self::Error>;
-
-    /// Sets what `to` changes of `from` in one step, and returns whether the node took it.
-    fn apply_config_changes(&self, from: &Self::Config, to: &Self::Config) -> bool;
-}
-
-/// Why a running clip cannot take a patch's config, and what it was asked to play.
-pub(crate) struct RefusedClipChange<C: RunningClipControls> {
-    pub(crate) error: C::Error,
-    pub(crate) changed_config: C::Config,
-}
-
-/// Plans a change of a running clip from the config of the last patch, `old`, to `new`.
-///
-/// Only what the patch changes is set, so that what was set through the controls stays.
-pub(crate) fn change_running_clip<C: RunningClipControls, F: SessionSample>(
-    controls: &C,
-    old: &C::Config,
-    new: &C::Config,
-) -> Result<PlannedNode<F>, RefusedClipChange<C>> {
-    let changed_config = controls.config_with_changes(old, new);
-    if let Err(error) = controls.check_config(&changed_config) {
-        return Err(RefusedClipChange {
-            error,
-            changed_config,
-        });
-    }
-    let (controls, old, new) = (controls.clone(), old.clone(), new.clone());
-    // In one step with a `set` from another thread. It is refused only for what has changed since
-    // the check, such as the tempo.
-    let change = move || controls.apply_config_changes(&old, &new);
-    Ok(PlannedNode::Kept(Box::new(change)))
-}
-
-impl<F: SessionSample> RunningClipControls for ClipControls<F> {
-    type Config = ClipConfig<F>;
-    type Error = ClipError;
-
-    fn config_with_changes(&self, from: &ClipConfig<F>, to: &ClipConfig<F>) -> ClipConfig<F> {
-        let mut config = self.config();
-        config.apply_changes(from, to);
-        config
-    }
-
-    fn check_config(&self, config: &ClipConfig<F>) -> Result<(), ClipError> {
-        self.check(config)
-    }
-
-    fn apply_config_changes(&self, from: &ClipConfig<F>, to: &ClipConfig<F>) -> bool {
-        self.set_changes(from, to).is_ok()
-    }
 }
