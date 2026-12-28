@@ -36,22 +36,22 @@ use tutti_timeline::{
 use tutti_timeline::{BeatRangeTracker, Pass};
 
 use crate::applied::{Applied, ChangeResult, PendingChange};
-#[cfg(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-))]
-use crate::midi_output::MidiOutputs;
 use crate::recording::ActiveRecording;
 #[cfg(all(
     feature = "midi",
     not(all(target_arch = "wasm32", target_os = "unknown"))
 ))]
 use following::DeviceFollowing;
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+use midi_devices::SessionMidi;
 #[cfg(not(all(
     feature = "midi",
     not(all(target_arch = "wasm32", target_os = "unknown"))
 )))]
-use without_midi::{DeviceFollowing, MidiOutputs};
+use without_midi::{DeviceFollowing, SessionMidi};
 
 /// Plays, stops and moves through the song, from [`Session::transport`](crate::Session::transport).
 ///
@@ -307,7 +307,7 @@ impl fmt::Debug for TransportControls {
 
 /// The transport of a session. Its lock is held only for moments, never while a patch is made.
 pub(crate) struct SessionTransport {
-    midi_outputs: MidiOutputs,
+    midi: SessionMidi,
     state: Mutex<TransportState>,
     source: TransportSource,
 }
@@ -422,7 +422,7 @@ impl SessionTransport {
         );
         let transport = TransportPublisher::new(initial_transport);
         Self {
-            midi_outputs: MidiOutputs::default(),
+            midi: SessionMidi::default(),
             source: transport.source(),
             state: Mutex::new(TransportState {
                 transport,
@@ -493,12 +493,12 @@ impl SessionTransport {
 
     /// Ends the notes on MIDI devices, because nothing is rendered that could end them.
     pub(crate) fn release_sent_notes(&self) {
-        self.midi_outputs.release_all();
+        self.midi.outputs.release_all();
     }
 
     /// Ends the notes on MIDI devices for the last time, because the driver is gone.
     fn close_midi_outputs(&self) {
-        self.midi_outputs.release_all();
+        self.midi.outputs.release_all();
     }
 
     pub(crate) fn command(&self, command: Command) -> Result<Applied, CommandError> {
@@ -659,6 +659,10 @@ impl SessionTransport {
     }
 
     /// Ends every command: nothing is rendered any more.
+    pub(crate) fn is_closed(&self) -> bool {
+        self.state.lock().is_closed
+    }
+
     pub(crate) fn close(&self) {
         let mut state = self.state.lock();
         state.is_closed = true;

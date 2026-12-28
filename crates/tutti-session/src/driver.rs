@@ -4,15 +4,18 @@ use std::thread;
 use std::time::Duration;
 
 use tutti_audio_device::web_time::Instant;
-use tutti_audio_device::{ConnectionEvent, GraphOutput, OutputConnection};
+use tutti_audio_device::{
+    ConnectionConfig, ConnectionEvent, ConnectionState, GraphOutput, OutputConnection,
+};
 use tutti_graph::Renderer;
 use tutti_rt_lock::Mutex;
 
 use crate::completion::assert_not_in_page;
+use crate::events::Event;
 use crate::input::{InputConnections, InputDevices};
 use crate::key::NodeId;
-use crate::output::{Event, OutputConfig, OutputDevices, OutputState};
-use crate::session::SessionState;
+use crate::output::OutputDevices;
+use crate::session::{SessionState, drop_error};
 use crate::transport::SentNotesGuard;
 
 /// How long a call of [`Driver::poll`] does the work of the nodes where there is no thread for it.
@@ -66,7 +69,7 @@ pub struct Driver<Id> {
     connection: OutputConnection<f32>,
     /// What the connection was last told. The function that finds the devices reads it too, and
     /// must not see a newer one before that.
-    config: Arc<Mutex<OutputConfig>>,
+    config: Arc<Mutex<ConnectionConfig>>,
     /// Since when a web page waits for the user to click.
     waiting_since: Option<Instant>,
     /// Whether a device played at the last poll.
@@ -159,15 +162,23 @@ impl<Id: NodeId> Driver<Id> {
         }
         self.update_config(now);
         let next_poll = self.connection.poll(now)?;
+        // Who reads an event reads a list that is no older.
+        self.session_state
+            .output
+            .set_devices(self.connection.devices());
         while let Some(event) = self.connection.next_event() {
             self.handle_event(event);
         }
-        let state = self.session_state.output.state();
-        if matches!(state, OutputState::Ended { .. }) {
+        // Some states come without an event, such as that the next device is being opened.
+        let state = self.connection.state();
+        self.session_state.output.set_state(Some(state.clone()));
+        if matches!(state, ConnectionState::Ended(_)) {
+            // The session is closed.
+            self.inputs.close();
             return None;
         }
         self.waiting_since = match state {
-            OutputState::WaitingForUser { .. } => self.waiting_since.or(Some(now)),
+            ConnectionState::WaitingForUser(_) => self.waiting_since.or(Some(now)),
             _ => None,
         };
         let has_device = self.connection.device().is_some();
@@ -187,14 +198,11 @@ impl<Id: NodeId> Driver<Id> {
             // A device that was opened now starts at the next poll, and so has the change from its
             // first frame on.
             self.session_state.send_change();
-        } else if matches!(state, OutputState::Lost { .. }) {
+        } else if matches!(state, ConnectionState::Lost(_)) {
             self.session_state.complete_as_not_heard(|_| true);
             // After that, or what nobody heard would be reported as applied. Commands go on to
             // take effect, which makes room for more.
             self.session_state.complete_heard();
-        } else {
-            // The last one was closed for another one, which can take long to open.
-            self.session_state.output.set_state(OutputState::Opening);
         }
         if !has_device {
             self.session_state.transport().end_commands_without_device();
@@ -206,7 +214,8 @@ impl<Id: NodeId> Driver<Id> {
             .poll(self.session_state.inputs(), now, event_sender);
         let next_poll = next_input_poll.map_or(next_poll, |next| next.min(next_poll));
         let next_poll = if self.must_serve_node_work {
-            let idle = self.session_state.serve_node_work(NODE_WORK_TIME);
+            let (idle, failure) = self.session_state.serve_node_work(NODE_WORK_TIME);
+            drop_error(failure);
             next_poll.min(now + idle)
         } else {
             next_poll
@@ -232,9 +241,8 @@ impl<Id: NodeId> Driver<Id> {
     fn update_config(&mut self, now: Instant) {
         let config = self.session_state.output.config();
         if config != *self.config.lock() {
-            let connection_config = config.to_connection_config();
-            *self.config.lock() = config;
-            self.connection.set_config(connection_config, now);
+            self.config.lock().clone_from(&config);
+            self.connection.set_config(config, now);
         }
         if self.session_state.output.take_reopen_request() {
             self.connection.reopen(now);
@@ -242,72 +250,21 @@ impl<Id: NodeId> Driver<Id> {
     }
 
     fn handle_event(&self, event: ConnectionEvent) {
-        match event {
-            ConnectionEvent::Running => self.report_running(),
-            ConnectionEvent::WaitingForUser(device) => {
-                let is_fallback = device.is_fallback;
-                self.send_event(Event::OutputWaitingForUser {
-                    device,
-                    is_fallback,
-                });
-            }
-            ConnectionEvent::NotOpened { name, id, error } => {
-                self.send_event(Event::OutputNotOpened { name, id, error });
-            }
-            ConnectionEvent::Lost {
-                error,
-                unheard_frames,
-            } => {
-                self.send_event(Event::OutputLost { error });
-                self.session_state
-                    .complete_before_loss(unheard_frames.start);
-            }
-            ConnectionEvent::Notice(error) => self.send_event(Event::OutputNotice(error)),
-            ConnectionEvent::Ended { error, .. } => {
-                self.send_event(Event::OutputEnded { error });
-                self.session_state.close();
-            }
-            _ => {}
-        }
-    }
-
-    /// Tells the app that the device plays.
-    fn report_running(&self) {
-        let Some(device) = self.connection.device().cloned() else {
-            return;
-        };
-        let is_fallback = device.is_fallback;
-        self.send_event(Event::OutputRunning {
-            device,
-            is_fallback,
-        });
-    }
-
-    /// Tells the app what happened, and changes the state with it.
-    fn send_event(&self, event: Event<Id>) {
-        let state = match event.clone() {
-            Event::OutputRunning {
-                device,
-                is_fallback,
-            } => Some(OutputState::Running {
-                device,
-                is_fallback,
-            }),
-            Event::OutputWaitingForUser {
-                device,
-                is_fallback,
-            } => Some(OutputState::WaitingForUser {
-                device,
-                is_fallback,
-            }),
-            Event::OutputLost { error } => Some(OutputState::Lost { error }),
-            Event::OutputEnded { error } => Some(OutputState::Ended { error }),
+        // Who reads the event reads a state that is no older.
+        let output = &self.session_state.output;
+        output.set_state(Some(self.connection.state()));
+        let unheard = match &event {
+            ConnectionEvent::Lost { unheard_frames, .. } => Some(unheard_frames.start),
             _ => None,
         };
-        if let Some(state) = state {
-            self.session_state.output.set_state(state);
+        let is_ended = matches!(event, ConnectionEvent::Ended { .. });
+        output.event_sender.send(&Event::Output(event));
+        if let Some(heard) = unheard {
+            self.session_state.complete_before_loss(heard);
         }
-        self.session_state.output.event_sender.send(&event);
+        if is_ended {
+            self.session_state.close();
+        }
     }
 
     /// Returns how long the changes and the transport have nothing to do.
@@ -328,9 +285,12 @@ impl<Id: NodeId> Driver<Id> {
 
 impl<Id> Drop for Driver<Id> {
     fn drop(&mut self) {
-        if !matches!(self.session_state.output.state(), OutputState::Ended { .. }) {
-            self.session_state.output.set_state(OutputState::Closed);
+        // Why it ended stays to be read.
+        let state = self.session_state.output.state();
+        if !matches!(state, Some(ConnectionState::Ended(_))) {
+            self.session_state.output.set_state(None);
         }
+        self.session_state.output.set_devices(&[]);
         self.session_state.close();
     }
 }

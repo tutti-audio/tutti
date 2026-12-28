@@ -22,7 +22,7 @@ use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, Runnin
 ///
 /// Frames of a streamed sound that are not read in time are silent, and
 /// [`losses`](ClipControls::losses) counts them. A clip whose sound cannot be read says why in
-/// [`fault`](ClipControls::fault) and in [`Event::ClipFailed`](crate::Event::ClipFailed). One that
+/// [`fault`](ClipControls::fault) and in [`Event::NodeFailed`](crate::Event::NodeFailed). One that
 /// failed before it had loaded anything counts no further frames while it stays silent.
 ///
 /// # Errors

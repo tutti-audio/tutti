@@ -496,18 +496,36 @@ impl Processor<f32> for ReportsProcessor {
     }
 }
 
-/// Offline no thread takes what the nodes report, so a render takes it after its last block. The
-/// session has no event for it yet, and drops it.
+/// Offline no thread takes what the nodes report, so a render takes it after its last block.
 #[test]
-fn what_a_node_reports_in_the_last_block_is_taken_by_the_render() {
+fn what_a_node_reports_in_the_last_block_is_told_by_the_render() {
     const REPORTS: Key<NoControls, TestId> = Key::new(TestId::Other(7));
     let (session, mut offline) = session();
+    let mut events = session.events();
     let is_dropped = Arc::new(AtomicBool::new(false));
-    let settings = Uncompared(is_dropped.clone());
-    let reports = node(REPORTS, settings, |flag| {
-        (Reports(flag.0.clone()), NoControls)
-    });
-    session.patch((reports, wire(REPORTS, Speakers))).unwrap();
+    session
+        .patch((reports_node(REPORTS, &is_dropped), wire(REPORTS, Speakers)))
+        .unwrap();
     offline.render(Samples::new(64), |_| {});
+    let event = events.try_next();
+    assert!(
+        matches!(
+            &event,
+            Some(tutti_session::Event::NodeFailed { id: Some(id), error, .. })
+                if *id == TestId::Other(7) && error.to_string() == "a test error"
+        ),
+        "{event:?}"
+    );
+    drop((session, offline, events, event));
     assert!(is_dropped.load(Ordering::SeqCst));
+}
+
+/// A node that reports an error in its first block, which sets `flag` when it is dropped.
+pub(crate) fn reports_node<Id: tutti_session::NodeId>(
+    key: Key<NoControls, Id>,
+    flag: &Arc<AtomicBool>,
+) -> Patch<Id> {
+    node(key, Uncompared(flag.clone()), |flag| {
+        (Reports(flag.0.clone()), NoControls)
+    })
 }

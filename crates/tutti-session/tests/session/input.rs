@@ -10,9 +10,9 @@ use tutti_session::tutti_graph::{ChannelMap, SampleRate, Samples};
 use tutti_session::tutti_timeline::{At, LoopRegion, StopMode};
 use tutti_session::web_time::Instant;
 use tutti_session::{
-    Driver, Events, InputConfig, InputControls, InputState, Key, Recording, Session, Speakers,
-    input, wire,
+    ConnectionConfig, Driver, Events, InputControls, Key, Recording, Session, Speakers, input, wire,
 };
+use tutti_session::{ConnectionEvent, ConnectionState};
 use tutti_units::{Beat, Seconds};
 
 use crate::support::{TestId, session};
@@ -65,7 +65,7 @@ impl Room {
     }
 
     /// Adds an input that is not wired, beside a node that puts out the beat to the speakers.
-    fn patch(&self, config: InputConfig) {
+    fn patch(&self, config: ConnectionConfig) {
         let source = self.session.transport().source();
         let patch = (
             beats(source),
@@ -109,13 +109,13 @@ impl Room {
         self.poll();
     }
 
-    fn state(&self) -> InputState {
+    fn state(&self) -> Option<ConnectionState> {
         self.session.controls(MICROPHONE).unwrap().now().state()
     }
 
     fn running_name(&self) -> Option<String> {
         match self.state() {
-            InputState::Running { device, .. } => Some(device.name),
+            Some(ConnectionState::Running(device)) => Some(device.name),
             _ => None,
         }
     }
@@ -123,7 +123,7 @@ impl Room {
     fn take_input_events(&mut self) -> Vec<Event> {
         let events = std::iter::from_fn(|| self.events.try_next());
         events
-            .filter(|event| !matches!(event, Event::OutputRunning { .. }))
+            .filter(|event| !matches!(event, Event::Output(_)))
             .collect()
     }
 }
@@ -173,7 +173,7 @@ fn a_recording_has_what_was_sung_to_the_beat() {
     for (output, input) in [(0, 0), (5, 7), (40, 23)] {
         let microphone = microphone("microphone").with_latency(Duration::from_millis(input));
         let mut room = Room::with_latency(&[&microphone], output, input);
-        room.patch(InputConfig::default());
+        room.patch(ConnectionConfig::new());
         room.run(50);
         let (samples, delay) = record_input(&mut room, 1.0, 2.0);
         assert_eq!(samples.len(), BEAT as usize);
@@ -187,7 +187,7 @@ fn an_input_is_heard_when_it_is_wired() {
     let microphone = microphone("microphone");
     let mut room = Room::new(&[&microphone]);
     let patch = (
-        input(MICROPHONE, InputConfig::default()),
+        input(MICROPHONE, ConnectionConfig::new()),
         wire(MICROPHONE, Speakers),
     );
     room.session.patch(patch).unwrap();
@@ -206,38 +206,44 @@ fn an_input_is_heard_when_it_is_wired() {
 fn it_goes_on_with_another_device_and_says_so() {
     let (first, second) = (microphone("first"), microphone("second"));
     let mut room = Room::new(&[&first, &second]);
-    room.patch(InputConfig::device(first.id()));
-    assert_eq!(room.state(), InputState::Opening);
+    room.patch(ConnectionConfig::new().device(first.id()));
+    assert_eq!(room.state(), Some(ConnectionState::Opening));
     room.run(3);
     assert_eq!(room.running_name().as_deref(), Some("first"));
     let events = room.take_input_events();
-    let [Event::InputChanged { input, state, .. }] = &events[..] else {
+    let [
+        Event::Input {
+            id,
+            event: ConnectionEvent::Opened(device),
+            ..
+        },
+        Event::Input {
+            event: ConnectionEvent::Running,
+            ..
+        },
+    ] = &events[..]
+    else {
         panic!("{events:?}");
     };
-    assert_eq!((input, state), (MICROPHONE.id(), &room.state()));
+    assert_eq!((id, device.name.as_str()), (MICROPHONE.id(), "first"));
 
     first.unplug();
     room.run(1);
-    let InputState::Running {
-        device,
-        is_fallback,
-        ..
-    } = room.state()
-    else {
+    let Some(ConnectionState::Running(device)) = room.state() else {
         panic!("{:?}", room.state());
     };
-    assert_eq!((device.name.as_str(), is_fallback), ("second", true));
+    assert_eq!((device.name.as_str(), device.is_fallback), ("second", true));
 
     second.unplug();
     room.microphones.lock().clear();
     room.run(1);
-    assert!(matches!(room.state(), InputState::Lost { .. }));
+    assert!(matches!(room.state(), Some(ConnectionState::Lost(_))));
     let last = room.take_input_events().pop();
     assert!(
         matches!(
             last,
-            Some(Event::InputChanged {
-                state: InputState::Lost { .. },
+            Some(Event::Input {
+                event: ConnectionEvent::Lost { .. },
                 ..
             })
         ),
@@ -249,11 +255,11 @@ fn it_goes_on_with_another_device_and_says_so() {
 fn the_device_is_closed_with_the_node() {
     let microphone = microphone("microphone");
     let mut room = Room::new(&[&microphone]);
-    room.patch(InputConfig::default());
+    room.patch(ConnectionConfig::new());
     room.run(3);
     assert!(microphone.record(&[0.0; BUFFER]));
     // The same settings keep it open.
-    room.patch(InputConfig::default());
+    room.patch(ConnectionConfig::new());
     room.run(3);
     assert_eq!(microphone.open_count(), 1);
     room.session
@@ -264,16 +270,117 @@ fn the_device_is_closed_with_the_node() {
 }
 
 #[test]
+fn there_is_no_state_without_a_connection() {
+    let microphone = microphone("microphone");
+    let mut room = Room::new(&[&microphone]);
+    room.patch(ConnectionConfig::new());
+    let removed = room.session.controls(MICROPHONE).unwrap().now().clone();
+    room.run(3);
+    assert!(matches!(removed.state(), Some(ConnectionState::Running(_))));
+    let source = room.session.transport().source();
+    room.session.patch(beats(source)).unwrap();
+    room.run(1);
+    assert_eq!(removed.state(), None, "the node is gone");
+
+    room.patch(ConnectionConfig::new());
+    room.run(3);
+    let closed = room.session.controls(MICROPHONE).unwrap().now().clone();
+    drop(room.driver);
+    assert_eq!(closed.state(), None, "the session is closed");
+}
+
+#[test]
 fn other_settings_open_the_other_device() {
     let (first, second) = (microphone("first"), microphone("second"));
     let mut room = Room::new(&[&first, &second]);
-    room.patch(InputConfig::default());
+    room.patch(ConnectionConfig::new());
     room.run(3);
     assert_eq!(room.running_name().as_deref(), Some("first"));
-    room.patch(InputConfig::device(second.id()));
+    room.patch(ConnectionConfig::new().device(second.id()));
     room.run(3);
     assert_eq!(room.running_name().as_deref(), Some("second"));
     assert!(!first.record(&[0.0; BUFFER]));
+}
+
+/// The same node takes another device, and a new one is made for other channels. A patch that
+/// changes nothing leaves the device alone, and `reopen` is how to try again.
+#[test]
+fn a_patch_hands_the_connection_only_another_config() {
+    let interface = microphone("interface").with_channels(ChannelMap::STEREO);
+    let mut room = Room::new(&[&interface]);
+    room.patch(ConnectionConfig::new());
+    let first = room.session.controls(MICROPHONE).unwrap().now().clone();
+    room.run(3);
+    let offset = ConnectionConfig::new().latency_offset(Seconds::new(0.01));
+    room.patch(offset.clone());
+    room.run(3);
+    assert_eq!(first.config(), offset);
+    assert!(matches!(first.state(), Some(ConnectionState::Running(_))));
+    assert_eq!(interface.open_count(), 1);
+    assert_eq!(first.devices().len(), 1);
+    assert_eq!(first.devices()[0].id, Some(interface.id()));
+
+    first.reopen();
+    room.run(3);
+    assert_eq!(interface.open_count(), 2);
+
+    room.patch(offset.channels([0, 1]));
+    room.run(3);
+    assert_eq!(first.state(), None, "it is another node");
+    assert_eq!(first.devices(), []);
+}
+
+/// An app may patch many times a second, and a search for devices takes time.
+#[test]
+fn a_patch_that_changes_nothing_searches_for_no_device() {
+    let searches = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = Arc::clone(&searches);
+    let builder = Session::builder()
+        .output_devices(|| [TestDevice::new("speakers")])
+        .input_devices(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Vec::<TestDevice>::new()
+        });
+    let (session, mut driver) = builder.build::<TestId>().unwrap();
+    let now = Instant::now();
+    session
+        .patch(input(MICROPHONE, ConnectionConfig::new()))
+        .unwrap();
+    driver.poll(now);
+    driver.poll(now);
+    let before = searches.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(before > 0);
+    for _ in 0..10 {
+        session
+            .patch(input(MICROPHONE, ConnectionConfig::new()))
+            .unwrap();
+        driver.poll(now);
+    }
+    assert_eq!(searches.load(std::sync::atomic::Ordering::Relaxed), before);
+    // Another one is handed over, which looks at once.
+    let other = ConnectionConfig::new().device(tutti_session::DeviceId::new("gone"));
+    session.patch(input(MICROPHONE, other)).unwrap();
+    driver.poll(now);
+    driver.poll(now);
+    assert!(searches.load(std::sync::atomic::Ordering::Relaxed) > before);
+}
+
+/// `tutti-audio-device` waits five seconds for the callbacks, and so does this test.
+#[test]
+fn another_config_starts_again_after_the_connection_ended() {
+    let microphone = microphone("microphone");
+    let mut room = Room::new(&[&microphone]);
+    room.patch(ConnectionConfig::new());
+    room.run(3);
+    let ended = room.session.controls(MICROPHONE).unwrap().now().clone();
+    microphone.keep_callbacks();
+    microphone.unplug();
+    room.poll();
+    assert!(matches!(ended.state(), Some(ConnectionState::Ended(_))));
+    microphone.plug_in();
+    room.patch(ConnectionConfig::new().latency_offset(Seconds::new(0.01)));
+    room.run(3);
+    assert!(matches!(room.state(), Some(ConnectionState::Running(_))));
 }
 
 #[test]
@@ -283,7 +390,7 @@ fn it_records_the_channels_that_were_chosen() {
     ));
     let mut room = Room::new(&[]);
     room.microphones.lock().push(interface.clone());
-    room.patch(InputConfig::default().channels([3, 1]));
+    room.patch(ConnectionConfig::new().channels([3, 1]));
     room.poll();
     let mut recording = room.session.record(MICROPHONE, ..).unwrap();
     assert_eq!(recording.spec().channels, ChannelMap::STEREO);
@@ -308,7 +415,7 @@ fn it_records_the_channels_that_were_chosen() {
 fn what_the_device_does_not_bring_counts_as_lost() {
     let microphone = microphone("microphone");
     let mut room = Room::new(&[&microphone]);
-    room.patch(InputConfig::default());
+    room.patch(ConnectionConfig::new());
     room.run(50);
     let mut recording = room.session.record(MICROPHONE, Beat::ZERO..).unwrap();
     room.session.transport().play(At::NextBlock).unwrap();
@@ -323,11 +430,43 @@ fn what_the_device_does_not_bring_counts_as_lost() {
     assert!((4_800 - 2_048..=4_800 + 2_048).contains(&lost), "{lost}");
 }
 
+/// The graph takes nothing for a while, so what the microphone brings has no room.
+#[test]
+fn what_the_node_has_no_room_for_counts_as_lost() {
+    let microphone = microphone("microphone");
+    let mut room = Room::new(&[&microphone]);
+    room.patch(ConnectionConfig::new());
+    room.run(50);
+    let controls = room.session.controls(MICROPHONE).unwrap().now().clone();
+    let recording = room.session.record(MICROPHONE, Beat::ZERO..).unwrap();
+    room.session.transport().play(At::NextBlock).unwrap();
+    room.run(20);
+    assert_eq!(controls.losses().lost, 0);
+    let stall = |room: &mut Room| {
+        for _ in 0..100 {
+            microphone.record(&[0.5; BUFFER]);
+        }
+        room.poll();
+    };
+    stall(&mut room);
+    let first = controls.losses().lost;
+    // All but what the node keeps.
+    assert!((48_000 - 8_192..=48_000).contains(&first), "{first}");
+    room.run(20);
+    assert!(recording.losses().lost >= first);
+    // Another device counts from zero.
+    controls.reopen();
+    room.run(20);
+    stall(&mut room);
+    let second = controls.losses().lost;
+    assert!(second >= first + 40_000, "{first} {second}");
+}
+
 /// There is no microphone. The recording is silent, as long as asked, and says that it is not moved.
 #[test]
 fn a_recording_without_a_device_is_silent() {
     let mut room = Room::new(&[]);
-    room.patch(InputConfig::default());
+    room.patch(ConnectionConfig::new());
     room.run(3);
     let range = Beat::ZERO..Beat::new(1.0);
     let mut recording = room.session.record(MICROPHONE, range).unwrap();
@@ -337,14 +476,14 @@ fn a_recording_without_a_device_is_silent() {
     assert_eq!(samples, vec![0.0; BEAT as usize]);
     assert!(recording.is_finished());
     assert_eq!(recording.input_delay(), None);
-    assert!(matches!(room.state(), InputState::Lost { .. }));
+    assert!(matches!(room.state(), Some(ConnectionState::Lost(_))));
 }
 
 #[test]
 fn it_is_silent_in_an_offline_session() {
     let (session, mut offline) = session();
     let patch = (
-        input(MICROPHONE, InputConfig::default()),
+        input(MICROPHONE, ConnectionConfig::new()),
         wire(MICROPHONE, Speakers),
     );
     session.patch(patch).unwrap();
@@ -355,19 +494,20 @@ fn it_is_silent_in_an_offline_session() {
     offline.render(Samples::new(2 * BEAT as usize), |_| {});
     assert_eq!(read_all(&mut recording), vec![0.0; BEAT as usize]);
     let state = session.controls(MICROPHONE).unwrap().now().state();
-    assert_eq!(state, InputState::Opening);
+    // No connection is made.
+    assert_eq!(state, None);
 }
 
 #[test]
 fn a_device_with_another_rate_is_converted_or_refused() {
     let other = microphone("other").with_sample_rates([SampleRate::HZ_44100]);
     let mut room = Room::new(&[&other]);
-    room.patch(InputConfig::default());
+    room.patch(ConnectionConfig::new());
     room.run(2);
     assert_eq!(room.running_name().as_deref(), Some("other"));
-    room.patch(InputConfig::default().exact_sample_rate());
+    room.patch(ConnectionConfig::new().exact_sample_rate());
     room.run(2);
-    assert!(matches!(room.state(), InputState::Lost { .. }));
+    assert!(matches!(room.state(), Some(ConnectionState::Lost(_))));
 }
 
 /// The offset moves the recording back by as much more.
@@ -375,7 +515,7 @@ fn a_device_with_another_rate_is_converted_or_refused() {
 fn a_latency_offset_moves_the_recording() {
     let microphone = microphone("microphone");
     let mut room = Room::new(&[&microphone]);
-    room.patch(InputConfig::default().latency_offset(Seconds::new(0.01)));
+    room.patch(ConnectionConfig::new().latency_offset(Seconds::new(0.01)));
     room.run(50);
     let (samples, _) = record_input(&mut room, 1.0, 2.0);
     assert_eq!(samples.len(), BEAT as usize);
@@ -387,7 +527,7 @@ fn a_latency_offset_moves_the_recording() {
 fn a_gap_at_the_start_does_not_hide_the_delay() {
     let microphone = microphone("microphone");
     let mut room = Room::new(&[&microphone]);
-    room.patch(InputConfig::default());
+    room.patch(ConnectionConfig::new());
     room.run(50);
     let mut recording = room.session.record(MICROPHONE, Beat::ZERO..).unwrap();
     room.session.transport().play(At::NextBlock).unwrap();
@@ -404,7 +544,7 @@ fn a_gap_at_the_start_does_not_hide_the_delay() {
 fn what_is_lost_after_the_end_does_not_count() {
     let microphone = microphone("microphone");
     let mut room = Room::new(&[&microphone]);
-    room.patch(InputConfig::default());
+    room.patch(ConnectionConfig::new());
     room.run(50);
     let range = Beat::new(0.5)..Beat::new(1.5);
     let mut recording = room.session.record(MICROPHONE, range).unwrap();
@@ -422,7 +562,7 @@ fn what_is_lost_after_the_end_does_not_count() {
 fn what_was_lost_before_the_recording_does_not_count() {
     let microphone = microphone("microphone");
     let mut room = Room::new(&[&microphone]);
-    room.patch(InputConfig::default());
+    room.patch(ConnectionConfig::new());
     room.session.transport().play(At::NextBlock).unwrap();
     room.run(50);
     room.miss(20);
@@ -441,7 +581,7 @@ fn losses_count_across_patches() {
     for is_removed in [false, true] {
         let microphone = microphone("microphone");
         let mut room = Room::new(&[&microphone]);
-        room.patch(InputConfig::default());
+        room.patch(ConnectionConfig::new());
         room.run(50);
         let recording = room.session.record(MICROPHONE, Beat::ZERO..).unwrap();
         room.session.transport().play(At::NextBlock).unwrap();
@@ -456,7 +596,7 @@ fn losses_count_across_patches() {
             room.session.patch(beats(source)).unwrap();
             room.run(5);
         }
-        room.patch(InputConfig::default());
+        room.patch(ConnectionConfig::new());
         room.run(50);
         assert_eq!(recording.losses().lost, first_loss);
         room.miss(10);
@@ -469,7 +609,7 @@ fn losses_count_across_patches() {
 fn it_ends_with_the_loop_or_the_song() {
     let microphone = microphone("microphone");
     let mut room = Room::new(&[&microphone]);
-    room.patch(InputConfig::default());
+    room.patch(ConnectionConfig::new());
     room.run(50);
     let transport = room.session.transport();
     let region = LoopRegion::new(Beat::new(0.5), Beat::new(1.5));
@@ -495,8 +635,8 @@ fn two_inputs_record_from_their_own_devices() {
     let (first, second) = (microphone("first"), microphone("second"));
     let mut room = Room::new(&[&first, &second]);
     let patch = (
-        input(MICROPHONE, InputConfig::device(first.id())),
-        input(OTHER, InputConfig::device(second.id())),
+        input(MICROPHONE, ConnectionConfig::new().device(first.id())),
+        input(OTHER, ConnectionConfig::new().device(second.id())),
     );
     room.session.patch(patch).unwrap();
     room.poll();
@@ -524,7 +664,7 @@ fn an_offset_that_is_not_a_number_does_not_open_the_device_again() {
     let microphone = microphone("microphone");
     let mut room = Room::new(&[&microphone]);
     for _ in 0..3 {
-        room.patch(InputConfig::default().latency_offset(Seconds::new(f64::NAN)));
+        room.patch(ConnectionConfig::new().latency_offset(Seconds::new(f64::NAN)));
         room.run(2);
     }
     assert_eq!(microphone.open_count(), 1);
@@ -533,14 +673,38 @@ fn an_offset_that_is_not_a_number_does_not_open_the_device_again() {
 #[cfg(feature = "serde")]
 #[test]
 fn the_settings_can_be_saved() {
-    let config = InputConfig::device(microphone("microphone").id())
+    let config = ConnectionConfig::new()
+        .device(microphone("microphone").id())
         .channels([1, 0])
         .buffer_size(Samples::new(64))
         .latency_offset(Seconds::new(0.002))
         .exact_sample_rate()
         .without_fallback();
     let text = serde_json::to_string(&config).unwrap();
-    assert_eq!(serde_json::from_str::<InputConfig>(&text).unwrap(), config);
-    let empty: InputConfig = serde_json::from_str("{}").unwrap();
-    assert_eq!(empty, InputConfig::default());
+    assert_eq!(
+        serde_json::from_str::<ConnectionConfig>(&text).unwrap(),
+        config
+    );
+    let empty: ConnectionConfig = serde_json::from_str("{}").unwrap();
+    assert_eq!(empty, ConnectionConfig::new());
+}
+
+/// The driver is polled by hand, and stays, after the output has ended the session.
+#[test]
+fn the_inputs_are_closed_when_the_output_ends_the_session() {
+    let microphone = microphone("microphone");
+    let mut room = Room::new(&[&microphone]);
+    room.patch(ConnectionConfig::new());
+    room.run(3);
+    let controls = room.session.controls(MICROPHONE).unwrap().now().clone();
+    assert!(matches!(
+        controls.state(),
+        Some(ConnectionState::Running(_))
+    ));
+    assert!(microphone.record(&[0.0]));
+    room.speakers.keep_callbacks();
+    room.speakers.unplug();
+    assert_eq!(room.driver.poll(room.now), None);
+    assert!(controls.state().is_none(), "{controls:?}");
+    assert!(!microphone.record(&[0.0]));
 }

@@ -7,12 +7,14 @@ use std::sync::Arc;
 
 use tutti_audio_device::web_time::Instant;
 use tutti_audio_device::{
-    ConnectionConfig, ConnectionError, ConnectionEvent, DeviceId, InputClock, InputConnection,
-    InputDevice, OpenDevice,
+    ConnectionConfig, ConnectionEvent, ConnectionState, DeviceId, InputClock, InputConnection,
+    InputDevice, ListedDevice,
 };
 #[cfg(not(feature = "cpal"))]
 use tutti_audio_device::{DeviceError, InputCallback, Reporter, Stream, StreamConfig};
-use tutti_graph::{Declaration, Node, PrepareContext, PrepareError, Processor, Samples, Seconds};
+use tutti_graph::{
+    Declaration, Node, PrepareContext, PrepareError, Processor, RenderMode, Samples,
+};
 #[cfg(not(feature = "cpal"))]
 use tutti_graph::{Float, SampleRate};
 use tutti_nodes_inlet::{FollowReadings, FollowingInlet, InletWriter};
@@ -22,159 +24,10 @@ use tutti_timeline::tutti_units::Losses;
 
 use crate::completion::while_finding_devices;
 use crate::controls::AnyControls;
-use crate::events::EventSender;
+use crate::events::{Event, EventSender};
 use crate::key::{Key, NodeId};
-use crate::output::Event;
-use crate::patch::{Patch, node};
-
-/// Which device an [`input`] records from, and how.
-///
-/// It is plain data that an app can keep in its settings. With the `serde` feature it can be saved.
-/// A field that is missing in a format with names, such as JSON, gets its default.
-///
-/// The default is the first channel of the default input of the system. If another one becomes the
-/// default, the session records from that.
-///
-/// A device that does not have the session's sample rate is converted, unless
-/// [`exact_sample_rate`](Self::exact_sample_rate) refuses it.
-///
-/// # Examples
-///
-/// The device that the user chose, in stereo:
-///
-/// ```
-/// use tutti_session::{DeviceId, InputConfig};
-///
-/// # let id = DeviceId::new("alsa:hw:CARD=Audio,DEV=0");
-/// let config = InputConfig::device(id).channels([0, 1]);
-/// ```
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(default))]
-#[non_exhaustive]
-pub struct InputConfig {
-    /// The device to record from, or `None` for the default one.
-    pub device: Option<DeviceId>,
-    /// Whether another device records while the chosen one is missing or does not open.
-    pub has_fallback: bool,
-    /// How many frames the device brings at once, at the sample rate of the session, or `None` for
-    /// the session's largest block.
-    pub buffer_size: Option<Samples>,
-    /// The channels of the device to record, counted from 0, or `None` for the first one.
-    pub channels: Option<Vec<u16>>,
-    /// What to add to the delay that the device states.
-    pub latency_offset: Seconds,
-    /// Whether a device is refused that does not have the sample rate of the session.
-    pub is_sample_rate_exact: bool,
-}
-
-impl InputConfig {
-    /// Creates the configuration for the device with this id.
-    ///
-    /// While it is missing or does not open, the default one records, or else any other. The
-    /// session changes to the chosen one when it is plugged in.
-    ///
-    /// The ids of the sound cards are those of `tutti_cpal::Device::inputs`.
-    #[must_use]
-    pub fn device(id: DeviceId) -> Self {
-        Self {
-            device: Some(id),
-            ..Self::default()
-        }
-    }
-
-    /// Records from no other device while the chosen one is missing or does not open.
-    ///
-    /// Without a chosen device this changes nothing.
-    #[must_use]
-    pub const fn without_fallback(mut self) -> Self {
-        self.has_fallback = false;
-        self
-    }
-
-    /// Sets how many frames the device brings at once, at the sample rate of the session. Fewer
-    /// mean less delay, and more risk of dropouts.
-    ///
-    /// A device that refuses the size is opened with its own.
-    #[must_use]
-    pub const fn buffer_size(mut self, frames: Samples) -> Self {
-        self.buffer_size = Some(frames);
-        self
-    }
-
-    /// Sets which channels of the device are recorded, counted from 0.
-    ///
-    /// The node has as many: one is mono, two are stereo, and more are numbered channels. No
-    /// channels count as the first one. A device that lacks one of them does not fit, so stereo
-    /// does not open a microphone with one channel.
-    #[must_use]
-    pub fn channels(mut self, channels: impl IntoIterator<Item = u16>) -> Self {
-        self.channels = Some(channels.into_iter().collect());
-        self
-    }
-
-    /// Adds `offset` to the delay that the device states, which places a
-    /// [recording](crate::Session::record). Use it when recordings come out late by the same time
-    /// again and again.
-    ///
-    /// An offset that is not finite counts as none. If the delay is less than zero with it, or more
-    /// than a second, recordings are not moved at all.
-    #[must_use]
-    pub const fn latency_offset(mut self, offset: Seconds) -> Self {
-        self.latency_offset = offset;
-        self
-    }
-
-    /// Refuses a device that does not have the sample rate of the session, instead of converting
-    /// what it records.
-    #[must_use]
-    pub const fn exact_sample_rate(mut self) -> Self {
-        self.is_sample_rate_exact = true;
-        self
-    }
-
-    /// Removes an offset that is infinite or not a number. NaN differs from itself, and so would
-    /// open the device again with each patch.
-    const fn without_invalid_offset(mut self) -> Self {
-        if !self.latency_offset.get().is_finite() {
-            self.latency_offset = Seconds::new(0.0);
-        }
-        self
-    }
-
-    fn to_connection_config(&self) -> ConnectionConfig {
-        let mut config = ConnectionConfig::new().latency_offset(self.latency_offset);
-        if let Some(frames) = self.buffer_size {
-            config = config.buffer_size(frames);
-        }
-        if let Some(channels) = &self.channels {
-            config = config.channels(channels.iter().copied());
-        }
-        if self.is_sample_rate_exact {
-            config = config.exact_sample_rate();
-        }
-        if let Some(device) = &self.device {
-            config = config.device(device.clone());
-        }
-        if !self.has_fallback {
-            config = config.without_fallback();
-        }
-        config
-    }
-}
-
-impl Default for InputConfig {
-    fn default() -> Self {
-        Self {
-            device: None,
-            has_fallback: true,
-            buffer_size: None,
-            channels: None,
-            latency_offset: Seconds::new(0.0),
-            is_sample_rate_exact: false,
-        }
-    }
-}
+use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, RunningNode};
+use crate::transport::SessionTransport;
 
 /// Creates a node that plays what a microphone or a line input records.
 ///
@@ -184,8 +37,31 @@ impl Default for InputConfig {
 ///
 /// The session opens the device while the node is in the patch, and closes it when the node is
 /// taken out. If the device is unplugged, the node is silent until there is another one.
-/// [`InputControls::state`] says which one records. Another `config` closes the device and opens it
-/// again.
+/// [`InputControls::state`] says which one records.
+///
+/// A patch with another `config` hands it to the connection, which opens a device again if it has
+/// to, and the node stays. One with other [`channels`](ConnectionConfig::channels) or another
+/// [`buffer_size`](ConnectionConfig::buffer_size) makes a new node. A patch with an equal `config`
+/// does nothing to the device: [`InputControls::reopen`] tries again.
+///
+/// # The config
+///
+/// The default is the first channel of the default input of the system. If another one becomes the
+/// default, the node records from that. Without [`device`](ConnectionConfig::device)'s choice
+/// being there, another one records, unless the config is
+/// [`without_fallback`](ConnectionConfig::without_fallback). The ids of the sound cards are those
+/// of `tutti_cpal::Device::inputs`.
+///
+/// The node has as many channels as [`channels`](ConnectionConfig::channels) chooses: one is mono,
+/// two are stereo, and more are numbered channels. A device that lacks one of them does not fit,
+/// so stereo does not open a microphone with one channel. A device that does not have the
+/// session's sample rate is converted, unless
+/// [`exact_sample_rate`](ConnectionConfig::exact_sample_rate) refuses it.
+///
+/// A [latency offset](ConnectionConfig::latency_offset) is added to the delay that the device
+/// states, which places a [recording](crate::Session::record). Use it when recordings come out
+/// late by the same time again and again. If the delay is less than zero with it, or more than a
+/// second, recordings are not moved at all.
 ///
 /// The sound comes later than it was made: by the delay of the device, and by what the node keeps
 /// so that it does not run out, which is 2 of the device's buffers and 2 of the session's largest
@@ -199,34 +75,66 @@ impl Default for InputConfig {
 ///
 /// ```no_run
 /// # #[cfg(feature = "cpal")] {
-/// use tutti_session::{InputConfig, InputControls, Key, Session, Speakers, input, wire};
+/// use tutti_session::{ConnectionConfig, InputControls, Key, Session, Speakers, input, wire};
 ///
 /// const MICROPHONE: Key<InputControls> = Key::new(1);
 ///
 /// let session = Session::start()?;
 /// session.patch((
-///     input(MICROPHONE, InputConfig::default()),
+///     input(MICROPHONE, ConnectionConfig::new()),
 ///     wire(MICROPHONE, Speakers),
 /// ))?;
 /// let recording = session.record(MICROPHONE, ..)?;
 /// # }
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-pub fn input<Id: NodeId>(key: Key<InputControls, Id>, config: InputConfig) -> Patch<Id> {
-    node(key, config.without_invalid_offset(), |config| {
-        let controls = InputControls(Arc::new(Mutex::new(InputParts {
-            config: config.clone(),
-            state: InputState::Opening,
-            writer: None,
-            readings: None,
-            clock: None,
+pub fn input<Id: NodeId>(key: Key<InputControls, Id>, config: ConnectionConfig) -> Patch<Id> {
+    Patch::with_node(key.id().clone(), InputSettings(config), plan_node)
+}
+
+#[derive(PartialEq)]
+struct InputSettings(ConnectionConfig);
+
+/// Keeps the running node if its inlet suits the new config, which only its connection has to know
+/// then.
+fn plan_node(
+    InputSettings(config): &InputSettings,
+    running: Option<RunningNode<'_>>,
+    context: &NodeContext,
+) -> Result<PlannedNode, PlanError> {
+    let running = running.and_then(RunningNode::downcast::<InputSettings, InputControls>);
+    if let Some((InputSettings(old), controls)) = running
+        && (chosen_channels(old), old.buffer_size) == (chosen_channels(config), config.buffer_size)
+        // A connection that ended takes no other config.
+        && !matches!(controls.state(), Some(ConnectionState::Ended(_)))
+    {
+        let (controls, config) = (controls.clone(), config.clone());
+        return Ok(PlannedNode::Kept(Box::new(move || {
+            controls.0.lock().config = config;
+            true
         })));
-        let node = InputNode {
-            controls: controls.clone(),
-            inlet: None,
-        };
-        (node, controls)
-    })
+    }
+    let controls = InputControls(Arc::new(Mutex::new(InputParts {
+        config: config.clone(),
+        state: None,
+        transport: Arc::clone(&context.transport),
+        devices: Vec::new(),
+        must_reopen: false,
+        dropped_frames: 0,
+        writer: None,
+        readings: None,
+        clock: None,
+    })));
+    let node = InputNode {
+        controls: controls.clone(),
+        inlet: None,
+    };
+    Ok(PlannedNode::New(BuiltNode::new(node, controls)))
+}
+
+/// Returns the channels that `config` chooses, if it chooses any.
+fn chosen_channels(config: &ConnectionConfig) -> Option<&[u16]> {
+    config.channels.as_deref().filter(|list| !list.is_empty())
 }
 
 /// The controls of an [`input`]. It has no parameters, and says how the device is.
@@ -234,8 +142,17 @@ pub fn input<Id: NodeId>(key: Key<InputControls, Id>, config: InputConfig) -> Pa
 pub struct InputControls(Arc<Mutex<InputParts>>);
 
 struct InputParts {
-    config: InputConfig,
-    state: InputState,
+    config: ConnectionConfig,
+    /// `None` while there is no connection.
+    state: Option<ConnectionState>,
+    /// Says whether the session is closed.
+    transport: Arc<SessionTransport>,
+    /// What the last search of the connection found.
+    devices: Vec<ListedDevice>,
+    /// Whether the app asked to open the device again.
+    must_reopen: bool,
+    /// The frames that the devices brought and the node had no room for.
+    dropped_frames: u64,
     /// Where the device puts its sound, until the driver takes it.
     writer: Option<InletWriter<f32>>,
     readings: Option<FollowReadings>,
@@ -244,20 +161,57 @@ struct InputParts {
 }
 
 impl InputControls {
-    /// Returns which device the node records from now.
+    /// Returns where the connection of the node is: which device records, or why none does.
+    ///
+    /// It is `None` if there is no connection: the session is
+    /// [offline](crate::SessionBuilder::offline) or closed, or the node was taken out of the patch.
     #[must_use]
-    pub fn state(&self) -> InputState {
-        self.0.lock().state.clone()
+    pub fn state(&self) -> Option<ConnectionState> {
+        let parts = self.0.lock();
+        let (state, transport) = (parts.state.clone(), Arc::clone(&parts.transport));
+        drop(parts);
+        // A closed session has no driver that would open a device, or say that it closed one.
+        state.filter(|state| matches!(state, ConnectionState::Ended(_)) || !transport.is_closed())
     }
 
-    /// Returns how many frames of the node were silent because the device had not brought them.
+    /// Returns which device the node is to record from, and how, as the last patch said.
+    #[must_use]
+    pub fn config(&self) -> ConnectionConfig {
+        self.0.lock().config.clone()
+    }
+
+    /// Returns the devices that there were at the last search, to choose one of by its
+    /// [id](ListedDevice::id). All of them, also those that the config leaves out.
     ///
-    /// It counts from the first sound of the node on, and only grows.
+    /// It is empty while there is no connection, and until the first search is done.
+    /// [`ConnectionEvent::DevicesChanged`](tutti_audio_device::ConnectionEvent::DevicesChanged)
+    /// tells when it changes after that.
+    #[must_use]
+    pub fn devices(&self) -> Vec<ListedDevice> {
+        self.0.lock().devices.clone()
+    }
+
+    /// Closes the device and opens the best one again, also one that did not open before. Call it
+    /// when the user asks to try again.
+    ///
+    /// The call does not wait. It does nothing while there is no connection, or once it has ended.
+    pub fn reopen(&self) {
+        let mut parts = self.0.lock();
+        parts.must_reopen = parts.state.is_some();
+    }
+
+    /// Returns how many frames were lost: those of the node that were silent because the device
+    /// had not brought them, counted from the first sound of the node on, and those that the
+    /// device brought and the node had no room for, such as while the session has no sound card.
+    ///
+    /// It only grows.
     #[must_use]
     pub fn losses(&self) -> Losses {
-        let readings = self.0.lock().readings.clone();
-        let lost = readings.map_or(Samples::ZERO, |readings| readings.losses());
-        Losses::lost(lost.get() as u64)
+        let parts = self.0.lock();
+        let (readings, dropped_frames) = (parts.readings.clone(), parts.dropped_frames);
+        drop(parts);
+        let silent = readings.map_or(Samples::ZERO, |readings| readings.losses());
+        Losses::lost((silent.get() as u64).saturating_add(dropped_frames))
     }
 
     pub(crate) fn clock(&self) -> Option<InputClock> {
@@ -288,39 +242,6 @@ pub(crate) fn find_input_controls(controls: &dyn AnyControls) -> Option<InputCon
     controls.downcast_ref().cloned()
 }
 
-/// Which device an [`input`] records from, from [`InputControls::state`].
-#[derive(Clone, Debug, PartialEq)]
-#[non_exhaustive]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "there is one for each input, and a box would be in the way of matching"
-)]
-pub enum InputState {
-    /// The first device is being opened, or the session is offline and opens none.
-    Opening,
-    /// A device records.
-    #[non_exhaustive]
-    Running {
-        /// The device.
-        device: OpenDevice,
-        /// Whether it records in place of the one that [`InputConfig::device`] chose.
-        is_fallback: bool,
-    },
-    /// The node is silent. The session goes on looking for a device.
-    #[non_exhaustive]
-    Lost {
-        /// Why.
-        error: ConnectionError,
-    },
-    /// The node stays silent. Another [`InputConfig`] in a patch, or another node, opens a device
-    /// again.
-    #[non_exhaustive]
-    Ended {
-        /// Why.
-        error: ConnectionError,
-    },
-}
-
 /// Makes its inlet when it is prepared, as it does not know the sample rate before.
 struct InputNode {
     controls: InputControls,
@@ -337,9 +258,11 @@ impl Node<f32> for InputNode {
             let max_block = cx.config().max_block().samples();
             let made = parts
                 .config
-                .to_connection_config()
                 .input_inlet(max_block, cx.config().sample_rate());
             parts.writer = Some(made.writer);
+            if cx.config().mode() != RenderMode::Offline {
+                parts.state = Some(ConnectionState::Opening);
+            }
             parts.readings = Some(made.readings);
             made.inlet
         });
@@ -424,7 +347,25 @@ pub(crate) struct InputConnections<Id> {
 struct OpenInput {
     controls: InputControls,
     connection: InputConnection<f32>,
+    /// What the connection was last told.
+    config: ConnectionConfig,
+    /// What the devices before the open one had no room for. A device counts from zero.
+    earlier_dropped_frames: u64,
+    /// The same of the open one, as it was last read.
+    open_dropped_frames: u64,
     has_ended: bool,
+}
+
+impl Drop for OpenInput {
+    /// The node is gone, or the session is closed. Why the connection ended stays to be read.
+    fn drop(&mut self) {
+        let mut parts = self.controls.0.lock();
+        parts.devices.clear();
+        parts.must_reopen = false;
+        if !matches!(parts.state, Some(ConnectionState::Ended(_))) {
+            parts.state = None;
+        }
+    }
 }
 
 impl<Id: NodeId> InputConnections<Id> {
@@ -434,6 +375,11 @@ impl<Id: NodeId> InputConnections<Id> {
             max_block,
             connections: BTreeMap::new(),
         }
+    }
+
+    /// Closes all devices.
+    pub(crate) fn close(&mut self) {
+        self.connections.clear();
     }
 
     /// Opens and closes devices, so that there is one for each of `inputs`. Returns when to call it
@@ -455,13 +401,15 @@ impl<Id: NodeId> InputConnections<Id> {
                 continue;
             };
             let config = parts.config.clone();
-            let connection_config = config.to_connection_config();
-            let connection = (self.devices.0)(writer, self.max_block, connection_config);
+            let connection = (self.devices.0)(writer, self.max_block, config.clone());
             parts.clock = Some(connection.clock());
             drop(parts);
             let open = OpenInput {
                 controls,
                 connection,
+                config,
+                earlier_dropped_frames: 0,
+                open_dropped_frames: 0,
                 has_ended: false,
             };
             self.connections.insert(id, open);
@@ -483,40 +431,48 @@ impl OpenInput {
         if self.has_ended {
             return None;
         }
+        let mut parts = self.controls.0.lock();
+        let config = (parts.config != self.config).then(|| parts.config.clone());
+        let must_reopen = std::mem::take(&mut parts.must_reopen);
+        // Opening a device can take seconds, in which the app reads the controls.
+        drop(parts);
+        if let Some(config) = config {
+            self.config.clone_from(&config);
+            self.connection.set_config(config, now);
+        }
+        if must_reopen {
+            self.connection.reopen(now);
+        }
         let next_poll = self.connection.poll(now);
         self.has_ended = next_poll.is_none();
-        while let Some(event) = self.connection.next_event() {
-            let input = id.clone();
-            let state = match event {
-                ConnectionEvent::Running | ConnectionEvent::WaitingForUser(_) => {
-                    let Some(device) = self.connection.device().cloned() else {
-                        continue;
-                    };
-                    InputState::Running {
-                        is_fallback: device.is_fallback,
-                        device,
-                    }
-                }
-                ConnectionEvent::Lost { error, .. } => InputState::Lost { error },
-                ConnectionEvent::Ended { error, .. } => InputState::Ended { error },
-                ConnectionEvent::NotOpened { name, id, error } => {
-                    event_sender.send(&Event::InputNotOpened {
-                        input,
-                        name,
-                        id,
-                        error,
-                    });
-                    continue;
-                }
-                ConnectionEvent::Notice(error) => {
-                    event_sender.send(&Event::InputNotice { input, error });
-                    continue;
-                }
-                _ => continue,
-            };
-            self.controls.0.lock().state = state.clone();
-            event_sender.send(&Event::InputChanged { input, state });
+        // Who reads an event reads a list and a state that are no older.
+        let mut parts = self.controls.0.lock();
+        if parts.devices != self.connection.devices() {
+            parts.devices = self.connection.devices().to_vec();
         }
+        drop(parts);
+        while let Some(event) = self.connection.next_event() {
+            if matches!(event, ConnectionEvent::Opened(_)) {
+                self.earlier_dropped_frames = self
+                    .earlier_dropped_frames
+                    .saturating_add(self.open_dropped_frames);
+                self.open_dropped_frames = 0;
+            }
+            self.controls.0.lock().state = Some(self.connection.state());
+            let id = id.clone();
+            event_sender.send(&Event::Input { id, event });
+        }
+        // Some states come without an event, and the counts have none.
+        let status = self.connection.clock().status();
+        if let Some(status) = status {
+            self.open_dropped_frames = status.dropped_frames;
+        }
+        let mut parts = self.controls.0.lock();
+        parts.state = Some(self.connection.state());
+        parts.dropped_frames = self
+            .earlier_dropped_frames
+            .saturating_add(self.open_dropped_frames);
+        drop(parts);
         next_poll
     }
 }

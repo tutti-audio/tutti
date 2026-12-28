@@ -18,6 +18,9 @@ use tutti_session::tutti_midi_connection::tutti_midi_os::{
 use tutti_session::tutti_ump::Ump;
 
 /// The MIDI system of a computer with one keyboard. The test plugs it in and plays it.
+///
+/// It is not the `TestSystem` of `tutti-midi-os`, which stamps what arrives with the time of the
+/// call: tests here play what was stamped earlier.
 #[derive(Clone, Default)]
 pub(crate) struct Keyboard(pub(crate) Arc<Mutex<KeyboardState>>);
 

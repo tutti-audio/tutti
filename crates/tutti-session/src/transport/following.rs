@@ -15,6 +15,7 @@ use tutti_timeline::{At, Command, CommandError, CommandId, LoopRegion, Machine};
 
 use super::{SessionTransport, TransportControls, TransportState};
 use crate::applied::{ChangeResult, PendingChange};
+use crate::midi_connection::clone_unless_data;
 use crate::midi_follow::DeviceFollower;
 
 /// What a follower is told of a command of the app.
@@ -113,15 +114,20 @@ impl SessionTransport {
     /// The port's function calls it, under the lock of the connections. So no connection may be
     /// made, asked or dropped under the lock of the transport.
     pub(crate) fn follow_input(&self, id: u64, event: InputEvent) {
-        let mut state = self.state.lock();
-        let Some(follower) = state.follower_with(id) else {
-            return;
-        };
-        if !follower.receive(event) {
-            return;
+        let told = clone_unless_data(&event);
+        {
+            let mut state = self.state.lock();
+            let Some(follower) = state.follower_with(id) else {
+                return;
+            };
+            if follower.receive(event) {
+                state.update_from_clock();
+                state.step_follower();
+            }
         }
-        state.update_from_clock();
-        state.step_follower();
+        if let (Some(event), Some(notify)) = (told, self.midi.followed_notifier.get()) {
+            notify(event);
+        }
     }
 
     /// Brings the transport to the device that it follows, if any. Returns whether it follows one.
@@ -139,10 +145,6 @@ impl SessionTransport {
     pub(crate) fn follower_status(&self, id: u64) -> Option<Status> {
         let mut state = self.state.lock();
         state.follower_with(id).map(|follower| follower.status())
-    }
-
-    pub(crate) fn is_closed(&self) -> bool {
-        self.state.lock().is_closed
     }
 }
 

@@ -7,10 +7,11 @@ use std::task::{Context, Wake, Waker};
 use std::thread;
 
 use tutti_audio_device::OutputTiming;
-use tutti_graph::RenderMode;
 use tutti_midi_connection::tutti_midi_os::{Error, Port};
 use tutti_midi_connection::web_time::Instant;
-use tutti_midi_connection::{OutputConfig, OutputConnection, Ports};
+use tutti_midi_connection::{
+    ConnectionState as MidiState, OutputConfig, OutputConnection, OutputEvent, Ports,
+};
 use tutti_nodes_tap::{EventTap, EventTapReader, Pull};
 use tutti_param::{Controls, ParamList};
 use tutti_rt_lock::Mutex;
@@ -23,7 +24,7 @@ use tutti_ump::midi2::ChannelVoice as Midi2;
 use tutti_ump::{Message, Ump};
 
 use crate::key::{Key, NodeId};
-use crate::midi_connection::NodeConnection;
+use crate::midi_connection::{MidiSettings, NodeConnection, Opening, TellEvent};
 use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, RunningNode};
 
 /// The pedals that keep a note sounding after its Note Off: the damper, the sostenuto and Hold 2.
@@ -72,9 +73,9 @@ const CAPACITY: usize = 1024;
 ///
 /// # fn start(session: &Session, ports: &MidiPorts) -> Result<(), Box<dyn std::error::Error>> {
 /// let mut list = ports.list().into_iter();
-/// // An app lets the user choose, and saves the identity.
+/// // An app lets the user choose, and saves the port.
 /// let port = list.find(|port| port.direction.is_output() && port.name.contains("Synth"));
-/// let config = MidiOutputConfig::port(port.ok_or("plug it in")?.identity);
+/// let config = MidiOutputConfig::port(&port.ok_or("plug it in")?);
 /// session.patch((
 ///     midi_input(KEYBOARD, ports, MidiInputConfig::default()),
 ///     midi_output(SYNTH, ports, config),
@@ -112,116 +113,106 @@ pub fn midi_output<Id: NodeId>(
     ports: &Ports,
     config: OutputConfig,
 ) -> Patch<Id> {
-    let settings = MidiOutputSettings {
-        config,
-        ports: ports.clone(),
-        sending: Mutex::new(None),
-    };
-    Patch::with_node(key.id().clone(), settings, plan_node)
+    MidiSettings::<Id, OutputConnection>::patch(key, ports, config, plan_node)
 }
 
-/// It lives as long as the node, and ends the sending.
-struct MidiOutputSettings {
-    config: OutputConfig,
-    ports: Ports,
-    /// Empty until the node is made.
-    sending: Mutex<Option<Sending>>,
-}
-
-/// What a node needs to send, besides its place in the graph.
-struct Sending {
-    sender: Arc<Mutex<MessageSender>>,
-    connection: NodeConnection<OutputConnection>,
-    /// Its drop ends the thread.
-    _notifiers: Notifiers,
-}
-
-impl PartialEq for MidiOutputSettings {
-    fn eq(&self, other: &Self) -> bool {
-        (&self.config, &self.ports) == (&other.config, &other.ports)
-    }
-}
-
-impl Drop for MidiOutputSettings {
-    fn drop(&mut self) {
-        let Some(sending) = self.sending.lock().take() else {
-            return;
-        };
-        let mut sender = sending.sender.lock();
-        sender.send_waiting();
-        let connections = [sending.connection.remove(), sender.disconnect()];
-        drop(sender);
-        // The drop of the last one ends the notes that are down, and waits for a function that
-        // runs, so it comes after the lock.
-        drop(connections);
-    }
-}
-
-fn plan_node(
-    settings: &MidiOutputSettings,
-    _: Option<RunningNode<'_>>,
+fn plan_node<Id: NodeId>(
+    settings: &MidiSettings<Id, OutputConnection>,
+    running: Option<RunningNode<'_>>,
     context: &NodeContext,
 ) -> Result<PlannedNode, PlanError> {
-    let (tap, reader) = EventTap::<f32>::new(CAPACITY);
-    let connection = NodeConnection::new();
-    if context.config.mode() == RenderMode::Offline {
-        let controls = MidiOutputControls {
-            connection,
-            sender: None,
-        };
-        return Ok(PlannedNode::New(BuiltNode::new(tap, controls)));
-    }
-    let sender = Arc::new(Mutex::new(MessageSender {
-        reader,
-        connection: None,
-        timing: context.transport.output_timing(),
-        lost: Losses::default(),
-        known_reader_losses: Losses::default(),
-        thread_error: None,
-    }));
-    let controls = MidiOutputControls {
-        connection: connection.clone(),
-        sender: Some(Arc::clone(&sender)),
-    };
-    let (notifiers, tick) = Notifiers::new();
-    let (notifier, listener) = notifiers.notifier();
-    *settings.sending.lock() = Some(Sending {
-        sender: Arc::clone(&sender),
-        connection: connection.clone(),
-        _notifiers: notifiers,
-    });
-    let (ports, config) = (settings.ports.clone(), settings.config.clone());
-    let transport = Arc::clone(&context.transport);
-    let built = BuiltNode::new(tap.with_notifier(notifier), controls);
-    Ok(PlannedNode::New(built.when_accepted(move || {
-        // The connection ends by itself what was down when its device comes back.
-        let new_connection = ports.connect_output(config, |_| {});
-        let new_connection = Arc::new(new_connection);
-        {
-            let mut sender = sender.lock();
-            if connection.set(&new_connection) {
-                sender.connection = Some(Arc::clone(&new_connection));
-            }
+    let make = |connection: NodeConnection<OutputConnection>, is_offline: bool| {
+        let (tap, reader) = EventTap::<f32>::new(CAPACITY);
+        if is_offline {
+            let controls = MidiOutputControls {
+                connection,
+                sender: None,
+            };
+            return (BuiltNode::new(tap, controls), None);
         }
-        transport.midi_outputs().add(&sender);
-        start_thread(tick, listener, &sender);
-    })))
+        let sender = Arc::new(Mutex::new(MessageSender {
+            reader,
+            connection: None,
+            timing: context.transport.output_timing(),
+            lost: Losses::default(),
+            known_reader_losses: Losses::default(),
+        }));
+        let controls = MidiOutputControls {
+            connection: connection.clone(),
+            sender: Some(Arc::clone(&sender)),
+        };
+        let (notifiers, tick) = Notifiers::new();
+        let (notifier, listener) = notifiers.notifier();
+        let (ports, config) = (settings.ports.clone(), settings.config.clone());
+        let transport = Arc::clone(&context.transport);
+        let last_sender = Arc::clone(&sender);
+        let opening = Opening {
+            // The connection ends by itself what was down when its device comes back.
+            open: Box::new(move |tell: TellEvent<OutputEvent>| {
+                let new_connection = Arc::new(ports.connect_output(config, tell));
+                {
+                    let mut sender = sender.lock();
+                    if connection.set(&new_connection) {
+                        sender.connection = Some(Arc::clone(&new_connection));
+                    }
+                }
+                transport.midi_outputs().add(&sender);
+                let failure = start_thread(tick, listener, &sender);
+                if failure.is_some() {
+                    // The node's part of the connection, which is dropped outside the lock.
+                    let part = sender.lock().disconnect();
+                    drop(part);
+                }
+                (new_connection, failure)
+            }),
+            // Sends what has arrived.
+            last: Some(Box::new(move || {
+                // Dropping them ends the thread.
+                let _notifiers = notifiers;
+                let mut sender = last_sender.lock();
+                sender.send_waiting();
+                sender.disconnect()
+            })),
+        };
+        let built = BuiltNode::new(tap.with_notifier(notifier), controls);
+        (built, Some(opening))
+    };
+    Ok(settings.plan_node::<MidiOutputControls>(running, context, make))
 }
 
-/// Starts the thread that sends what the node takes.
-fn start_thread(tick: Option<Tick>, listener: Listener, sender: &Arc<Mutex<MessageSender>>) {
+/// Starts the thread that sends, and returns why it could not.
+fn start_thread(
+    tick: Option<Tick>,
+    listener: Listener,
+    sender: &Arc<Mutex<MessageSender>>,
+) -> Option<Error> {
     let sending_task = Arc::new(SendingTask {
         listener: Mutex::new(listener),
         sender: Arc::downgrade(sender),
     });
-    let Some(tick) = tick else {
-        return;
-    };
-    let thread = thread::Builder::new().name("tutti-midi-output".to_owned());
-    match thread.spawn(move || tick.run()) {
-        Ok(_) => sending_task.wake(),
-        Err(error) => sender.lock().thread_error = Some(Error::Thread(Arc::new(error))),
+    let tick = tick?;
+    match spawn_sending_thread(move || tick.run()) {
+        Ok(()) => {
+            sending_task.wake();
+            None
+        }
+        Err(error) => Some(Error::Thread(Arc::new(error))),
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Makes [`spawn_sending_thread`] fail on this thread, as a system with no room for one does.
+    static HAS_NO_THREADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn spawn_sending_thread(run: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+    #[cfg(test)]
+    if HAS_NO_THREADS.get() {
+        return Err(std::io::Error::other("no thread"));
+    }
+    let thread = thread::Builder::new().name("tutti-midi-output".to_owned());
+    thread.spawn(run).map(drop)
 }
 
 /// Sends what the node has taken whenever the thread wakes it.
@@ -255,6 +246,23 @@ pub struct MidiOutputControls {
 }
 
 impl MidiOutputControls {
+    /// Returns where the connection of the node is: `None` if there is none, as in an
+    /// [offline](crate::SessionBuilder::offline) session, once the session is closed, or once the
+    /// node is out of the patch. Why one ended stays to be read.
+    ///
+    /// It also ends if the thread that sends cannot be started. After the MIDI system has failed,
+    /// open new [`MidiPorts`](crate::MidiPorts) and patch the node with them.
+    #[must_use]
+    pub fn state(&self) -> Option<MidiState> {
+        self.connection.state()
+    }
+
+    /// Returns which device the node sends to, as the last patch said.
+    #[must_use]
+    pub fn config(&self) -> OutputConfig {
+        self.connection.config()
+    }
+
     /// Returns the port that the node sends to, or `None` while it is not there.
     #[must_use]
     pub fn open_port(&self) -> Option<Port> {
@@ -266,21 +274,7 @@ impl MidiOutputControls {
     /// There is more than one only for equal devices. They are tried again.
     #[must_use]
     pub fn ports_not_opened(&self) -> Vec<(Port, Error)> {
-        let ports = self
-            .connection
-            .get()
-            .map(|connection| connection.ports_not_opened());
-        ports.unwrap_or_default()
-    }
-
-    /// Returns why nothing can be sent any more, or `None` while the MIDI system works.
-    ///
-    /// After a failure, open new [`MidiPorts`](crate::MidiPorts) and patch the node with them.
-    #[must_use]
-    pub fn error(&self) -> Option<Error> {
-        let connection = self.connection.get();
-        let error = connection.and_then(|connection| connection.error());
-        error.or_else(|| self.sender.as_ref()?.lock().thread_error.clone())
+        self.connection.ports_not_opened()
     }
 
     /// Returns how many messages were not sent, because too many came or the device was not there.
@@ -298,6 +292,12 @@ impl MidiOutputControls {
     }
 }
 
+impl AsRef<NodeConnection<OutputConnection>> for MidiOutputControls {
+    fn as_ref(&self) -> &NodeConnection<OutputConnection> {
+        &self.connection
+    }
+}
+
 impl Controls for MidiOutputControls {
     fn list(&self, _: &mut ParamList) {}
 }
@@ -306,7 +306,7 @@ impl fmt::Debug for MidiOutputControls {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("MidiOutputControls")
             .field("open_port", &self.open_port())
-            .field("error", &self.error())
+            .field("state", &self.state())
             .finish_non_exhaustive()
     }
 }
@@ -343,7 +343,6 @@ struct MessageSender {
     lost: Losses,
     /// The losses of `reader` after which all notes were let go.
     known_reader_losses: Losses,
-    thread_error: Option<Error>,
 }
 
 impl MessageSender {
@@ -397,7 +396,7 @@ impl MessageSender {
 /// Returns whether a receiver that does not get `packet` may go on sounding: it is a Note Off, a
 /// pedal lift, a Channel Mode message or the System Reset. A pedal press, a controller of any
 /// other kind, a bend, a pressure and a program change end nothing, so the notes go on.
-fn may_end_a_note(packet: Ump) -> bool {
+pub(crate) fn may_end_a_note(packet: Ump) -> bool {
     match packet.decode() {
         Ok(Message::System(_, message)) => message == System::RealTime(RealTime::Reset),
         Ok(Message::Midi1ChannelVoice(_, Midi1::ControlChange { controller, value })) => {
@@ -435,5 +434,46 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod thread_tests {
+    use tutti_audio_device::TestDevice;
+    use tutti_midi_connection::tutti_midi_os::testing::TestSystem;
+    use tutti_midi_connection::tutti_midi_os::{OsPortIdentity, PortDirection, SavedPort};
+
+    use super::*;
+    use crate::{Event, Session};
+
+    #[test]
+    fn a_thread_that_cannot_be_started_is_told() {
+        const SYNTH: Key<MidiOutputControls, u32> = Key::new(1);
+        let system = TestSystem::new();
+        let ports = Ports::open_with(system.builder()).unwrap();
+        let builder = Session::builder().output_devices(|| [TestDevice::new("speakers")]);
+        let (session, _driver) = builder.build::<u32>().unwrap();
+        let mut events = session.events();
+        let port = SavedPort::new(OsPortIdentity::Other("synth".to_owned()), "synth");
+        HAS_NO_THREADS.set(true);
+        let patch = midi_output(SYNTH, &ports, OutputConfig::port(port));
+        session.patch(patch).unwrap();
+        HAS_NO_THREADS.set(false);
+        // Its port comes, and the closed connection is told nothing of it.
+        let synth = system.plug_in("synth", PortDirection::Output);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert_eq!(system.open_count(&synth), 0);
+        let controls = session.controls(SYNTH).unwrap().now().clone();
+        assert!(matches!(controls.state(), Some(MidiState::Ended(_))));
+        let mut told = std::iter::from_fn(|| events.try_next());
+        assert!(told.any(|event| matches!(
+            event,
+            Event::MidiOutput {
+                id: 1,
+                event: OutputEvent::Ended(Error::Thread(_)),
+            }
+        )));
+        let after = told.filter(|event| matches!(event, Event::MidiOutput { .. }));
+        assert_eq!(after.count(), 0);
     }
 }

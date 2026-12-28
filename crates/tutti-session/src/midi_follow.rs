@@ -4,16 +4,18 @@ use std::fmt;
 use std::sync::Arc;
 
 use tutti_midi_connection::tutti_midi_os::tutti_midi_time::Clock;
-use tutti_midi_connection::tutti_midi_os::{Error, OsPortIdentity, Port};
+use tutti_midi_connection::tutti_midi_os::{Error, Port, SavedPort};
 use tutti_midi_connection::web_time::Instant;
-use tutti_midi_connection::{InputConfig, InputConnection, InputEvent, Ports};
+use tutti_midi_connection::{
+    ConnectionState as MidiState, InputConfig, InputConnection, InputEvent, Ports,
+};
 use tutti_sync_midi::tutti_sync::tutti_timeline::{Command, Transport};
 use tutti_sync_midi::tutti_sync::{
     AppTransport, FollowSettings, Follower, Following, Heard, Intent, Status,
 };
 use tutti_sync_midi::tutti_universal_sysex::mtc::Labels;
 use tutti_sync_midi::{MIDI_CLOCK_FOLLOW, PacketReader, TIME_CODE_FOLLOW};
-use tutti_timeline::tutti_units::{Frame, Samples};
+use tutti_timeline::tutti_units::{Frame, Losses, Samples};
 
 use crate::transport::{SessionTransport, TransportControls};
 
@@ -28,7 +30,7 @@ use crate::transport::{SessionTransport, TransportControls};
 /// # fn choose(ports: &MidiPorts) -> Result<(), Box<dyn std::error::Error>> {
 /// let mut list = ports.list().into_iter();
 /// let port = list.find(|port| port.direction.is_input() && port.name.contains("Drum"));
-/// let mut config = FollowConfig::midi_clock(port.ok_or("plug it in")?.identity);
+/// let mut config = FollowConfig::midi_clock(&port.ok_or("plug it in")?);
 /// // Roll on for as long as the clock is away.
 /// config.settings.freewheel = Freewheel::Unlimited;
 /// # Ok(())
@@ -39,7 +41,13 @@ use crate::transport::{SessionTransport, TransportControls};
 #[non_exhaustive]
 pub struct FollowConfig {
     /// The port that the device sends on.
-    pub port: OsPortIdentity,
+    pub port: SavedPort,
+    /// Whether a port of the saved name takes the place of the saved one while no port has its
+    /// [identity](SavedPort::identity), as
+    /// [`MidiInputConfig::accepts_same_name`](crate::MidiInputConfig::accepts_same_name) says. It
+    /// is `false` unless it is set.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub accepts_same_name: bool,
     /// What the device sends.
     pub source: FollowSource,
     /// The delay of the input, and what a silent device means.
@@ -52,9 +60,10 @@ impl FollowConfig {
     ///
     /// [`TransportControls::follow`] has an example.
     #[must_use]
-    pub const fn midi_clock(port: OsPortIdentity) -> Self {
+    pub fn midi_clock(port: impl Into<SavedPort>) -> Self {
         Self {
-            port,
+            port: port.into(),
+            accepts_same_name: false,
             source: FollowSource::MidiClock,
             settings: MIDI_CLOCK_FOLLOW,
         }
@@ -70,17 +79,18 @@ impl FollowConfig {
     /// ```no_run
     /// use tutti_session::FollowConfig;
     /// use tutti_session::tutti_sync_midi::tutti_universal_sysex::mtc::Labels;
-    /// # use tutti_session::tutti_midi_connection::tutti_midi_os::OsPortIdentity;
+    /// # use tutti_session::tutti_midi_connection::tutti_midi_os::SavedPort;
     ///
-    /// # fn choose(port: OsPortIdentity) {
+    /// # fn choose(port: SavedPort) {
     /// let start = Labels { hours: 1, minutes: 0, seconds: 0, frames: 0 };
     /// let config = FollowConfig::time_code(port, start);
     /// # }
     /// ```
     #[must_use]
-    pub const fn time_code(port: OsPortIdentity, start: Labels) -> Self {
+    pub fn time_code(port: impl Into<SavedPort>, start: Labels) -> Self {
         Self {
-            port,
+            port: port.into(),
+            accepts_same_name: false,
             source: FollowSource::TimeCode { start },
             settings: TIME_CODE_FOLLOW,
         }
@@ -156,9 +166,9 @@ impl TransportControls {
     ///
     /// # fn start(session: &Session, ports: &MidiPorts) -> Result<(), Box<dyn std::error::Error>> {
     /// let mut list = ports.list().into_iter();
-    /// // An app lets the user choose, and saves the identity.
+    /// // An app lets the user choose, and saves the port.
     /// let port = list.find(|port| port.direction.is_input() && port.name.contains("Drum"));
-    /// let config = FollowConfig::midi_clock(port.ok_or("plug it in")?.identity);
+    /// let config = FollowConfig::midi_clock(&port.ok_or("plug it in")?);
     /// let device = session.transport().follow(ports, config);
     /// println!("{:?}", device.status().following);
     /// // Later the app decides the tempo again.
@@ -188,16 +198,19 @@ impl TransportControls {
         let transport = Arc::clone(self.session_transport());
         let follower = DeviceFollower::new(config.source, config.settings);
         let id = transport.start_following(follower);
-        let connection = id.map(|id| {
-            let receiver = Arc::clone(&transport);
-            let config = InputConfig::port(config.port);
-            ports.connect_input(config, move |event| receiver.follow_input(id, event))
-        });
-        FollowedDevice {
+        // Made first, so that a panic of `connect_input` stops following.
+        let mut device = FollowedDevice {
             transport,
             id,
-            connection,
-        }
+            connection: None,
+        };
+        device.connection = id.map(|id| {
+            let receiver = Arc::clone(&device.transport);
+            let mut input = InputConfig::port(config.port);
+            input.accepts_same_name = config.accepts_same_name;
+            ports.connect_input(input, move |event| receiver.follow_input(id, event))
+        });
+        device
     }
 }
 
@@ -207,18 +220,20 @@ impl TransportControls {
 /// stays stopped, as it is. If so many commands wait that there is no room for more, they come back
 /// once there is.
 ///
-/// Once the session is closed, the handle has no port, no refused port and no error.
+/// [`Event::FollowedDevice`](crate::Event::FollowedDevice) tells what happens to its connection.
+///
+/// Once the session is closed, the handle has no port, no refused port and no state.
 ///
 /// # Examples
 ///
 /// What a settings window shows about the device:
 ///
 /// ```no_run
-/// use tutti_session::FollowedDevice;
 /// use tutti_session::tutti_sync::Following;
+/// use tutti_session::{FollowedDevice, MidiConnectionState};
 ///
 /// fn show(device: &FollowedDevice) {
-///     if let Some(error) = device.error() {
+///     if let Some(MidiConnectionState::Ended(error)) = device.state() {
 ///         println!("MIDI failed: {error}");
 ///     } else if let Some((port, error)) = device.ports_not_opened().first() {
 ///         println!("{} cannot be opened: {error}", port.name);
@@ -275,14 +290,25 @@ impl FollowedDevice {
         ports.unwrap_or_default()
     }
 
-    /// Returns why the whole MIDI system failed, or `None` while it works.
+    /// Returns where the connection to the device is: `None` if there is none, as in a session
+    /// that follows nothing, or once the session is closed. Why one ended stays to be read.
     ///
-    /// After a failure, open new [`MidiPorts`](crate::MidiPorts) and follow with them.
+    /// After the MIDI system has failed, open new [`MidiPorts`](crate::MidiPorts) and follow with
+    /// them.
     ///
     /// [`FollowedDevice`] has an example.
     #[must_use]
-    pub fn error(&self) -> Option<Error> {
-        self.connection()?.error()
+    pub fn state(&self) -> Option<MidiState> {
+        let state = self.connection.as_ref()?.state();
+        let is_over = self.transport.is_closed() && !matches!(state, MidiState::Ended(_));
+        (!is_over).then_some(state)
+    }
+
+    /// Returns how many messages of the device were lost. It only grows.
+    #[must_use]
+    pub fn losses(&self) -> Losses {
+        let losses = self.connection.as_ref().map(InputConnection::losses);
+        losses.unwrap_or_default()
     }
 
     /// Returns the connection, unless the session is closed and hears nothing from it.
@@ -307,7 +333,7 @@ impl fmt::Debug for FollowedDevice {
         f.debug_struct("FollowedDevice")
             .field("status", &self.status())
             .field("open_port", &self.open_port())
-            .field("error", &self.error())
+            .field("state", &self.state())
             .finish_non_exhaustive()
     }
 }

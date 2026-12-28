@@ -6,7 +6,7 @@ use std::time::Duration;
 use tutti_graph::{ChannelMap, Frame, Planes, Renderer, Samples};
 
 use crate::key::NodeId;
-use crate::session::SessionState;
+use crate::session::{NodeFailure, SessionState};
 
 /// How long an offline render does the work of the nodes before a block, at most, so that a work
 /// that is always due cannot stop it.
@@ -47,7 +47,7 @@ impl<Id: NodeId> Offline<Id> {
     ///
     /// Before each block, it reads what [streamed](crate::Session::stream) clips need for it. If a
     /// file cannot be read, the clip is silent from there on, and
-    /// [`Event::ClipFailed`](crate::Event::ClipFailed) says so.
+    /// [`Event::NodeFailed`](crate::Event::NodeFailed) says so.
     ///
     /// # Examples
     ///
@@ -88,17 +88,22 @@ impl<Id: NodeId> Offline<Id> {
     }
 
     /// Prepares the session for the next block of `length` frames, and returns them.
-    pub(crate) fn start_block(&mut self, length: Samples) -> Range<Frame> {
+    /// Returns them, and the first failure of a node's work since the last block.
+    pub(crate) fn start_block(
+        &mut self,
+        length: Samples,
+    ) -> (Range<Frame>, Option<NodeFailure<Id>>) {
         let frame = Frame::new(self.renderer.frames_rendered());
         let frames = frame..frame + length;
         self.session_state
             .complete_rendered(frames.start, frames.end);
         self.session_state.send_change();
-        self.session_state.serve_node_work(MAX_NODE_WORK_TIME);
-        frames
+        let (_, failure) = self.session_state.serve_node_work(MAX_NODE_WORK_TIME);
+        (frames, failure)
     }
 
-    pub(crate) fn finish_blocks(&mut self) {
+    /// Returns the first failure that the work after the last block gave.
+    pub(crate) fn finish_blocks(&mut self) -> Option<NodeFailure<Id>> {
         let frame = Frame::new(self.renderer.frames_rendered());
         self.session_state.complete_rendered(frame, frame);
         self.session_state.free_unused();
@@ -106,7 +111,7 @@ impl<Id: NodeId> Offline<Id> {
         self.session_state.worker.poll();
         // What the nodes reported in the last block, which only this thread takes, and the graph
         // may be dropped next.
-        self.session_state.serve_node_work(MAX_NODE_WORK_TIME);
+        self.session_state.serve_node_work(MAX_NODE_WORK_TIME).1
     }
 }
 

@@ -2,11 +2,15 @@ use std::any::Any;
 use std::error::Error;
 use std::fmt;
 use std::ops::RangeBounds;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
 use std::time::Duration;
 
+use tutti_audio_device::{ConnectionConfig, ConnectionState, ListedDevice};
 use tutti_buffers::SignalSpec;
-use tutti_graph::{CommitError, Frame, Generation, Graph, NodeKey, SampleRate, WorkQueue};
+use tutti_graph::{
+    CommitError, Frame, Generation, Graph, NodeKey, SampleRate, WorkFailure, WorkQueue,
+};
 use tutti_nodes_clip::tutti_graph_node::WorkError;
 use tutti_nodes_clip::{ClipControls, ClipSound};
 use tutti_nodes_stream::ClipSource;
@@ -19,11 +23,12 @@ use crate::builder::SessionBuilder;
 #[cfg(feature = "cpal")]
 use crate::builder::StartError;
 use crate::controls::{ControlsMap, NodeControls};
-use crate::events::Events;
+use crate::events::{Event, Events};
 use crate::input::{InputControls, find_input_controls};
 use crate::key::{Key, NodeId};
+use crate::node_key::is_patch_node;
 use crate::nodes::{Nodes, PatchError, PatchPlan};
-use crate::output::{Event, OutputConfig, OutputState, SessionOutput};
+use crate::output::SessionOutput;
 use crate::patch::{IntoPatch, NodeContext, Source};
 use crate::recording::{ActiveRecording, RecordError, Recording};
 use crate::sound::{LoadError, StreamError, load_job};
@@ -139,7 +144,8 @@ impl<Id: NodeId> Session<Id> {
         nodes.plan(&mut patch, &mut plan, &self.0.node_context)?;
         let mut graph_state = self.0.graph_state.lock();
         let node_changes = nodes.apply(&mut graph_state.graph, &mut plan)?;
-        let ended_change = if graph_state.is_closed {
+        let is_closed = graph_state.is_closed;
+        let ended_change = if is_closed {
             Some((change, Err(ApplyError::Closed)))
         } else {
             let replaced = graph_state.waiting_change.replace(change);
@@ -154,9 +160,17 @@ impl<Id: NodeId> Session<Id> {
         drop(graph_state);
         let skipped = nodes.skipped_values(&plan);
         drop(nodes);
-        // First, because the code of the app below may panic.
+        // First, because the code of the app below may panic. A closed session opens nothing.
+        let mut panic = None;
         for start in std::mem::take(&mut plan.when_accepted) {
-            start();
+            if is_closed {
+                break;
+            }
+            // `connect_*` panics if the patch is made in the function of a connection. The rest of
+            // the patch is done all the same.
+            if let Err(payload) = catch_unwind(AssertUnwindSafe(start)) {
+                panic.get_or_insert(payload);
+            }
         }
         // The end of a change, and a drop of what the app gave, can run code that calls the session.
         if let Some((change, result)) = ended_change {
@@ -165,6 +179,9 @@ impl<Id: NodeId> Session<Id> {
         drop(node_changes.removed);
         drop(old_controls);
         self.0.output.wake_driver();
+        if let Some(payload) = panic {
+            resume_unwind(payload);
+        }
         Ok(Patched { applied, skipped })
     }
 
@@ -396,7 +413,7 @@ impl<Id> Session<Id> {
     /// [ready](ClipControls::is_ready). [`Offline`](crate::Offline) reads first and misses
     /// nothing.
     ///
-    /// If a file cannot be read later, [`Event::ClipFailed`] says so.
+    /// If a file cannot be read later, [`Event::NodeFailed`] says so.
     ///
     /// # Errors
     ///
@@ -506,6 +523,7 @@ impl<Id> Session<Id> {
     /// Showing the user when the sound card changes:
     ///
     /// ```no_run
+    /// use tutti_session::tutti_audio_device::ConnectionEvent;
     /// use tutti_session::{Event, Session};
     ///
     /// fn show_device(session: &Session) {
@@ -514,9 +532,11 @@ impl<Id> Session<Id> {
     ///         // Ends when the session does.
     ///         while let Some(event) = events.wait() {
     ///             match event {
-    ///                 Event::OutputRunning { device, .. } => println!("playing on {}", device.name),
-    ///                 Event::OutputLost { error, .. } => println!("no sound: {error}"),
-    ///                 Event::OutputEnded { error, .. } => println!("no sound any more: {error}"),
+    ///                 Event::Output(ConnectionEvent::Opened(device)) => println!("on {}", device.name),
+    ///                 Event::Output(ConnectionEvent::Lost { error, .. }) => println!("no sound: {error}"),
+    ///                 Event::Output(ConnectionEvent::Ended { error, .. }) => {
+    ///                     println!("no sound any more: {error}");
+    ///                 }
     ///                 _ => {}
     ///             }
     ///         }
@@ -528,27 +548,52 @@ impl<Id> Session<Id> {
         self.0.output.event_sender.subscribe()
     }
 
-    /// Returns which device the session plays on now, or why it plays on none.
+    /// Returns where the connection of the output is: which device plays, or why none does.
+    ///
+    /// It is `None` if there is no connection: the session renders
+    /// [offline](crate::SessionBuilder::offline), or its [`Driver`](crate::Driver) was dropped. A
+    /// connection that [ended](ConnectionState::Ended) stays so, and the session is closed then:
+    /// start another one.
+    ///
+    /// While a web page [waits for a click](ConnectionState::WaitingForUser), a change that has
+    /// waited half a second ends as [`NotHeard`](crate::ChangeResult::NotHeard), so that an app may
+    /// wait for it before it shows what to click on. It is also so for a moment whenever a page
+    /// opens a device.
+    ///
+    /// The next device can begin with an older patch for one block, before the last one. That
+    /// happens if the older one was on its way to the audio thread when the last one was made.
     ///
     /// # Examples
     ///
     /// ```
-    /// use tutti_session::{OutputState, Session};
+    /// use tutti_session::Session;
     ///
     /// let (session, _offline) = Session::builder().offline::<u32>()?;
-    /// assert_eq!(session.output_state(), OutputState::Offline);
+    /// assert_eq!(session.output_state(), None);
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     #[must_use]
-    pub fn output_state(&self) -> OutputState {
+    pub fn output_state(&self) -> Option<ConnectionState> {
         self.0.output.state()
+    }
+
+    /// Returns the devices that there were at the last search, to choose one of for
+    /// [`set_output`](Self::set_output) by its [id](ListedDevice::id). All of them, also those
+    /// that the config leaves out.
+    ///
+    /// It is empty while there is no connection, and until the first search is done.
+    /// [`ConnectionEvent::DevicesChanged`](tutti_audio_device::ConnectionEvent::DevicesChanged)
+    /// tells when it changes after that.
+    #[must_use]
+    pub fn output_devices(&self) -> Vec<ListedDevice> {
+        self.0.output.devices()
     }
 
     /// Returns which device the session is to play on, and how, as it was last set.
     ///
     /// Another one can play now, if that one is missing: see [`output_state`](Self::output_state).
     #[must_use]
-    pub fn output_config(&self) -> OutputConfig {
+    pub fn output_config(&self) -> ConnectionConfig {
         self.0.output.config()
     }
 
@@ -556,13 +601,12 @@ impl<Id> Session<Id> {
     /// one.
     ///
     /// The call does not wait for the device. The sound fades out and goes on from where it was, on
-    /// the new device or on one that takes its place. [`Event::OutputRunning`] tells when it does,
-    /// and [`Event::OutputLost`] if no device opens.
+    /// the new device or on one that takes its place. [`Event::Output`] tells how that goes.
     ///
     /// There is no event if nothing changes for the listener:
     ///
     /// - The device that plays goes on, for example because only the
-    ///   [`latency_offset`](OutputConfig::latency_offset) is another one, or only what may play
+    ///   [`latency_offset`](ConnectionConfig::latency_offset) is another one, or only what may play
     ///   instead of a chosen device that is there.
     /// - No device played before, and none opens now for the same reason.
     ///
@@ -574,7 +618,7 @@ impl<Id> Session<Id> {
     ///
     /// ```
     /// use tutti_session::tutti_audio_device::DeviceId;
-    /// use tutti_session::{OutputConfig, Session};
+    /// use tutti_session::{ConnectionConfig, Session};
     ///
     /// fn choose_device(session: &Session, id: Option<DeviceId>) {
     ///     let mut config = session.output_config();
@@ -582,7 +626,7 @@ impl<Id> Session<Id> {
     ///     session.set_output(config);
     /// }
     /// ```
-    pub fn set_output(&self, config: OutputConfig) {
+    pub fn set_output(&self, config: ConnectionConfig) {
         self.0.output.set_config(config);
     }
 
@@ -667,7 +711,16 @@ impl<Id> Session<Id> {
     }
 }
 
-impl<Id> SessionState<Id> {
+/// The node, if it is one of the patch, and what failed.
+pub(crate) type NodeFailure<Id> = (Option<Id>, WorkError);
+
+/// Drops an error that may be the last of its kind: that runs code of the app, which must not end
+/// the thread that runs this.
+pub(crate) fn drop_error<T>(error: T) {
+    let _ = catch(|| drop(error));
+}
+
+impl<Id: NodeId> SessionState<Id> {
     pub(crate) fn new(
         graph: Graph<f32>,
         nodes: Nodes<Id>,
@@ -678,6 +731,7 @@ impl<Id> SessionState<Id> {
         let (first_change, _) = Applied::new();
         let config = *graph.config();
         let transport = Arc::new(SessionTransport::new(&config));
+        transport.set_event_sender(&output.event_sender);
         let node_context = NodeContext {
             config,
             transport: Arc::clone(&transport),
@@ -698,7 +752,9 @@ impl<Id> SessionState<Id> {
             work_queue,
         }
     }
+}
 
+impl<Id> SessionState<Id> {
     /// Returns the sample rate of the session.
     pub(crate) const fn sample_rate(&self) -> SampleRate {
         self.node_context.config.sample_rate()
@@ -731,35 +787,62 @@ impl<Id> SessionState<Id> {
     }
 
     /// Does the due work of the nodes on this thread, where no thread of the session does it: in a
-    /// web page, and offline. Returns how long nothing is due, which is zero if `budget` ran out.
-    pub(crate) fn serve_node_work(&self, budget: Duration) -> Duration
+    /// web page, and offline. Returns how long nothing is due, which is zero if `budget` ran out,
+    /// and the first failure that it told the app of.
+    pub(crate) fn serve_node_work(&self, budget: Duration) -> (Duration, Option<NodeFailure<Id>>)
     where
         Id: NodeId,
     {
-        self.work_queue
-            .run_for(budget, |key, error| self.report_failure(key, error))
+        let mut first_failure = None;
+        let idle = self.work_queue.run_for(budget, |failure| {
+            let told = self.report_failure(failure);
+            if first_failure.is_none() {
+                first_failure = told;
+            } else {
+                drop_error(told);
+            }
+        });
+        (idle, first_failure)
     }
 
-    /// Tells the app that a clip failed. Errors of other nodes' work have no event.
-    pub(crate) fn report_failure(&self, key: Option<NodeKey>, error: WorkError)
+    /// Tells the app that the work of a node failed, or that it reported an error. Returns what it
+    /// told, which is nothing for a node that is gone.
+    pub(crate) fn report_failure(&self, failure: WorkFailure) -> Option<NodeFailure<Id>>
     where
         Id: NodeId,
     {
-        let clip = key.and_then(|key| self.nodes.lock().find_clip(key));
-        if let Some(clip) = clip {
-            self.send_clip_failed(clip, error);
-        }
+        let key = failure.key();
+        let is_node_removed = || failure.is_node_removed();
+        self.tell_failure(key, failure.error().clone(), is_node_removed)
     }
 
-    pub(crate) fn send_clip_failed(&self, clip: Id, error: WorkError)
+    /// Tells the app of an error of the node with the number `key`, unless it is gone.
+    /// `is_node_removed` is asked under the lock that a patch removes nodes under.
+    fn tell_failure(
+        &self,
+        key: Option<NodeKey>,
+        error: WorkError,
+        is_node_removed: impl FnOnce() -> bool,
+    ) -> Option<NodeFailure<Id>>
     where
         Id: NodeId,
     {
-        let event = Event::ClipFailed { clip, error };
-        // It wakes who waits for the events, and the last of the error can be dropped here: both
-        // are code of the app, which must not end the thread that runs this.
-        let _ = catch(|| self.output.event_sender.send(&event));
-        let _ = catch(|| drop(event));
+        let id = match key {
+            Some(key) if is_patch_node(key) => {
+                let nodes = self.nodes.lock();
+                // Nothing is told of a node that is gone: by now its number may be that of the
+                // node that took its place.
+                if is_node_removed() {
+                    return None;
+                }
+                Some(nodes.find_id(key)?)
+            }
+            _ => None,
+        };
+        let failure = (id.clone(), error.clone());
+        let event = Event::NodeFailed { id, error };
+        self.output.event_sender.send(&event);
+        Some(failure)
     }
 
     pub(crate) fn shared_transport(&self) -> Arc<SessionTransport> {
@@ -911,3 +994,26 @@ const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<Session<u32>>();
 };
+
+#[cfg(test)]
+mod failure_tests {
+    use super::*;
+
+    /// The speakers and the taps of recordings are nodes of the session, which the app has no id
+    /// for.
+    #[test]
+    fn a_failure_of_no_node_of_the_app_has_no_id() {
+        let (session, _offline) = Session::builder().offline::<u32>().unwrap();
+        let mut events = session.events();
+        for key in [None, Some(NodeKey::new(0))] {
+            session
+                .0
+                .tell_failure(key, WorkError::new("gone"), || false);
+            let event = events.try_next();
+            assert!(
+                matches!(event, Some(Event::NodeFailed { id: None, .. })),
+                "{event:?}"
+            );
+        }
+    }
+}

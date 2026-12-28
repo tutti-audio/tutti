@@ -18,9 +18,9 @@ use tutti_session::tutti_nodes_stream::MemorySource;
 use tutti_session::tutti_timeline::At;
 use tutti_session::tutti_timeline::tutti_units::Beat;
 use tutti_session::{
-    ChangeResult, ClipConfig, ClipControls, Event, Key, LoadError, OutputState, Patch, Session,
-    clip,
+    ChangeResult, ClipConfig, ClipControls, Event, Key, LoadError, Patch, Session, clip,
 };
+use tutti_session::{ConnectionEvent, ConnectionState};
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 
 wasm_bindgen_test_configure!(run_in_browser);
@@ -47,12 +47,17 @@ async fn a_started_session_runs_by_itself_and_waits_for_a_click() {
     // It is open when `start` returns, so that a click lets it play.
     assert!(matches!(
         session.output_state(),
-        OutputState::WaitingForUser { .. }
+        Some(ConnectionState::WaitingForUser(_))
     ));
     let mut events = session.events();
     assert!(matches!(
         events.try_next(),
-        Some(Event::OutputWaitingForUser { .. })
+        Some(Event::Output(ConnectionEvent::Opened(_)))
+    ));
+    let next = poll_fn(|cx| Pin::new(&mut events).poll_next(cx)).await;
+    assert!(matches!(
+        next,
+        Some(Event::Output(ConnectionEvent::WaitingForUser(_)))
     ));
 
     // Nothing is heard before the click, and an app that waits for this must not wait for that. Only
@@ -118,8 +123,11 @@ async fn a_page_reads_streamed_sounds() {
         .unwrap();
     loop {
         let event = poll_fn(|cx| Pin::new(&mut events).poll_next(cx)).await;
-        if let Event::ClipFailed { clip, error, .. } = event.unwrap() {
-            assert_eq!(clip, 1);
+        if let Event::NodeFailed {
+            id: clip, error, ..
+        } = event.unwrap()
+        {
+            assert_eq!(clip, Some(1));
             assert_eq!(error.to_string(), "the file is gone");
             break;
         }

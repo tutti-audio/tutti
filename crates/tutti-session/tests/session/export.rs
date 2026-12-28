@@ -22,6 +22,7 @@ use tutti_session::{
 };
 use tutti_units::{Beat, BeatDuration, Bpm, Db};
 
+use crate::patch::reports_node;
 use crate::support::{Delay, loaded, play_once};
 
 const CLIP: Key<ClipControls> = Key::new(1);
@@ -448,14 +449,32 @@ fn unreliable_song() -> (Session<u32>, Offline<u32>, Arc<AtomicBool>) {
 fn a_clip_that_cannot_be_read_fails_the_export() {
     let (_session, offline, _) = unreliable_song();
     let result = export(offline, beats(0.0, 1.0));
-    assert!(matches!(result, Err(ExportError::Clip { clip: 1, .. })));
+    assert!(matches!(result, Err(ExportError::Node { id: Some(1), .. })));
+}
+
+/// No clip has a fault: the export learns of it as the app does.
+#[test]
+fn an_export_fails_when_any_node_does() {
+    const REPORTS: Key<NoControls> = Key::new(9);
+    let flag = Arc::new(AtomicBool::new(false));
+    let (session, offline) = offline((reports_node(REPORTS, &flag), wire(REPORTS, Speakers)));
+    let result = export(offline, beats(0.0, 1.0));
+    let Err(error @ ExportError::Node { id: Some(9), .. }) = result else {
+        panic!("{:?}", result.map(|_| ()));
+    };
+    assert_eq!(error.to_string(), "the node 9 failed");
+    // The first list is still the app's, with what happened on it.
+    assert!(matches!(
+        session.events().try_next(),
+        Some(Event::NodeFailed { id: Some(9), .. })
+    ));
 }
 
 /// Returns how many times the events say that a clip failed.
 fn count_failures(events: &mut Events<Event>) -> usize {
     let events = std::iter::from_fn(|| events.try_next());
     events
-        .filter(|event| matches!(event, Event::ClipFailed { .. }))
+        .filter(|event| matches!(event, Event::NodeFailed { .. }))
         .count()
 }
 
@@ -473,7 +492,7 @@ fn a_clip_that_fails_offline_is_told_of_once_by_a_render_and_by_an_export() {
     let (session, offline, _) = unreliable_song();
     let mut events = session.events();
     let result = export(offline, beats(0.0, 1.0));
-    assert!(matches!(result, Err(ExportError::Clip { clip: 1, .. })));
+    assert!(matches!(result, Err(ExportError::Node { id: Some(1), .. })));
     assert_eq!(count_failures(&mut events), 1);
 }
 
@@ -484,7 +503,7 @@ fn a_clip_that_failed_before_the_export_fails_it_unless_it_was_read_again() {
         // The app has read the news already.
         let mut events = session.events();
         offline.render(Samples::new(512), |_| {});
-        assert!(matches!(events.try_next(), Some(Event::ClipFailed { .. })));
+        assert!(matches!(events.try_next(), Some(Event::NodeFailed { .. })));
         if is_retried {
             is_there.store(true, Ordering::SeqCst);
             session.controls(CLIP).unwrap().now().retry();
@@ -493,7 +512,7 @@ fn a_clip_that_failed_before_the_export_fails_it_unless_it_was_read_again() {
         let result = export(offline, beats(0.0, 1.0));
         match result {
             Ok(_) => assert!(is_retried),
-            Err(ExportError::Clip { clip, .. }) => assert!(!is_retried && clip == 1),
+            Err(ExportError::Node { id, .. }) => assert!(!is_retried && id == Some(1)),
             Err(error) => panic!("{error}"),
         }
     }

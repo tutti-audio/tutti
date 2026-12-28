@@ -1,6 +1,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use tutti_audio_device::{ConnectionConfig, ConnectionState};
 use tutti_audio_device::{GraphOutput, InputDevice, OutputDevice};
 use tutti_graph::{
     ChannelMap, Graph, GraphBuildError, MaxBlock, RenderMode, Renderer, SampleRate, WorkQueue,
@@ -13,7 +14,7 @@ use crate::input::InputDevices;
 use crate::key::NodeId;
 use crate::nodes::Nodes;
 use crate::offline::Offline;
-use crate::output::{OutputConfig, OutputDevices, OutputState, SessionOutput};
+use crate::output::{OutputDevices, SessionOutput};
 use crate::session::{Session, SessionState};
 use crate::speakers::add_speakers;
 
@@ -24,7 +25,7 @@ pub struct SessionBuilder {
     sample_rate: SampleRate,
     max_block: MaxBlock,
     speakers: ChannelMap,
-    output: OutputConfig,
+    output: ConnectionConfig,
     output_devices: OutputDevices,
     input_devices: InputDevices,
 }
@@ -44,7 +45,7 @@ impl SessionBuilder {
             sample_rate: default.sample_rate(),
             max_block: default.max_block(),
             speakers: ChannelMap::STEREO,
-            output: OutputConfig::default(),
+            output: ConnectionConfig::new(),
             output_devices: OutputDevices::system(),
             input_devices: InputDevices::system(),
         }
@@ -71,7 +72,7 @@ impl SessionBuilder {
 
     /// Sets the most frames that are rendered at once. The default is 512.
     ///
-    /// A device asks for as many, unless [`OutputConfig::buffer_size`] says otherwise. Fewer mean
+    /// A device asks for as many, unless [`ConnectionConfig::buffer_size`] says otherwise. Fewer mean
     /// less delay between a change and hearing it, and more work.
     ///
     /// It is used like [`sample_rate`](Self::sample_rate), which has an example.
@@ -144,7 +145,10 @@ impl SessionBuilder {
     }
 
     /// Creates the graph with its outputs, and what renders it.
-    fn build_parts<Id>(&self, mode: RenderMode) -> Result<SessionParts<Id>, GraphBuildError> {
+    fn build_parts<Id: NodeId>(
+        &self,
+        mode: RenderMode,
+    ) -> Result<SessionParts<Id>, GraphBuildError> {
         let graph_parts = Graph::builder()
             .sample_rate(self.sample_rate)
             .max_block(self.max_block)
@@ -154,11 +158,7 @@ impl SessionBuilder {
         let is_for_device = mode == RenderMode::Realtime;
         let (speaker_inputs, graph_outputs) =
             add_speakers(&mut graph, self.speakers, is_for_device);
-        let output_state = if is_for_device {
-            OutputState::Opening
-        } else {
-            OutputState::Offline
-        };
+        let output_state = is_for_device.then_some(ConnectionState::Opening);
         let output = SessionOutput::new(output_state, self.output.clone());
         let session_state = SessionState::new(
             graph,
@@ -181,19 +181,35 @@ impl SessionBuilder {
     ///
     /// [`Session::set_output`] changes it later.
     ///
+    /// If another device becomes the default of the system while the session plays on it, the
+    /// sound moves there. While a chosen [device](ConnectionConfig::device) is missing or does not
+    /// open, the default one plays, or else any other, unless the config is
+    /// [`without_fallback`](ConnectionConfig::without_fallback). The ids of the sound cards are
+    /// those of `tutti_cpal::Device::outputs`.
+    ///
+    /// Without chosen [channels](ConnectionConfig::channels), each speaker is found by its name.
+    /// With them, there have to be as many as the [`Speakers`](crate::Speakers) have, or as a
+    /// layout has that they can be mixed to. The first plays the first speaker, and so on.
+    ///
+    /// A device plays at the session's sample rate if it can. If it cannot, it plays at its own
+    /// rate and the sound is converted. That takes a little work, delays it by about 130 frames of
+    /// the lower rate (3 ms at 44.1 kHz, 16 ms at 8 kHz), and removes what is above half of that
+    /// rate or close to it. [`exact_sample_rate`](ConnectionConfig::exact_sample_rate) refuses
+    /// such a device instead.
+    ///
     /// # Examples
     ///
     /// The device from the settings of the app:
     ///
     /// ```no_run
-    /// use tutti_session::{OutputConfig, Session};
+    /// use tutti_session::{ConnectionConfig, Session};
     ///
-    /// # let saved = OutputConfig::default();
+    /// # let saved = ConnectionConfig::new();
     /// let session = Session::builder().output(saved).start()?;
     /// # session.patch(tutti_session::Patch::<u32>::new())?;
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn output(mut self, config: OutputConfig) -> Self {
+    pub fn output(mut self, config: ConnectionConfig) -> Self {
         self.output = config;
         self
     }
@@ -202,7 +218,7 @@ impl SessionBuilder {
     ///
     /// It is for devices of the app's own, such as one that sends the sound over a network, and for
     /// tests. The function returns the devices there are now, the default one first. The
-    /// [`OutputConfig`] chooses among them by their [`output_id`](OutputDevice::output_id).
+    /// [`ConnectionConfig`] chooses among them by their [`output_id`](OutputDevice::output_id).
     ///
     /// The session calls it every two seconds, and when a device is lost. It runs on the thread of
     /// the [`Driver`], and may take its time. A panic in it counts as no device. It must not wait
@@ -235,7 +251,7 @@ impl SessionBuilder {
     /// system.
     ///
     /// Each [`input`](crate::input) of a patch chooses among them with its
-    /// [`InputConfig`](crate::InputConfig), by their [`input_id`](InputDevice::input_id). The rest
+    /// [`ConnectionConfig`], by their [`input_id`](InputDevice::input_id). The rest
     /// is as for [`output_devices`](Self::output_devices).
     pub fn input_devices<D, I>(
         mut self,

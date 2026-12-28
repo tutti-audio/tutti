@@ -5,7 +5,7 @@
 
 use eframe::egui::{self, Align2, FontId, Rect, Sense, Slider, Stroke, Ui, Vec2};
 use tutti::nodes::metronome::{Metronome, MetronomeControls};
-use tutti::session::OutputState;
+use tutti::session::ConnectionState;
 use tutti::timeline::tutti_music::BarPosition;
 use tutti::timeline::tutti_tempo::TempoMap;
 use tutti::timeline::{At, StopMode};
@@ -80,11 +80,11 @@ impl App {
 
         show_bar(ui, &transport.position().bar);
         ui.label(match self.session.output_state() {
-            OutputState::Running { device, .. } => format!("Plays on {}.", device.name),
+            Some(ConnectionState::Running(device)) => format!("Plays on {}.", device.name),
             // It goes on by itself when there is a device.
-            OutputState::Lost { error, .. } => format!("No sound: {error}."),
-            OutputState::Ended { error, .. } => format!("The sound has ended: {error}."),
-            OutputState::Closed => "The sound has ended.".to_owned(),
+            Some(ConnectionState::Lost(error)) => format!("No sound: {error}."),
+            Some(ConnectionState::Ended(error)) => format!("The sound has ended: {error}."),
+            None => "The sound has ended.".to_owned(),
             _ => "Looking for a sound card.".to_owned(),
         });
         Ok(())

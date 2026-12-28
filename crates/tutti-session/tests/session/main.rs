@@ -10,6 +10,8 @@ mod feedback;
 mod input;
 mod load;
 #[cfg(feature = "midi")]
+mod midi_connections;
+#[cfg(feature = "midi")]
 mod midi_follow;
 #[cfg(feature = "midi")]
 mod midi_input;

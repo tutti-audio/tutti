@@ -43,6 +43,9 @@ const SYNTH: Key<MidiOutputControls, TestId> = Key::new(TestId::Other(21));
 const BUFFER: usize = 480;
 
 /// The MIDI system of a computer with one synthesizer, which writes down what it gets.
+///
+/// It is not the `TestSystem` of `tutti-midi-os`, whose full port takes nothing: tests here need
+/// one with room for a part of what is sent.
 #[derive(Clone, Default)]
 struct Synthesizer(Arc<Mutex<SynthesizerState>>);
 
@@ -74,7 +77,7 @@ impl Synthesizer {
     }
 
     fn config() -> MidiOutputConfig {
-        MidiOutputConfig::port(Self::port().identity)
+        MidiOutputConfig::port(&Self::port())
     }
 
     fn plug_in(&self) {

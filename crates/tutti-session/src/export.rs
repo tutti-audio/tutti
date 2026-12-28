@@ -18,6 +18,7 @@ use tutti_timeline::{At, BeatRangeTracker, Command, CommandError, Pass, PassEnd,
 use crate::applied::Applied;
 use crate::key::NodeId;
 use crate::offline::Offline;
+use crate::session::NodeFailure;
 use crate::task::{Task, TaskReporter};
 use crate::worker::{Job, Worker};
 
@@ -113,11 +114,16 @@ pub enum ExportError<Id: fmt::Debug> {
     /// the tail, so the file would not have the beats in order.
     #[error("the song was stopped or moved during the export")]
     Interrupted,
-    /// The sound of a clip could not be read.
-    #[error("the sound of the clip {clip:?} could not be read")]
-    Clip {
-        /// The id of the clip.
-        clip: Id,
+    /// The background work of a node failed, such as reading the file of a clip, or a node
+    /// reported an error. It is what [`Event::NodeFailed`](crate::Event::NodeFailed) tells, of a
+    /// failure during the export, or else of a clip that failed before it.
+    #[error("{} failed", .id.as_ref().map_or_else(
+        || "a node of the session".to_owned(),
+        |id| format!("the node {id:?}"),
+    ))]
+    Node {
+        /// The node, or `None` if it is none of the app's.
+        id: Option<Id>,
         /// What went wrong.
         #[source]
         error: WorkError,
@@ -151,7 +157,9 @@ impl<Id: NodeId + Send + Sync> Offline<Id> {
     /// Use a session that has rendered nothing before. In another one, a reverb or an echo can
     /// still sound from what it played, and that is in the file.
     ///
-    /// If the sound of a clip cannot be read, the export fails. It also fails if, before the last
+    /// If a node fails while the export runs, such as a clip whose sound cannot be read, the export
+    /// fails with the first failure. It also fails for a clip that failed before and still has its
+    /// [`fault`](tutti_nodes_clip::ClipControls::fault), and if, before the last
     /// beat, the app stops the song, moves it, or puts it in a loop that is played, and if it plays
     /// it on in the [tail](ExportConfig::tail).
     ///
@@ -309,9 +317,9 @@ impl<Id: NodeId, W: Write + Seek> Export<Id, W> {
             is_finished = running.render_block();
         }
         // Also after an error, so that a clip that failed in the same block is told of.
-        running.offline.finish_blocks();
+        let failure = running.offline.finish_blocks();
         let is_finished = is_finished?;
-        running.check_clips()?;
+        running.check_nodes(failure)?;
         if is_finished {
             return Ok(Step::Done(running.file.exporter.finish()?));
         }
@@ -398,7 +406,10 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
     /// last one.
     fn render_block(&mut self) -> Result<bool, ExportError<Id>> {
         let max_block = self.offline.renderer.config().max_block().samples();
-        let frames = self.offline.start_block(max_block);
+        let (frames, failure) = self.offline.start_block(max_block);
+        if let Some((id, error)) = failure {
+            return Err(ExportError::Node { id, error });
+        }
         let song = self.find_song(frames)?;
         let file = &mut self.file;
         let mut written = Ok(());
@@ -478,11 +489,16 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
         Ok(Some(to_offset(start)..to_offset(end)))
     }
 
-    /// Returns an error if the sound of a clip could not be read.
-    fn check_clips(&self) -> Result<(), ExportError<Id>> {
-        for (clip, controls) in self.offline.session_state.clips() {
+    /// Returns an error if a node has failed.
+    fn check_nodes(&self, failure: Option<NodeFailure<Id>>) -> Result<(), ExportError<Id>> {
+        if let Some((id, error)) = failure {
+            return Err(ExportError::Node { id, error });
+        }
+        // A clip can have failed before the export began.
+        for (id, controls) in self.offline.session_state.clips() {
             if let Some(error) = controls.fault() {
-                return Err(ExportError::Clip { clip, error });
+                let id = Some(id);
+                return Err(ExportError::Node { id, error });
             }
         }
         Ok(())
