@@ -43,6 +43,9 @@ const CAPACITY: usize = 1024;
 ///
 /// An [offline](crate::SessionBuilder::offline) session sends nothing.
 ///
+/// In a web page the [driver](crate::Driver) sends, and a message can be late there: see
+/// [In a web page](crate#in-a-web-page).
+///
 /// If the app also calls `connect_output` or `connect_input` on these `ports` itself, its function
 /// must not use the session or the controls of this node: they can wait for that function to
 /// return.
@@ -146,7 +149,7 @@ fn plan_node<Id: NodeId, F: SessionSample>(
                     }
                 }
                 transport.midi_outputs().add(&sender);
-                let failure = start_thread(tick, listener, &sender);
+                let failure = start_thread(tick, listener, &sender, transport.midi_outputs());
                 if failure.is_some() {
                     // The node's part of the connection, which is dropped outside the lock.
                     let part = sender.lock().disconnect();
@@ -169,17 +172,22 @@ fn plan_node<Id: NodeId, F: SessionSample>(
     Ok(settings.plan_node::<MidiOutputControls, F>(running, context, make))
 }
 
-/// Starts the thread that sends, and returns why it could not.
+/// Starts the thread that sends, and returns why it could not. Where no thread can start, as in a
+/// web page, the driver sends.
 fn start_thread(
     tick: Option<Tick>,
     listener: Listener,
     sender: &Arc<Mutex<MessageSender>>,
+    outputs: &MidiOutputs,
 ) -> Option<Error> {
     let sending_task = Arc::new(SendingTask {
         listener: Mutex::new(listener),
         sender: Arc::downgrade(sender),
     });
-    let tick = tick?;
+    let Some(tick) = tick_unless_test_drops_it(tick) else {
+        outputs.add_sent_by_driver(sender);
+        return None;
+    };
     match spawn_sending_thread(move || tick.run()) {
         Ok(()) => {
             sending_task.wake();
@@ -189,8 +197,19 @@ fn start_thread(
     }
 }
 
+/// Returns `tick`, or nothing in a test that asks for a session as a web page has it.
+fn tick_unless_test_drops_it<T>(tick: Option<T>) -> Option<T> {
+    #[cfg(test)]
+    if SENDS_FROM_DRIVER_IN_TEST.get() {
+        return None;
+    }
+    tick
+}
+
 #[cfg(test)]
 thread_local! {
+    /// Makes the sessions of this thread send from the driver.
+    static SENDS_FROM_DRIVER_IN_TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Makes [`spawn_sending_thread`] fail on this thread, as a system with no room for one does.
     static HAS_NO_THREADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -313,19 +332,55 @@ impl fmt::Debug for MidiOutputControls {
 
 /// The nodes of a session that send to MIDI devices.
 #[derive(Default)]
-pub(crate) struct MidiOutputs(Mutex<Vec<Weak<Mutex<MessageSender>>>>);
+pub(crate) struct MidiOutputs {
+    all: SenderList,
+    /// Those that have no thread, so that the driver sends for them.
+    sent_by_driver: SenderList,
+}
 
-impl MidiOutputs {
+#[derive(Default)]
+struct SenderList(Mutex<Vec<Weak<Mutex<MessageSender>>>>);
+
+impl SenderList {
     fn add(&self, sender: &Arc<Mutex<MessageSender>>) {
         let mut senders = self.0.lock();
         senders.retain(|sender| sender.strong_count() > 0);
         senders.push(Arc::downgrade(sender));
     }
 
+    fn senders(&self) -> Vec<Arc<Mutex<MessageSender>>> {
+        self.0.lock().iter().filter_map(Weak::upgrade).collect()
+    }
+}
+
+impl MidiOutputs {
+    fn add(&self, sender: &Arc<Mutex<MessageSender>>) {
+        self.all.add(sender);
+    }
+
+    fn add_sent_by_driver(&self, sender: &Arc<Mutex<MessageSender>>) {
+        self.sent_by_driver.add(sender);
+    }
+
+    /// Sends what has arrived at the nodes that have no thread for it. Returns whether the port of
+    /// one of them is open, so that the driver calls again soon. A node whose connection has ended
+    /// or whose port is not there does not ask for that.
+    pub(crate) fn send_for_nodes_without_thread(&self) -> bool {
+        let mut is_port_open = false;
+        // A sender with a thread is not locked here: its thread can hold it while a port is slow.
+        for sender in self.sent_by_driver.senders() {
+            let mut sender = sender.lock();
+            if let Some(connection) = sender.connection.clone() {
+                sender.send_waiting();
+                is_port_open |= connection.open_port().is_some();
+            }
+        }
+        is_port_open
+    }
+
     /// Lets all notes go, because nothing is rendered that could end them.
     pub(crate) fn release_all(&self) {
-        let senders: Vec<_> = self.0.lock().iter().filter_map(Weak::upgrade).collect();
-        for sender in senders {
+        for sender in self.all.senders() {
             let mut sender = sender.lock();
             sender.send_waiting();
             sender.release();
@@ -409,7 +464,11 @@ mod thread_tests {
     use tutti_midi_connection::tutti_midi_os::{OsPortIdentity, PortDirection, SavedPort};
 
     use super::*;
-    use crate::{Event, Session};
+    use crate::{Driver, Event, NotesControls, Session, notes, wire};
+    use std::cell::Cell;
+    use std::time::Duration;
+    use tutti_sync_midi::tutti_midi1::system::{Message as SystemMessage, RealTime};
+    use tutti_ump::{Group, Message, Ump};
 
     #[test]
     fn a_thread_that_cannot_be_started_is_told() {
@@ -440,5 +499,137 @@ mod thread_tests {
         )));
         let after = told.filter(|event| matches!(event, Event::MidiOutput { .. }));
         assert_eq!(after.count(), 0);
+    }
+
+    /// A session with one output and no thread for it, as in a web page, on a port of `system`.
+    fn session_without_sending_thread(
+        system: &TestSystem,
+        port: SavedPort,
+    ) -> (Session<u32>, Driver<u32>, TestDevice) {
+        const SYNTH: Key<MidiOutputControls, u32> = Key::new(2);
+        let ports = Ports::open_with(system.builder()).unwrap();
+        let speakers = TestDevice::new("speakers");
+        let plugged_in = speakers.clone();
+        let builder = Session::builder().output_devices(move || [plugged_in.clone()]);
+        let (session, driver) = builder.build::<u32>().unwrap();
+        SENDS_FROM_DRIVER_IN_TEST.set(true);
+        let output = midi_output(SYNTH, &ports, OutputConfig::port(port));
+        session.patch(output).unwrap();
+        SENDS_FROM_DRIVER_IN_TEST.set(false);
+        (session, driver, speakers)
+    }
+
+    /// Polls `driver` until `is_done` and no change is on its way any more, and returns how long
+    /// after its last poll it asks to be polled again.
+    fn settled_poll_interval(
+        driver: &mut Driver<u32>,
+        speakers: &TestDevice,
+        mut is_done: impl FnMut() -> bool,
+    ) -> Duration {
+        let start = Instant::now();
+        let mut now = start;
+        let mut polls_after_done = 0;
+        loop {
+            now += Duration::from_millis(10);
+            speakers.render(64);
+            let next = driver.poll(now).unwrap();
+            polls_after_done += usize::from(is_done());
+            if polls_after_done == 10 {
+                return next - now;
+            }
+            assert!(start.elapsed() < Duration::from_secs(30), "it takes long");
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn without_a_thread_the_driver_keeps_its_pace_while_the_port_is_missing() {
+        const SYNTH: Key<MidiOutputControls, u32> = Key::new(2);
+        let system = TestSystem::new();
+        let synth = system.plug_in("synth", PortDirection::Output);
+        system.unplug(&synth);
+        let port = SavedPort::from(&synth);
+        let (session, mut driver, speakers) = session_without_sending_thread(&system, port);
+        let controls = session.controls(SYNTH).unwrap().now().clone();
+        let interval = settled_poll_interval(&mut driver, &speakers, || true);
+        assert!(controls.open_port().is_none());
+        assert!(interval > Duration::from_millis(10), "{interval:?}");
+        system.plug_in("synth", PortDirection::Output);
+        let is_open = || controls.open_port().is_some();
+        let interval = settled_poll_interval(&mut driver, &speakers, is_open);
+        assert!(interval <= Duration::from_millis(10), "{interval:?}");
+    }
+
+    #[test]
+    fn without_a_thread_the_driver_keeps_its_pace_once_the_connection_has_ended() {
+        const SYNTH: Key<MidiOutputControls, u32> = Key::new(2);
+        let system = TestSystem::new();
+        let synth = system.plug_in("synth", PortDirection::Output);
+        let port = SavedPort::from(&synth);
+        let (session, mut driver, speakers) = session_without_sending_thread(&system, port);
+        let controls = session.controls(SYNTH).unwrap().now().clone();
+        let is_open = || controls.open_port().is_some();
+        let interval = settled_poll_interval(&mut driver, &speakers, is_open);
+        assert!(interval <= Duration::from_millis(10), "{interval:?}");
+        system.fail(Error::PermissionDenied);
+        let has_ended = || matches!(controls.state(), Some(MidiState::Ended(_)));
+        let interval = settled_poll_interval(&mut driver, &speakers, has_ended);
+        assert!(interval > Duration::from_millis(10), "{interval:?}");
+    }
+
+    /// As in a web page: what is played goes out as the driver is polled, which it asks for every
+    /// 10 ms while the port of an output is open.
+    #[test]
+    fn without_a_thread_the_driver_sends() {
+        const KEYS: Key<NotesControls, u32> = Key::new(1);
+        const SYNTH: Key<MidiOutputControls, u32> = Key::new(2);
+        const SEND_INTERVAL: Duration = Duration::from_millis(10);
+        let system = TestSystem::new();
+        let ports = Ports::open_with(system.builder()).unwrap();
+        let synth = system.plug_in("synth", PortDirection::Output);
+        let sent = system.sent(&synth);
+        let speakers = TestDevice::new("speakers");
+        let plugged_in = speakers.clone();
+        let builder = Session::builder().output_devices(move || [plugged_in.clone()]);
+        let (session, mut driver) = builder.build::<u32>().unwrap();
+        let start = Instant::now();
+        let now = Cell::new(start);
+        let play = |driver: &mut Driver<u32>| {
+            for _ in 0..3 {
+                driver.poll(now.get()).unwrap();
+            }
+            now.set(now.get() + SEND_INTERVAL);
+            speakers.render(64);
+        };
+        SENDS_FROM_DRIVER_IN_TEST.set(true);
+        let port = SavedPort::from(&synth);
+        let output = midi_output(SYNTH, &ports, OutputConfig::port(port));
+        session
+            .patch((notes(KEYS), output, wire(KEYS, SYNTH)))
+            .unwrap();
+        SENDS_FROM_DRIVER_IN_TEST.set(false);
+        let controls = session.controls(SYNTH).unwrap().now().clone();
+        while controls.open_port().is_none() {
+            assert!(start.elapsed() < Duration::from_secs(30), "it takes long");
+            play(&mut driver);
+        }
+        // Any message does.
+        let clock = SystemMessage::RealTime(RealTime::TimingClock);
+        let clock = Ump::from(Message::System(Group::MIN, clock));
+        session.controls(KEYS).unwrap().now().send(clock).unwrap();
+        // Rendered, and nothing sends it until the driver is polled.
+        speakers.render(64);
+        speakers.render(64);
+        assert!(sent.recv_timeout(Duration::from_millis(50)).is_err());
+        let next = driver.poll(now.get()).unwrap();
+        assert!(next <= now.get() + SEND_INTERVAL);
+        assert_eq!(sent.recv_timeout(Duration::from_secs(30)).unwrap().1, clock);
+        // With the output gone there is nothing to come back soon for.
+        session.patch(Patch::new()).unwrap();
+        for _ in 0..10 {
+            play(&mut driver);
+        }
+        let next = driver.poll(now.get()).unwrap();
+        assert!(next > now.get() + SEND_INTERVAL);
     }
 }

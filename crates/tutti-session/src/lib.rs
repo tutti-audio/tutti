@@ -154,6 +154,21 @@
 //!   be heard then. What plays goes on.
 //! * An [`input`] finds no device.
 //!
+//! With the feature `midi`, MIDI devices work through the browser's Web MIDI:
+//!
+//! * The browser asks the user when `MidiPorts::open` is called, for System Exclusive messages
+//!   too, unless its builder says otherwise. A page cannot block, so await `MidiPorts::ready`. It
+//!   fails with `PermissionDenied` if the user or the page's policy refuses, and in a page that is
+//!   not served securely, and the connections of the nodes end with the same error.
+//! * Some browsers have no Web MIDI, and `ready` fails there too.
+//! * There are no virtual ports and no MIDI 2.0.
+//! * No thread sends, so the driver does: `midi_output` and the commands of
+//!   `TransportControls::follow` go out on a timer of the page, up to about 10 ms after the block
+//!   with them was rendered. That is in time where the sound card is further ahead than that, and
+//!   late by the rest where it is not.
+//! * In a page that is not seen, the slowed timers send late and in bursts, such as the MIDI Clock
+//!   of a `midi_output`. What devices send still arrives.
+//!
 //! # What belongs to the app
 //!
 //! Undo, project files, tracks and paths. Because a patch is the whole description, undo is the
@@ -167,7 +182,8 @@
 //!   [`SessionBuilder::output_devices`] gives.
 //! * `export`: writing a song to a file, with `Offline::export`.
 //! * `midi`: MIDI devices, with `midi_input`, `midi_output` and `TransportControls::follow`. On
-//!   Linux it needs the ALSA headers. In a web page it adds nothing.
+//!   Linux it needs the ALSA headers. [In a web page](#in-a-web-page) says what is different
+//!   there.
 //! * `soundfont`, `sfz`: instruments from SoundFont and SFZ files.
 //! * `serde`: saving and loading of [`Values`], [`ConnectionConfig`], [`FeedbackConfig`],
 //!   `MidiInputConfig`, `MidiOutputConfig` and `FollowConfig`, and of those types of the crates
@@ -199,25 +215,13 @@ mod input;
 mod instrument;
 mod key;
 mod midi_clip;
-#[cfg(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-))]
+#[cfg(feature = "midi")]
 mod midi_connection;
-#[cfg(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-))]
+#[cfg(feature = "midi")]
 mod midi_follow;
-#[cfg(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-))]
+#[cfg(feature = "midi")]
 mod midi_input;
-#[cfg(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-))]
+#[cfg(feature = "midi")]
 mod midi_output;
 mod node_key;
 mod nodes;
@@ -260,20 +264,11 @@ pub use feedback::{FeedbackConfig, feedback};
 pub use input::{InputControls, input};
 pub use key::{Key, NodeId};
 pub use midi_clip::midi_clip;
-#[cfg(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-))]
+#[cfg(feature = "midi")]
 pub use midi_follow::{FollowConfig, FollowedDevice};
-#[cfg(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-))]
+#[cfg(feature = "midi")]
 pub use midi_input::{MidiInputControls, midi_input};
-#[cfg(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-))]
+#[cfg(feature = "midi")]
 pub use midi_output::{MidiOutputControls, midi_output};
 pub use nodes::PatchError;
 pub use notes::{NotesControls, notes};
@@ -298,10 +293,7 @@ pub use tutti_export;
 #[doc(inline)]
 pub use tutti_export::ExportTail;
 pub use tutti_graph;
-#[cfg(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-))]
+#[cfg(feature = "midi")]
 pub use tutti_midi_connection::{
     self, ConnectionState as MidiConnectionState, InputConfig as MidiInputConfig,
     InputEvent as MidiInputEvent, OutputConfig as MidiOutputConfig, OutputEvent as MidiOutputEvent,
@@ -330,15 +322,9 @@ pub use tutti_nodes_sfz;
 pub use tutti_nodes_soundfont;
 pub use tutti_nodes_stream;
 pub use tutti_param;
-#[cfg(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-))]
+#[cfg(feature = "midi")]
 pub use tutti_sync_midi::{self, tutti_sync};
-#[cfg(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-))]
+#[cfg(feature = "midi")]
 pub use tutti_sync_midi::{FollowSource, FollowerLosses, MachineControl, tutti_sync::AppTransport};
 pub use tutti_timeline;
 pub use tutti_ump;

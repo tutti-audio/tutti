@@ -36,10 +36,7 @@ pub enum Event<Id = u32> {
         /// What happened.
         event: ConnectionEvent,
     },
-    #[cfg(all(
-        feature = "midi",
-        not(all(target_arch = "wasm32", target_os = "unknown"))
-    ))]
+    #[cfg(feature = "midi")]
     /// What happened to the connection of a [`midi_input`](crate::midi_input). It is never
     /// [`Received`](crate::MidiInputEvent::Received) or [`PacketsLost`](crate::MidiInputEvent::PacketsLost):
     /// the node takes those.
@@ -55,10 +52,7 @@ pub enum Event<Id = u32> {
         /// What happened.
         event: crate::MidiInputEvent,
     },
-    #[cfg(all(
-        feature = "midi",
-        not(all(target_arch = "wasm32", target_os = "unknown"))
-    ))]
+    #[cfg(feature = "midi")]
     /// What happened to the connection of a [`midi_output`](crate::midi_output).
     ///
     /// [`MidiOutputControls::state`](crate::MidiOutputControls::state) says where the connection is.
@@ -69,29 +63,20 @@ pub enum Event<Id = u32> {
         /// What happened.
         event: crate::MidiOutputEvent,
     },
-    #[cfg(all(
-        feature = "midi",
-        not(all(target_arch = "wasm32", target_os = "unknown"))
-    ))]
+    #[cfg(feature = "midi")]
     /// What happened to the connection to the device that is followed. It is never
     /// [`Received`](crate::MidiInputEvent::Received) or [`PacketsLost`](crate::MidiInputEvent::PacketsLost).
     ///
     /// [`FollowedDevice::state`](crate::FollowedDevice::state) says where the connection is.
     FollowedDevice(crate::MidiInputEvent),
-    #[cfg(all(
-        feature = "midi",
-        not(all(target_arch = "wasm32", target_os = "unknown"))
-    ))]
+    #[cfg(feature = "midi")]
     /// What happened to the connection of the output on which the followed device is sent
     /// [`MachineControl`](crate::MachineControl) commands, such as that there is no port for it.
     ///
     /// [`FollowedDevice::control_state`](crate::FollowedDevice::control_state) says where the
     /// connection is.
     ControlledDevice(crate::MidiOutputEvent),
-    #[cfg(all(
-        feature = "midi",
-        not(all(target_arch = "wasm32", target_os = "unknown"))
-    ))]
+    #[cfg(feature = "midi")]
     /// A tempo map or a loop of the app, which a `follow` took, could not be given back when the
     /// following ended. The error has the command, so the app can give it again.
     RestoreRefused(tutti_timeline::CommandError),

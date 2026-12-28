@@ -20,7 +20,7 @@ cpal = ["dep:tutti-cpal"]
 # Writing a song to a file: `Offline::export`.
 export = ["dep:tutti-export"]
 # MIDI devices: `midi_input`, `midi_output` and `TransportControls::follow`. On Linux it needs the
-# ALSA headers. In a web page it adds nothing.
+# ALSA headers. In a web page it is the browser's Web MIDI.
 midi = [
     "dep:tutti-midi-connection",
     "dep:tutti-rt-notify",
@@ -113,8 +113,6 @@ tutti-timeline = { workspace = true }
 tutti-ump = { workspace = true }
 # The `Error` derive of the crate's errors.
 thiserror = { workspace = true }
-
-[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies]
 # The MIDI ports of the computer, which stay connected while a device is unplugged.
 tutti-midi-connection = { workspace = true, optional = true }
 # Wakes the thread that sends to MIDI devices, from the audio thread.

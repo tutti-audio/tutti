@@ -22,7 +22,7 @@ cpal = ["tutti-session/cpal"]
 # Writing a song to a sound file.
 export = ["tutti-session/export"]
 # MIDI keyboards, controllers and synthesizers, and following the MIDI Clock or Time Code of another
-# device. On Linux it needs the ALSA headers too. In a web page it adds nothing.
+# device. On Linux it needs the ALSA headers too. In a web page it is the browser's Web MIDI.
 midi = ["tutti-session/midi"]
 # The sound systems of Linux desktops, which come before ALSA where they run. PipeWire needs its
 # headers and libclang to build, beside those of ALSA (`libpipewire-0.3-dev`, `libclang-dev`).
