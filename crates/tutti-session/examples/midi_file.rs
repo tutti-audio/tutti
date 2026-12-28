@@ -1,13 +1,16 @@
-//! Plays a MIDI file through a SoundFont on the default sound card:
+//! Plays a MIDI file through a General MIDI SoundFont on the default sound card:
 //!
 //! ```sh
-//! cargo run -p tutti-session --features cpal,soundfont --example midi_file -- song.mid piano.sf2
+//! cargo run -p tutti-session --features cpal,soundfont --example midi_file -- song.mid gm.sf2
 //! ```
+//!
+//! With a SoundFont that is not General MIDI, a program or a drum set that it lacks is silent.
 
 use std::error::Error;
 use std::time::Duration;
 use std::{env, fs, thread};
 
+use tutti_session::tutti_audio_device::ConnectionState;
 use tutti_session::tutti_nodes_midi::tutti_midi_file::Smf;
 use tutti_session::tutti_nodes_soundfont::tutti_soundfont::BankLoader;
 use tutti_session::tutti_nodes_soundfont::{
@@ -25,14 +28,21 @@ const PIANO: Key<SoundFontControls> = Key::new(2);
 fn main() -> Result<(), Box<dyn Error>> {
     let mut paths = env::args_os().skip(1);
     let (Some(song_path), Some(sound_path)) = (paths.next(), paths.next()) else {
-        return Err("give the path of a MIDI file and of a SoundFont".into());
+        return Err(
+            "give the paths of a MIDI file and of a General MIDI SoundFont (gm.sf2)".into(),
+        );
     };
 
     let file = Smf::from_bytes(&fs::read(song_path)?)?;
+    // A file of format 2 has several sequences: this plays the first.
     let sequence = file.sequences().next().ok_or("the file has no music")?;
+    if sequence.tracks().iter().all(|t| t.notes().next().is_none()) {
+        return Err("the file has no notes".into());
+    }
     let tempo = sequence.tempo_map();
+    // A clip holds 65,536 messages: a longer file is refused here.
     let notes = ClipTimeline::try_from(&sequence.timeline(&tempo))?;
-    let length = tempo.seconds_at(notes.end()).get();
+    let end = notes.end();
 
     let session = Session::start()?;
     let loader = BankLoader::new(fs::read(sound_path)?);
@@ -50,7 +60,16 @@ fn main() -> Result<(), Box<dyn Error>> {
         wire(PIANO, Speakers),
     ))?;
     session.transport().play(At::NextBlock)?;
+    // The position stands still while no sound card runs, so stop with the reason if there is none.
+    while session.transport().position().beat < end {
+        if let Some(ConnectionState::Lost(error) | ConnectionState::Ended(error)) =
+            session.output_state()
+        {
+            return Err(format!("the sound card does not run: {error}").into());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
     // The sound stops when the session is dropped. Two seconds more let the last notes die away.
-    thread::sleep(Duration::from_secs_f64(length + 2.0));
+    thread::sleep(Duration::from_secs(2));
     Ok(())
 }

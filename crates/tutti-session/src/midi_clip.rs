@@ -103,6 +103,7 @@ use crate::sample::SessionSample;
 ///     MidiChannel, U7, channel_voice::NoteNumber,
 /// };
 /// use tutti_session::tutti_nodes_midi::tutti_midi_file::{Smf, Tick};
+/// use tutti_session::tutti_graph::Samples;
 /// use tutti_session::tutti_timeline::At;
 /// use tutti_session::tutti_timeline::tutti_units::{Beat, Bpm};
 /// use tutti_session::{ClipTimeline, Key, MidiClipConfig, MidiClipControls, Session, midi_clip};
@@ -124,9 +125,11 @@ use crate::sample::SessionSample;
 /// let notes = ClipTimeline::try_from(&sequence.timeline(&tempo))?;
 /// assert_eq!(notes.end(), Beat::new(1.0));
 ///
-/// let (session, _offline) = Session::builder().offline::<u32>()?;
+/// let (session, mut offline) = Session::builder().offline::<u32>()?;
 /// session.transport().set_tempo((*tempo).clone(), At::NextBlock)?;
 /// session.patch(midi_clip(MELODY, MidiClipConfig::new(notes, Beat::ZERO)))?;
+/// offline.render(Samples::new(64), |_| {});
+/// assert_eq!(session.transport().position().tempo.get().round(), 90.0);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn midi_clip<Id: NodeId, F: SessionSample>(
