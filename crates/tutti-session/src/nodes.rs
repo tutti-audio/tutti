@@ -655,7 +655,6 @@ impl<Id: NodeId> Nodes<Id> {
         skipped
     }
 
-    /// Returns the id and the controls of the clip that the graph has under `key`.
     /// Returns the clip with the number `key`, or `None` if the node with it is no clip.
     pub(crate) fn find_clip(&self, key: NodeKey) -> Option<Id> {
         let id = self.keys.get(&key)?;
