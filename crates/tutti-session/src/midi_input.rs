@@ -15,11 +15,7 @@ use tutti_nodes_inlet::{EventInlet, EventInletWriter};
 use tutti_param::{Controls, ParamList};
 use tutti_rt_lock::Mutex;
 use tutti_timeline::tutti_units::Losses;
-use tutti_ump::midi1::channel_voice::Message as Midi1;
-use tutti_ump::midi1::control_change::ControllerNumber;
-use tutti_ump::midi1::system::{Message as System, RealTime};
-use tutti_ump::midi2::ChannelVoice as Midi2;
-use tutti_ump::{Message, Ump};
+use tutti_ump::Ump;
 
 use crate::key::{Key, NodeId};
 use crate::midi_connection::{MidiSettings, NodeConnection, Opening, TellEvent, clone_unless_data};
@@ -33,13 +29,6 @@ const WRITERS: NonZeroUsize = NonZeroUsize::new(8).expect("not zero");
 /// How many messages of a keyboard can wait for the next block. With this, the writers cost an input
 /// about 370 kB.
 const CAPACITY: usize = 128;
-
-/// The pedals that keep a note sounding after its Note Off: the damper, the sostenuto and Hold 2.
-const PEDALS: [ControllerNumber; 3] = [
-    ControllerNumber::DAMPER_PEDAL,
-    ControllerNumber::SOSTENUTO,
-    ControllerNumber::HOLD_2,
-];
 
 /// Makes a patch with one node that plays what comes from MIDI keyboards and other controllers.
 ///
@@ -290,8 +279,11 @@ impl MessageReceiver {
         };
         if !is_sent {
             self.lost += Losses::lost(1);
-            if may_end_a_note(packet) {
-                self.end_notes(port);
+            // The message is not sent again. If it could have ended a note, the writer ends its
+            // notes, so that none sticks.
+            let frame = frame.unwrap_or_else(|| self.next_open_frame());
+            if let Some(writer) = self.find_writer(port) {
+                writer.give_up(frame, packet);
             }
         }
     }
@@ -314,50 +306,6 @@ impl MessageReceiver {
         match &mut self.timing {
             Some(timing) => timing.earliest_frame(latency),
             None => self.transport.next_open_frame(),
-        }
-    }
-}
-
-/// Returns whether a receiver that does not get `packet` may go on sounding: it is a Note Off, a
-/// pedal lift, a Channel Mode message or the System Reset. A pedal press, a controller of any
-/// other kind, a bend, a pressure and a program change end nothing, so the notes go on.
-fn may_end_a_note(packet: Ump) -> bool {
-    match packet.decode() {
-        Ok(Message::System(_, message)) => message == System::RealTime(RealTime::Reset),
-        Ok(Message::Midi1ChannelVoice(_, Midi1::ControlChange { controller, value })) => {
-            controller.is_channel_mode() || PEDALS.contains(&controller) && !value.is_on()
-        }
-        Ok(Message::Midi2ChannelVoice(_, Midi2::ControlChange { controller, value })) => {
-            controller.is_channel_mode() || PEDALS.contains(&controller) && !value.is_on()
-        }
-        Ok(message) => message.ended_note().is_some(),
-        Err(_) => false,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use tutti_ump::midi1::{MidiChannel, U7};
-    use tutti_ump::midi2::ControlValue;
-
-    use super::*;
-
-    /// A port has one protocol, so the two are not both met through a session here.
-    #[test]
-    fn a_pedal_may_end_a_note_only_as_it_is_lifted_in_either_protocol() {
-        for (value, is_lift) in [(63, true), (64, false)] {
-            let value = U7::new(value).unwrap();
-            for pedal in PEDALS {
-                let one = Midi1::control_change(pedal, value);
-                let two = Midi2::control_change(pedal, ControlValue::from(value));
-                let messages = [
-                    Message::midi1(MidiChannel::MIN, one),
-                    Message::midi2(MidiChannel::MIN, two),
-                ];
-                for message in messages {
-                    assert_eq!(may_end_a_note(message.into()), is_lift, "{message:?}");
-                }
-            }
         }
     }
 }

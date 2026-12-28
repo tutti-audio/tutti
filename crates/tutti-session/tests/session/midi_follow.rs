@@ -1519,7 +1519,11 @@ const STOP: [u32; 4] = [0x3004_7F7F, 0x0601_0000, 0, 0];
 /// What to follow the clock of the keyboard with, and to send it commands.
 fn controlling() -> FollowConfig {
     let mut config = FollowConfig::midi_clock(&port(1));
-    config.follow.control = Some(MachineControl::new(Recipient::AllCall, Group::MIN));
+    config.follow.control = Some(MachineControl::new(
+        Recipient::AllCall,
+        Group::MIN,
+        Rate::Fps25,
+    ));
     config
 }
 
@@ -1753,6 +1757,22 @@ fn the_port_for_commands_is_closed_without_a_sound_card() {
     drop(device);
     run_until_sent(&mut studio, &[STOP]);
     studio.run_until(None, |studio| studio.keyboard.closings(output) == 1);
+}
+
+/// The port is not missing then, so what is due waits for it.
+#[test]
+fn a_play_asked_while_the_port_for_commands_is_opening_is_sent_once_it_is_open() {
+    let mut studio = Studio::new();
+    studio.keyboard.list(vec![port(1), output_port(1)]);
+    let outputs = Arc::clone(&studio.keyboard.1);
+    let held = outputs.lock();
+    let device = studio.transport().follow(&studio.ports, controlling());
+    assert_left_to_device(studio.transport().play(At::NextBlock).unwrap());
+    studio.run(5 * TICK, None);
+    assert!(device.open_control_port().is_none());
+    drop(held);
+    run_until_sent(&mut studio, &[DEFERRED_PLAY]);
+    assert_eq!(device.follower_losses().messages, Losses::ZERO);
 }
 
 /// A device does not start when its port has room again long after the app let it go.

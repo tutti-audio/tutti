@@ -40,8 +40,9 @@ mod soundfont {
     use super::*;
     use tutti_session::tutti_nodes_soundfont::tutti_soundfont::{Bank, BankLoader, StreamSettings};
     use tutti_session::tutti_nodes_soundfont::tutti_soundfont_file as file;
-    use tutti_session::tutti_nodes_soundfont::tutti_voice_allocation::VoiceConfig;
-    use tutti_session::tutti_nodes_soundfont::{SoundFontControls, soundfont_instrument};
+    use tutti_session::tutti_nodes_soundfont::{
+        SoundFontConfig, SoundFontControls, soundfont_instrument,
+    };
     use tutti_session::{Speakers, Uncompared, node, notes, wire};
 
     const PIANO: Key<SoundFontControls> = Key::new(2);
@@ -92,7 +93,7 @@ mod soundfont {
     fn assert_plays(bank: Arc<Bank>) {
         let (session, mut offline) = offline_session();
         let piano = node(PIANO, Uncompared(bank), |bank| {
-            soundfont_instrument(VoiceConfig::default(), bank.0.clone())
+            soundfont_instrument(SoundFontConfig::default(), bank.0.clone())
         });
         session
             .patch((notes(KEYS), piano, wire(KEYS, PIANO), wire(PIANO, Speakers)))
@@ -149,7 +150,7 @@ mod soundfont {
             let (session, offline) = offline_session();
             let clip = midi_clip(MELODY, MidiClipConfig::new(notes.clone(), Beat::ZERO));
             let piano = node(PIANO, Uncompared(bank.clone()), |bank| {
-                soundfont_instrument(VoiceConfig::default(), bank.0.clone())
+                soundfont_instrument(SoundFontConfig::default(), bank.0.clone())
             });
             let patch = (clip, piano, wire(MELODY, PIANO), wire(PIANO, Speakers));
             session.patch(patch).unwrap();

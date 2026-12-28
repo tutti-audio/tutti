@@ -23,7 +23,11 @@ use tutti_session::tutti_ump::Ump;
 /// It is not the `TestSystem` of `tutti-midi-os`, which stamps what arrives with the time of the
 /// call: tests here play what was stamped earlier.
 #[derive(Clone, Default)]
-pub(crate) struct Keyboard(pub(crate) Arc<Mutex<KeyboardState>>);
+pub(crate) struct Keyboard(
+    pub(crate) Arc<Mutex<KeyboardState>>,
+    /// Held by a test while outputs are not to finish opening.
+    pub(crate) Arc<Mutex<()>>,
+);
 
 #[derive(Default)]
 pub(crate) struct KeyboardState {
@@ -141,6 +145,7 @@ impl ClientInterface for Keyboard {
     }
 
     fn open_output(&self, request: OpenOutput<'_>) -> Result<OutputHandle, Error> {
+        drop(self.1.lock());
         self.0.lock().opened.push(request.port.id);
         Ok(KeyboardOutput(self.clone(), request.port.id).into())
     }
