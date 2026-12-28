@@ -17,8 +17,8 @@ use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, Runnin
 ///
 /// What the app set through the controls, such as [cues](ClipControls::set_cues), stays until a
 /// patch gives another value, on a new node too. That holds for what another thread sets while a
-/// patch runs as well, unless the patch builds the clip again. So a patch with a streamed sound that has no
-/// [room](crate::StreamCapacity::cues) for the cues is refused.
+/// patch runs as well, unless the patch builds the clip again. So a patch with a streamed sound
+/// that has no [room](crate::StreamCapacity::cues) for the cues is refused.
 ///
 /// Frames of a streamed sound that are not read in time are silent, and
 /// [`losses`](ClipControls::losses) counts them. A clip whose sound cannot be read says why in
