@@ -81,7 +81,7 @@ where
             && !reporter.is_task_dropped()
         {
             // The code of the source is the app's.
-            let opened = catch(|| open_stream(open, sample_rate));
+            let opened = catch(|| open_streamed_sound(open, sample_rate));
             reporter
                 .finish(opened.unwrap_or_else(|panic| {
                     Err(StreamError::Panicked(panic.message().to_owned()))
@@ -92,7 +92,7 @@ where
 }
 
 /// Opens a source once, to look at its length and its format.
-fn open_stream<S, E>(
+fn open_streamed_sound<S, E>(
     open: impl Fn() -> Result<S, E> + Send + Sync + 'static,
     sample_rate: SampleRate,
 ) -> Result<ClipSound, StreamError>

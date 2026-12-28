@@ -297,7 +297,7 @@ fn a_waiting_patch_does_not_hide_the_latency_that_runs() {
 fn the_song_is_returned_once_it_has_taken_effect() {
     let (session, mut offline) = session();
     let transport = session.transport();
-    let usual = (transport.tempo(), transport.meter());
+    let first_tempo_and_meter = (transport.tempo(), transport.meter());
     assert_eq!(transport.loop_region(), None);
 
     let tempo = TempoMap::constant(Bpm::new(90.0).unwrap());
@@ -308,7 +308,10 @@ fn the_song_is_returned_once_it_has_taken_effect() {
     transport.set_meter(meter.clone(), At::NextBlock).unwrap();
     transport.set_loop(region, At::NextBlock).unwrap();
     // Nothing is rendered, so they wait.
-    assert_eq!((transport.tempo(), transport.meter()), usual);
+    assert_eq!(
+        (transport.tempo(), transport.meter()),
+        first_tempo_and_meter
+    );
     assert_eq!(transport.loop_region(), None);
     render(&mut offline, 64);
     assert_eq!(transport.tempo(), tempo);
@@ -317,12 +320,12 @@ fn the_song_is_returned_once_it_has_taken_effect() {
 
     // A change for a later beat is not in it yet.
     transport.play(At::NextBlock).unwrap();
-    let later = TempoMap::constant(Bpm::new(200.0).unwrap());
+    let later_tempo = TempoMap::constant(Bpm::new(200.0).unwrap());
     transport
-        .set_tempo(later.clone(), At::Beat(Beat::new(1.0)))
+        .set_tempo(later_tempo.clone(), At::Beat(Beat::new(1.0)))
         .unwrap();
     render(&mut offline, 64);
     assert_eq!(transport.tempo(), tempo);
     render(&mut offline, 2 * BEAT as usize);
-    assert_eq!(transport.tempo(), later);
+    assert_eq!(transport.tempo(), later_tempo);
 }

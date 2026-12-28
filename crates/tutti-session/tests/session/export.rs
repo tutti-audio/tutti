@@ -226,16 +226,16 @@ fn the_tail_is_what_rings_on() {
     assert!((long[BEAT + 100] / long[2 * BEAT + 100] - 2.0).abs() < 1e-3);
     // The first echo has about -9 dB, the third -21 dB, and the fourth -27 dB.
     let below = Db::new(-24.0);
-    let until = |max_length| ExportTail::UntilQuiet {
+    let until_quiet = |max_length| ExportTail::UntilQuiet {
         below,
         max_silence: Seconds::new(2.0),
         max_length,
     };
-    let quiet = end(until(Seconds::new(30.0)));
+    let quiet = end(until_quiet(Seconds::new(30.0)));
     let last_echo = quiet.len() as f64 / BEAT as f64;
     assert!((last_echo - 4.0).abs() < 0.01, "{last_echo} beats");
     assert_eq!(quiet[..long.len()], long);
-    let cut = end(until(Seconds::new(0.75)));
+    let cut = end(until_quiet(Seconds::new(0.75)));
     assert_eq!(cut.len(), BEAT + 36_000);
 }
 
@@ -243,8 +243,8 @@ fn the_tail_is_what_rings_on() {
 fn a_tail_until_quiet_ends_after_the_silence_that_it_names() {
     // Only the first echo is louder.
     let below = Db::new(-9.0);
-    let usual = ExportTail::until_quiet(below);
-    let one_second = ExportTail::UntilQuiet {
+    let usual_tail = ExportTail::until_quiet(below);
+    let one_second_tail = ExportTail::UntilQuiet {
         below,
         max_silence: Seconds::new(1.0),
         max_length: Seconds::new(30.0),
@@ -252,10 +252,10 @@ fn a_tail_until_quiet_ends_after_the_silence_that_it_names() {
     // A silence before the echo of just under the time that is named, and one of just over it: two
     // seconds for the usual tail.
     for (tail, silence, length) in [
-        (usual, 95_000, 2 * BEAT + 95_000),
-        (usual, 97_000, BEAT),
-        (one_second, 47_000, 2 * BEAT + 47_000),
-        (one_second, 49_000, BEAT),
+        (usual_tail, 95_000, 2 * BEAT + 95_000),
+        (usual_tail, 97_000, BEAT),
+        (one_second_tail, 47_000, 2 * BEAT + 47_000),
+        (one_second_tail, 49_000, BEAT),
     ] {
         let (_session, offline) = offline(echo_song(BEAT + silence));
         let file = export_samples(offline, beats(0.0, 1.0).tail(tail));

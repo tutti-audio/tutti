@@ -524,7 +524,7 @@ fn a_sound_is_opened_on_a_thread_of_the_session() {
     let task = session.stream(move || {
         opened_on.send(thread::current().id()).unwrap();
         may_go_on.lock().recv_timeout(TIMEOUT).unwrap();
-        Ok::<_, BufferError>(MemorySource::new(silence_at(SampleRate::HZ_48000)))
+        Ok::<_, BufferError>(MemorySource::new(short_silence(SampleRate::HZ_48000)))
     });
     // The call has returned, while the file is not open yet.
     assert!(!task.is_finished());
@@ -545,7 +545,7 @@ fn a_source_that_panics_ends_the_task() {
     };
     assert_eq!(message, "no such drive");
     // The thread goes on to the next one.
-    let open = || Ok::<_, BufferError>(MemorySource::new(silence_at(SampleRate::HZ_48000)));
+    let open = || Ok::<_, BufferError>(MemorySource::new(short_silence(SampleRate::HZ_48000)));
     session.stream(open).wait().unwrap();
 }
 
@@ -553,8 +553,8 @@ fn a_source_that_panics_ends_the_task() {
 fn a_dropped_stream_task_opens_nothing() {
     let (session, _offline) = offline_session();
     // Takes every thread, so that what comes after them waits.
-    let mut releases = Vec::new();
-    let held: Vec<_> = (0..WORKER_THREADS)
+    let mut release_senders = Vec::new();
+    let blocked_tasks: Vec<_> = (0..WORKER_THREADS)
         .map(|_| {
             let (opening, is_opening) = mpsc::channel();
             let (release, is_released) = mpsc::channel::<()>();
@@ -563,28 +563,28 @@ fn a_dropped_stream_task_opens_nothing() {
                 opening.send(()).unwrap();
                 // It goes on once the sender is dropped.
                 let _ = is_released.lock().recv_timeout(TIMEOUT);
-                Ok::<_, BufferError>(MemorySource::new(silence_at(SampleRate::HZ_48000)))
+                Ok::<_, BufferError>(MemorySource::new(short_silence(SampleRate::HZ_48000)))
             });
             is_opening.recv_timeout(TIMEOUT).unwrap();
-            releases.push(release);
+            release_senders.push(release);
             task
         })
         .collect();
     let open_count = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&open_count);
-    let dropped = session.stream(move || {
+    let dropped_task = session.stream(move || {
         counted.fetch_add(1, Ordering::SeqCst);
-        Ok::<_, BufferError>(MemorySource::new(silence_at(SampleRate::HZ_48000)))
+        Ok::<_, BufferError>(MemorySource::new(short_silence(SampleRate::HZ_48000)))
     });
-    drop(dropped);
-    let open = || Ok::<_, BufferError>(MemorySource::new(silence_at(SampleRate::HZ_48000)));
-    let later = session.stream(open);
+    drop(dropped_task);
+    let open = || Ok::<_, BufferError>(MemorySource::new(short_silence(SampleRate::HZ_48000)));
+    let later_task = session.stream(open);
     // One thread is free, and takes the two in the order of the calls.
-    releases.pop();
-    later.wait().unwrap();
+    release_senders.pop();
+    later_task.wait().unwrap();
     assert_eq!(open_count.load(Ordering::SeqCst), 0);
-    drop(releases);
-    for task in held {
+    drop(release_senders);
+    for task in blocked_tasks {
         task.wait().unwrap();
     }
 }
@@ -593,7 +593,7 @@ fn a_dropped_stream_task_opens_nothing() {
 fn a_stream_of_a_closed_session_ends() {
     let (session, offline) = offline_session();
     drop(offline);
-    let open = || Ok::<_, BufferError>(MemorySource::new(silence_at(SampleRate::HZ_48000)));
+    let open = || Ok::<_, BufferError>(MemorySource::new(short_silence(SampleRate::HZ_48000)));
     assert!(matches!(
         session.stream(open).wait(),
         Err(StreamError::Closed)
@@ -601,7 +601,7 @@ fn a_stream_of_a_closed_session_ends() {
 }
 
 /// Ten frames of silence at `rate`.
-fn silence_at(rate: SampleRate) -> AudioBuf<f32> {
+fn short_silence(rate: SampleRate) -> AudioBuf<f32> {
     AudioBuf::from_mono(rate, &[0.0; 10])
 }
 
