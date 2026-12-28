@@ -15,9 +15,9 @@ use tutti_session::tutti_nodes_stream::{ClipSource, MemorySource, WavSource};
 use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_session::tutti_timeline::{At, LoopRegion, SecondsPerBeat, Segment, StopMode, TimeMap};
 use tutti_session::{
-    ClipConfig, ClipControls, ClipPitch, ClipSound, Event, ExportConfig, ExportError, ExportTail,
-    FeedbackConfig, IntoPatch, Key, NoControls, Offline, Session, Speakers, TransportControls,
-    VocoderSettings, clip, feedback, node, wire,
+    ClipConfig, ClipControls, ClipPitch, ClipSound, Event, Events, ExportConfig, ExportError,
+    ExportTail, FeedbackConfig, IntoPatch, Key, NoControls, Offline, Session, Speakers,
+    TransportControls, VocoderSettings, clip, feedback, node, wire,
 };
 use tutti_units::{Beat, BeatDuration, Bpm, Db};
 
@@ -448,6 +448,32 @@ fn a_clip_that_cannot_be_read_fails_the_export() {
     let (_session, offline, _) = unreliable_song();
     let result = export(offline, beats(0.0, 1.0));
     assert!(matches!(result, Err(ExportError::Clip { clip: 1, .. })));
+}
+
+/// Returns how many times the events say that a clip failed.
+fn count_failures(events: &mut Events<Event>) -> usize {
+    let events = std::iter::from_fn(|| events.try_next());
+    events
+        .filter(|event| matches!(event, Event::ClipFailed { .. }))
+        .count()
+}
+
+/// A clip reads for itself offline, and its graph is what hears of a failure, once.
+#[test]
+fn a_clip_that_fails_offline_is_told_of_once_by_a_render_and_by_an_export() {
+    let (session, mut offline, _) = unreliable_song();
+    let mut events = session.events();
+    session.transport().play(At::NextBlock).unwrap();
+    for _ in 0..3 {
+        offline.render(Samples::new(2_048), |_| {});
+    }
+    assert_eq!(count_failures(&mut events), 1);
+
+    let (session, offline, _) = unreliable_song();
+    let mut events = session.events();
+    let result = export(offline, beats(0.0, 1.0));
+    assert!(matches!(result, Err(ExportError::Clip { clip: 1, .. })));
+    assert_eq!(count_failures(&mut events), 1);
 }
 
 #[test]

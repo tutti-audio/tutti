@@ -1,12 +1,9 @@
-use std::collections::BTreeMap;
 use std::fmt;
 use std::ops::Range;
-use std::ptr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use tutti_graph::{ChannelMap, Frame, Planes, Renderer, Samples};
-use tutti_nodes_clip::tutti_graph_node::WorkError;
 
 use crate::key::NodeId;
 use crate::session::SessionState;
@@ -23,9 +20,6 @@ pub struct Offline<Id> {
     // Before `session_state`, which holds the graph: the graph waits for its threads when it is dropped,
     // and they end when the renderer is gone.
     pub(crate) renderer: Renderer<f32>,
-    /// The failure of each clip that the app has been told of. Offline, a clip reads for itself,
-    /// and its graph hears nothing of one.
-    failed_clips: BTreeMap<Id, WorkError>,
     pub(crate) session_state: Arc<SessionState<Id>>,
     /// The channels of what it renders.
     pub(crate) speakers: ChannelMap,
@@ -39,7 +33,6 @@ impl<Id: NodeId> Offline<Id> {
     ) -> Self {
         Self {
             renderer,
-            failed_clips: BTreeMap::new(),
             session_state,
             speakers,
         }
@@ -101,7 +94,6 @@ impl<Id: NodeId> Offline<Id> {
         self.session_state
             .complete_rendered(frames.start, frames.end);
         self.session_state.send_change();
-        self.report_failed_clips();
         self.session_state.serve_node_work(MAX_NODE_WORK_TIME);
         frames
     }
@@ -115,23 +107,6 @@ impl<Id: NodeId> Offline<Id> {
         // What the nodes reported in the last block, which only this thread takes, and the graph
         // may be dropped next.
         self.session_state.serve_node_work(MAX_NODE_WORK_TIME);
-        self.report_failed_clips();
-    }
-
-    /// Tells the app of each clip that has failed since the last time.
-    fn report_failed_clips(&mut self) {
-        for (id, clip) in self.session_state.clips() {
-            let Some(error) = clip.fault() else {
-                self.failed_clips.remove(&id);
-                continue;
-            };
-            let told = self.failed_clips.get(&id);
-            if told.is_some_and(|told| ptr::addr_eq(told.get_ref(), error.get_ref())) {
-                continue;
-            }
-            self.failed_clips.insert(id.clone(), error.clone());
-            self.session_state.send_clip_failed(id, error);
-        }
     }
 }
 
