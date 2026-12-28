@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use tutti_audio_device::{ConnectionConfig, ConnectionState, ListedDevice};
 use tutti_buffers::SignalSpec;
-use tutti_graph::{CommitError, Frame, Generation, Graph, NodeKey, SampleRate, WorkQueue};
+use tutti_graph::{
+    CommitError, Frame, Generation, Graph, NodeKey, SampleRate, WorkFailure, WorkQueue,
+};
 use tutti_nodes_clip::tutti_graph_node::WorkError;
 use tutti_nodes_clip::{ClipControls, ClipSound};
 use tutti_nodes_stream::ClipSource;
@@ -781,19 +783,38 @@ impl<Id> SessionState<Id> {
         Id: NodeId,
     {
         self.work_queue
-            .run_for(budget, |key, error| self.report_failure(key, error))
+            .run_for(budget, |failure| self.report_failure(failure))
     }
 
-    /// Tells the app that the work of the node with the number `key` failed, or that it reported
-    /// an error.
-    pub(crate) fn report_failure(&self, key: Option<NodeKey>, error: WorkError)
+    /// Tells the app that the work of a node failed, or that it reported an error.
+    pub(crate) fn report_failure(&self, failure: WorkFailure)
     where
+        Id: NodeId,
+    {
+        let key = failure.key();
+        let is_node_removed = || failure.is_node_removed();
+        self.tell_failure(key, failure.error().clone(), is_node_removed);
+    }
+
+    /// Tells the app of an error of the node with the number `key`, unless it is gone.
+    /// `is_node_removed` is asked under the lock that a patch removes nodes under.
+    fn tell_failure(
+        &self,
+        key: Option<NodeKey>,
+        error: WorkError,
+        is_node_removed: impl FnOnce() -> bool,
+    ) where
         Id: NodeId,
     {
         let id = match key {
             Some(key) if is_patch_node(key) => {
-                // Nothing is told of a node that is gone.
-                let Some(id) = self.nodes.lock().find_id(key) else {
+                let nodes = self.nodes.lock();
+                // Nothing is told of a node that is gone: by now its number may be that of the
+                // node that took its place.
+                if is_node_removed() {
+                    return;
+                }
+                let Some(id) = nodes.find_id(key) else {
                     return;
                 };
                 Some(id)
@@ -968,7 +989,9 @@ mod failure_tests {
         let (session, _offline) = Session::builder().offline::<u32>().unwrap();
         let mut events = session.events();
         for key in [None, Some(NodeKey::new(0))] {
-            session.0.report_failure(key, WorkError::new("gone"));
+            session
+                .0
+                .tell_failure(key, WorkError::new("gone"), || false);
             let event = events.try_next();
             assert!(
                 matches!(event, Some(Event::NodeFailed { id: None, .. })),

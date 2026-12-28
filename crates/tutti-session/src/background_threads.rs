@@ -26,9 +26,9 @@ pub(crate) fn start<Id: NodeId>(work_queue: &WorkQueue, session: &Arc<SessionSta
 }
 
 fn serve_work_queue<Id: NodeId>(work_queue: &WorkQueue, session: &Weak<SessionState<Id>>) {
-    work_queue.run(|key, error| {
+    work_queue.run(|failure| {
         if let Some(session) = session.upgrade() {
-            session.report_failure(key, error);
+            session.report_failure(failure);
         }
     });
 }

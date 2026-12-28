@@ -18,12 +18,12 @@ use tutti_session::tutti_nodes_clip::SampleLayout;
 use tutti_session::tutti_timeline::{At, LoopRegion, StopMode};
 use tutti_session::{
     ClipConfig, ClipControls, ClipLosses, ClipPitch, ClipSound, ClipSourceError, Driver, Event,
-    Events, Key, NodeControls, Offline, Patch, PatchError, Session, Speakers, StreamCapacity,
-    StreamError, Uncompared, VocoderSettings, WorkError, clip, node, wire,
+    Events, Key, NoControls, NodeControls, Offline, Patch, PatchError, Session, Speakers,
+    StreamCapacity, StreamError, Uncompared, VocoderSettings, WorkError, clip, node, wire,
 };
 use tutti_units::{Amplitude, Beat, Gain, Hz};
 
-use crate::support::Salted;
+use crate::support::{Delay, Salted};
 
 const CLIP: Key<ClipControls> = Key::new(1);
 
@@ -1252,4 +1252,84 @@ fn a_clip_that_is_retrying_still_says_that_it_failed() {
         matches!(&told, Some(Event::NodeFailed { id: Some(1), error, .. }) if ended_early(error)),
         "{told:?}"
     );
+}
+
+/// A source whose read waits to be released, and then fails.
+struct FailsWhenReleased {
+    memory: MemorySource<f32>,
+    is_reading: Arc<AtomicBool>,
+    is_released: Arc<AtomicBool>,
+}
+
+impl ClipSource<f32> for FailsWhenReleased {
+    type Error = DiskError;
+
+    fn spec(&self) -> SignalSpec {
+        self.memory.spec()
+    }
+
+    fn frames(&self) -> Samples {
+        self.memory.frames()
+    }
+
+    fn position(&self) -> Frame {
+        self.memory.position()
+    }
+
+    fn seek(&mut self, frame: Frame) -> Result<(), DiskError> {
+        Ok(self.memory.seek(frame)?)
+    }
+
+    fn read(&mut self, _: InterleavedMut<'_, f32>) -> Result<Samples, DiskError> {
+        self.is_reading.store(true, Ordering::SeqCst);
+        wait_until(|| self.is_released.load(Ordering::SeqCst));
+        Err(DiskError::Gone)
+    }
+}
+
+/// The error waits for the patch that replaces its node, and the new node is not blamed for it.
+#[test]
+fn a_failure_of_a_node_that_a_patch_replaces_meanwhile_is_not_told() {
+    let file = TestFile::new();
+    let (mut playing, good) = Playing::with_sound(&file);
+    playing.wait_until_ready();
+    let is_reading = Arc::new(AtomicBool::new(false));
+    let is_released = Arc::new(AtomicBool::new(false));
+    let (reading, released) = (Arc::clone(&is_reading), Arc::clone(&is_released));
+    let audio = ramp();
+    let failing = playing
+        .session
+        .stream(move || {
+            Ok::<_, DiskError>(FailsWhenReleased {
+                memory: MemorySource::new(audio.clone()),
+                is_reading: Arc::clone(&reading),
+                is_released: Arc::clone(&released),
+            })
+        })
+        .unwrap();
+    let clip = song(ClipConfig::new(failing, Beat::ZERO));
+    playing.session.patch(clip).unwrap();
+    wait_until(|| {
+        playing.render();
+        is_reading.load(Ordering::SeqCst)
+    });
+    let mut events = playing.session.events();
+    while events.try_next().is_some() {}
+    // The read fails while this patch builds a node, and holds what the report needs.
+    const OTHER: Key<NoControls> = Key::new(2);
+    let slow = node(OTHER, Uncompared(is_released), |is_released| {
+        is_released.0.store(true, Ordering::SeqCst);
+        thread::sleep(Duration::from_millis(300));
+        (Delay(0), NoControls)
+    });
+    let clip = song(ClipConfig::new(good, Beat::ZERO));
+    playing.session.patch((clip, slow)).unwrap();
+    for _ in 0..300 {
+        playing.render();
+        while let Some(event) = events.try_next() {
+            let is_failure = matches!(event, Event::NodeFailed { .. });
+            assert!(!is_failure, "{event:?}");
+        }
+        thread::sleep(Duration::from_millis(1));
+    }
 }
