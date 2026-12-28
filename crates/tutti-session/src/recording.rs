@@ -1,7 +1,7 @@
 //! Recording what a node puts out, from one beat to another.
 
 use std::fmt;
-use std::ops::{Bound, Range, RangeBounds};
+use std::ops::Range;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
@@ -11,8 +11,8 @@ use tutti_audio_device::OutputClock;
 use tutti_buffers::{InterleavedBuf, PlanesBuf, SignalSpec};
 use tutti_graph::{Frame, SampleRate, Samples};
 use tutti_nodes_tap::{AudioTap, AudioTapReader, Pull};
-use tutti_timeline::tutti_units::{Beat, Losses, Seconds};
-use tutti_timeline::{Playback, Transport};
+use tutti_timeline::tutti_units::{Losses, Seconds};
+use tutti_timeline::{BeatRangeTracker, Pass, Transport};
 
 use crate::input::InputControls;
 use crate::waitable::Waitable;
@@ -196,32 +196,6 @@ pub enum RecordError<Id: fmt::Debug> {
     EmptyRange,
 }
 
-/// The beats to record. Without a start it starts as soon as the song plays before the end, and
-/// without an end it ends when the song does.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct BeatRange {
-    start: Option<Beat>,
-    end: Option<Beat>,
-}
-
-impl BeatRange {
-    /// Returns `None` if there is nothing in `beats`.
-    pub(crate) fn new(beats: &impl RangeBounds<Beat>) -> Option<Self> {
-        let to_beat = |bound: Bound<&Beat>| match bound {
-            // A beat is a moment, so it makes no difference whether it is part of the range.
-            Bound::Included(beat) | Bound::Excluded(beat) => Some(*beat),
-            Bound::Unbounded => None,
-        };
-        let (start, end) = (to_beat(beats.start_bound()), to_beat(beats.end_bound()));
-        let is_finite = [start, end]
-            .into_iter()
-            .flatten()
-            .all(|beat| beat.get().is_finite());
-        let is_empty = start.zip(end).is_some_and(|(start, end)| start >= end);
-        (is_finite && !is_empty).then_some(Self { start, end })
-    }
-}
-
 /// What the [`Recording`] of the app and the session share.
 pub(crate) struct ActiveRecording(Waitable<RecordingState>);
 
@@ -230,16 +204,15 @@ impl ActiveRecording {
     ///
     /// `input` is that node if it is an input.
     pub(crate) fn new(
-        beats: BeatRange,
+        beats: BeatRangeTracker,
         spec: SignalSpec,
         input: Option<InputControls>,
     ) -> (Self, AudioTap<f32>) {
         let capacity = QUEUE_LENGTH.to_samples_ceil(spec.sample_rate);
         let (tap, reader) = AudioTap::new(spec.channels, capacity);
         let state = RecordingState {
-            beats,
+            tracker: beats,
             start: None,
-            start_after_span: None,
             end: None,
             followed: Frame::ZERO,
             moved_by: input.is_none().then_some(Samples::ZERO),
@@ -268,11 +241,7 @@ impl ActiveRecording {
 
     /// Looks for the start and the end in `frames`, which `transport` played.
     pub(crate) fn follow(&self, transport: &Transport, frames: Range<Frame>) {
-        let mut state = self.0.lock();
-        for (frames, transport) in transport.spans(frames) {
-            state.follow_span(transport, &frames);
-            state.followed = frames.end;
-        }
+        self.0.lock().follow(transport, frames);
     }
 
     /// Counts what the input lost, and finds its delay. `output_clock` is `None` without a device.
@@ -310,11 +279,9 @@ impl ActiveRecording {
 }
 
 struct RecordingState {
-    beats: BeatRange,
+    tracker: BeatRangeTracker,
     /// The frame where the start beat was played.
     start: Option<Frame>,
-    /// The first frame after what was followed, if the start beat comes there.
-    start_after_span: Option<Frame>,
     /// The frame after the last one to record.
     end: Option<Frame>,
     /// What was played before this frame is known.
@@ -360,71 +327,20 @@ enum NextSound {
 
 impl RecordingState {
     /// Looks for the start and the end in `frames`, in which `transport` has no change.
-    fn follow_span(&mut self, transport: &Transport, frames: &Range<Frame>) {
+    fn follow(&mut self, transport: &Transport, frames: Range<Frame>) {
+        self.followed = frames.end;
         if self.end.is_some() {
             return;
         }
-        let start_after_span = self.start_after_span.take();
-        let Playback::Playing { since, .. } = transport.playback() else {
-            if self.start.is_some() {
-                self.end = Some(frames.start);
-            }
-            return;
-        };
-        // A change on the frame of a beat ends the span there. The next one can begin a little
-        // after the beat, so only this one finds it.
-        let find_beat = |beat, from| {
-            let frame = transport.next_frame_at(beat, from);
-            frame.filter(|frame| *frame <= frames.end)
-        };
-        let was_started = self.start.is_some();
-        if !was_started {
-            let has_jumped = !transport
-                .jumps_between(frames.start, frames.start + Samples::new(1))
-                .frames()
-                .is_empty();
-            let found = match self.beats.start {
-                Some(beat) => start_after_span
-                    .filter(|frame| *frame == frames.start && !has_jumped)
-                    .or_else(|| find_beat(beat, frames.start)),
-                None => self.find_open_start(transport, since.max(frames.start), frames.end),
-            };
-            if found == Some(frames.end) {
-                self.start_after_span = found;
-            } else {
-                self.start = found;
+        for pass in self.tracker.follow(transport, frames) {
+            match pass {
+                Pass::Began { frame } if self.start.is_none() => self.start = Some(frame),
+                Pass::Ended { frame, .. } if self.start.is_some() && self.end.is_none() => {
+                    self.end = Some(frame);
+                }
+                _ => {}
             }
         }
-        let Some(start) = self.start else {
-            return;
-        };
-        // The jump that led to the start is not one away from it.
-        let first_inside = if was_started {
-            frames.start
-        } else {
-            start + Samples::new(1)
-        };
-        let jumped = transport.jumps_between(first_inside, frames.end);
-        let jump = jumped.frames().first().copied();
-        let end_beat = self
-            .beats
-            .end
-            .and_then(|beat| find_beat(beat, start.max(frames.start)));
-        self.end = match (end_beat, jump) {
-            (Some(end), Some(jump)) => Some(end.min(jump)),
-            (end, jump) => end.or(jump),
-        };
-    }
-
-    /// Returns the first of `from..end` that is before the end beat.
-    fn find_open_start(&self, transport: &Transport, from: Frame, end: Frame) -> Option<Frame> {
-        // Past the end beat, only a jump leads to a place before it.
-        let jumped = transport.jumps_between(from + Samples::new(1), end);
-        let mut candidates = std::iter::once(from).chain(jumped.frames().iter().copied());
-        candidates.find(|frame| {
-            let beat = transport.position_at(*frame).beat;
-            *frame < end && self.beats.end.is_none_or(|end| beat < end)
-        })
     }
 
     /// Counts what the input lost, and finds its delay. `output_clock` is `None` without a device.
@@ -469,7 +385,7 @@ impl RecordingState {
         if self.next.is_none() {
             // Nothing before a frame that is followed can become the start any more.
             self.discard_before(self.start.unwrap_or(self.followed));
-            let first = match self.beats.start {
+            let first = match self.tracker.start() {
                 Some(_) => self.start,
                 None => self.find_first_sound(),
             };
@@ -539,6 +455,7 @@ impl RecordingState {
         if self.end.is_some_and(|end| end <= first) {
             // The song stopped or jumped before there was a tap, so it starts with what comes then.
             (self.start, self.end) = (None, None);
+            self.tracker.reset();
             return None;
         }
         Some(first)

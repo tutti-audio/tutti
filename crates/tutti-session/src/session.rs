@@ -25,12 +25,13 @@ use crate::key::{Key, NodeId};
 use crate::nodes::{Nodes, PatchError, PatchPlan};
 use crate::output::{Event, OutputConfig, OutputState, SessionOutput};
 use crate::patch::{IntoPatch, NodeContext, Source};
-use crate::recording::{ActiveRecording, BeatRange, RecordError, Recording};
+use crate::recording::{ActiveRecording, RecordError, Recording};
 use crate::sound::{LoadError, StreamError, load_job};
 use crate::task::Task;
 use crate::transport::{SessionTransport, TransportControls};
 use crate::values::{NodeValues, Values};
 use crate::worker::Worker;
+use tutti_timeline::BeatRangeTracker;
 
 /// A running graph that follows the descriptions an app gives it.
 ///
@@ -290,7 +291,7 @@ impl<Id: NodeId> Session<Id> {
         beats: impl RangeBounds<Beat>,
     ) -> Result<Recording, RecordError<Id>> {
         let source = from.into();
-        let beats = BeatRange::new(&beats).ok_or(RecordError::EmptyRange)?;
+        let beats = BeatRangeTracker::new(beats).ok_or(RecordError::EmptyRange)?;
         let mut nodes = self.0.nodes.lock();
         let channels = nodes.find_channels(&source)?;
         let mut graph_state = self.0.graph_state.lock();

@@ -1,9 +1,8 @@
 //! Writing a song to a file.
 
-use std::cmp::Ordering;
 use std::fmt;
 use std::io::{Seek, Write};
-use std::ops::{ControlFlow, Range};
+use std::ops::{Bound, ControlFlow, Range};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,7 +13,7 @@ use tutti_graph::{Frame, Samples};
 use tutti_nodes_clip::tutti_graph_node::WorkError;
 use tutti_rt_panic::catch;
 use tutti_timeline::tutti_units::{Beat, Db, Seconds};
-use tutti_timeline::{At, Command, CommandError, Jumps, Position, StopMode};
+use tutti_timeline::{At, BeatRangeTracker, Command, CommandError, Pass, PassEnd, StopMode};
 
 use crate::applied::Applied;
 use crate::key::NodeId;
@@ -27,10 +26,6 @@ const TIME_PER_STEP: Duration = Duration::from_millis(8);
 
 /// How long the song waits for clips to get ready before it plays.
 const MAX_PREPARATION: Seconds = Seconds::new(2.0);
-
-/// How far the song can be from a beat, in frames, when it starts or stops there. It does both on
-/// whole frames, and a beat can be between two. The rest is for rounding.
-const TOLERANCE: f64 = 1.5;
 
 /// Which part of a song [`Offline::export`] writes, and how.
 #[derive(Clone, Debug)]
@@ -327,6 +322,7 @@ impl<Id: NodeId, W: Write + Seek> Export<Id, W> {
 struct RunningExport<Id, W> {
     offline: Offline<Id>,
     beats: Range<Beat>,
+    tracker: BeatRangeTracker,
     stage: Stage,
     file: SongFile<W>,
 }
@@ -340,7 +336,7 @@ enum Stage {
     /// The song has been told to play.
     Starting(Applied),
     /// The song plays, and has jumped this often before.
-    Playing(Jumps),
+    Playing,
     /// The song has stopped on the last beat.
     Ringing,
 }
@@ -356,10 +352,15 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
             beats,
             tail,
         } = config;
-        // A beat that is not a number is in no order.
-        if beats.start.partial_cmp(&beats.end) != Some(Ordering::Less) {
+        // An end at infinity is refused with the command that is timed at it.
+        let end = if beats.end.get() != f64::INFINITY {
+            Bound::Excluded(beats.end)
+        } else {
+            Bound::Unbounded
+        };
+        let Some(tracker) = BeatRangeTracker::new((Bound::Included(beats.start), end)) else {
             return Err(ExportError::EmptyRange(beats));
-        }
+        };
         let at = At::NextBlock;
         let to_start = [
             Command::Loop { region: None, at },
@@ -382,6 +383,7 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
         Ok(Self {
             offline,
             beats,
+            tracker,
             stage: Stage::Seeking(seek),
             file: SongFile {
                 exporter: options.create(writer, spec)?,
@@ -420,50 +422,58 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
         Ok(matches!(self.stage, Stage::Ringing) && self.file.tail.is_finished())
     }
 
-    /// Returns where in the block of the next `frames` the song plays, or `None` before its start.
+    /// Returns which frames of the block are of the range.
     fn find_song(&mut self, frames: Range<Frame>) -> Result<Option<Range<usize>>, ExportError<Id>> {
         let transport = self.offline.session_state.transport();
-        let playing = transport.find_playing(frames.clone());
-        let sample_rate = self.offline.renderer.config().sample_rate();
-        // Returns how many frames after `beat` the song is.
-        let frames_after = |position: &Position, beat: Beat| {
-            let beats_per_second = position.tempo.get() / 60.0;
-            let beats = position.beat.get() - beat.get();
-            beats / beats_per_second * sample_rate.get()
-        };
-        let jumps = match (&self.stage, &playing) {
-            (Stage::Seeking(_), _) | (Stage::Preparing(_), None) => return Ok(None),
-            // Another command took the place of `play` if it has ended by now.
-            (Stage::Starting(play), None) if !play.is_finished() => return Ok(None),
-            (Stage::Starting(_), Some(playing)) => {
-                let start = transport.position_at(playing.start);
-                if frames_after(&start, self.beats.start).abs() > TOLERANCE {
-                    return Err(ExportError::Interrupted);
-                }
-                start.jumps
+        match &self.stage {
+            Stage::Seeking(_) => return Ok(None),
+            Stage::Preparing(_) if transport.plays_in(frames.clone()) => {
+                return Err(ExportError::Interrupted);
             }
-            (Stage::Preparing(_) | Stage::Starting(_), _) => return Err(ExportError::Interrupted),
-            (Stage::Playing(jumps), _) => *jumps,
-            (Stage::Ringing, None) => return Ok(Some(0..0)),
-            (Stage::Ringing, Some(_)) => return Err(ExportError::Interrupted),
-        };
-        let playing = playing.unwrap_or(frames.start..frames.start);
-        let end = transport.position_at(playing.end);
-        let frames_after_end = frames_after(&end, self.beats.end);
-        let has_stopped = playing.end < frames.end;
-        if end.jumps != jumps
-            || has_stopped && frames_after_end < -TOLERANCE
-            || frames_after_end > TOLERANCE
-        {
-            return Err(ExportError::Interrupted);
+            Stage::Preparing(_) => return Ok(None),
+            // Another command took the place of `play` if it has ended by now.
+            Stage::Starting(play) if !transport.plays_in(frames.clone()) => {
+                return if play.is_finished() {
+                    Err(ExportError::Interrupted)
+                } else {
+                    Ok(None)
+                };
+            }
+            Stage::Ringing if transport.plays_in(frames.clone()) => {
+                return Err(ExportError::Interrupted);
+            }
+            Stage::Ringing => return Ok(Some(0..0)),
+            Stage::Starting(_) | Stage::Playing => {}
         }
-        self.stage = if has_stopped {
-            Stage::Ringing
-        } else {
-            Stage::Playing(jumps)
+        let mut start = self.tracker.is_inside().then_some(frames.start);
+        let mut end = frames.end;
+        for pass in transport.follow_range(&mut self.tracker, frames.clone()) {
+            match pass {
+                Pass::Began { frame } if start.is_none() => start = Some(frame),
+                Pass::Ended {
+                    frame,
+                    end: PassEnd::Reached,
+                } => {
+                    // The song was to stop here.
+                    if frame < frames.end && transport.plays_in(frame..frames.end) {
+                        return Err(ExportError::Interrupted);
+                    }
+                    end = frame;
+                    self.stage = Stage::Ringing;
+                    break;
+                }
+                _ => return Err(ExportError::Interrupted),
+            }
+        }
+        // The song plays, so it was to be in the range.
+        let Some(start) = start else {
+            return Err(ExportError::Interrupted);
         };
+        if matches!(self.stage, Stage::Starting(_)) {
+            self.stage = Stage::Playing;
+        }
         let to_offset = |frame: Frame| frame.saturating_samples_since(frames.start).get();
-        Ok(Some(to_offset(playing.start)..to_offset(playing.end)))
+        Ok(Some(to_offset(start)..to_offset(end)))
     }
 
     /// Returns an error if the sound of a clip could not be read.
@@ -491,7 +501,7 @@ impl<Id: NodeId, W: Write + Seek> RunningExport<Id, W> {
         let transport = self.offline.session_state.transport();
         match self.stage {
             Stage::Seeking(_) | Stage::Preparing(_) | Stage::Starting(_) => 0.0,
-            Stage::Playing(_) => {
+            Stage::Playing => {
                 let (start, end) = (self.beats.start.get(), self.beats.end.get());
                 let beat = transport.position_at(transport.rendered()).beat.get();
                 ((beat - start) / (end - start)).clamp(0.0, 1.0) as f32

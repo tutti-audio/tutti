@@ -10,7 +10,8 @@ use tutti_graph::RenderMode;
 use tutti_midi_connection::InputEvent;
 use tutti_sync_midi::tutti_sync::{AppTransport, Intent, Status};
 use tutti_timeline::tutti_tempo::TempoMap;
-use tutti_timeline::{At, Command, CommandError, CommandId, LoopRegion};
+use tutti_timeline::tutti_units::Frame;
+use tutti_timeline::{At, Command, CommandError, CommandId, LoopRegion, Machine};
 
 use super::{SessionTransport, TransportControls, TransportState};
 use crate::applied::{ChangeResult, PendingChange};
@@ -323,38 +324,28 @@ impl TransportState {
     /// Only a command for the next block does so, or for a frame that is no later. The app chose
     /// the moment of any other.
     pub(super) fn take_back_moves(&mut self, command: &Command) {
-        let is_next = match command.at() {
-            At::NextBlock => true,
-            At::Frame(frame) => frame <= self.earliest_frame + self.transport.latency(),
-            _ => false,
-        };
-        // A command that is refused takes nothing back.
-        if !is_next || self.transport.check(command).is_err() {
+        // The app chose the moment of a tempo map, a loop or a meter.
+        if !matches!(
+            command,
+            Command::Play { .. } | Command::Stop { .. } | Command::Seek { .. }
+        ) {
             return;
         }
-        self.cancel_follower_commands(|waiting| {
-            matches!(
-                (command, waiting),
-                (Command::Play { .. }, Command::Stop { .. })
-                    | (
-                        Command::Stop { .. },
-                        Command::Play { .. } | Command::Seek { .. }
-                    )
-                    | (Command::Seek { .. }, Command::Seek { .. })
-            )
+        let follower_commands = &mut self.following.follower_commands;
+        self.transport.update(self.earliest_frame, |machine, from| {
+            let cancelled =
+                machine.cancel_undoing_if(command, from, |id, _| follower_commands.contains(&id));
+            for cancelled in cancelled.commands {
+                follower_commands.remove(&cancelled.id);
+            }
         });
     }
 
-    fn cancel_follower_commands(&mut self, mut is_cancelled: impl FnMut(&Command) -> bool) {
+    fn cancel_follower_commands(&mut self, is_cancelled: impl FnMut(&Command) -> bool) {
         let follower_commands = &mut self.following.follower_commands;
-        let cancelled = self
-            .transport
-            .cancel_if(self.earliest_frame, |id, command| {
-                follower_commands.contains(&id) && is_cancelled(command)
-            });
-        for cancelled in cancelled {
-            follower_commands.remove(&cancelled.id);
-        }
+        self.transport.update(self.earliest_frame, |machine, from| {
+            cancel_follower_commands(machine, follower_commands, from, is_cancelled);
+        });
     }
 
     /// Queues what is still to be given back to the app, as far as that can be done. Returns
@@ -362,47 +353,10 @@ impl TransportState {
     ///
     /// It is tried again whenever a command has ended, which is when room appears.
     pub(super) fn retry_restore(&mut self) -> bool {
-        let earliest_frame = self.earliest_frame;
         let following = &mut self.following;
-        let restore = &mut following.restore;
-        let at = At::NextBlock;
-        let mut has_queued = false;
-        if let Some(map) = restore.tempo.take() {
-            let command = Command::Tempo {
-                map: map.clone(),
-                at,
-            };
-            match self.transport.command(command, earliest_frame) {
-                Ok(id) => {
-                    following.follower_commands.insert(id);
-                    following.app_tempo = Some(id);
-                    restore.waiting_tempo = Some(id);
-                    has_queued = true;
-                }
-                // The loop waits too.
-                Err(CommandError::Full(_)) => {
-                    restore.tempo = Some(map);
-                    return false;
-                }
-                Err(_) => {}
-            }
-        }
-        if let Some(region) = restore.loop_region.take() {
-            let command = Command::Loop { region, at };
-            match self.transport.command(command, earliest_frame) {
-                Ok(id) => {
-                    following.follower_commands.insert(id);
-                    following.app_loop = Some(id);
-                    has_queued = true;
-                }
-                // It can be too short at the tempo of the device, which is in force until the
-                // restored one is. After that a refusal is final.
-                Err(CommandError::Full(_)) => restore.loop_region = Some(region),
-                Err(_) if restore.waiting_tempo.is_some() => restore.loop_region = Some(region),
-                Err(_) => {}
-            }
-        }
-        has_queued
+        self.transport.update(self.earliest_frame, |machine, from| {
+            retry_restore(following, machine, from)
+        })
     }
 
     /// Records a tempo map or a loop of the app that was queued.
@@ -444,4 +398,60 @@ impl TransportState {
         }
         has_commands
     }
+}
+
+fn cancel_follower_commands(
+    machine: &mut Machine,
+    follower_commands: &mut BTreeSet<CommandId>,
+    from: Frame,
+    mut is_cancelled: impl FnMut(&Command) -> bool,
+) {
+    let cancelled = machine.cancel_if(from, |id, command| {
+        follower_commands.contains(&id) && is_cancelled(command)
+    });
+    for cancelled in cancelled.commands {
+        follower_commands.remove(&cancelled.id);
+    }
+}
+
+fn retry_restore(following: &mut DeviceFollowing, machine: &mut Machine, from: Frame) -> bool {
+    let restore = &mut following.restore;
+    let at = At::NextBlock;
+    let mut has_queued = false;
+    if let Some(map) = restore.tempo.take() {
+        let command = Command::Tempo {
+            map: map.clone(),
+            at,
+        };
+        match machine.command(command, from).map(|queued| queued.id) {
+            Ok(id) => {
+                following.follower_commands.insert(id);
+                following.app_tempo = Some(id);
+                restore.waiting_tempo = Some(id);
+                has_queued = true;
+            }
+            // The loop waits too.
+            Err(CommandError::Full(_)) => {
+                restore.tempo = Some(map);
+                return false;
+            }
+            Err(_) => {}
+        }
+    }
+    if let Some(region) = restore.loop_region.take() {
+        let command = Command::Loop { region, at };
+        match machine.command(command, from).map(|queued| queued.id) {
+            Ok(id) => {
+                following.follower_commands.insert(id);
+                following.app_loop = Some(id);
+                has_queued = true;
+            }
+            // It can be too short at the tempo of the device, which is in force until the
+            // restored one is. After that a refusal is final.
+            Err(CommandError::Full(_)) => restore.loop_region = Some(region),
+            Err(_) if restore.waiting_tempo.is_some() => restore.loop_region = Some(region),
+            Err(_) => {}
+        }
+    }
+    has_queued
 }

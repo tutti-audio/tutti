@@ -32,6 +32,8 @@ use tutti_timeline::{
     At, Command, CommandError, CommandId, CommandResult, LoopRegion, Machine, Position, StopMode,
     Transport,
 };
+#[cfg(feature = "export")]
+use tutti_timeline::{BeatRangeTracker, Pass};
 
 use crate::applied::{Applied, ChangeResult, PendingChange};
 #[cfg(all(
@@ -451,20 +453,29 @@ impl SessionTransport {
         state.rendered
     }
 
-    /// Returns the first frames in `frames`, which are the next to render, in which the song plays.
+    /// Returns where the passes of `tracker` begin and end in `frames`, the next to render.
     #[cfg(feature = "export")]
-    pub(crate) fn find_playing(&self, frames: Range<Frame>) -> Option<Range<Frame>> {
+    pub(crate) fn follow_range(
+        &self,
+        tracker: &mut BeatRangeTracker,
+        frames: Range<Frame>,
+    ) -> Vec<Pass> {
         let state = self.state.lock();
-        let spans = state.transport.transport().spans(frames);
-        let is_playing = |(_, transport): &(Range<Frame>, &Transport)| {
+        let passes = tracker.follow(state.transport.transport(), frames);
+        passes.collect()
+    }
+
+    /// Returns whether the song plays anywhere in `frames`, which are the next to render.
+    #[cfg(feature = "export")]
+    pub(crate) fn plays_in(&self, frames: Range<Frame>) -> bool {
+        let state = self.state.lock();
+        let mut spans = state.transport.transport().spans(frames);
+        spans.any(|(_, transport)| {
             matches!(
                 transport.playback(),
                 tutti_timeline::Playback::Playing { .. }
             )
-        };
-        let spans = spans.skip_while(|span| !is_playing(span));
-        let spans = spans.take_while(is_playing).map(|(span, _)| span);
-        spans.reduce(|first, last| first.start..last.end)
+        })
     }
 
     /// Returns the position on `frame`, which is one of the next to render.
