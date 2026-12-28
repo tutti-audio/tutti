@@ -19,13 +19,13 @@ pub(crate) fn start<Id: NodeId>(work_queue: &WorkQueue, session: &Arc<SessionSta
         let (work_queue, session) = (work_queue.clone(), Arc::downgrade(session));
         thread::Builder::new()
             .name("tutti-node-work".to_owned())
-            .spawn(move || serve(&work_queue, &session))
+            .spawn(move || serve_work_queue(&work_queue, &session))
             .is_ok()
     });
     started.count() > 0
 }
 
-fn serve<Id: NodeId>(work_queue: &WorkQueue, session: &Weak<SessionState<Id>>) {
+fn serve_work_queue<Id: NodeId>(work_queue: &WorkQueue, session: &Weak<SessionState<Id>>) {
     work_queue.run(|key, error| {
         if let Some(session) = session.upgrade() {
             session.report_failure(key, error);

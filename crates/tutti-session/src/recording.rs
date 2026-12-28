@@ -224,7 +224,7 @@ impl ActiveRecording {
             input,
             tap: reader,
             buffer: PlanesBuf::zero(spec.channels.channels(), BLOCK_LENGTH),
-            ready: None,
+            next_block: None,
             next: None,
             losses: Losses::ZERO,
             is_closed: false,
@@ -301,7 +301,7 @@ struct RecordingState {
     tap: AudioTapReader<f32>,
     buffer: PlanesBuf<f32>,
     /// The block that the app gets next, read ahead of it.
-    ready: Option<TapBlock>,
+    next_block: Option<TapBlock>,
     /// The frame that the app gets next, once it is known where to start.
     next: Option<Frame>,
     losses: Losses,
@@ -402,7 +402,7 @@ impl RecordingState {
         let (Some(next), Some(moved_by)) = (self.next, self.moved_by) else {
             return nothing;
         };
-        if self.ready.is_some() {
+        if self.next_block.is_some() {
             return NextSound::Block;
         }
         let end = self.end.map(|end| end + moved_by);
@@ -413,8 +413,8 @@ impl RecordingState {
         let readable = end
             .unwrap_or(self.followed + moved_by)
             .saturating_samples_since(next);
-        self.ready = self.read_tap(next, readable.min(BLOCK_LENGTH));
-        match self.ready {
+        self.next_block = self.read_tap(next, readable.min(BLOCK_LENGTH));
+        match self.next_block {
             Some(_) => NextSound::Block,
             None => nothing,
         }
@@ -472,7 +472,7 @@ impl RecordingState {
                 return Poll::Ready(None);
             }
         }
-        let block = self.ready.take().expect("a block was read");
+        let block = self.next_block.take().expect("a block was read");
         self.losses += Losses::lost(block.lost.get() as u64);
         let frames = Samples::new(block.sound.as_interleaved().frames().get());
         self.next = self.next.map(|next| next + frames);

@@ -382,9 +382,10 @@ impl<Id> Session<Id> {
     ///
     /// `open` opens the file. It is called once here, to look at the sound, again for every further
     /// clip that plays it, and after a failure when [`ClipControls::retry`] asks for it. All but
-    /// the call here are made on a thread of the session. A clip keeps about a second of the sound
-    /// in memory, and more for a loop or a seek that is about to come. The formats are those of
-    /// [`load`](Self::load).
+    /// the call here are made on a thread of the session, where it has one:
+    /// [`Offline`](crate::Offline) makes them while it renders, and a web page between its other
+    /// work. A clip keeps about a second of the sound in memory, and more for a loop or a seek
+    /// that is about to come. The formats are those of [`load`](Self::load).
     ///
     /// Two threads read for all clips. If `open` or a read takes long in both, the other clips
     /// wait.
@@ -396,8 +397,6 @@ impl<Id> Session<Id> {
     /// nothing.
     ///
     /// If a file cannot be read later, [`Event::ClipFailed`] says so.
-    ///
-    /// In a web page, which has no threads, the sound is read between the other work of the page.
     ///
     /// # Errors
     ///
@@ -705,12 +704,11 @@ impl<Id> SessionState<Id> {
         }
     }
 
-    /// Returns what reads the sound of clips, for a session without a thread for it.
+    /// Returns the sample rate of the session.
     pub(crate) const fn sample_rate(&self) -> SampleRate {
         self.node_context.config.sample_rate()
     }
 
-    /// Returns the controls of each node in the last patch.
     /// Returns the controls of each clip of the song, with its id.
     pub(crate) fn clips(&self) -> Vec<(Id, ClipControls)>
     where

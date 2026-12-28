@@ -13,7 +13,7 @@ use crate::session::{SessionState, drop_error};
 
 /// How long an offline render does the work of the nodes before a block, at most, so that a work
 /// that is always due cannot stop it.
-const MAX_NODE_WORK: Duration = Duration::from_secs(1);
+const MAX_NODE_WORK_TIME: Duration = Duration::from_secs(1);
 
 /// The sound of a session that plays on no device, from
 /// [`SessionBuilder::offline`](crate::SessionBuilder::offline).
@@ -102,7 +102,7 @@ impl<Id: NodeId> Offline<Id> {
             .complete_rendered(frames.start, frames.end);
         self.session_state.send_change();
         self.report_failed_clips();
-        self.session_state.serve_node_work(MAX_NODE_WORK);
+        self.session_state.serve_node_work(MAX_NODE_WORK_TIME);
         frames
     }
 

@@ -76,7 +76,6 @@ pub struct Driver<Id> {
     /// Whether a device played at the last poll.
     had_device: bool,
     inputs: InputConnections<Id>,
-    /// Reads for the clips where there is no thread for it.
     /// Whether no thread does the work of the nodes, so that [`poll`](Self::poll) does it.
     must_serve_node_work: bool,
     session_state: Arc<SessionState<Id>>,
