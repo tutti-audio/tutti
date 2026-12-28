@@ -9,10 +9,7 @@ use tutti::{
 #[allow(unused_imports)]
 use tutti::{ExportConfig, ExportTail};
 
-#[cfg(all(
-    feature = "midi",
-    not(all(target_arch = "wasm32", target_os = "unknown"))
-))]
+#[cfg(feature = "midi")]
 #[allow(unused_imports)]
 use tutti::{
     AppTransport, FollowerLosses, MachineControl, MidiConnectionState, MidiInputEvent,

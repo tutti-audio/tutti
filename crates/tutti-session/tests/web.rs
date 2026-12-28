@@ -1,4 +1,5 @@
-//! A session in a page that nobody has clicked on.
+//! A session in a page that nobody has clicked on, and its MIDI with stand-ins for the browser's
+//! MIDI system: no test asks the user or needs a device.
 #![cfg(all(
     target_arch = "wasm32",
     target_os = "unknown",
@@ -134,4 +135,195 @@ async fn a_page_reads_streamed_sounds() {
     }
     let fault = session.controls(CLIP).unwrap().now().fault();
     assert!(fault.is_some());
+}
+
+#[cfg(feature = "midi")]
+mod midi {
+    use std::time::Duration;
+
+    use js_sys::{Function, Promise};
+    use tutti_session::tutti_audio_device::TestDevice;
+    use tutti_session::tutti_midi_connection::tutti_midi_os::{
+        Error, OsPortIdentity, PortDirection, SavedPort,
+    };
+    use tutti_session::tutti_sync_midi::tutti_universal_sysex::Recipient;
+    use tutti_session::tutti_sync_midi::tutti_universal_sysex::mtc::Rate;
+    use tutti_session::tutti_ump::{Group, Ump};
+    use tutti_session::{
+        FollowConfig, MachineControl, MidiConnectionState, MidiInputConfig, MidiInputEvent,
+        MidiOutputConfig, MidiOutputControls, MidiPorts, NotesControls, midi_input, midi_output,
+        notes, wire,
+    };
+    use wasm_bindgen_futures::JsFuture;
+
+    use super::*;
+
+    const KEYS: Key<NotesControls> = Key::new(1);
+    const SYNTH: Key<MidiOutputControls> = Key::new(2);
+
+    /// A MIDI system with one input and one output of a drum machine, as `standIn`. The output
+    /// keeps the bytes that it is sent.
+    const GRANT_ACCESS: &str = "
+        const port = (kind) => class extends EventTarget {
+            constructor() {
+                super();
+                Object.assign(this, { id: kind, name: 'Drums', manufacturer: '' });
+                Object.assign(this, { state: 'connected', sent: [] });
+            }
+            open() { return Promise.resolve(this); }
+            close() { return Promise.resolve(this); }
+            send(data) { this.sent.push(Array.from(data)); }
+            clear() {}
+        };
+        globalThis.MIDIInput = port('input');
+        globalThis.MIDIOutput = port('output');
+        globalThis.MIDIAccess = class extends EventTarget {
+            constructor(input, output) {
+                super();
+                this.inputs = new Map([['input', input]]);
+                this.outputs = new Map([['output', output]]);
+                this.sysexEnabled = true;
+                this.onstatechange = null;
+            }
+        };
+        const input = new globalThis.MIDIInput();
+        const output = new globalThis.MIDIOutput();
+        const access = new globalThis.MIDIAccess(input, output);
+        globalThis.standIn = { input, output };
+        navigator.requestMIDIAccess = () => Promise.resolve(access);
+    ";
+
+    fn run(script: &str) -> bool {
+        let function = Function::new_no_args(script);
+        function.call0(&Default::default()).unwrap().is_truthy()
+    }
+
+    async fn sleep(time: Duration) {
+        let script = format!(
+            "return new Promise((resolve) => setTimeout(resolve, {}));",
+            time.as_millis()
+        );
+        let function = Function::new_no_args(&script);
+        let promise = function.call0(&Default::default()).unwrap();
+        JsFuture::from(Promise::from(promise)).await.unwrap();
+    }
+
+    /// Lets `speakers` play until `script` returns true.
+    async fn play_until(speakers: &TestDevice, what: &str, mut is_done: impl FnMut() -> bool) {
+        for _ in 0..500 {
+            if is_done() {
+                return;
+            }
+            sleep(Duration::from_millis(10)).await;
+            speakers.render(480);
+        }
+        panic!("it takes long until {what}");
+    }
+
+    /// A session that plays on speakers of the test, kept running by the timers of the page.
+    fn start() -> (Session<u32>, TestDevice) {
+        let speakers = TestDevice::new("speakers");
+        let plugged_in = speakers.clone();
+        let builder = Session::builder().output_devices(move || [plugged_in.clone()]);
+        (builder.start().unwrap(), speakers)
+    }
+
+    #[wasm_bindgen_test]
+    async fn a_refusal_of_the_user_ends_the_connections_of_midi_nodes() {
+        run("navigator.requestMIDIAccess =
+                 () => Promise.reject(new DOMException('refused', 'NotAllowedError'));");
+        let ports = MidiPorts::open().unwrap();
+        let (session, _speakers) = start();
+        let mut events = session.events();
+        let input = midi_input(Key::new(3), &ports, MidiInputConfig::default());
+        let port = SavedPort::new(OsPortIdentity::Other("synth".to_owned()), "synth");
+        let output = midi_output(SYNTH, &ports, MidiOutputConfig::port(port));
+        session.patch((input, output)).unwrap();
+        assert!(matches!(ports.ready().await, Err(Error::PermissionDenied)));
+        let mut ended = [false; 2];
+        while ended != [true; 2] {
+            let event = poll_fn(|cx| Pin::new(&mut events).poll_next(cx)).await;
+            match event.unwrap() {
+                Event::MidiInput {
+                    event: MidiInputEvent::Ended(Error::PermissionDenied),
+                    ..
+                } => ended[0] = true,
+                Event::MidiOutput {
+                    event: tutti_session::MidiOutputEvent::Ended(Error::PermissionDenied),
+                    ..
+                } => ended[1] = true,
+                _ => {}
+            }
+        }
+        let controls = session.controls(SYNTH).unwrap().now().clone();
+        assert!(matches!(
+            controls.state(),
+            Some(MidiConnectionState::Ended(Error::PermissionDenied))
+        ));
+        drop(session);
+        run("delete navigator.requestMIDIAccess;");
+    }
+
+    /// There is no thread that sends: the driver does, on the timers of the page.
+    #[wasm_bindgen_test]
+    async fn what_is_played_and_asked_of_a_device_is_sent_in_a_page() {
+        run(GRANT_ACCESS);
+        let ports = MidiPorts::open().unwrap();
+        ports.ready().await.unwrap();
+        let (session, speakers) = start();
+        let find = |direction| {
+            let mut list = ports.list().into_iter();
+            list.find(|port| port.direction == direction).unwrap()
+        };
+        let output = MidiOutputConfig::port(&find(PortDirection::Output));
+        let synth = midi_output(SYNTH, &ports, output);
+        session
+            .patch((notes(KEYS), synth, wire(KEYS, SYNTH)))
+            .unwrap();
+        let controls = session.controls(SYNTH).unwrap().now().clone();
+        play_until(&speakers, "the port opens", || {
+            controls.open_port().is_some()
+        })
+        .await;
+        let clock = Ump::masked([0x10F8_0000, 0, 0, 0]);
+        session.controls(KEYS).unwrap().now().send(clock).unwrap();
+        play_until(&speakers, "the clock is sent", || {
+            run("return standIn.output.sent.some((bytes) => bytes[0] === 0xF8);")
+        })
+        .await;
+
+        // A device that is followed, which is asked to play by MIDI Machine Control.
+        let mut config = FollowConfig::midi_clock(&find(PortDirection::Input));
+        config.follow.control = Some(MachineControl::new(
+            Recipient::AllCall,
+            Group::MIN,
+            Rate::Fps25,
+        ));
+        let device = session.transport().follow(&ports, config);
+        play_until(&speakers, "the port for commands opens", || {
+            device.open_control_port().is_some()
+        })
+        .await;
+        session.transport().play(At::NextBlock).unwrap();
+        play_until(&speakers, "the play is asked for", || {
+            run("return standIn.output.sent.some((bytes) =>
+                     bytes.join() === [0xF0, 0x7F, 0x7F, 0x06, 0x03, 0xF7].join());")
+        })
+        .await;
+
+        drop(device);
+        // A note that is down ends with the session, as the driver goes.
+        let note_on = Ump::masked([0x2090_3C64, 0, 0, 0]);
+        session.controls(KEYS).unwrap().now().send(note_on).unwrap();
+        play_until(&speakers, "the note is sent", || {
+            run("return standIn.output.sent.some((bytes) => bytes[0] === 0x90);")
+        })
+        .await;
+        drop(session);
+        play_until(&speakers, "the note ends", || {
+            run("return standIn.output.sent.some((bytes) => bytes[0] === 0x80 && bytes[1] === 60);")
+        })
+        .await;
+        run("delete navigator.requestMIDIAccess;");
+    }
 }
