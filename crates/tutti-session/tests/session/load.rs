@@ -116,7 +116,7 @@ impl ClipSource<TestSample> for TestSource {
     }
 }
 
-fn wait_until(mut is_done: impl FnMut() -> bool) {
+pub(crate) fn wait_until(mut is_done: impl FnMut() -> bool) {
     let steps = TIMEOUT.as_millis();
     for _ in 0..steps {
         if is_done() {

@@ -11,6 +11,7 @@ use tutti_graph::{ChannelMap, Declaration, EditError, Graph, NodeKey, Port, Prep
 use tutti_nodes_clip::ClipError;
 use tutti_nodes_control::control_label;
 use tutti_nodes_feedback::DelayTooLong;
+use tutti_nodes_midi::tutti_midi_effects::MidiClipError;
 use tutti_nodes_tap::AudioTap;
 use tutti_param::{NamedParam, ParamCell};
 
@@ -124,6 +125,16 @@ pub enum PatchError<Id: fmt::Debug> {
         /// Why.
         #[source]
         error: ClipError,
+    },
+    /// A [`midi_clip`](crate::midi_clip()) cannot play what its
+    /// [`MidiClipConfig`](crate::MidiClipConfig) says.
+    #[error("the MIDI clip {id:?} cannot play")]
+    MidiClip {
+        /// The node.
+        id: Id,
+        /// Why.
+        #[source]
+        error: MidiClipError,
     },
     /// The ends of a wire have different channels. A node such as a pan, or the fold of
     /// `tutti-nodes-spatial`, converts them.
@@ -450,6 +461,7 @@ impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
                 let id = id.clone();
                 match error {
                     PlanError::Clip(error) => PatchError::Clip { id, error },
+                    PlanError::MidiClip(error) => PatchError::MidiClip { id, error },
                     PlanError::Feedback(error) => PatchError::Feedback { id, error },
                 }
             })?;

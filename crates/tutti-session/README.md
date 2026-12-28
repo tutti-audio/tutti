@@ -12,6 +12,8 @@ what is playing to match, without a break in the sound.
 * Turn a knob from any thread, and hear it at once.
 * Save the position of every knob, and set them all again.
 * Play, stop, seek and loop a song's beat, for what follows it, such as a metronome.
+* Play notes at a place in the song, such as those of a MIDI file.
+* Load instruments from SoundFont and SFZ files, in the background.
 * Play MIDI keyboards and synthesizers, and follow the MIDI Clock or Time Code of another device.
 * Carry on by itself when the headphones are unplugged.
 * Play on the device that the user chose, and return to it when it is plugged in again.

@@ -1,6 +1,6 @@
 //! That an `f64` session computes in `f64` at every place where the app gets or gives sound.
 
-#[cfg(feature = "export")]
+#[cfg(all(feature = "export", feature = "wav"))]
 use std::io::Cursor;
 
 use crate::support::{TestId, level, level_node, session};
@@ -49,7 +49,7 @@ fn a_loaded_sound_is_not_rounded() {
     assert_eq!(render(&mut offline), [NOT_AN_F32; 64]);
 }
 
-#[cfg(feature = "export")]
+#[cfg(all(feature = "export", feature = "wav"))]
 #[test]
 fn a_file_of_64_bit_floats_is_not_rounded() {
     use tutti_session::ExportConfig;

@@ -11,7 +11,7 @@ mod clip;
 mod closing;
 #[path = "session/controls.rs"]
 mod controls;
-#[cfg(feature = "export")]
+#[cfg(all(feature = "export", feature = "wav"))]
 #[path = "session/export.rs"]
 mod export;
 #[path = "session/feedback.rs"]
@@ -27,8 +27,13 @@ mod feedback;
 mod files;
 #[path = "session/input.rs"]
 mod input;
+#[cfg(any(feature = "soundfont", feature = "sfz"))]
+#[path = "session/instruments.rs"]
+mod instruments;
 #[path = "session/load.rs"]
 mod load;
+#[path = "session/midi_clip.rs"]
+mod midi_clip;
 #[cfg(feature = "midi")]
 #[path = "session/midi_connections.rs"]
 mod midi_connections;

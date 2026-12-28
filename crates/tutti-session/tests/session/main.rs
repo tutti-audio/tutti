@@ -6,7 +6,7 @@ mod applied;
 mod clip;
 mod closing;
 mod controls;
-#[cfg(feature = "export")]
+#[cfg(all(feature = "export", feature = "wav"))]
 mod export;
 mod feedback;
 #[cfg(all(
@@ -19,7 +19,10 @@ mod feedback;
 mod files;
 mod generic_function;
 mod input;
+#[cfg(any(feature = "soundfont", feature = "sfz"))]
+mod instruments;
 mod load;
+mod midi_clip;
 #[cfg(feature = "midi")]
 mod midi_connections;
 #[cfg(feature = "midi")]

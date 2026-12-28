@@ -46,6 +46,7 @@
 //!   (`libasound2-dev` on Debian and Ubuntu).
 //! * `export`, on by default: writing a song to a WAV, AIFF, FLAC, Ogg Vorbis or MP3 file, with
 //!   `Offline::export`.
+//! * `soundfont`, `sfz`: instruments from SoundFont and SFZ files.
 //! * `midi`, on by default: MIDI devices, with `midi_input`, `midi_output` and
 //!   `TransportControls::follow`. On Linux it needs the ALSA headers.
 //! * `nodes`, on by default: the module `nodes`.
@@ -65,8 +66,7 @@ pub use tutti_buffers as buffers;
 pub use tutti_graph as graph;
 /// The nodes that make and change sound or notes, for [`node`].
 ///
-/// Not here yet: instruments from SoundFont and SFZ files, meters, plugins, and reading the signal
-/// back.
+/// Not here yet: meters, plugins, and reading the signal back.
 ///
 /// Some names are used twice. [`dynamics::Key`](crate::nodes::dynamics::Key) is the signal that a
 /// compressor listens to, and [`Key`] is the app's name for a node.
@@ -134,6 +134,14 @@ pub mod nodes {
     /// Recorded sound at a place in the song, for [`clip`](crate::clip()).
     #[doc(inline)]
     pub use tutti_session::tutti_nodes_clip as clip;
+    /// Instruments of recorded sounds from SFZ files, loaded with `Session::load_sfz`.
+    #[cfg(feature = "sfz")]
+    #[doc(inline)]
+    pub use tutti_session::tutti_nodes_sfz as sfz;
+    /// Instruments of recorded sounds from SoundFont files, loaded with `Session::load_soundfont`.
+    #[cfg(feature = "soundfont")]
+    #[doc(inline)]
+    pub use tutti_session::tutti_nodes_soundfont as soundfont;
 }
 /// The parameters of a node, and the list of them that a session saves.
 ///
@@ -144,6 +152,10 @@ pub use tutti_param as param;
 /// The session: an app says what should be heard, and the running graph follows.
 #[doc(inline)]
 pub use tutti_session as session;
+/// Standard MIDI Files and Clip Files, read and written. A [`ClipTimeline`] is made of one, for
+/// [`midi_clip`].
+#[doc(inline)]
+pub use tutti_session::tutti_nodes_midi::tutti_midi_file as midi_file;
 /// Sound files, and other sources of recorded sound, for [`Session::load`] and
 /// [`Session::stream`].
 #[doc(inline)]
@@ -189,6 +201,11 @@ pub use tutti_session::{
     ConnectionState, Event, Events, FeedbackConfig, InputControls, IntoPatch, Key, ListedDevice,
     NoControls, NodeControls, NotesControls, Offline, Patch, Recording, Session, SessionBuilder,
     SessionSample, Speakers, Task, Uncompared, Values, clip, feedback, input, node, notes, wire,
+};
+#[doc(inline)]
+pub use tutti_session::{
+    ClipTimeline, ClipTimelineError, MidiClipConfig, MidiClipControls, MidiClipError,
+    MidiClipLosses, midi_clip,
 };
 #[cfg(feature = "export")]
 #[doc(inline)]

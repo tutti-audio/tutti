@@ -270,8 +270,7 @@ impl TransportControls {
     /// computer without a sound card. One that waits for a later frame, beat or bar is not.
     ///
     /// While the transport follows a device, it is the tempo that the device sets. The app's own
-    /// is in [`FollowedDevice::app_transport`](crate::FollowedDevice::app_transport): that is
-    /// what an app saves.
+    /// is in `FollowedDevice::app_transport`: that is what an app saves.
     ///
     /// # Examples
     ///
@@ -305,8 +304,7 @@ impl TransportControls {
     /// Returns the loop, if one is set at the next block that is rendered.
     ///
     /// As with [`tempo`](Self::tempo), a change that waits for later is not in it, and while the
-    /// transport follows a device the app's own loop is in
-    /// [`FollowedDevice::app_transport`](crate::FollowedDevice::app_transport).
+    /// transport follows a device the app's own loop is in `FollowedDevice::app_transport`.
     #[must_use]
     pub fn loop_region(&self) -> Option<LoopRegion> {
         self.0.read_next(Transport::loop_region)
