@@ -160,7 +160,8 @@ fn plan_node<Id: NodeId>(
                 let failure = start_thread(tick, listener, &sender);
                 if failure.is_some() {
                     // The node's part of the connection, which is dropped outside the lock.
-                    drop(sender.lock().disconnect());
+                    let part = sender.lock().disconnect();
+                    drop(part);
                 }
                 (new_connection, failure)
             }),
