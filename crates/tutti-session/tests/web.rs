@@ -7,6 +7,7 @@
 ))]
 
 use std::future::poll_fn;
+use std::io;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -14,10 +15,11 @@ use futures_core::Stream;
 use tutti_session::tutti_buffers::AudioBuf;
 use tutti_session::tutti_graph::{SampleRate, Samples};
 use tutti_session::tutti_nodes_stream::MemorySource;
+use tutti_session::tutti_timeline::At;
 use tutti_session::tutti_timeline::tutti_units::Beat;
 use tutti_session::{
     ChangeResult, ClipConfig, ClipControls, Event, Key, LoadError, OutputState, Patch, Session,
-    StreamError, clip,
+    clip,
 };
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 
@@ -60,7 +62,7 @@ async fn a_started_session_runs_by_itself_and_waits_for_a_click() {
 
     drop(session);
     let end = poll_fn(|cx| Pin::new(&mut events).poll_next(cx)).await;
-    assert_eq!(end, None);
+    assert!(end.is_none());
 }
 
 /// There are no threads, so the timer of the session does it, a part at a time.
@@ -99,11 +101,18 @@ async fn a_page_reads_streamed_sounds() {
     let open_count = AtomicUsize::new(0);
     let open = move || {
         if open_count.fetch_add(1, Ordering::Relaxed) > 0 {
-            return Err("the file is gone".into());
+            return Err(io::Error::other("the file is gone"));
         }
         Ok(MemorySource::new(AudioBuf::from_mono(rate, &[0.0; 100])))
     };
     let sound = session.stream(open).unwrap();
+    // The sound keeps the source it was looked at with for the first clip. One that is not heard
+    // takes it, so that the next one opens the file itself.
+    let (other, mut offline) = Session::builder().offline::<u32>().unwrap();
+    let first = ClipConfig::new(sound.clone(), Beat::ZERO);
+    other.patch(clip(CLIP, first)).unwrap();
+    other.transport().play(At::NextBlock).unwrap();
+    offline.render(Samples::new(64), |_| {});
     session
         .patch(clip(CLIP, ClipConfig::new(sound, Beat::ZERO)))
         .unwrap();
@@ -111,7 +120,7 @@ async fn a_page_reads_streamed_sounds() {
         let event = poll_fn(|cx| Pin::new(&mut events).poll_next(cx)).await;
         if let Event::ClipFailed { clip, error, .. } = event.unwrap() {
             assert_eq!(clip, 1);
-            assert!(matches!(error, StreamError::Open(_)));
+            assert_eq!(error.to_string(), "the file is gone");
             break;
         }
     }
