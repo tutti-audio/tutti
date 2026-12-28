@@ -3,6 +3,7 @@
 //! A node's connection is made when its patch is accepted and closed when the node is gone. A
 //! patch with another config on the same ports keeps the node, and hands the config over.
 
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
 
 use tutti_graph::RenderMode;
@@ -24,6 +25,7 @@ pub(crate) trait MidiDevice: Send + Sync + 'static {
     type Event: 'static;
 
     fn event<Id>(id: Id, event: Self::Event) -> Event<Id>;
+    fn ended(error: Error) -> Self::Event;
     fn set_config(&self, config: Self::Config);
     fn state(&self) -> MidiState;
     fn ports_not_opened(&self) -> Vec<(Port, Error)>;
@@ -37,6 +39,10 @@ macro_rules! midi_device {
 
             fn event<Id>(id: Id, event: $event) -> Event<Id> {
                 Event::$variant { id, event }
+            }
+
+            fn ended(error: Error) -> $event {
+                <$event>::Ended(error)
             }
 
             fn set_config(&self, config: $config) {
@@ -100,7 +106,7 @@ impl<Id: NodeId, C: MidiDevice> MidiSettings<Id, C> {
         if let Some((old, controls)) = running
             && old.ports == self.ports
             // A connection that ended takes no other config.
-            && !matches!(controls.as_ref().state(None), Some(MidiState::Ended(_)))
+            && !matches!(controls.as_ref().state(), Some(MidiState::Ended(_)))
         {
             self.closer.lock().clone_from(&old.closer.lock());
             let (connection, config) = (controls.as_ref().clone(), self.config.clone());
@@ -123,6 +129,7 @@ impl<Id: NodeId, C: MidiDevice> MidiSettings<Id, C> {
         let Some(Opening { open, last }) = opening else {
             return PlannedNode::New(built);
         };
+        let opened_for = connection.clone();
         *self.closer.lock() = Some(Arc::new(NodeCloser { connection, last }));
         let (id, events) = (self.id.clone(), context.transport.event_sender::<Id>());
         PlannedNode::New(built.when_accepted(move || {
@@ -132,16 +139,27 @@ impl<Id: NodeId, C: MidiDevice> MidiSettings<Id, C> {
             let gate = Arc::clone(&connecting);
             let tell_events = Arc::clone(&events);
             let tell_id = id.clone();
-            let (connection, failure) = open(Box::new(move |event| {
+            let tell: TellEvent<C::Event> = Box::new(move |event| {
                 drop(gate.lock());
                 tell_events.send(&C::event(tell_id.clone(), event));
-            }));
-            // Before the connection can be dropped, as it is if the node is gone already: that
+            });
+            let opened = catch_unwind(AssertUnwindSafe(|| open(tell)));
+            // Before a connection can be dropped, as it is if the node is gone already: that
             // waits for the function, which may wait for this.
             drop(held);
-            drop(connection);
-            if let Some(event) = failure {
-                events.send(&C::event(id, event));
+            match opened {
+                Ok((connection, None)) => drop(connection),
+                // The node's side cannot use it: it is closed before the app is told, so that
+                // nothing comes after.
+                Ok((connection, Some(error))) => {
+                    drop((opened_for.fail(error.clone()), connection));
+                    events.send(&C::event(id, C::ended(error)));
+                }
+                // `connect_*` panics in the function of a connection, where nothing is sent.
+                Err(payload) => {
+                    drop(opened_for.fail(Error::Panicked));
+                    resume_unwind(payload);
+                }
             }
         }))
     }
@@ -155,16 +173,16 @@ impl<Id, C: MidiDevice> PartialEq for MidiSettings<Id, C> {
 
 /// What a new node does once its patch is accepted, and as it goes.
 pub(crate) struct Opening<C: MidiDevice> {
-    /// Connects, gives the connection to the [`NodeConnection`] and returns it, with an event to
-    /// tell the app if the node's side has failed already. It gets what the function of the
-    /// connection calls to tell the app of an event.
+    /// Connects, gives the connection to the [`NodeConnection`] and returns it, with why the
+    /// node cannot use it, if it cannot. It gets what the function of the connection calls to
+    /// tell the app of an event.
     pub(crate) open: Box<OpenConnection<C>>,
     /// Runs when the node is gone, and returns what else to drop then.
     pub(crate) last: Option<LastStep<C>>,
 }
 
 pub(crate) type OpenConnection<C> =
-    dyn FnOnce(TellEvent<<C as MidiDevice>::Event>) -> (Arc<C>, Option<<C as MidiDevice>::Event>);
+    dyn FnOnce(TellEvent<<C as MidiDevice>::Event>) -> (Arc<C>, Option<Error>);
 
 pub(crate) type TellEvent<E> = Box<dyn Fn(E) + Send>;
 
@@ -207,20 +225,30 @@ enum ConnectionState<C> {
     /// The patch is not accepted yet.
     Waiting,
     Connected(Arc<C>),
+    /// The node has no connection that works, as when `connect_*` panicked.
+    Failed(Error),
     /// The node is gone, or the session is offline and never connects it.
     Removed,
 }
 
+impl<C> ConnectionState<C> {
+    fn into_connection(self) -> Option<Arc<C>> {
+        match self {
+            Self::Connected(connection) => Some(connection),
+            _ => None,
+        }
+    }
+}
+
 impl<C: MidiDevice> NodeConnection<C> {
     /// Returns where the connection is: `None` if there is none, as once the session is closed.
-    /// Why one ended stays to be read. `failure` has ended it on the session's side.
-    pub(crate) fn state(&self, failure: Option<Error>) -> Option<MidiState> {
+    /// Why one ended stays to be read.
+    pub(crate) fn state(&self) -> Option<MidiState> {
         let state = match &*self.state.lock() {
             ConnectionState::Waiting => MidiState::Opening,
             // A read does not wait for a function of the connection.
-            ConnectionState::Connected(connection) => {
-                failure.map_or_else(|| connection.state(), MidiState::Ended)
-            }
+            ConnectionState::Connected(connection) => connection.state(),
+            ConnectionState::Failed(error) => MidiState::Ended(error.clone()),
             ConnectionState::Removed => return None,
         };
         let is_over = self.transport.is_closed() && !matches!(state, MidiState::Ended(_));
@@ -254,18 +282,24 @@ impl<C: MidiDevice> NodeConnection<C> {
         !is_removed
     }
 
-    fn remove(&self) -> Option<Arc<C>> {
-        match std::mem::replace(&mut *self.state.lock(), ConnectionState::Removed) {
-            ConnectionState::Connected(connection) => Some(connection),
-            ConnectionState::Waiting | ConnectionState::Removed => None,
+    /// Ends the connection for good, unless the node is gone. Returns what there was, to drop.
+    fn fail(&self, error: Error) -> Option<Arc<C>> {
+        let mut state = self.state.lock();
+        if matches!(*state, ConnectionState::Removed) {
+            return None;
         }
+        std::mem::replace(&mut *state, ConnectionState::Failed(error)).into_connection()
+    }
+
+    fn remove(&self) -> Option<Arc<C>> {
+        std::mem::replace(&mut *self.state.lock(), ConnectionState::Removed).into_connection()
     }
 
     /// Returns the connection, if there is one.
     pub(crate) fn get(&self) -> Option<Arc<C>> {
         match &*self.state.lock() {
             ConnectionState::Connected(connection) => Some(Arc::clone(connection)),
-            ConnectionState::Waiting | ConnectionState::Removed => None,
+            _ => None,
         }
     }
 

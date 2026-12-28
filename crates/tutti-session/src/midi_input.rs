@@ -154,7 +154,7 @@ impl MidiInputControls {
     /// node with them.
     #[must_use]
     pub fn state(&self) -> Option<MidiState> {
-        self.connection.state(None)
+        self.connection.state()
     }
 
     /// Returns which devices the node listens to, as the last patch said.

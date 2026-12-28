@@ -136,7 +136,6 @@ fn plan_node<Id: NodeId>(
             timing: context.transport.output_timing(),
             lost: Losses::default(),
             known_reader_losses: Losses::default(),
-            thread_error: None,
         }));
         let controls = MidiOutputControls {
             connection: connection.clone(),
@@ -159,7 +158,11 @@ fn plan_node<Id: NodeId>(
                 }
                 transport.midi_outputs().add(&sender);
                 let failure = start_thread(tick, listener, &sender);
-                (new_connection, failure.map(OutputEvent::Ended))
+                if failure.is_some() {
+                    // The node's part of the connection, which is dropped outside the lock.
+                    drop(sender.lock().disconnect());
+                }
+                (new_connection, failure)
             }),
             // Sends what has arrived.
             last: Some(Box::new(move || {
@@ -192,11 +195,7 @@ fn start_thread(
             sending_task.wake();
             None
         }
-        Err(error) => {
-            let error = Error::Thread(Arc::new(error));
-            sender.lock().thread_error = Some(error.clone());
-            Some(error)
-        }
+        Err(error) => Some(Error::Thread(Arc::new(error))),
     }
 }
 
@@ -254,11 +253,7 @@ impl MidiOutputControls {
     /// open new [`MidiPorts`](crate::MidiPorts) and patch the node with them.
     #[must_use]
     pub fn state(&self) -> Option<MidiState> {
-        let thread_error = self
-            .sender
-            .as_ref()
-            .and_then(|sender| sender.lock().thread_error.clone());
-        self.connection.state(thread_error)
+        self.connection.state()
     }
 
     /// Returns which device the node sends to, as the last patch said.
@@ -347,7 +342,6 @@ struct MessageSender {
     lost: Losses,
     /// The losses of `reader` after which all notes were let go.
     known_reader_losses: Losses,
-    thread_error: Option<Error>,
 }
 
 impl MessageSender {
@@ -446,7 +440,7 @@ mod tests {
 mod thread_tests {
     use tutti_audio_device::TestDevice;
     use tutti_midi_connection::tutti_midi_os::testing::TestSystem;
-    use tutti_midi_connection::tutti_midi_os::{OsPortIdentity, SavedPort};
+    use tutti_midi_connection::tutti_midi_os::{OsPortIdentity, PortDirection, SavedPort};
 
     use super::*;
     use crate::{Event, Session};
@@ -464,6 +458,10 @@ mod thread_tests {
         let patch = midi_output(SYNTH, &ports, OutputConfig::port(port));
         session.patch(patch).unwrap();
         HAS_NO_THREADS.set(false);
+        // Its port comes, and the closed connection is told nothing of it.
+        let synth = system.plug_in("synth", PortDirection::Output);
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert_eq!(system.open_count(&synth), 0);
         let controls = session.controls(SYNTH).unwrap().now().clone();
         assert!(matches!(controls.state(), Some(MidiState::Ended(_))));
         let mut told = std::iter::from_fn(|| events.try_next());
@@ -474,5 +472,7 @@ mod thread_tests {
                 event: OutputEvent::Ended(Error::Thread(_)),
             }
         )));
+        let after = told.filter(|event| matches!(event, Event::MidiOutput { .. }));
+        assert_eq!(after.count(), 0);
     }
 }

@@ -12,7 +12,7 @@ use tutti_rt_lock::Mutex;
 use tutti_session::tutti_audio_device::TestDevice;
 use tutti_session::tutti_midi_connection::tutti_midi_os::testing::TestSystem;
 use tutti_session::tutti_midi_connection::tutti_midi_os::{
-    OsPortIdentity, PortDirection, SavedPort,
+    Error as MidiError, OsPortIdentity, PortDirection, SavedPort,
 };
 use tutti_session::web_time::Instant;
 use tutti_session::{
@@ -28,6 +28,7 @@ type Event = tutti_session::Event<TestId>;
 
 const KEYBOARD: Key<MidiInputControls, TestId> = Key::new(TestId::Other(20));
 const MICROPHONE: Key<InputControls, TestId> = Key::new(TestId::Other(22));
+const SECOND_KEYBOARD: Key<MidiInputControls, TestId> = Key::new(TestId::Other(23));
 const SYNTH: Key<MidiOutputControls, TestId> = Key::new(TestId::Other(21));
 
 /// The port that the test system makes of a device of that name, as an app saves it.
@@ -319,10 +320,14 @@ impl Wake for RunOnce {
 }
 
 /// A waker is not to patch: it can run inside the function of a connection, where nothing can be
-/// connected. The patch panics, and does the rest of what it has to do all the same.
+/// connected. The patch panics, and does the rest of what it has to do all the same. Its nodes
+/// have ended, so another config makes them anew.
 #[test]
 fn a_patch_from_the_function_of_a_connection_finishes_what_it_can() {
     let studio = Studio::new();
+    studio.system.plug_in("out", PortDirection::Output);
+    studio.system.plug_in("other", PortDirection::Output);
+    studio.system.plug_in("keys", PortDirection::Input);
     let session = Arc::new(studio.session);
     let ports = studio.ports.clone();
     let mut events = session.events();
@@ -331,7 +336,7 @@ fn a_patch_from_the_function_of_a_connection_finishes_what_it_can() {
     let (patching, patching_ports) = (Arc::clone(&session), ports.clone());
     let run: Box<dyn FnOnce() + Send> = Box::new(move || {
         let patch = (
-            midi_input(KEYBOARD, &patching_ports, MidiInputConfig::default()),
+            midi_input(SECOND_KEYBOARD, &patching_ports, MidiInputConfig::default()),
             midi_output(SYNTH, &patching_ports, MidiOutputConfig::port(saved("out"))),
         );
         let patched = catch_unwind(AssertUnwindSafe(|| patching.patch(patch).map(drop)));
@@ -347,6 +352,25 @@ fn a_patch_from_the_function_of_a_connection_finishes_what_it_can() {
     // The change that the panicking patch took the place of ends as that.
     let ended = futures_lite::future::block_on(first);
     assert!(matches!(ended, Ok(ChangeResult::Replaced)), "{ended:?}");
+
+    let keyboard = session.controls(SECOND_KEYBOARD).unwrap();
+    let synth = session.controls(SYNTH).unwrap();
+    let has_panicked =
+        |state| matches!(state, Some(MidiConnectionState::Ended(MidiError::Panicked)));
+    assert!(has_panicked(keyboard.now().state()));
+    assert!(has_panicked(synth.now().state()));
+    let patch = (
+        midi_input(
+            SECOND_KEYBOARD,
+            &ports,
+            MidiInputConfig::port(saved("keys")),
+        ),
+        midi_output(SYNTH, &ports, MidiOutputConfig::port(saved("other"))),
+    );
+    session.patch(patch).unwrap();
+    let (keyboard, synth) = (keyboard.now().clone(), synth.now().clone());
+    wait_until(|| !keyboard.open_ports().is_empty());
+    wait_until(|| synth.open_port().is_some_and(|port| port.name == "other"));
 }
 
 #[test]

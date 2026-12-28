@@ -112,9 +112,10 @@ pub enum Event<Id = u32> {
 ///
 /// # Wakers
 ///
-/// The waker of a task that waits for an event only wakes the task. It can run on a thread of the
-/// MIDI system, inside the function of a connection: a patch made there that adds a MIDI node
-/// panics, as a call of `follow` does, and the new node stays without a connection.
+/// The waker of a task that waits for an event must only wake the task. It can run on a thread of
+/// the MIDI system, inside the function of a connection: a patch made there that adds a MIDI node
+/// panics, as a call of `follow` does. The new node's state is then `Ended`, and the next patch
+/// that gives it another config makes it anew.
 ///
 /// # Reading the events
 ///
