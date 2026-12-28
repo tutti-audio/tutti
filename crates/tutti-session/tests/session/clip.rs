@@ -257,7 +257,13 @@ fn a_sound_with_other_channels_makes_a_new_node() {
 fn a_clip_that_cannot_play_is_refused() {
     let (session, _offline) = Session::builder().offline::<u32>().unwrap();
     let refuse = |config| match session.patch(song(config)) {
-        Err(PatchError::Clip { id: 1, source }) => source,
+        Err(refused @ PatchError::Clip { id: 1, .. }) => {
+            assert!(std::error::Error::source(&refused).is_some());
+            let PatchError::Clip { error, .. } = refused else {
+                unreachable!();
+            };
+            error
+        }
         other => panic!("{other:?}"),
     };
     let empty = ClipSound::from(AudioBuf::<f32>::from_mono(SampleRate::HZ_48000, &[]));
@@ -343,7 +349,7 @@ fn a_change_that_the_clip_refused_after_all_is_asked_for_again() {
         refused,
         PatchError::Clip {
             id: 1,
-            source: ClipError::Speed { .. },
+            error: ClipError::Speed { .. },
         }
     ));
 }

@@ -68,11 +68,12 @@ fn a_delay_shorter_than_a_block_is_refused_and_leaves_nothing() {
     render(&mut offline, MAX_BLOCK);
     let too_short = mono().delay(Samples::new(MAX_BLOCK - 1));
     let refused = session.patch(counting_loop(too_short)).unwrap_err();
-    let PatchError::Prepare { id, source } = refused else {
+    assert!(std::error::Error::source(&refused).is_some());
+    let PatchError::Prepare { id, error } = refused else {
         panic!("{refused:?}")
     };
     assert_eq!(id, TestId::Other(1));
-    assert!(source.to_string().contains("511 frames"), "{source}");
+    assert!(error.to_string().contains("511 frames"), "{error}");
     // The one that runs goes on.
     assert_eq!(render(&mut offline, 1), [2.0]);
 }

@@ -186,7 +186,7 @@ fn another_pitch_or_speed_is_heard_in_the_song_that_plays() {
         refused,
         PatchError::Clip {
             id: 1,
-            source: ClipError::Speed { .. }
+            error: ClipError::Speed { .. }
         }
     ));
     let heard = render(&mut offline, BEAT);

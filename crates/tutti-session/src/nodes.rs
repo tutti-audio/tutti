@@ -45,14 +45,15 @@ pub enum PatchError<Id: fmt::Debug> {
     },
     /// A wire names a node that is not in the patch.
     #[error("a wire names {0:?}, which is not in the patch")]
-    MissingNode(Id),
+    UnknownNode(Id),
     /// A node could not be prepared.
     #[error("{id:?} could not be prepared")]
     Prepare {
         /// The node.
         id: Id,
         /// Why.
-        source: PrepareError,
+        #[source]
+        error: PrepareError,
     },
     /// A wire starts at an audio output that the node does not have.
     #[error("{id:?} has no audio output {index}")]
@@ -101,7 +102,7 @@ pub enum PatchError<Id: fmt::Debug> {
         id: Id,
         /// Why.
         #[source]
-        source: DelayTooLong,
+        error: DelayTooLong,
     },
     /// A wire names a node with a key that has another type of controls than the node.
     #[error("a wire names {0:?} with a key for other controls")]
@@ -120,7 +121,8 @@ pub enum PatchError<Id: fmt::Debug> {
         /// The node.
         id: Id,
         /// Why.
-        source: ClipError,
+        #[source]
+        error: ClipError,
     },
     /// The ends of a wire have different channels. A node such as a pan, or the fold of
     /// `tutti-nodes-spatial`, converts them.
@@ -408,7 +410,7 @@ impl<Id: NodeId> Nodes<Id> {
             };
             let ends = [Some(&wire.from.id), to];
             if let Some(missing) = ends.into_iter().flatten().find(|id| !plan.ids.contains(id)) {
-                return Err(PatchError::MissingNode(missing.clone()));
+                return Err(PatchError::UnknownNode(missing.clone()));
             }
         }
         plan.values = std::mem::take(&mut patch.values);
@@ -438,8 +440,8 @@ impl<Id: NodeId> Nodes<Id> {
             let planned = planned.map_err(|error| {
                 let id = id.clone();
                 match error {
-                    PlanError::Clip(source) => PatchError::Clip { id, source },
-                    PlanError::Feedback(source) => PatchError::Feedback { id, source },
+                    PlanError::Clip(error) => PatchError::Clip { id, error },
+                    PlanError::Feedback(error) => PatchError::Feedback { id, error },
                 }
             })?;
             let built = match planned {
@@ -741,8 +743,8 @@ fn add_nodes<Id: NodeId>(
 ) -> Result<(), PatchError<Id>> {
     for (id, add) in plan.nodes_to_add.drain(..) {
         let node = plan.new_nodes.get_mut(&id).expect("a new node is planned");
-        if let Err(source) = node.add_to(graph, add) {
-            return Err(PatchError::Prepare { id, source });
+        if let Err(error) = node.add_to(graph, add) {
+            return Err(PatchError::Prepare { id, error });
         }
     }
     Ok(())

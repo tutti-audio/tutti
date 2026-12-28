@@ -317,12 +317,12 @@ impl NodeValues {
             match params.iter().find(has_name) {
                 Some((param, _)) if to_number(param, value).is_some() => {}
                 Some(_) => errors.push(SetValueError::InvalidValue {
-                    node: id.clone(),
+                    id: id.clone(),
                     name: name.to_owned(),
                     value: value.clone(),
                 }),
                 None => errors.push(SetValueError::UnknownParameter {
-                    node: id.clone(),
+                    id: id.clone(),
                     name: name.to_owned(),
                 }),
             }
@@ -359,19 +359,19 @@ pub enum SetValueError<Id: fmt::Debug> {
     #[error("the patch has no node {0:?}")]
     UnknownNode(Id),
     /// The node has no parameter with this name.
-    #[error("{node:?} has no parameter called `{name}`")]
+    #[error("{id:?} has no parameter called `{name}`")]
     UnknownParameter {
         /// The node.
-        node: Id,
+        id: Id,
         /// The name of the value.
         name: String,
     },
     /// The parameter cannot have this value: it is out of the range of the unit, or a step that
     /// does not exist.
-    #[error("`{name}` of {node:?} cannot be set to {value}")]
+    #[error("`{name}` of {id:?} cannot be set to {value}")]
     InvalidValue {
         /// The node.
-        node: Id,
+        id: Id,
         /// The name of the parameter.
         name: String,
         /// The value.

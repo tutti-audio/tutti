@@ -130,7 +130,7 @@ impl<Id: NodeId> Session<Id> {
     ///
     /// let (session, _offline) = Session::builder().offline()?;
     /// let refused = session.patch((tone(), wire(OTHER, Speakers)));
-    /// assert!(matches!(refused, Err(PatchError::MissingNode(2))));
+    /// assert!(matches!(refused, Err(PatchError::UnknownNode(2))));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn patch(&self, patch: impl IntoPatch<Id>) -> Result<Patched<Id>, PatchError<Id>> {

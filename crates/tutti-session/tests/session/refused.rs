@@ -139,11 +139,11 @@ fn a_node_that_cannot_be_prepared() {
         level_node(1, 5.0),
         node(broken, (), |()| (Broken, Level::new(0.0).1)),
     ));
-    let PatchError::Prepare { id, source } = error else {
+    let PatchError::Prepare { id, error } = error else {
         panic!("{error}");
     };
     assert_eq!(id, *broken.id());
-    assert!(matches!(source, PrepareError::Failed(_)));
+    assert!(matches!(error, PrepareError::Failed(_)));
 }
 
 /// A panic of the app in the middle of a patch leaves no node behind.

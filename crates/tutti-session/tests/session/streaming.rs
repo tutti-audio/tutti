@@ -856,7 +856,7 @@ fn a_sound_without_room_for_the_cues_is_refused() {
         refused,
         PatchError::Clip {
             id: 1,
-            source: ClipError::Cues { cues: 1, most: 0 },
+            error: ClipError::Cues { cues: 1, most: 0 },
         }
     ));
 }
