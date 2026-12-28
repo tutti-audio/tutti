@@ -4,13 +4,14 @@
 //! cargo run -p tutti-session --features cpal,soundfont --example midi_file -- song.mid gm.sf2
 //! ```
 //!
-//! With a SoundFont that is not General MIDI, a program or a drum set that it lacks is silent.
+//! With a SoundFont that is not General MIDI, a program that it lacks is silent. A drum set that it
+//! lacks is played by the standard one, and is silent only if that is missing too.
 
 use std::error::Error;
 use std::time::Duration;
 use std::{env, fs, thread};
 
-use tutti_session::tutti_audio_device::ConnectionState;
+use tutti_session::tutti_audio_device::ConnectionEvent;
 use tutti_session::tutti_nodes_midi::tutti_midi_file::Smf;
 use tutti_session::tutti_nodes_soundfont::tutti_soundfont::BankLoader;
 use tutti_session::tutti_nodes_soundfont::{
@@ -19,7 +20,8 @@ use tutti_session::tutti_nodes_soundfont::{
 use tutti_session::tutti_timeline::At;
 use tutti_session::tutti_timeline::tutti_units::Beat;
 use tutti_session::{
-    ClipTimeline, Key, MidiClipConfig, MidiClipControls, Session, Speakers, midi_clip, node, wire,
+    ClipTimeline, Event, Key, MidiClipConfig, MidiClipControls, Session, Speakers, midi_clip, node,
+    wire,
 };
 
 const SONG: Key<MidiClipControls> = Key::new(1);
@@ -60,12 +62,18 @@ fn main() -> Result<(), Box<dyn Error>> {
         wire(PIANO, Speakers),
     ))?;
     session.transport().play(At::NextBlock)?;
-    // The position stands still while no sound card runs, so stop with the reason if there is none.
+    // Wait until the song is at its last message. The position stands still while no sound card
+    // runs. The session looks for one by itself and then goes on, so a loss is only told.
+    let mut events = session.events();
     while session.transport().position().beat < end {
-        if let Some(ConnectionState::Lost(error) | ConnectionState::Ended(error)) =
-            session.output_state()
-        {
-            return Err(format!("the sound card does not run: {error}").into());
+        while let Some(event) = events.try_next() {
+            match event {
+                Event::Output(ConnectionEvent::Lost { error, .. }) => {
+                    eprintln!("no sound: {error}. It goes on when a sound card is there.");
+                }
+                Event::Output(ConnectionEvent::Ended { error, .. }) => return Err(error.into()),
+                _ => {}
+            }
         }
         thread::sleep(Duration::from_millis(50));
     }

@@ -72,8 +72,9 @@ that their types fit. The feature `cpal` brings the sound cards. On Linux it nee
 * `cargo doc --open -p tutti-session` shows the documentation, with a tour of what a session can do.
 * `cargo run -p tutti-session --features cpal --example play` plays a tone with a filter to turn.
 * `cargo run -p tutti-session --features cpal,soundfont --example midi_file -- song.mid gm.sf2`
-  plays a MIDI file through a General MIDI SoundFont: with another, a program or a drum set that
-  it lacks is silent. A compressed SoundFont (SF3) needs the feature `vorbis` too.
+  plays a MIDI file through a General MIDI SoundFont: with another, a program that it lacks is
+  silent. A drum set that it lacks is played by the standard one, and is silent only if that is
+  missing too. A compressed SoundFont (SF3) needs the feature `vorbis` too.
 * Needs Rust 1.100 or newer.
 
 ## License
