@@ -239,11 +239,12 @@ fn written() -> Song {
         .with_map(slower)
         .with_pitch(ClipPitch::Kept(VocoderSettings::new()));
 
-    // It begins a beat before beat 0 of the content. The piano does not read channel 4.
+    // It begins a beat before beat 0 of the content, and its end cuts the second note short. The
+    // piano does not read channel 4.
     let timeline = notes(&[(0, 69, -1.0, 0.0), (0, 76, 0.25, 1.75), (4, 60, 0.5, 1.5)]);
     let melody = MidiClipConfig::new(Beat::new(0.25))
         .with_content_start(Beat::new(-1.0))
-        .with_length(BeatDuration::new(4.0));
+        .with_length(BeatDuration::new(2.5));
 
     let piano = SoundFontConfig {
         channel: Some(MidiChannel::MIN),
