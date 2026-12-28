@@ -30,6 +30,13 @@ pub enum StreamError {
         /// The rate of the session.
         session: SampleRate,
     },
+    /// The code that opens the source, or the source itself, panicked, with this message. In a web
+    /// page, a panic ends the program instead.
+    #[error("the source panicked: {0}")]
+    Panicked(String),
+    /// The session ended first, or the system gave it no thread.
+    #[error("the session has ended, or could not start a thread")]
+    Closed,
 }
 
 /// Why a [`ClipSound`](crate::ClipSound) could not be loaded.
@@ -56,6 +63,52 @@ pub enum LoadError {
     /// The session ended first, or the system gave it no thread.
     #[error("the session has ended, or could not start a thread")]
     Closed,
+}
+
+/// Returns the work of opening a sound that is read while it plays, which reports to `reporter`.
+pub(crate) fn stream_job<S, E>(
+    open: impl Fn() -> Result<S, E> + Send + Sync + 'static,
+    sample_rate: SampleRate,
+    reporter: TaskReporter<ClipSound, StreamError>,
+) -> Job
+where
+    S: ClipSource<f32, Error: Send + Sync> + Send + 'static,
+    E: Into<Box<dyn Error + Send + Sync>> + 'static,
+{
+    let mut open = Some(open);
+    Box::new(move || {
+        if let Some(open) = open.take()
+            && !reporter.is_task_dropped()
+        {
+            // The code of the source is the app's.
+            let opened = catch(|| open_stream(open, sample_rate));
+            reporter
+                .finish(opened.unwrap_or_else(|panic| {
+                    Err(StreamError::Panicked(panic.message().to_owned()))
+                }));
+        }
+        ControlFlow::Break(())
+    })
+}
+
+/// Opens a source once, to look at its length and its format.
+fn open_stream<S, E>(
+    open: impl Fn() -> Result<S, E> + Send + Sync + 'static,
+    sample_rate: SampleRate,
+) -> Result<ClipSound, StreamError>
+where
+    S: ClipSource<f32, Error: Send + Sync> + Send + 'static,
+    E: Into<Box<dyn Error + Send + Sync>> + 'static,
+{
+    let sound =
+        ClipSound::streamed(open).map_err(|error| StreamError::Open(WorkError::new(error)))?;
+    if sound.sample_rate() != sample_rate {
+        return Err(StreamError::Rate {
+            sound: sound.sample_rate(),
+            session: sample_rate,
+        });
+    }
+    Ok(sound)
 }
 
 /// Returns the work of loading `source`, which reports to `reporter`.

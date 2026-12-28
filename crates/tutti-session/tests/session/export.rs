@@ -435,7 +435,7 @@ fn unreliable_song() -> (Session<u32>, Offline<u32>, Arc<AtomicBool>) {
         true => Ok::<_, io::Error>(MemorySource::new(numbered())),
         false => Err(io::Error::other("the disk is gone")),
     };
-    let sound = session.stream(open).unwrap();
+    let sound = session.stream(open).wait().unwrap();
     // The sound keeps the source that it was looked at with for the first clip: one of another
     // session takes it, so that the clip of the song opens its own.
     let config = ClipConfig::new(sound, Beat::ZERO);
@@ -595,7 +595,7 @@ fn a_clip_that_fails_in_the_block_that_the_file_refuses_is_told_of() {
                 has_failed: Arc::clone(&has_source_failed),
             })
         };
-        let sound = session.stream(open).unwrap().with_capacity(capacity);
+        let sound = session.stream(open).wait().unwrap().with_capacity(capacity);
         let start = Beat::new((blocks * BLOCK) as f64 / BEAT as f64);
         session.patch(song(ClipConfig::new(sound, start))).unwrap();
         let mut events = session.events();

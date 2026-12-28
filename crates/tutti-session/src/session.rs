@@ -31,7 +31,7 @@ use crate::nodes::{Nodes, PatchError, PatchPlan};
 use crate::output::SessionOutput;
 use crate::patch::{IntoPatch, NodeContext, Source};
 use crate::recording::{ActiveRecording, RecordError, Recording};
-use crate::sound::{LoadError, StreamError, load_job};
+use crate::sound::{LoadError, StreamError, load_job, stream_job};
 use crate::task::Task;
 use crate::transport::{SessionTransport, TransportControls};
 use crate::values::{NodeValues, Values};
@@ -397,15 +397,18 @@ impl<Id> Session<Id> {
     /// Returns sound that is read from its file while it plays, for recordings that are too long to
     /// [`load`](Self::load).
     ///
-    /// `open` opens the file. It is called once here, to look at the sound, again for every further
-    /// clip that plays it, and after a failure when [`ClipControls::retry`] asks for it. All but
-    /// the call here are made on a thread of the session, where it has one:
-    /// [`Offline`](crate::Offline) makes them while it renders, and a web page between its other
-    /// work. A clip keeps about a second of the sound in memory, and more for a loop or a seek
-    /// that is about to come. The formats are those of [`load`](Self::load).
+    /// `open` opens the file. It is called once for this task, to look at the sound, again for
+    /// every further clip that plays it, and after a failure when [`ClipControls::retry`] asks for
+    /// it. No call is made on the thread that calls this: the session makes them on threads of its
+    /// own. A web page has no threads, and the session makes them there between its other work,
+    /// and [`Offline`](crate::Offline) while it renders.
     ///
-    /// Two threads read for all clips. If `open` or a read takes long in both, the other clips
-    /// wait.
+    /// The task shares its threads with [`load`](Self::load) and with exports, and waits behind
+    /// them if four run. A clip keeps about a second of the sound in memory, and more for a loop or
+    /// a seek that is about to come. The formats are those of [`load`](Self::load).
+    ///
+    /// Two other threads read for all clips. If `open` or a read takes long in both, the other
+    /// clips wait.
     ///
     /// After a seek, a clip whose sound is not in memory at the new place is silent for the moment
     /// that it takes to read it, and then fades in. The song goes on. A song that is stopped
@@ -417,14 +420,13 @@ impl<Id> Session<Id> {
     ///
     /// # Errors
     ///
-    /// [`StreamError`], if the sound cannot be opened, or has another sample rate than the session.
-    /// [`load`](Self::load) converts it.
-    ///
-    /// # Panics
-    ///
-    /// If `open` panics, or the source when it is asked for its length or its format.
+    /// The task ends with a [`StreamError`], if the sound cannot be opened or has another sample
+    /// rate than the session, which [`load`](Self::load) converts, if `open` or the source panics,
+    /// or if the session ends first.
     ///
     /// # Examples
+    ///
+    /// A file. Async code writes `.await?` in the place of `.wait()?`:
     ///
     /// ```no_run
     /// # #[cfg(feature = "flac")] {
@@ -437,9 +439,8 @@ impl<Id> Session<Id> {
     /// const PIANO: Key<ClipControls> = Key::new(1);
     ///
     /// # let (session, _offline) = Session::builder().offline()?;
-    /// let piano = session.stream(|| {
-    ///     FlacSource::new(File::open("piano.flac")?).map_err(io::Error::other)
-    /// })?;
+    /// let open = || FlacSource::new(File::open("piano.flac")?).map_err(io::Error::other);
+    /// let piano = session.stream(open).wait()?;
     /// session.patch((
     ///     clip(PIANO, ClipConfig::new(piano, Beat::ZERO)),
     ///     wire(PIANO, Speakers),
@@ -450,21 +451,16 @@ impl<Id> Session<Id> {
     pub fn stream<S, E>(
         &self,
         open: impl Fn() -> Result<S, E> + Send + Sync + 'static,
-    ) -> Result<ClipSound, StreamError>
+    ) -> Task<ClipSound, StreamError>
     where
         S: ClipSource<f32, Error: Send + Sync> + Send + 'static,
         E: Into<Box<dyn Error + Send + Sync>> + 'static,
     {
-        let sound =
-            ClipSound::streamed(open).map_err(|error| StreamError::Open(WorkError::new(error)))?;
-        let (rate, session) = (sound.sample_rate(), self.0.sample_rate());
-        if rate != session {
-            return Err(StreamError::Rate {
-                sound: rate,
-                session,
-            });
-        }
-        Ok(sound)
+        let (reporter, task) = Task::new(|| StreamError::Closed);
+        let sample_rate = self.0.sample_rate();
+        self.0.worker.add(stream_job(open, sample_rate, reporter));
+        self.0.output.wake_driver();
+        task
     }
 }
 
