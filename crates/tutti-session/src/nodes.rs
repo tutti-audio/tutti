@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 
 use tutti_graph::port::{AudioSink, AudioSource, EventSink, EventSource, PortLabel};
 use tutti_graph::{ChannelMap, Declaration, EditError, Graph, NodeKey, Port, PrepareError, Wire};
-use tutti_nodes_clip::{ClipControls, ClipError};
+use tutti_nodes_clip::ClipError;
 use tutti_nodes_control::control_label;
 use tutti_nodes_feedback::DelayTooLong;
 use tutti_nodes_tap::AudioTap;
@@ -655,12 +655,13 @@ impl<Id: NodeId> Nodes<Id> {
         skipped
     }
 
-    /// Returns the clip with the number `key`, or `None` if the node with it is no clip.
-    pub(crate) fn find_clip(&self, key: NodeKey) -> Option<Id> {
-        let id = self.keys.get(&key)?;
-        let node = self.nodes.get(id)?;
-        let controls: &dyn Any = &*node.controls;
-        controls.is::<ClipControls>().then(|| id.clone())
+    /// Returns the id of the node that has a part with the number `key`, if it is in the patch.
+    pub(crate) fn find_id(&self, key: NodeKey) -> Option<Id> {
+        let first = self.keys.get(&key).or_else(|| {
+            // The second part of a node has the number after the first one's.
+            self.keys.get(&NodeKey::new(key.get() & !1))
+        })?;
+        Some(first.clone())
     }
 
     /// Returns what tells the parameters of the nodes apart.

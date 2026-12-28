@@ -36,16 +36,20 @@ pub enum Event<Id = u32> {
         /// What happened.
         event: ConnectionEvent,
     },
-    /// The sound of a [`clip`](crate::clip()) could not be read. The clip is silent from there on,
-    /// until [`ClipControls::retry`](crate::ClipControls::retry) succeeds.
+    /// The background work of a node failed, such as reading the file of a
+    /// [`clip`](crate::clip()), or a node reported an error while it played.
     ///
-    /// It says what was so when the read failed. A patch that replaces the clip at that moment may
-    /// have put another one under its id, which may be fine:
-    /// [`fault`](crate::ClipControls::fault) of its controls says what is so now.
+    /// A clip is silent from there on, until
+    /// [`ClipControls::retry`](crate::ClipControls::retry) succeeds.
+    ///
+    /// It says what was so when it failed. A patch that replaces the node at that moment may have
+    /// put another one under its id, which may be fine: the node's controls say what is so now,
+    /// such as [`fault`](crate::ClipControls::fault) of a clip's.
     #[non_exhaustive]
-    ClipFailed {
-        /// The node.
-        id: Id,
+    NodeFailed {
+        /// The node, or `None` if it is none of the app's: one that the session adds itself, such
+        /// as for the speakers or a [recording](crate::Session::record).
+        id: Option<Id>,
         /// Why.
         error: WorkError,
     },
@@ -208,6 +212,17 @@ impl<E> EventSender<E> {
         if let Some(first) = queues.first.take() {
             return Events(first);
         }
+        let queue = Arc::new(Waitable::new(EventQueueState::new(queues.open.is_none())));
+        if let Some(open_queues) = &mut queues.open {
+            open_queues.push(Arc::downgrade(&queue));
+        }
+        Events(queue)
+    }
+
+    /// Returns a list of its own that starts empty, and leaves the first one to the app.
+    #[cfg(feature = "export")]
+    pub(crate) fn subscribe_from_now(&self) -> Events<E> {
+        let mut queues = self.0.lock();
         let queue = Arc::new(Waitable::new(EventQueueState::new(queues.open.is_none())));
         if let Some(open_queues) = &mut queues.open {
             open_queues.push(Arc::downgrade(&queue));

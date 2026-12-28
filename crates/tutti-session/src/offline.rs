@@ -47,7 +47,7 @@ impl<Id: NodeId> Offline<Id> {
     ///
     /// Before each block, it reads what [streamed](crate::Session::stream) clips need for it. If a
     /// file cannot be read, the clip is silent from there on, and
-    /// [`Event::ClipFailed`](crate::Event::ClipFailed) says so.
+    /// [`Event::NodeFailed`](crate::Event::NodeFailed) says so.
     ///
     /// # Examples
     ///

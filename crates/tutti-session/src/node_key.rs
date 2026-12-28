@@ -22,6 +22,11 @@ pub(crate) fn find_node_key(id: &impl Hash) -> NodeKey {
     NodeKey::new(PATCH_NODE_BIT | (hasher.finish() & !(PATCH_NODE_BIT | 1)))
 }
 
+/// Returns whether `key` is the number of a node of a patch, and not of one of the session's own.
+pub(crate) const fn is_patch_node(key: NodeKey) -> bool {
+    key.get() & PATCH_NODE_BIT != 0
+}
+
 /// Returns the number of the second part of the node whose first part has `key`.
 pub(crate) const fn second_part_key(key: NodeKey) -> NodeKey {
     NodeKey::new(key.get() | 1)

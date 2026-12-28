@@ -23,6 +23,7 @@ use crate::controls::{ControlsMap, NodeControls};
 use crate::events::{Event, Events};
 use crate::input::{InputControls, find_input_controls};
 use crate::key::{Key, NodeId};
+use crate::node_key::is_patch_node;
 use crate::nodes::{Nodes, PatchError, PatchPlan};
 use crate::output::SessionOutput;
 use crate::patch::{IntoPatch, NodeContext, Source};
@@ -397,7 +398,7 @@ impl<Id> Session<Id> {
     /// [ready](ClipControls::is_ready). [`Offline`](crate::Offline) reads first and misses
     /// nothing.
     ///
-    /// If a file cannot be read later, [`Event::ClipFailed`] says so.
+    /// If a file cannot be read later, [`Event::NodeFailed`] says so.
     ///
     /// # Errors
     ///
@@ -768,22 +769,23 @@ impl<Id> SessionState<Id> {
             .run_for(budget, |key, error| self.report_failure(key, error))
     }
 
-    /// Tells the app that a clip failed. Errors of other nodes' work have no event.
+    /// Tells the app that the work of the node with the number `key` failed, or that it reported
+    /// an error.
     pub(crate) fn report_failure(&self, key: Option<NodeKey>, error: WorkError)
     where
         Id: NodeId,
     {
-        let clip = key.and_then(|key| self.nodes.lock().find_clip(key));
-        if let Some(clip) = clip {
-            self.send_clip_failed(clip, error);
-        }
-    }
-
-    pub(crate) fn send_clip_failed(&self, clip: Id, error: WorkError)
-    where
-        Id: NodeId,
-    {
-        let event = Event::ClipFailed { id: clip, error };
+        let id = match key {
+            Some(key) if is_patch_node(key) => {
+                // Nothing is told of a node that is gone.
+                let Some(id) = self.nodes.lock().find_id(key) else {
+                    return;
+                };
+                Some(id)
+            }
+            _ => None,
+        };
+        let event = Event::NodeFailed { id, error };
         self.output.event_sender.send(&event);
         // The last of the error can be dropped here: code of the app, which must not end the
         // thread that runs this.
@@ -939,3 +941,24 @@ const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<Session<u32>>();
 };
+
+#[cfg(test)]
+mod failure_tests {
+    use super::*;
+
+    /// The speakers and the taps of recordings are nodes of the session, which the app has no id
+    /// for.
+    #[test]
+    fn a_failure_of_no_node_of_the_app_has_no_id() {
+        let (session, _offline) = Session::builder().offline::<u32>().unwrap();
+        let mut events = session.events();
+        for key in [None, Some(NodeKey::new(0))] {
+            session.0.report_failure(key, WorkError::new("gone"));
+            let event = events.try_next();
+            assert!(
+                matches!(event, Some(Event::NodeFailed { id: None, .. })),
+                "{event:?}"
+            );
+        }
+    }
+}

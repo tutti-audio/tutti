@@ -118,11 +118,11 @@ async fn a_page_reads_streamed_sounds() {
         .unwrap();
     loop {
         let event = poll_fn(|cx| Pin::new(&mut events).poll_next(cx)).await;
-        if let Event::ClipFailed {
+        if let Event::NodeFailed {
             id: clip, error, ..
         } = event.unwrap()
         {
-            assert_eq!(clip, 1);
+            assert_eq!(clip, Some(1));
             assert_eq!(error.to_string(), "the file is gone");
             break;
         }
