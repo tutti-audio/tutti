@@ -1149,3 +1149,102 @@ fn a_late_error_of_a_replaced_clip_is_not_told() {
     let told = events.try_next();
     assert!(told.is_none(), "{told:?}");
 }
+
+/// A source that ends early the first time it is read, and asks its clip to try again as the clip
+/// closes it.
+struct EndsOnce {
+    memory: MemorySource<f32>,
+    state: Arc<EndsOnceState>,
+    has_ended: bool,
+}
+
+#[derive(Default)]
+struct EndsOnceState {
+    clip: tutti_rt_lock::Mutex<Option<ClipControls>>,
+    was_read: AtomicBool,
+    /// Whether the clip was trying again when its source had been closed.
+    was_retrying: AtomicBool,
+}
+
+impl ClipSource<f32> for EndsOnce {
+    type Error = DiskError;
+
+    fn spec(&self) -> SignalSpec {
+        self.memory.spec()
+    }
+
+    fn frames(&self) -> Samples {
+        self.memory.frames()
+    }
+
+    fn position(&self) -> Frame {
+        self.memory.position()
+    }
+
+    fn seek(&mut self, frame: Frame) -> Result<(), DiskError> {
+        Ok(self.memory.seek(frame)?)
+    }
+
+    fn read(&mut self, out: InterleavedMut<'_, f32>) -> Result<Samples, DiskError> {
+        if self.state.was_read.swap(true, Ordering::SeqCst) {
+            return Ok(self.memory.read(out)?);
+        }
+        wait_until(|| self.state.clip.lock().is_some());
+        self.has_ended = true;
+        Ok(Samples::ZERO)
+    }
+}
+
+impl Drop for EndsOnce {
+    fn drop(&mut self) {
+        if !self.has_ended {
+            return;
+        }
+        if let Some(clip) = self.state.clip.lock().take() {
+            clip.retry();
+            let was_retrying = clip.fault().is_none();
+            self.state
+                .was_retrying
+                .store(was_retrying, Ordering::SeqCst);
+        }
+    }
+}
+
+/// A clip can be asked to try again before the session has told of its failure. It is told all the
+/// same. Here the source asks as it is closed, which is before the clip's work returns its error.
+#[test]
+fn a_clip_that_is_retrying_still_says_that_it_failed() {
+    let mut playing = Playing::new(&TestFile::new());
+    let state = Arc::new(EndsOnceState::default());
+    let shared = Arc::clone(&state);
+    let audio = ramp();
+    let sound = playing
+        .session
+        .stream(move || {
+            Ok::<_, DiskError>(EndsOnce {
+                memory: MemorySource::new(audio.clone()),
+                state: Arc::clone(&shared),
+                has_ended: false,
+            })
+        })
+        .unwrap();
+    let mut events = playing.session.events();
+    while events.try_next().is_some() {}
+    playing
+        .session
+        .patch(song(ClipConfig::new(sound, Beat::ZERO)))
+        .unwrap();
+    let controls = playing.session.controls(CLIP).unwrap().now().clone();
+    *state.clip.lock() = Some(controls);
+    let mut told = None;
+    wait_until(|| {
+        playing.render();
+        told = events.try_next();
+        told.is_some()
+    });
+    assert!(state.was_retrying.load(Ordering::SeqCst));
+    assert!(
+        matches!(&told, Some(Event::ClipFailed { clip: 1, error, .. }) if ended_early(error)),
+        "{told:?}"
+    );
+}

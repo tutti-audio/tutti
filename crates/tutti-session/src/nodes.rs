@@ -3,13 +3,11 @@
 use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::ptr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use tutti_graph::port::{AudioSink, AudioSource, EventSink, EventSource, PortLabel};
 use tutti_graph::{ChannelMap, Declaration, EditError, Graph, NodeKey, Port, PrepareError, Wire};
-use tutti_nodes_clip::tutti_graph_node::WorkError;
 use tutti_nodes_clip::{ClipControls, ClipError};
 use tutti_nodes_control::control_label;
 use tutti_nodes_feedback::DelayTooLong;
@@ -221,11 +219,6 @@ impl GraphPart {
 }
 
 impl GraphNode {
-    fn clip(&self) -> Option<&ClipControls> {
-        let controls: &dyn Any = &*self.controls;
-        controls.downcast_ref()
-    }
-
     fn controls_type(&self) -> TypeId {
         let controls: &dyn Any = &*self.controls;
         controls.type_id()
@@ -264,8 +257,6 @@ pub(crate) struct PatchPlan<Id> {
     kept_nodes: Vec<KeptNode<Id>>,
     /// The settings that those had before, to be dropped with the plan.
     old_settings: Vec<Box<dyn AnySettings>>,
-    /// The errors that [`Nodes`] no longer keeps, to be dropped with the plan.
-    old_faults: Vec<WorkError>,
     wires: Vec<PlannedWire<Id>>,
     values: Vec<Values<Id>>,
     /// The parameters of the nodes that run now. A new node can share one with them, and it must
@@ -300,7 +291,6 @@ impl<Id: NodeId> PatchPlan<Id> {
             new_nodes: BTreeMap::new(),
             kept_nodes: Vec::new(),
             old_settings: Vec::new(),
-            old_faults: Vec::new(),
             wires: Vec::new(),
             values: Vec::new(),
             running_params: BTreeSet::new(),
@@ -352,8 +342,6 @@ pub(crate) struct Nodes<Id> {
     recorded_outputs: Vec<RecordedOutput<Id>>,
     /// The id of each number that a node of the last patch has.
     keys: BTreeMap<NodeKey, Id>,
-    /// What was wrong with the clip that had a number before the node that has it now.
-    replaced_faults: BTreeMap<NodeKey, WorkError>,
     /// The number of the next tap.
     next_tap_key: u64,
 }
@@ -374,7 +362,6 @@ impl<Id> Nodes<Id> {
             speaker_inputs,
             recorded_outputs: Vec::new(),
             keys: BTreeMap::new(),
-            replaced_faults: BTreeMap::new(),
             next_tap_key: FIRST_NODE_KEY,
         }
     }
@@ -567,21 +554,6 @@ impl<Id: NodeId> Nodes<Id> {
             .collect();
         // The old ids are dropped with the plan.
         std::mem::swap(&mut self.keys, &mut plan.keys);
-        // Read after the graph has removed the nodes: it reports nothing of them from then on, but
-        // a report that was under way can still reach the session.
-        let gone = self
-            .replaced_faults
-            .extract_if(.., |key, _| !self.keys.contains_key(key));
-        plan.old_faults.extend(gone.map(|(_, fault)| fault));
-        for node in removed.values() {
-            let key = node.input_part.key;
-            if self.keys.contains_key(&key)
-                && let Some(fault) = node.clip().and_then(ClipControls::fault)
-            {
-                plan.old_faults
-                    .extend(self.replaced_faults.insert(key, fault));
-            }
-        }
         let new_nodes = plan.new_nodes.iter();
         let added = new_nodes
             .map(|(id, node)| (id.clone(), node.controls.clone()))
@@ -684,16 +656,12 @@ impl<Id: NodeId> Nodes<Id> {
     }
 
     /// Returns the id and the controls of the clip that the graph has under `key`.
-    /// Returns the clip that `error`, reported of the node with `key`, is of: not the one that has
-    /// the number now if the error is what was wrong with the one before it.
-    pub(crate) fn find_failed_clip(&self, key: NodeKey, error: &WorkError) -> Option<Id> {
-        let replaced = self.replaced_faults.get(&key);
-        if replaced.is_some_and(|fault| ptr::addr_eq(fault.get_ref(), error.get_ref())) {
-            return None;
-        }
+    /// Returns the clip with the number `key`, or `None` if the node with it is no clip.
+    pub(crate) fn find_clip(&self, key: NodeKey) -> Option<Id> {
         let id = self.keys.get(&key)?;
-        self.nodes.get(id)?.clip()?;
-        Some(id.clone())
+        let node = self.nodes.get(id)?;
+        let controls: &dyn Any = &*node.controls;
+        controls.is::<ClipControls>().then(|| id.clone())
     }
 
     /// Returns what tells the parameters of the nodes apart.

@@ -347,6 +347,9 @@ pub enum Event<Id = u32> {
     OutputNotice(DeviceError),
     /// The sound of a [`clip`](crate::clip()) could not be read. The clip is silent from there on,
     /// until [`ClipControls::retry`](crate::ClipControls::retry) succeeds.
+    ///
+    /// It says what was so when it was sent: a clip that a patch has replaced since may be fine,
+    /// and [`fault`](crate::ClipControls::fault) of its controls says what is so now.
     #[non_exhaustive]
     ClipFailed {
         /// The node.
