@@ -1,6 +1,6 @@
 //! Clips on the timeline of the session.
 
-use tutti_session::tutti_buffers::AudioBuf;
+use tutti_session::tutti_buffers::{AudioBuf, ChannelCount};
 use tutti_session::tutti_graph::{SampleRate, Samples};
 use tutti_session::tutti_nodes_clip::{ClipError, ClipFade, ClipInterpolation, Law, SampleLayout};
 use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
@@ -195,6 +195,38 @@ fn a_refused_patch_leaves_the_clip_as_it_is() {
 }
 
 #[test]
+fn what_the_app_sets_stays_until_a_patch_gives_another_value() {
+    let sound = steady(0.5);
+    let gained = |gain: f64| at(&sound, 0.0).with_gain(Gain::new(gain));
+    let (session, mut offline) = playing(at(&sound, 0.0));
+    let mut heard = |session: &Session<u32>, config: ClipConfig| {
+        session.patch(song(config)).unwrap();
+        render(&mut offline, 1_000)[999]
+    };
+    let assert_near = |heard: f32, value: f32| assert!((heard - value).abs() < 1e-6, "{heard}");
+    let controls = session.controls(CLIP).unwrap();
+    controls.now().set(gained(0.5)).unwrap();
+    // The same patch again, and one that changes something else.
+    assert_near(heard(&session, at(&sound, 0.0)), 0.25);
+    let longer = at(&sound, 0.0).with_length(BeatDuration::new(9.0));
+    assert_near(heard(&session, longer), 0.25);
+    // A sound with other channels makes a new node, which has the value too.
+    let samples = vec![0.5; 20 * BEAT];
+    let block = tutti_session::tutti_buffers::Interleaved::new(&samples, ChannelCount::STEREO);
+    let stereo = ClipSound::from(AudioBuf::from_interleaved(
+        SampleRate::HZ_48000,
+        block.unwrap(),
+    ));
+    assert_near(heard(&session, at(&stereo, 0.0)), 0.25);
+    assert_eq!(controls.now().config().gain.get(), 0.5);
+    // Another gain in the patch takes over.
+    assert_near(
+        heard(&session, at(&stereo, 0.0).with_gain(Gain::new(0.8))),
+        0.4,
+    );
+}
+
+#[test]
 fn a_sound_with_other_channels_makes_a_new_node() {
     let (session, mut offline) = playing(at(&steady(0.5), 0.0));
     let (left, right) = (vec![0.25; BEAT], vec![0.75; BEAT]);
@@ -203,10 +235,7 @@ fn a_sound_with_other_channels_makes_a_new_node() {
         .zip(&right)
         .flat_map(|(left, right)| [*left, *right])
         .collect();
-    let block = tutti_session::tutti_buffers::Interleaved::new(
-        &interleaved,
-        tutti_session::tutti_buffers::ChannelCount::STEREO,
-    );
+    let block = tutti_session::tutti_buffers::Interleaved::new(&interleaved, ChannelCount::STEREO);
     let stereo = AudioBuf::from_interleaved(SampleRate::HZ_48000, block.unwrap());
     session
         .patch(song(at(&ClipSound::from(stereo), 0.0)))
