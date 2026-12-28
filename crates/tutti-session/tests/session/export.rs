@@ -1,6 +1,7 @@
 //! Writing a song to a file.
 
 use std::io::{self, Cursor, Seek, SeekFrom, Write};
+use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -8,7 +9,7 @@ use std::thread;
 use std::time::Duration;
 
 use tutti_nodes_gain::{Gain, GainControls};
-use tutti_session::tutti_buffers::{AudioBuf, ChannelMap};
+use tutti_session::tutti_buffers::{AudioBuf, ChannelMap, InterleavedMut, SignalSpec};
 use tutti_session::tutti_export::{self, ExportOptions, WavOptions, WavSampleFormat};
 use tutti_session::tutti_graph::{Frame, SampleRate, Samples, Seconds};
 use tutti_session::tutti_nodes_stream::{ClipSource, MemorySource, WavSource};
@@ -17,7 +18,7 @@ use tutti_session::tutti_timeline::{At, LoopRegion, SecondsPerBeat, Segment, Sto
 use tutti_session::{
     ClipConfig, ClipControls, ClipPitch, ClipSound, Event, Events, ExportConfig, ExportError,
     ExportTail, FeedbackConfig, IntoPatch, Key, NoControls, Offline, Session, Speakers,
-    TransportControls, VocoderSettings, clip, feedback, node, wire,
+    StreamCapacity, TransportControls, VocoderSettings, clip, feedback, node, wire,
 };
 use tutti_units::{Beat, BeatDuration, Bpm, Db};
 
@@ -515,6 +516,79 @@ impl<F: FnMut() -> io::Result<()>> Write for TestFile<F> {
 impl<F> Seek for TestFile<F> {
     fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
         self.0.seek(position)
+    }
+}
+
+/// Fails at the frame `fails_at`, and sets `has_failed` as it does.
+struct FailsLater {
+    memory: MemorySource<f32>,
+    fails_at: u64,
+    has_failed: Arc<AtomicBool>,
+}
+
+impl ClipSource<f32> for FailsLater {
+    type Error = io::Error;
+
+    fn spec(&self) -> SignalSpec {
+        self.memory.spec()
+    }
+
+    fn frames(&self) -> Samples {
+        self.memory.frames()
+    }
+
+    fn position(&self) -> Frame {
+        self.memory.position()
+    }
+
+    fn seek(&mut self, frame: Frame) -> io::Result<()> {
+        self.memory.seek(frame).map_err(io::Error::other)
+    }
+
+    fn read(&mut self, out: InterleavedMut<'_, f32>) -> io::Result<Samples> {
+        if self.memory.position().get() >= self.fails_at {
+            self.has_failed.store(true, Ordering::SeqCst);
+            return Err(io::Error::other("the disk is gone"));
+        }
+        self.memory.read(out).map_err(io::Error::other)
+    }
+}
+
+/// A disk that goes takes the source and the file with it. The clip reads only a little ahead, and
+/// the file is written once in a few blocks, so that for some of these starts both fail in one block.
+#[test]
+fn a_clip_that_fails_in_the_block_that_the_file_refuses_is_told_of() {
+    const BLOCK: usize = 512;
+    let capacity = StreamCapacity {
+        page: NonZeroUsize::new(1_024).unwrap(),
+        lookahead: Seconds::new(0.1),
+        margin: Seconds::ZERO,
+        ..StreamCapacity::default()
+    };
+    for blocks in 0..8 {
+        let (session, offline) = Session::builder().offline().unwrap();
+        let has_failed = Arc::new(AtomicBool::new(false));
+        let has_source_failed = Arc::clone(&has_failed);
+        let open = move || {
+            Ok::<_, io::Error>(FailsLater {
+                memory: MemorySource::new(numbered()),
+                fails_at: 6 * BEAT as u64,
+                has_failed: Arc::clone(&has_source_failed),
+            })
+        };
+        let sound = session.stream(open).unwrap().with_capacity(capacity);
+        let start = Beat::new((blocks * BLOCK) as f64 / BEAT as f64);
+        session.patch(song(ClipConfig::new(sound, start))).unwrap();
+        let mut events = session.events();
+        let file = TestFile(Cursor::new(Vec::new()), move || {
+            match has_failed.load(Ordering::SeqCst) {
+                true => Err(io::Error::other("the disk is gone")),
+                false => Ok(()),
+            }
+        });
+        let result = offline.export(beats(0.0, 8.0), file).wait();
+        assert!(result.is_err());
+        assert_eq!(count_failures(&mut events), 1, "{blocks} blocks");
     }
 }
 
