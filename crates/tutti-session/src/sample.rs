@@ -28,6 +28,19 @@ macro_rules! session_sample {
         /// # Ok::<(), Box<dyn std::error::Error>>(())
         /// ```
         ///
+        /// Several of the traits that it builds on have a method named `from_f32`, so a generic
+        /// function says which one it means:
+        ///
+        /// ```
+        /// use tutti_session::SessionSample;
+        /// use tutti_session::tutti_graph::Float;
+        ///
+        /// fn half<F: SessionSample>() -> F {
+        ///     <F as Float>::from_f32(0.5)
+        /// }
+        /// assert_eq!(half::<f64>(), 0.5);
+        /// ```
+        ///
         /// No other type can implement it.
         pub trait SessionSample:
             ClipFloat + AtomicSample $(+ $also_needed)* + Any + Send + Sync + sealed::Sealed

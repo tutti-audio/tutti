@@ -338,10 +338,12 @@ impl<Id, F: SessionSample> Session<Id, F> {
     ///
     /// The sources for files are in [`tutti_nodes_stream`]: `WavSource`, `AiffSource`,
     /// `FlacSource`, `Mp3Source` and `VorbisSource`, each with the [feature](crate#crate-features)
-    /// of its format. A type of your own can be one too.
+    /// of its format. A type of your own can be one too. Today `Mp3Source` and `VorbisSource` give
+    /// `f32` only, so an `f64` session cannot take MP3 or Ogg files.
     ///
     /// The session loads up to four sounds at the same time, and the others after them, in the
-    /// order of the calls. A minute in stereo at 48 kHz takes 23 MB of memory.
+    /// order of the calls. A minute in stereo at 48 kHz takes 23 MB of memory in an `f32` session,
+    /// and twice that in an `f64` one.
     ///
     /// In a web page, which has no threads, the session loads one sound after the other, a part at
     /// a time between its other work. There, an [offline](SessionBuilder::offline) session loads a
@@ -416,7 +418,8 @@ impl<Id, F: SessionSample> Session<Id, F> {
     ///
     /// The task shares its threads with [`load`](Self::load) and with exports, and waits behind
     /// them if four run. A clip keeps about a second of the sound in memory, and more for a loop or
-    /// a seek that is about to come. The formats are those of [`load`](Self::load).
+    /// a seek that is about to come. The formats are those of [`load`](Self::load), so MP3 and Ogg
+    /// files are for `f32` sessions only, as yet.
     ///
     /// Two other threads read for all clips. If `open` or a read takes long in both, the other
     /// clips wait.
