@@ -152,7 +152,7 @@ fn reading_session() -> (
         };
         let sound = session.stream(open).wait().unwrap();
         (
-            clip(key, ClipConfig::new(sound, Beat::ZERO)),
+            clip(key, sound, ClipConfig::new(Beat::ZERO)),
             wire(key, Speakers),
         )
     });

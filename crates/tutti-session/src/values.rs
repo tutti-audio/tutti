@@ -20,8 +20,9 @@ mod serde_impls;
 /// fits is skipped and [reported](crate::Patched::skipped). If a patch has several values for a
 /// parameter, the last one counts.
 ///
-/// It holds parameters and nothing else. The settings of a node, and data such as a clip or a
-/// pattern, are the app's own.
+/// It holds parameters and nothing else. The settings of a node, and data such as a sound or a
+/// pattern, are the app's own. How to save a clip is in the docs of [`clip`](crate::clip()) and
+/// [`midi_clip`](crate::midi_clip()).
 ///
 /// With the `serde` feature, a file has a list of nodes, each with a map from names to values. Then
 /// the ids have to be `Serialize` and `Deserialize`, and have to mean the same in the next version

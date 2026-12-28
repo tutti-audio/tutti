@@ -308,8 +308,8 @@ impl Studio {
             .map(|frame| (frame + 1) as f32 * STEP)
             .collect();
         let sound = ClipSound::from(mono_sound(SampleRate::HZ_48000, &values));
-        let config = ClipConfig::new(sound, Beat::new(2.0));
-        let patch = (clip(CLIP, config), wire(CLIP, Speakers));
+        let config = ClipConfig::new(Beat::new(2.0));
+        let patch = (clip(CLIP, sound, config), wire(CLIP, Speakers));
         self.session.patch(patch.into_patch()).unwrap();
         self.run(10 * TICK, None);
     }

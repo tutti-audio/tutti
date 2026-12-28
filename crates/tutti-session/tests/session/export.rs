@@ -42,12 +42,15 @@ fn numbered() -> AudioBuf<TestSample> {
     mono_sound(SampleRate::HZ_48000, &values)
 }
 
-fn song(config: ClipConfig<TestSample>) -> impl IntoPatch<u32, TestSample> {
-    (clip(CLIP, config), wire(CLIP, Speakers))
+fn song(
+    sound: &ClipSound<TestSample>,
+    config: ClipConfig,
+) -> impl IntoPatch<u32, TestSample> + use<> {
+    (clip(CLIP, sound.clone(), config), wire(CLIP, Speakers))
 }
 
 fn numbered_song() -> impl IntoPatch<u32, TestSample> {
-    song(ClipConfig::new(ClipSound::from(numbered()), Beat::ZERO))
+    song(&ClipSound::from(numbered()), ClipConfig::new(Beat::ZERO))
 }
 
 fn offline(
@@ -139,9 +142,9 @@ fn a_file_has_exactly_what_is_played_in_its_beats() {
 fn late_song(latency: usize) -> impl IntoPatch<u32, TestSample> {
     const LATE: Key<NoControls> = Key::new(3);
     let late = node(LATE, latency, |latency| (Delay(*latency), NoControls));
-    let config = ClipConfig::new(ClipSound::from(numbered()), Beat::ZERO);
+    let config = ClipConfig::new(Beat::ZERO);
     (
-        clip(CLIP, config),
+        clip(CLIP, ClipSound::from(numbered()), config),
         late,
         wire(CLIP, LATE),
         wire(LATE, Speakers),
@@ -189,8 +192,9 @@ fn a_clip_that_keeps_its_pitch_is_ready_on_the_first_beat() {
             source: Seconds::ZERO,
             slope: SecondsPerBeat::new(0.75).unwrap(),
         }]);
-        let config = ClipConfig::new(ClipSound::from(numbered()), Beat::ZERO);
+        let config = ClipConfig::new(Beat::ZERO);
         song(
+            &ClipSound::from(numbered()),
             config
                 .with_map(faster.unwrap())
                 .with_pitch(ClipPitch::Kept(VocoderSettings::new())),
@@ -217,7 +221,7 @@ fn echo_song(delay: usize) -> impl IntoPatch<u32, TestSample> {
     let echo = FeedbackConfig::new(ChannelMap::MONO).delay(Samples::new(delay));
     let loud = mono_sound(SampleRate::HZ_48000, &[0.5; BEAT]);
     (
-        clip(CLIP, ClipConfig::new(ClipSound::from(loud), Beat::ZERO)),
+        clip(CLIP, ClipSound::from(loud), ClipConfig::new(Beat::ZERO)),
         feedback(ECHO, echo),
         node(HALF, ChannelMap::MONO, |channels| {
             Gain::new(*channels, Db::new(-6.0206))
@@ -472,10 +476,10 @@ fn unreliable_song() -> (
     let sound = session.stream(open).wait().unwrap();
     // The sound keeps the source that it was looked at with for the first clip: one of another
     // session takes it, so that the clip of the song opens its own.
-    let config = ClipConfig::new(sound, Beat::ZERO);
-    play_once(&config);
+    let config = ClipConfig::new(Beat::ZERO);
+    play_once(&sound, &config);
     is_there.store(false, Ordering::SeqCst);
-    session.patch(song(config)).unwrap();
+    session.patch(song(&sound, config)).unwrap();
     (session, offline, is_there)
 }
 
@@ -631,7 +635,7 @@ fn a_clip_that_fails_in_the_block_that_the_file_refuses_is_told_of() {
         };
         let sound = session.stream(open).wait().unwrap().with_capacity(capacity);
         let start = Beat::new((blocks * BLOCK) as f64 / BEAT as f64);
-        session.patch(song(ClipConfig::new(sound, start))).unwrap();
+        session.patch(song(&sound, ClipConfig::new(start))).unwrap();
         let mut events = session.events();
         let file = TestFile(Cursor::new(Vec::new()), move || {
             match has_failed.load(Ordering::SeqCst) {

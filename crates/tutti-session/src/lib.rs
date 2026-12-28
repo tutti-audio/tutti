@@ -185,10 +185,12 @@
 //!   Linux it needs the ALSA headers. [In a web page](#in-a-web-page) says what is different
 //!   there.
 //! * `soundfont`, `sfz`: instruments from SoundFont and SFZ files.
-//! * `serde`: saving and loading of [`Values`], [`ConnectionConfig`], [`FeedbackConfig`],
-//!   `MidiInputConfig`, `MidiOutputConfig` and `FollowConfig`, and of those types of the crates
-//!   below that have it, such as a clip's `ClipFade`, `ClipPitch` and `SampleLayout`, `SfzConfig`
-//!   and `SoundFontConfig`. `ClipConfig` and `MidiClipConfig` cannot be saved.
+//! * `serde`: saving and loading of [`Values`], [`ClipConfig`], [`MidiClipConfig`],
+//!   [`ConnectionConfig`], [`FeedbackConfig`], `ExportConfig`, `MidiInputConfig`,
+//!   `MidiOutputConfig` and `FollowConfig`. It turns on the `serde` feature of the crates that
+//!   this one re-exports too, for settings such as `SfzConfig`, `SoundFontConfig` and
+//!   `StreamSettings`. Sounds and notes are not saved this way: see [`clip`](clip()) and
+//!   [`midi_clip`](midi_clip()).
 //! * `pipewire`, `pulseaudio`: on Linux, a session plays through PipeWire or PulseAudio where it
 //!   runs, and through ALSA elsewhere. With both features, PipeWire comes first. They turn on
 //!   `cpal`. PipeWire needs its headers and libclang to build.
