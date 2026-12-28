@@ -1,5 +1,7 @@
 //! Notes that the app plays, and wires that carry events.
 
+use std::sync::mpsc::TrySendError;
+
 use crate::support::{
     DELAY, SPEAKERS, TestId, add, add_node, delay_node, level, level_node, render_value, session,
 };
@@ -11,8 +13,8 @@ use tutti_session::tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
 use tutti_session::tutti_ump::midi2::{ChannelVoice, Velocity};
 use tutti_session::tutti_ump::{Message, Ump};
 use tutti_session::{
-    IntoPatch, Key, NoControls, NotesControls, Patch, PatchError, RecordError, SendError, Speakers,
-    node, notes, wire,
+    IntoPatch, Key, NoControls, NotesControls, Patch, PatchError, RecordError, Speakers, node,
+    notes, wire,
 };
 use tutti_units::{Beat, Losses};
 
@@ -141,7 +143,11 @@ fn notes_end_when_their_node_or_wire_is_taken_away() {
     offline.render(Samples::new(64), |_| {});
     assert_eq!(render_value(&mut offline), 0.0);
     // Nothing plays what is sent now.
-    assert_eq!(keys.now().send(press(60)), Err(SendError::Removed));
+    let refused = keys.now().send(press(60));
+    assert_eq!(
+        refused,
+        Err(TrySendError::Disconnected(Ump::from(press(60))))
+    );
 }
 
 #[test]
@@ -153,7 +159,9 @@ fn messages_that_do_not_fit_are_refused() {
         keys.now().send(press(60)).unwrap();
         keys.now().send(release(60)).unwrap();
     }
-    assert_eq!(keys.now().send(press(60)), Err(SendError::Full));
+    // The message comes back.
+    let refused = keys.now().send(press(62));
+    assert_eq!(refused, Err(TrySendError::Full(Ump::from(press(62)))));
     assert_eq!(render_value(&mut offline), 0.0);
     keys.now().send(press(60)).unwrap();
     assert_eq!(render_value(&mut offline), 1.0);

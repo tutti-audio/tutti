@@ -263,7 +263,7 @@ pub use midi_input::{MidiInputControls, midi_input};
 ))]
 pub use midi_output::{MidiOutputControls, midi_output};
 pub use nodes::PatchError;
-pub use notes::{NotesControls, SendError, notes};
+pub use notes::{NotesControls, notes};
 pub use offline::Offline;
 pub use patch::{IntoPatch, NoControls, Patch, Source, Speakers, Target, Uncompared, node, wire};
 pub use recording::{RecordError, Recording};
