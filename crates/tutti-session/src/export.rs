@@ -304,11 +304,13 @@ impl<Id: NodeId, W: Write + Seek> Export<Id, W> {
             Self::Ended => unreachable!("a job is not called after its end"),
         };
         let end = Instant::now() + TIME_PER_STEP;
-        let mut is_finished = false;
-        while !is_finished && Instant::now() < end {
-            is_finished = running.render_block()?;
+        let mut is_finished = Ok(false);
+        while matches!(is_finished, Ok(false)) && Instant::now() < end {
+            is_finished = running.render_block();
         }
+        // Also after an error, so that a clip that failed in the same block is told of.
         running.offline.finish_blocks();
+        let is_finished = is_finished?;
         running.check_clips()?;
         if is_finished {
             return Ok(Step::Done(running.file.exporter.finish()?));
