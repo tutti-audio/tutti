@@ -1,4 +1,4 @@
-//! The tests of `tests/session` that measure sound, again with `f64` sessions.
+//! The tests of `tests/session` again, with `f64` sessions.
 
 /// The sample type of the sessions of these tests.
 pub(crate) type TestSample = f64;
@@ -7,6 +7,8 @@ pub(crate) type TestSample = f64;
 mod applied;
 #[path = "session/clip.rs"]
 mod clip;
+#[path = "session/closing.rs"]
+mod closing;
 #[path = "session/controls.rs"]
 mod controls;
 #[cfg(feature = "export")]
@@ -18,6 +20,23 @@ mod feedback;
 mod input;
 #[path = "session/load.rs"]
 mod load;
+#[cfg(feature = "midi")]
+#[path = "session/midi_connections.rs"]
+mod midi_connections;
+#[cfg(feature = "midi")]
+#[path = "session/midi_follow.rs"]
+mod midi_follow;
+#[cfg(feature = "midi")]
+#[path = "session/midi_input.rs"]
+mod midi_input;
+#[cfg(feature = "midi")]
+#[path = "session/midi_output.rs"]
+mod midi_output;
+#[cfg(feature = "midi")]
+#[path = "session/midi_support.rs"]
+mod midi_support;
+#[path = "session/notes.rs"]
+mod notes;
 #[path = "session/output.rs"]
 mod output;
 #[path = "session/patch.rs"]

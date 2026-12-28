@@ -1,7 +1,6 @@
 //! The session through its public API, rendered offline and on a sound card for tests.
 //!
-//! The modules that measure sound are built a second time, with `f64` sessions, by
-//! `tests/session_f64.rs`.
+//! The modules are built a second time, with `f64` sessions, by `tests/session_f64.rs`.
 
 mod applied;
 mod clip;
