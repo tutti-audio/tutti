@@ -12,6 +12,7 @@ use tutti_session::MidiConnectionState;
 use tutti_session::tutti_audio_device::TestDevice;
 use tutti_session::tutti_graph::{Frame, SampleRate};
 use tutti_session::tutti_midi_connection::tutti_midi_os::PortId;
+#[cfg(feature = "serde")]
 use tutti_session::tutti_midi_connection::tutti_midi_os::SavedPort;
 use tutti_session::tutti_sync::{Following, Freewheel};
 use tutti_session::tutti_sync_midi::tutti_midi1::system::{
