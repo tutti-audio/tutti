@@ -328,7 +328,8 @@ enum NextSound {
 impl RecordingState {
     /// Looks for the start and the end in `frames`, in which `transport` has no change.
     fn follow(&mut self, transport: &Transport, frames: Range<Frame>) {
-        self.followed = frames.end;
+        // Behind a lost device, what is followed next can end before what was.
+        self.followed = self.followed.max(frames.end);
         if self.end.is_some() {
             return;
         }
