@@ -101,6 +101,9 @@
 //! * [`node`] and [`wire`] are its parts. [`Key`] names a node, and [`Speakers`] is where it ends.
 //! * [`clip`] is a node that plays recorded sound at a place in the song. [`Session::load`] reads
 //!   the sound from a file, and [`Session::stream`] reads it while it plays.
+//! * `Session::load_soundfont` and `Session::load_sfz` read instruments of recorded sounds, with the
+//!   features `soundfont` and `sfz`. Their nodes are those of `tutti-nodes-soundfont` and
+//!   `tutti-nodes-sfz`, in [`node`].
 //! * [`midi_clip`] is a node that plays notes at a place in the song, such as those of a MIDI file.
 //! * [`feedback`] is a node that lets sound go in a circle, for echoes of any kind.
 //! * [`notes`] is a node that plays the notes that the app sends, such as from keys on the screen.
@@ -165,6 +168,7 @@
 //! * `export`: writing a song to a file, with `Offline::export`.
 //! * `midi`: MIDI devices, with `midi_input`, `midi_output` and `TransportControls::follow`. On
 //!   Linux it needs the ALSA headers. In a web page it adds nothing.
+//! * `soundfont`, `sfz`: instruments from SoundFont and SFZ files.
 //! * `serde`: saving and loading of [`Values`], [`ConnectionConfig`], [`FeedbackConfig`],
 //!   `MidiInputConfig`, `MidiOutputConfig` and `FollowConfig`, and of the types of
 //!   `tutti-audio-device`, `tutti-param` and `tutti-timeline`.
@@ -190,6 +194,8 @@ mod events;
 mod export;
 mod feedback;
 mod input;
+#[cfg(any(feature = "soundfont", feature = "sfz"))]
+mod instrument;
 mod key;
 mod midi_clip;
 #[cfg(all(
@@ -317,6 +323,10 @@ pub use tutti_nodes_midi::MidiClipLosses;
 pub use tutti_nodes_midi::tutti_midi_effects::{
     ClipTimeline, ClipTimelineError, MidiClipConfig, MidiClipError,
 };
+#[cfg(feature = "sfz")]
+pub use tutti_nodes_sfz;
+#[cfg(feature = "soundfont")]
+pub use tutti_nodes_soundfont;
 pub use tutti_nodes_stream;
 pub use tutti_param;
 #[cfg(all(

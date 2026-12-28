@@ -27,6 +27,9 @@ mod feedback;
 mod files;
 #[path = "session/input.rs"]
 mod input;
+#[cfg(any(feature = "soundfont", feature = "sfz"))]
+#[path = "session/instruments.rs"]
+mod instruments;
 #[path = "session/load.rs"]
 mod load;
 #[path = "session/midi_clip.rs"]

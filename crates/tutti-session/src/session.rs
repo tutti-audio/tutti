@@ -25,6 +25,8 @@ use crate::builder::StartError;
 use crate::controls::{ControlsMap, NodeControls};
 use crate::events::{Event, Events};
 use crate::input::{InputControls, find_input_controls};
+#[cfg(any(feature = "soundfont", feature = "sfz"))]
+use crate::instrument::{InstrumentLoader, instrument_job};
 use crate::key::{Key, NodeId};
 use crate::node_key::is_patch_node;
 use crate::nodes::{Nodes, PatchError, PatchPlan};
@@ -475,6 +477,99 @@ impl<Id, F: SessionSample> Session<Id, F> {
         self.0
             .worker
             .add(stream_job(open, sample_rate, reporter, is_closed));
+        self.0.output.wake_driver();
+        task
+    }
+
+    /// Loads the instruments of a SoundFont file in the background.
+    ///
+    /// The loader reads the file: give it the bytes with [`BankLoader::new`], or with
+    /// [`BankLoader::streamed`] a way to open the file, for a bank that plays from disk. The result
+    /// is shared by every node that plays it, as `soundfont_instrument` of
+    /// [`tutti_nodes_soundfont`](crate::tutti_nodes_soundfont) makes one. The task goes on only
+    /// while it is kept.
+    ///
+    /// In a web page the file is read between the other work of the page.
+    ///
+    /// # Errors
+    ///
+    /// The task ends with [`LoadError::Read`] if the file is not a SoundFont or cannot be read,
+    /// with [`LoadError::Panicked`] if the loader's source panicked, and with [`LoadError::Closed`]
+    /// if the session ended first.
+    ///
+    /// # Examples
+    ///
+    /// A file that is no SoundFont is refused:
+    ///
+    /// ```
+    /// use tutti_session::tutti_nodes_soundfont::tutti_soundfont::BankLoader;
+    /// use tutti_session::{LoadError, Session};
+    ///
+    /// let (session, _offline) = Session::builder().offline::<u32>()?;
+    /// let task = session.load_soundfont(BankLoader::new(b"not a SoundFont".to_vec()));
+    /// assert!(matches!(task.wait(), Err(LoadError::Read(_))));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// [`BankLoader::new`]: crate::tutti_nodes_soundfont::tutti_soundfont::BankLoader::new
+    /// [`BankLoader::streamed`]: crate::tutti_nodes_soundfont::tutti_soundfont::BankLoader::streamed
+    #[cfg(feature = "soundfont")]
+    pub fn load_soundfont(
+        &self,
+        loader: tutti_nodes_soundfont::tutti_soundfont::BankLoader,
+    ) -> Task<Arc<tutti_nodes_soundfont::tutti_soundfont::Bank>, LoadError> {
+        self.load_instrument(loader)
+    }
+
+    /// Loads an SFZ instrument and the recordings it names in the background.
+    ///
+    /// [`LoadSfz::open`] reads the `.sfz` file of a path at once, and the task then reads the
+    /// recordings. The features `wav`, `aiff`, `flac`, `mp3` and `vorbis` say which recordings can
+    /// be read. The result is shared by every node that plays it, as `SfzNode` of
+    /// [`tutti_nodes_sfz`](crate::tutti_nodes_sfz) does. The task goes on only while it is kept.
+    ///
+    /// # Errors
+    ///
+    /// The task ends with [`LoadError::Read`] if no instrument can be made of the files, with
+    /// [`LoadError::Panicked`] if the loader's source panicked, and with [`LoadError::Closed`] if
+    /// the session ended first. A recording that is missing does not fail the load: its notes are
+    /// silent, and the bank of the result says which were left out.
+    ///
+    /// # Examples
+    ///
+    /// An instrument that plays a tone the loader makes itself, so it needs no recording:
+    ///
+    /// ```
+    /// use tutti_session::Session;
+    /// use tutti_session::tutti_nodes_sfz::LoadSfz;
+    ///
+    /// let path = std::env::temp_dir().join("tutti-session-load-sfz.sfz");
+    /// std::fs::write(&path, "<region> sample=*sine")?;
+    ///
+    /// let (session, _offline) = Session::builder().offline::<u32>()?;
+    /// let instrument = session.load_sfz(LoadSfz::open(&path)?).wait()?;
+    /// assert_eq!(instrument.bank().len(), 1);
+    /// # std::fs::remove_file(&path)?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// [`LoadSfz::open`]: crate::tutti_nodes_sfz::LoadSfz::open
+    #[cfg(feature = "sfz")]
+    pub fn load_sfz<S>(
+        &self,
+        loader: tutti_nodes_sfz::LoadSfz<F, S>,
+    ) -> Task<Arc<tutti_nodes_sfz::LoadedSfz<F>>, LoadError>
+    where
+        S: tutti_nodes_sfz::tutti_sfz::SampleSource + 'static,
+        tutti_nodes_sfz::LoadSfz<F, S>: Send,
+    {
+        self.load_instrument(loader)
+    }
+
+    #[cfg(any(feature = "soundfont", feature = "sfz"))]
+    fn load_instrument<L: InstrumentLoader>(&self, loader: L) -> Task<L::Instrument, LoadError> {
+        let (reporter, task) = Task::new(|| LoadError::Closed);
+        self.0.worker.add(instrument_job(loader, reporter));
         self.0.output.wake_driver();
         task
     }

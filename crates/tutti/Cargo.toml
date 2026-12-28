@@ -48,6 +48,10 @@ nodes = [
     "dep:tutti-nodes-spectral",
     "dep:tutti-nodes-synthesis",
 ]
+# Instruments from SoundFont files: `Session::load_soundfont` and `nodes::soundfont`.
+soundfont = ["nodes", "tutti-session/soundfont"]
+# Instruments from SFZ files: `Session::load_sfz` and `nodes::sfz`.
+sfz = ["nodes", "tutti-session/sfz"]
 # Reading sound files of these formats.
 wav = ["tutti-session/wav"]
 aiff = ["tutti-session/aiff"]

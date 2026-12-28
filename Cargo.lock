@@ -3011,6 +3011,67 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-nodes-sfz"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=e3986a43df2b09752edbb7110bc5d36011698f48#e3986a43df2b09752edbb7110bc5d36011698f48"
+dependencies = [
+ "arc-lend",
+ "arrayvec",
+ "atomic_float",
+ "atomic_refcell",
+ "bytemuck",
+ "thiserror 2.0.24",
+ "tutti-buffers",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-sample",
+ "tutti-general-midi",
+ "tutti-graph-node",
+ "tutti-midi-receiver",
+ "tutti-midi-set",
+ "tutti-midi1",
+ "tutti-mpe",
+ "tutti-nodes-control",
+ "tutti-nodes-cut",
+ "tutti-nodes-stream",
+ "tutti-param",
+ "tutti-rt-lock",
+ "tutti-rt-metrics",
+ "tutti-rt-seqlock",
+ "tutti-rt-slot",
+ "tutti-sfz",
+ "tutti-sfz-file",
+ "tutti-timeline",
+ "tutti-ump",
+ "tutti-units",
+ "tutti-universal-sysex",
+ "tutti-voice-allocation",
+]
+
+[[package]]
+name = "tutti-nodes-soundfont"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=e3986a43df2b09752edbb7110bc5d36011698f48#e3986a43df2b09752edbb7110bc5d36011698f48"
+dependencies = [
+ "bytemuck",
+ "thiserror 2.0.24",
+ "tutti-buffers",
+ "tutti-general-midi",
+ "tutti-graph-node",
+ "tutti-nodes-control",
+ "tutti-nodes-instrument",
+ "tutti-nodes-stream",
+ "tutti-param",
+ "tutti-rt-lock",
+ "tutti-rt-seqlock",
+ "tutti-rt-slot",
+ "tutti-soundfont",
+ "tutti-soundfont-file",
+ "tutti-ump",
+ "tutti-units",
+ "tutti-voice-allocation",
+]
+
+[[package]]
 name = "tutti-nodes-spatial"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-nodes?rev=e3986a43df2b09752edbb7110bc5d36011698f48#e3986a43df2b09752edbb7110bc5d36011698f48"
@@ -3233,6 +3294,8 @@ dependencies = [
  "tutti-nodes-metronome",
  "tutti-nodes-midi",
  "tutti-nodes-oscillator",
+ "tutti-nodes-sfz",
+ "tutti-nodes-soundfont",
  "tutti-nodes-spatial",
  "tutti-nodes-stream",
  "tutti-nodes-tap",
@@ -3247,6 +3310,79 @@ dependencies = [
  "tutti-units",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
+]
+
+[[package]]
+name = "tutti-sfz"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-sfz?rev=de14f7316a8cfe46bf69adf9cdc94c2b23a8c70a#de14f7316a8cfe46bf69adf9cdc94c2b23a8c70a"
+dependencies = [
+ "thiserror 2.0.24",
+ "tutti-aiff",
+ "tutti-audio-file",
+ "tutti-buffers",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-noise",
+ "tutti-dsp-nonlinear",
+ "tutti-dsp-oscillator",
+ "tutti-dsp-paging",
+ "tutti-dsp-quantization",
+ "tutti-dsp-sample",
+ "tutti-dsp-section",
+ "tutti-dsp-spatial",
+ "tutti-dsp-synthesis",
+ "tutti-dsp-window",
+ "tutti-flac",
+ "tutti-midi-receiver",
+ "tutti-midi1",
+ "tutti-mp3",
+ "tutti-sfz-file",
+ "tutti-units",
+ "tutti-vorbis",
+ "tutti-wav",
+]
+
+[[package]]
+name = "tutti-sfz-file"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-sfz?rev=de14f7316a8cfe46bf69adf9cdc94c2b23a8c70a#de14f7316a8cfe46bf69adf9cdc94c2b23a8c70a"
+dependencies = [
+ "thiserror 2.0.24",
+ "tutti-midi1",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-soundfont"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=35779c940d943c16649b5f15f99290b3f49ce62c#35779c940d943c16649b5f15f99290b3f49ce62c"
+dependencies = [
+ "thiserror 2.0.24",
+ "tutti-buffers",
+ "tutti-dsp-interpolation",
+ "tutti-dsp-oscillator",
+ "tutti-dsp-paging",
+ "tutti-dsp-sample",
+ "tutti-dsp-section",
+ "tutti-dsp-spatial",
+ "tutti-dsp-synthesis",
+ "tutti-midi-receiver",
+ "tutti-midi1",
+ "tutti-soundfont-file",
+ "tutti-ump",
+ "tutti-units",
+ "tutti-vorbis",
+]
+
+[[package]]
+name = "tutti-soundfont-file"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=35779c940d943c16649b5f15f99290b3f49ce62c#35779c940d943c16649b5f15f99290b3f49ce62c"
+dependencies = [
+ "thiserror 2.0.24",
+ "tutti-buffers",
+ "tutti-midi1",
+ "tutti-units",
 ]
 
 [[package]]

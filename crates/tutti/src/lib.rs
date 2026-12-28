@@ -46,6 +46,7 @@
 //!   (`libasound2-dev` on Debian and Ubuntu).
 //! * `export`, on by default: writing a song to a WAV, AIFF, FLAC, Ogg Vorbis or MP3 file, with
 //!   `Offline::export`.
+//! * `soundfont`, `sfz`: instruments from SoundFont and SFZ files.
 //! * `midi`, on by default: MIDI devices, with `midi_input`, `midi_output` and
 //!   `TransportControls::follow`. On Linux it needs the ALSA headers.
 //! * `nodes`, on by default: the module `nodes`.
@@ -134,6 +135,14 @@ pub mod nodes {
     /// Recorded sound at a place in the song, for [`clip`](crate::clip()).
     #[doc(inline)]
     pub use tutti_session::tutti_nodes_clip as clip;
+    /// Instruments of recorded sounds from SFZ files, loaded with `Session::load_sfz`.
+    #[cfg(feature = "sfz")]
+    #[doc(inline)]
+    pub use tutti_session::tutti_nodes_sfz as sfz;
+    /// Instruments of recorded sounds from SoundFont files, loaded with `Session::load_soundfont`.
+    #[cfg(feature = "soundfont")]
+    #[doc(inline)]
+    pub use tutti_session::tutti_nodes_soundfont as soundfont;
 }
 /// The parameters of a node, and the list of them that a session saves.
 ///

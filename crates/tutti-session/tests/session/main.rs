@@ -19,6 +19,8 @@ mod feedback;
 mod files;
 mod generic_function;
 mod input;
+#[cfg(any(feature = "soundfont", feature = "sfz"))]
+mod instruments;
 mod load;
 mod midi_clip;
 #[cfg(feature = "midi")]

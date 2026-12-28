@@ -40,11 +40,12 @@ pub enum StreamError {
     Closed,
 }
 
-/// Why a [`ClipSound`](crate::ClipSound) could not be loaded.
+/// Why [`Session::load`](crate::Session::load) could not load a sound, or `load_soundfont` or
+/// `load_sfz` an instrument.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum LoadError {
-    /// The source could not be read to its end.
+    /// The source could not be read to its end, or is not a file of the kind that is loaded.
     #[error("the sound could not be read")]
     Read(#[source] Box<dyn Error + Send + Sync>),
     /// The source ended before the length that it said.
