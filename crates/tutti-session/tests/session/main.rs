@@ -9,6 +9,14 @@ mod controls;
 #[cfg(feature = "export")]
 mod export;
 mod feedback;
+#[cfg(all(
+    feature = "export",
+    feature = "wav",
+    feature = "aiff",
+    feature = "mp3",
+    feature = "vorbis"
+))]
+mod files;
 mod generic_function;
 mod input;
 mod load;

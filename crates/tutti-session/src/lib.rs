@@ -171,7 +171,7 @@
 //!   runs, and through ALSA elsewhere. With both features, PipeWire comes first. They turn on
 //!   `cpal`. PipeWire needs its headers and libclang to build.
 //! * `wav`, `aiff`, `flac`, `mp3`, `vorbis`: the sources in [`tutti_nodes_stream`] that read these
-//!   files, for [`Session::load`]. Those of `mp3` and `vorbis` give `f32` only, as yet.
+//!   files, for [`Session::load`].
 //! * `wasm-bindgen`: playing in a web page, together with `cpal`.
 //!
 //! It needs `std`.

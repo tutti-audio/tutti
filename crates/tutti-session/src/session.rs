@@ -338,8 +338,7 @@ impl<Id, F: SessionSample> Session<Id, F> {
     ///
     /// The sources for files are in [`tutti_nodes_stream`]: `WavSource`, `AiffSource`,
     /// `FlacSource`, `Mp3Source` and `VorbisSource`, each with the [feature](crate#crate-features)
-    /// of its format. A type of your own can be one too. Today `Mp3Source` and `VorbisSource` give
-    /// `f32` only, so an `f64` session cannot take MP3 or Ogg files.
+    /// of its format. A type of your own can be one too.
     ///
     /// The session loads up to four sounds at the same time, and the others after them, in the
     /// order of the calls. A minute in stereo at 48 kHz takes 23 MB of memory in an `f32` session,
@@ -371,8 +370,9 @@ impl<Id, F: SessionSample> Session<Id, F> {
     /// ```
     ///
     /// The source gives samples of the session's type, `F`. A [`MemorySource`] of integers does for
-    /// either type. One of floats of the other size does not ([`AudioBuf::map`] changes that), and
-    /// a WAV or AIFF file of floats of the other size is refused when it is opened.
+    /// either type. One of floats of the other size does not ([`AudioBuf::map`] changes that). An
+    /// `f64` session reads files of 32-bit floats; an `f32` session refuses a WAV or AIFF file of
+    /// 64-bit floats when it is opened.
     ///
     /// [`MemorySource`]: tutti_nodes_stream::MemorySource
     /// [`AudioBuf::map`]: tutti_buffers::AudioBuf::map
@@ -418,8 +418,7 @@ impl<Id, F: SessionSample> Session<Id, F> {
     ///
     /// The task shares its threads with [`load`](Self::load) and with exports, and waits behind
     /// them if four run. A clip keeps about a second of the sound in memory, and more for a loop or
-    /// a seek that is about to come. The formats are those of [`load`](Self::load), so MP3 and Ogg
-    /// files are for `f32` sessions only, as yet.
+    /// a seek that is about to come. The formats are those of [`load`](Self::load).
     ///
     /// Two other threads read for all clips. If `open` or a read takes long in both, the other
     /// clips wait.
