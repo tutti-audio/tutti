@@ -90,6 +90,45 @@ use crate::sample::SessionSample;
 /// assert!(left[24_000..].iter().any(|&value| value != 0.0));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// A MIDI file, with its tempo given to the transport:
+///
+/// ```
+/// use tutti_session::tutti_nodes_midi::tutti_midi_file::smf::header::{
+///     Division, FirstTrack, Format,
+/// };
+/// use tutti_session::tutti_nodes_midi::tutti_midi_file::smf::meta;
+/// use tutti_session::tutti_nodes_midi::tutti_midi_file::smf::track::Track;
+/// use tutti_session::tutti_nodes_midi::tutti_midi_file::tutti_midi1::{
+///     MidiChannel, U7, channel_voice::NoteNumber,
+/// };
+/// use tutti_session::tutti_nodes_midi::tutti_midi_file::{Smf, Tick};
+/// use tutti_session::tutti_timeline::At;
+/// use tutti_session::tutti_timeline::tutti_units::{Beat, Bpm};
+/// use tutti_session::{ClipTimeline, Key, MidiClipConfig, MidiClipControls, Session, midi_clip};
+///
+/// const MELODY: Key<MidiClipControls> = Key::new(1);
+///
+/// // A file of one note at 90 beats a minute. A program reads it with `std::fs::read`.
+/// let key = NoteNumber::new(69).unwrap();
+/// let tempo = meta::Event::tempo(Bpm::new(90.0).unwrap()).unwrap();
+/// let track = Track::new()
+///     .meta(Tick::new(0), tempo)
+///     .note(Tick::new(0), Tick::new(480), MidiChannel::MIN, key, U7::new(100).unwrap());
+/// let format = Format::Format0(FirstTrack::new(track));
+/// let bytes = Smf::new(Division::per_quarter_note(480), format)?.to_bytes();
+///
+/// let file = Smf::from_bytes(&bytes)?;
+/// let sequence = file.sequences().next().ok_or("the file has no music")?;
+/// let tempo = sequence.tempo_map();
+/// let notes = ClipTimeline::try_from(&sequence.timeline(&tempo))?;
+/// assert_eq!(notes.end(), Beat::new(1.0));
+///
+/// let (session, _offline) = Session::builder().offline::<u32>()?;
+/// session.transport().set_tempo((*tempo).clone(), At::NextBlock)?;
+/// session.patch(midi_clip(MELODY, MidiClipConfig::new(notes, Beat::ZERO)))?;
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 pub fn midi_clip<Id: NodeId, F: SessionSample>(
     key: Key<MidiClipControls, Id>,
     config: MidiClipConfig,

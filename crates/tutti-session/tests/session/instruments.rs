@@ -146,8 +146,8 @@ mod soundfont {
 
     fn assert_plays(bank: Arc<Bank>) {
         let (session, mut offline) = offline_session();
-        let piano = node(PIANO, Uncompared(bank), |bank| {
-            soundfont_instrument(SoundFontConfig::default(), bank.0.clone())
+        let piano = node(PIANO, bank, |bank| {
+            soundfont_instrument(SoundFontConfig::default(), bank.clone())
         });
         session
             .patch((notes(KEYS), piano, wire(KEYS, PIANO), wire(PIANO, Speakers)))
@@ -203,8 +203,8 @@ mod soundfont {
         let song = || {
             let (session, offline) = offline_session();
             let clip = midi_clip(MELODY, MidiClipConfig::new(notes.clone(), Beat::ZERO));
-            let piano = node(PIANO, Uncompared(bank.clone()), |bank| {
-                soundfont_instrument(SoundFontConfig::default(), bank.0.clone())
+            let piano = node(PIANO, bank.clone(), |bank| {
+                soundfont_instrument(SoundFontConfig::default(), bank.clone())
             });
             let patch = (clip, piano, wire(MELODY, PIANO), wire(PIANO, Speakers));
             session.patch(patch).unwrap();
@@ -257,7 +257,7 @@ mod sfz {
     use tutti_session::tutti_nodes_sfz::tutti_sfz::SampleSource;
     use tutti_session::tutti_nodes_sfz::tutti_sfz_file::{self, Limits, NoIncludes, Text};
     use tutti_session::tutti_nodes_sfz::{LoadSfz, SfzConfig, SfzControls, SfzNode};
-    use tutti_session::{Speakers, Uncompared, node, notes, wire};
+    use tutti_session::{Speakers, node, notes, wire};
 
     const PIANO: Key<SfzControls<TestSample>> = Key::new(2);
 
@@ -380,8 +380,8 @@ mod sfz {
         // `*sine` is a tone the loader makes itself.
         let task = session.load_sfz(loader("<region> sample=*sine", false));
         let instrument = task.wait().unwrap();
-        let piano = node(PIANO, Uncompared(instrument), |instrument| {
-            SfzNode::new(instrument.0.clone(), SfzConfig::default())
+        let piano = node(PIANO, instrument, |instrument| {
+            SfzNode::new(instrument.clone(), SfzConfig::default())
         });
         session
             .patch((notes(KEYS), piano, wire(KEYS, PIANO), wire(PIANO, Speakers)))

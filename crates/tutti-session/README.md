@@ -71,6 +71,8 @@ that their types fit. The feature `cpal` brings the sound cards. On Linux it nee
 
 * `cargo doc --open -p tutti-session` shows the documentation, with a tour of what a session can do.
 * `cargo run -p tutti-session --features cpal --example play` plays a tone with a filter to turn.
+* `cargo run -p tutti-session --features cpal,soundfont --example midi_file -- song.mid piano.sf2`
+  plays a MIDI file through a SoundFont.
 * Needs Rust 1.100 or newer.
 
 ## License
