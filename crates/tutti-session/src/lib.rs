@@ -170,8 +170,9 @@
 //!   Linux it needs the ALSA headers. In a web page it adds nothing.
 //! * `soundfont`, `sfz`: instruments from SoundFont and SFZ files.
 //! * `serde`: saving and loading of [`Values`], [`ConnectionConfig`], [`FeedbackConfig`],
-//!   `MidiInputConfig`, `MidiOutputConfig` and `FollowConfig`, and of the types of
-//!   `tutti-audio-device`, `tutti-param` and `tutti-timeline`.
+//!   `MidiInputConfig`, `MidiOutputConfig` and `FollowConfig`, and of the types of the crates that
+//!   the session takes them from, such as the fades and layout of a clip, `SfzConfig` and
+//!   `SoundFontConfig`.
 //! * `pipewire`, `pulseaudio`: on Linux, a session plays through PipeWire or PulseAudio where it
 //!   runs, and through ALSA elsewhere. With both features, PipeWire comes first. They turn on
 //!   `cpal`. PipeWire needs its headers and libclang to build.

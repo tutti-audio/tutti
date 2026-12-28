@@ -39,6 +39,8 @@ mod patch;
 mod pitch;
 mod recording;
 mod refused;
+#[cfg(feature = "serde")]
+mod saved_configs;
 mod speakers;
 mod streaming;
 mod support;
