@@ -2,11 +2,19 @@
 
 #[allow(unused_imports)]
 use tutti::{
-    ConnectionConfig, ConnectionState, Event, Events, InputControls, Offline, Recording, input,
+    ConnectionConfig, ConnectionEvent, ConnectionState, Event, Events, InputControls, ListedDevice,
+    Offline, Recording, input,
 };
 #[cfg(feature = "export")]
 #[allow(unused_imports)]
 use tutti::{ExportConfig, ExportTail};
+
+#[cfg(all(
+    feature = "midi",
+    not(all(target_arch = "wasm32", target_os = "unknown"))
+))]
+#[allow(unused_imports)]
+use tutti::{MidiConnectionState, MidiInputEvent, MidiOutputEvent};
 
 #[test]
 fn an_input_is_patched_with_the_names_of_the_root() {

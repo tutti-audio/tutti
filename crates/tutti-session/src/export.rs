@@ -134,6 +134,9 @@ impl<Id: NodeId + Send + Sync> Offline<Id> {
     /// exported. Build the description from the new session if a node follows [its
     /// transport](crate::TransportControls::source).
     ///
+    /// A session without a sound card renders nothing, so it still has the old tempo after a
+    /// [`set_tempo`](crate::TransportControls::set_tempo), and the same goes for the meter.
+    ///
     /// # Samples that are too loud
     ///
     /// Where the sum of the nodes is louder than the file can store, it is clipped.

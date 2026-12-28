@@ -600,6 +600,25 @@ fn a_stream_of_a_closed_session_ends() {
     ));
 }
 
+#[test]
+fn a_session_that_closes_while_a_file_opens_ends_the_task_as_closed() {
+    let (session, offline) = offline_session();
+    let (opening, is_opening) = mpsc::channel();
+    let (release, is_released) = mpsc::channel::<()>();
+    let is_released = Mutex::new(is_released);
+    let task = session.stream(move || {
+        opening.send(()).unwrap();
+        // It goes on once the sender is dropped.
+        let _ = is_released.lock().recv_timeout(TIMEOUT);
+        Ok::<_, BufferError>(MemorySource::new(short_silence(SampleRate::HZ_48000)))
+    });
+    is_opening.recv_timeout(TIMEOUT).unwrap();
+    drop(offline);
+    drop(release);
+    let result = task.wait();
+    assert!(matches!(result, Err(StreamError::Closed)), "{result:?}");
+}
+
 /// Ten frames of silence at `rate`.
 fn short_silence(rate: SampleRate) -> AudioBuf<f32> {
     AudioBuf::from_mono(rate, &[0.0; 10])

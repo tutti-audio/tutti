@@ -70,6 +70,7 @@ pub(crate) fn stream_job<S, E>(
     open: impl Fn() -> Result<S, E> + Send + Sync + 'static,
     sample_rate: SampleRate,
     reporter: TaskReporter<ClipSound, StreamError>,
+    is_closed: impl Fn() -> bool + Send + 'static,
 ) -> Job
 where
     S: ClipSource<f32, Error: Send + Sync> + Send + 'static,
@@ -82,10 +83,12 @@ where
         {
             // The code of the source is the app's.
             let opened = catch(|| open_streamed_sound(open, sample_rate));
-            reporter
-                .finish(opened.unwrap_or_else(|panic| {
+            // If the session ended meanwhile, the task ends as closed when the job is dropped.
+            if !is_closed() {
+                reporter.finish(opened.unwrap_or_else(|panic| {
                     Err(StreamError::Panicked(panic.message().to_owned()))
                 }));
+            }
         }
         ControlFlow::Break(())
     })

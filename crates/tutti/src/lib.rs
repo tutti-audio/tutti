@@ -175,10 +175,10 @@ pub use tutti_units as units;
 
 #[doc(inline)]
 pub use tutti_session::{
-    Applied, ClipConfig, ClipControls, ClipPitch, ClipSound, ConnectionConfig, ConnectionState,
-    Event, Events, FeedbackConfig, InputControls, IntoPatch, Key, NoControls, NodeControls,
-    NotesControls, Offline, Patch, Recording, Session, SessionBuilder, Speakers, Task, Uncompared,
-    Values, clip, feedback, input, node, notes, wire,
+    Applied, ClipConfig, ClipControls, ClipPitch, ClipSound, ConnectionConfig, ConnectionEvent,
+    ConnectionState, Event, Events, FeedbackConfig, InputControls, IntoPatch, Key, ListedDevice,
+    NoControls, NodeControls, NotesControls, Offline, Patch, Recording, Session, SessionBuilder,
+    Speakers, Task, Uncompared, Values, clip, feedback, input, node, notes, wire,
 };
 #[cfg(feature = "export")]
 #[doc(inline)]
@@ -189,8 +189,9 @@ pub use tutti_session::{ExportConfig, ExportTail};
 ))]
 #[doc(inline)]
 pub use tutti_session::{
-    FollowConfig, FollowSource, FollowedDevice, MidiInputConfig, MidiInputControls,
-    MidiOutputConfig, MidiOutputControls, MidiPorts, midi_input, midi_output,
+    FollowConfig, FollowSource, FollowedDevice, MidiConnectionState, MidiInputConfig,
+    MidiInputControls, MidiInputEvent, MidiOutputConfig, MidiOutputControls, MidiOutputEvent,
+    MidiPorts, midi_input, midi_output,
 };
 
 #[cfg(all(doctest, feature = "cpal", feature = "nodes"))]

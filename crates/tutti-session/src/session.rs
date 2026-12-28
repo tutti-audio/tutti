@@ -399,9 +399,11 @@ impl<Id> Session<Id> {
     ///
     /// `open` opens the file. It is called once for this task, to look at the sound, again for
     /// every further clip that plays it, and after a failure when [`ClipControls::retry`] asks for
-    /// it. No call is made on the thread that calls this: the session makes them on threads of its
-    /// own. A web page has no threads, and the session makes them there between its other work,
-    /// and [`Offline`](crate::Offline) while it renders.
+    /// it. The first call is made on a thread of the session, not in the caller. The others are
+    /// made on a thread of the session too, where it has one:
+    /// [`Offline`](crate::Offline) makes them while it renders, on the threads of its graph or on
+    /// the one that renders. A web page has no threads, and the session makes all calls there
+    /// between its other work.
     ///
     /// The task shares its threads with [`load`](Self::load) and with exports, and waits behind
     /// them if four run. A clip keeps about a second of the sound in memory, and more for a loop or
@@ -458,7 +460,10 @@ impl<Id> Session<Id> {
     {
         let (reporter, task) = Task::new(|| StreamError::Closed);
         let sample_rate = self.0.sample_rate();
-        self.0.worker.add(stream_job(open, sample_rate, reporter));
+        let is_closed = self.0.worker.is_closed_reader();
+        self.0
+            .worker
+            .add(stream_job(open, sample_rate, reporter, is_closed));
         self.0.output.wake_driver();
         task
     }
