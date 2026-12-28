@@ -157,7 +157,9 @@ impl SessionTransport {
             return;
         }
         state.update_from_clock();
-        state.with_follower(|follower, machine, position| follower.end(machine, position));
+        state.with_follower(Instant::now(), |follower, machine, position| {
+            follower.end(machine, position);
+        });
         let following = &mut state.following;
         following.has_ended = true;
         // A device must not start long after the app has let it go.
@@ -186,16 +188,20 @@ impl SessionTransport {
                 return;
             };
             let clock = following.clock;
-            let is_news = match event {
+            // A packet says when it came, and the follower steps at that time.
+            let step_at = match event {
                 InputEvent::Received { packet, at, .. } => {
-                    follower.receive(packet, clock.to_instant(at))
+                    follower.receive(packet, clock.to_instant(at)).then_some(at)
                 }
-                InputEvent::Closed { .. } => follower.port_closed(clock.now()),
-                _ => false,
+                InputEvent::Closed { .. } => {
+                    let now = Instant::now();
+                    follower.port_closed(clock.to_instant(now)).then_some(now)
+                }
+                _ => None,
             };
-            if is_news {
+            if let Some(at) = step_at {
                 state.update_from_clock();
-                state.step_follower();
+                state.step_follower(at);
             }
             state.has_outgoing()
         };
@@ -213,7 +219,7 @@ impl SessionTransport {
         let mut state = self.state.lock();
         if state.following.follower.is_some() {
             state.update_from_clock();
-            state.step_follower();
+            state.step_follower(now);
         }
         // No connection is used or dropped under the lock.
         let mut used_up = Vec::new();
@@ -326,17 +332,21 @@ impl TransportState {
     /// Returns where the next block is, how far the graph is ahead of it, and what is heard.
     ///
     /// Nothing is heard while no sound card says so, and the follower then takes no step.
-    fn heard(&self) -> Option<Heard> {
-        let now = Instant::now();
+    fn heard(&self, at: Instant) -> Option<Heard> {
         let status = self.output_clock.as_ref().and_then(OutputClock::status);
-        let frame = status.and_then(|status| status.frame_at(now))?;
-        let at = self.following.clock.to_instant(now);
+        let frame = status.and_then(|status| status.frame_at(at))?;
+        let at = self.following.clock.to_instant(at);
         Some(Heard { frame, at })
     }
 
     /// Gives `change` the machine that the follower works on, and publishes what it changed.
-    fn with_machine<R>(&mut self, change: impl FnOnce(&mut Machine, &RenderPosition) -> R) -> R {
-        let heard = self.heard();
+    /// `at` is the time at which to say what is heard: the present, or when a packet came.
+    fn with_machine<R>(
+        &mut self,
+        at: Instant,
+        change: impl FnOnce(&mut Machine, &RenderPosition) -> R,
+    ) -> R {
+        let heard = self.heard(at);
         let next_block = self.earliest_frame;
         self.transport.update(next_block, |machine, from| {
             let latency = from.saturating_samples_since(next_block);
@@ -348,11 +358,13 @@ impl TransportState {
     /// Calls `change` with the follower, if there is one.
     fn with_follower<R>(
         &mut self,
+        at: Instant,
         change: impl FnOnce(&mut DeviceFollower, &mut Machine, &RenderPosition) -> R,
     ) -> Option<R> {
         let mut follower = self.following.follower.take()?;
-        let result =
-            self.with_machine(|machine, position| change(&mut follower, machine, position));
+        let result = self.with_machine(at, |machine, position| {
+            change(&mut follower, machine, position)
+        });
         self.following.follower = Some(follower);
         Some(result)
     }
@@ -361,22 +373,25 @@ impl TransportState {
     /// decides from now on, which the follower has cancelled.
     fn take_over(&mut self, config: FollowConfig) -> Vec<WaitingCommand> {
         let Some(mut follower) = self.following.follower.take() else {
-            let (follower, taken) = self
-                .with_machine(|machine, position| DeviceFollower::new(config, machine, position));
+            let (follower, taken) = self.with_machine(Instant::now(), |machine, position| {
+                DeviceFollower::new(config, machine, position)
+            });
             self.following.follower = Some(follower);
             return taken;
         };
         // What it could not give back is forgotten by what takes its place.
         // With nothing heard, so that it takes no step.
-        let now = self.following.clock.now();
-        let polled = self.with_machine(|machine, position| {
-            follower.poll(machine, &position.with_heard(None), now)
+        let now = Instant::now();
+        let ump_now = self.following.clock.to_instant(now);
+        let polled = self.with_machine(now, |machine, position| {
+            follower.poll(machine, &position.with_heard(None), ump_now)
         });
         self.following.refused.extend(polled.refused);
         // `set_config` drops what is due, which the app may have asked for just now.
         self.following.hand_over(&mut follower);
-        let taken =
-            self.with_machine(|machine, position| follower.set_config(config, machine, position));
+        let taken = self.with_machine(now, |machine, position| {
+            follower.set_config(config, machine, position)
+        });
         self.following.follower = Some(follower);
         taken
     }
@@ -391,10 +406,11 @@ impl TransportState {
             .collect()
     }
 
-    fn step_follower(&mut self) {
-        let now = self.following.clock.now();
-        let polled =
-            self.with_follower(|follower, machine, position| follower.poll(machine, position, now));
+    fn step_follower(&mut self, at: Instant) {
+        let ump_at = self.following.clock.to_instant(at);
+        let polled = self.with_follower(at, |follower, machine, position| {
+            follower.poll(machine, position, ump_at)
+        });
         self.following
             .refused
             .extend(polled.and_then(|polled| polled.refused));
@@ -420,7 +436,7 @@ impl TransportState {
             let earliest_frame = self.earliest_frame;
             return self.transport.command(command, earliest_frame).map(Some);
         }
-        let route = self.with_follower(|follower, machine, position| {
+        let route = self.with_follower(Instant::now(), |follower, machine, position| {
             follower.command(machine, position, command)
         });
         match route.transpose()? {

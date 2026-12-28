@@ -106,6 +106,11 @@ impl Keyboard {
         self.play_ago(Duration::ZERO, message);
     }
 
+    /// Plays a message that came at `at`, which is not ahead of the program's time.
+    pub(crate) fn play_at(&self, at: Instant, message: impl Into<Ump>) {
+        self.play_ago(at.elapsed(), message);
+    }
+
     /// Plays a message that came some time ago.
     pub(crate) fn play_ago(&self, age: Duration, message: impl Into<Ump>) {
         let packet = message.into();
