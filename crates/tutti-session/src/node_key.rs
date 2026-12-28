@@ -2,6 +2,10 @@
 //!
 //! The graph adds up the wires into one input, and merges the events of several, in the order of
 //! the numbers. So two sessions with the same patch sound the same, whatever they played before.
+//!
+//! The same program gets the same numbers each time it runs. Another program, or another build of
+//! it, may not: the standard library may write a type into its hasher another way from one release
+//! to the next, and it writes arrays and `Vec`s of numbers in the byte order of the machine.
 
 use std::hash::{Hash, Hasher};
 
@@ -24,8 +28,8 @@ pub(crate) const fn second_part_key(key: NodeKey) -> NodeKey {
 }
 
 /// FNV-1a, and then the last step of `SplitMix64`, which spreads ids that differ in a few bits
-/// over all of them. The standard hashers may change with the compiler, and these numbers must
-/// not. Integers go in as little-endian and `usize` as 64 bits, to be the same on every machine.
+/// over all of them. The standard hashers promise no number from one release to the next, so this
+/// one is written here. A single integer goes in as little-endian, and a `usize` as 64 bits.
 struct IdHasher(u64);
 
 impl Hasher for IdHasher {
@@ -71,8 +75,8 @@ impl Hasher for IdHasher {
 mod tests {
     use super::*;
 
-    /// What a node's `prepare` sees, and the order of sums, stay the same from one version of the
-    /// session to the next.
+    /// The hasher stays as it is: another one would move the order of sums, and what a node's
+    /// `prepare` sees, in every program that uses the session.
     #[test]
     fn the_numbers_of_ids_do_not_change() {
         let keys = [
