@@ -16,12 +16,22 @@ use tutti_param::{Controls, ParamList};
 use tutti_rt_lock::Mutex;
 use tutti_rt_notify::{Listener, Notifiers, Tick};
 use tutti_timeline::tutti_units::Losses;
+use tutti_ump::midi1::channel_voice::Message as Midi1;
+use tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_ump::midi1::system::{Message as System, RealTime};
+use tutti_ump::midi2::ChannelVoice as Midi2;
 use tutti_ump::{Message, Ump};
 
 use crate::key::{Key, NodeId};
 use crate::midi_connection::NodeConnection;
 use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, RunningNode};
+
+/// The pedals that keep a note sounding after its Note Off: the damper, the sostenuto and Hold 2.
+const PEDALS: [ControllerNumber; 3] = [
+    ControllerNumber::DAMPER_PEDAL,
+    ControllerNumber::SOSTENUTO,
+    ControllerNumber::HOLD_2,
+];
 
 /// How many messages can wait to be sent. They wait only until the thread wakes up.
 const CAPACITY: usize = 1024;
@@ -384,12 +394,17 @@ impl MessageSender {
     }
 }
 
-/// Returns whether a receiver that does not get `packet` may go on sounding what it would have
-/// ended, or a pedal it would have lifted.
+/// Returns whether a receiver that does not get `packet` may go on sounding: it is a Note Off, a
+/// pedal, a Channel Mode message or the System Reset. A controller of any other kind, a bend, a
+/// pressure and a program change end nothing, so the notes go on.
 fn may_end_a_note(packet: Ump) -> bool {
     match packet.decode() {
-        Ok(Message::System(_, System::RealTime(RealTime::Reset))) => true,
-        Ok(Message::System(..)) | Err(_) => false,
-        Ok(message) => message.started_note().is_none(),
+        Ok(Message::System(_, message)) => message == System::RealTime(RealTime::Reset),
+        Ok(Message::Midi1ChannelVoice(_, Midi1::ControlChange { controller, .. }))
+        | Ok(Message::Midi2ChannelVoice(_, Midi2::ControlChange { controller, .. })) => {
+            controller.is_channel_mode() || PEDALS.contains(&controller)
+        }
+        Ok(message) => message.ended_note().is_some(),
+        Err(_) => false,
     }
 }
