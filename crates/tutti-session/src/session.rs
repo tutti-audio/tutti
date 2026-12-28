@@ -493,7 +493,8 @@ impl<Id, F: SessionSample> Session<Id, F> {
     /// file is read in one step and the presets are built in one, so the page stands still for each
     /// of them, the longer the larger the file is.
     ///
-    /// [`Task::progress`] stays 0 until the instrument is loaded.
+    /// [`Task::progress`] goes up as the file is decoded, roughly with the work. For a bank that
+    /// plays from disk it stays 0 until the records of the file have been read.
     ///
     /// # Errors
     ///
@@ -532,7 +533,8 @@ impl<Id, F: SessionSample> Session<Id, F> {
     /// be read. The result is shared by every node that plays it, as `SfzNode` of
     /// [`tutti_nodes_sfz`](crate::tutti_nodes_sfz) does. The task goes on only while it is kept.
     ///
-    /// [`Task::progress`] stays 0 until the instrument is loaded.
+    /// [`Task::progress`] goes up as the recordings are read. Each counts the same, whatever its
+    /// length.
     ///
     /// # Errors
     ///
