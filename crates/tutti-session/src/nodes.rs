@@ -223,12 +223,13 @@ impl GraphNode {
 
     /// Adds all of the node to `graph`, or nothing.
     fn add_to(&mut self, graph: &mut Graph<f32>, add: NodeToAdd) -> Result<(), PrepareError> {
-        self.input_part.add_to(graph, add.input_part)?;
-        if let Some((part, add_part)) = self.output_part.as_mut().zip(add.output_part) {
-            let added = part.add_to(graph, add_part);
-            added.inspect_err(|_| self.input_part.remove_from(graph))?;
-        }
-        Ok(())
+        graph.transaction(|graph| {
+            self.input_part.add_to(graph, add.input_part)?;
+            if let Some((part, add_part)) = self.output_part.as_mut().zip(add.output_part) {
+                part.add_to(graph, add_part)?;
+            }
+            Ok(())
+        })
     }
 }
 
@@ -476,22 +477,15 @@ impl<Id: NodeId> Nodes<Id> {
         graph: &mut Graph<f32>,
         plan: &mut PatchPlan<Id>,
     ) -> Result<NodeChanges<Id>, PatchError<Id>> {
-        // New nodes are added beside the old ones, so that a refusal only has to take them away.
-        let mut added = Vec::new();
-        let result = add_nodes(graph, plan, &mut added).and_then(|()| {
+        // New nodes are added beside the old ones. The graph takes back all of it if any part is
+        // refused.
+        let wires = graph.transaction(|graph| {
+            add_nodes(graph, plan)?;
             let wires = self.resolve_wires(plan)?;
             change_wires(graph, &self.wires, &wires)?;
-            Ok(wires.into_keys().collect())
-        });
-        match result {
-            Ok(wires) => self.wires = wires,
-            Err(error) => {
-                for id in &added {
-                    remove_node(graph, &plan.new_nodes[id]);
-                }
-                return Err(error);
-            }
-        }
+            Ok::<_, PatchError<Id>>(wires)
+        })?;
+        self.wires = wires.into_keys().collect();
         for kept in plan.kept_nodes.drain(..) {
             let is_taken = (kept.change)();
             let node = self.nodes.get_mut(&kept.id);
@@ -688,18 +682,16 @@ impl<Id: NodeId> Nodes<Id> {
     }
 }
 
-/// Adds the new nodes of `plan` to `graph`, and the id of each that is in it to `added`.
+/// Adds the new nodes of `plan` to `graph`.
 fn add_nodes<Id: NodeId>(
     graph: &mut Graph<f32>,
     plan: &mut PatchPlan<Id>,
-    added: &mut Vec<Id>,
 ) -> Result<(), PatchError<Id>> {
     for (id, add) in plan.nodes_to_add.drain(..) {
         let node = plan.new_nodes.get_mut(&id).expect("a new node is planned");
         if let Err(source) = node.add_to(graph, add) {
             return Err(PatchError::Prepare { id, source });
         }
-        added.push(id);
     }
     Ok(())
 }
@@ -906,37 +898,26 @@ fn find_param_input<Id: NodeId>(
     })
 }
 
-/// Replaces `old_wires` of `graph` with `new_wires`, or leaves them as they are.
+/// Replaces `old_wires` of `graph` with `new_wires`. After a refusal the graph has some of each,
+/// so it is called in a transaction.
 fn change_wires<Id: NodeId>(
     graph: &mut Graph<f32>,
     old_wires: &BTreeSet<Wire>,
     new_wires: &BTreeMap<Wire, WireEnds<Id>>,
 ) -> Result<(), PatchError<Id>> {
-    let disconnect = |graph: &mut Graph<f32>, wire| {
-        graph.disconnect(wire).expect("both ends are in the graph");
-    };
-    let removed = || {
-        old_wires
-            .iter()
-            .filter(|wire| !new_wires.contains_key(wire))
-    };
-    let added = || {
-        new_wires
-            .iter()
-            .filter(|(wire, _)| !old_wires.contains(wire))
-    };
     // The old ones go first: a new one may close a circle with them.
-    for wire in removed() {
-        disconnect(graph, *wire);
+    for wire in old_wires
+        .iter()
+        .filter(|wire| !new_wires.contains_key(wire))
+    {
+        let disconnected = graph.disconnect(*wire);
+        disconnected.expect("both ends are in the graph");
     }
-    for (count, (wire, (from, to))) in added().enumerate() {
+    let added = new_wires
+        .iter()
+        .filter(|(wire, _)| !old_wires.contains(wire));
+    for (wire, (from, to)) in added {
         if let Err(refused) = graph.connect(*wire) {
-            for (wire, _) in added().take(count) {
-                disconnect(graph, *wire);
-            }
-            for wire in removed() {
-                graph.connect(*wire).expect("it was connected before");
-            }
             let from = from.clone();
             return Err(match (refused, to.clone()) {
                 (
