@@ -17,6 +17,7 @@ use tutti_param::{NamedParam, ParamCell};
 use crate::controls::AnyControls;
 use crate::input::{InputControls, find_input_controls};
 use crate::key::NodeId;
+use crate::node_key::{find_node_key, second_part_key};
 use crate::patch::{
     AddToGraph, AnySettings, ChangeNode, NodeContext, NodeToAdd, Patch, PatchNode, PlanError,
     PlannedNode, PortChoice, RunningNode, Source, TargetKind,
@@ -32,6 +33,16 @@ pub enum PatchError<Id: fmt::Debug> {
     /// Two nodes have the same id.
     #[error("the patch has two nodes {0:?}")]
     DuplicateId(Id),
+    /// Two ids of the patch get the same number in the graph, which the session takes from their
+    /// [`Hash`](std::hash::Hash). Change one of them. It takes ids whose `Hash` gives the same for
+    /// both, or by chance one pair in some billions of billions.
+    #[error("{first:?} and {second:?} get the same number in the graph")]
+    SameNodeKey {
+        /// The one that comes first in the patch.
+        first: Id,
+        /// The other one.
+        second: Id,
+    },
     /// A wire names a node that is not in the patch.
     #[error("a wire names {0:?}, which is not in the patch")]
     MissingNode(Id),
@@ -189,9 +200,7 @@ struct GraphPart {
 }
 
 impl GraphPart {
-    fn new(next_key: &mut u64) -> Self {
-        let key = NodeKey::new(*next_key);
-        *next_key += 1;
+    fn new(key: NodeKey) -> Self {
         Self {
             key,
             declaration: Declaration::new(),
@@ -237,7 +246,9 @@ impl GraphNode {
 /// `Node::prepare`, whose panics the graph catches, and the drops of nodes.
 pub(crate) struct PatchPlan<Id> {
     ids: BTreeSet<Id>,
-    /// In the order of the patch, which is the order of their sums in the graph.
+    /// The number in the graph of each id.
+    keys: BTreeMap<NodeKey, Id>,
+    /// In the order of the patch.
     nodes_to_add: Vec<(Id, NodeToAdd)>,
     /// To call once the patch is accepted.
     pub(crate) when_accepted: Vec<Box<dyn FnOnce()>>,
@@ -274,6 +285,7 @@ impl<Id: NodeId> PatchPlan<Id> {
     pub(crate) const fn new() -> Self {
         Self {
             ids: BTreeSet::new(),
+            keys: BTreeMap::new(),
             nodes_to_add: Vec::new(),
             when_accepted: Vec::new(),
             new_nodes: BTreeMap::new(),
@@ -301,8 +313,9 @@ impl<Id: NodeId> PatchPlan<Id> {
     }
 }
 
-/// The nodes where a wire starts and ends, or `None` for the speakers.
-type WireEnds<Id> = (Id, Option<Id>);
+/// The place of a wire among those of its patch, and the nodes where it starts and ends, or `None`
+/// for the speakers.
+type WireEnds<Id> = (usize, Id, Option<Id>);
 
 /// The nodes that a patch took out of the graph, and the controls of those it put in.
 pub(crate) struct NodeChanges<Id> {
@@ -316,7 +329,10 @@ pub(crate) struct Nodes<Id> {
     wires: BTreeSet<Wire>,
     speaker_inputs: SpeakerInputs,
     recorded_outputs: Vec<RecordedOutput<Id>>,
-    next_key: u64,
+    /// The id of each number that a node of the last patch has.
+    keys: BTreeMap<NodeKey, Id>,
+    /// The number of the next tap.
+    next_tap_key: u64,
 }
 
 /// An output of a node with a tap at it, which belongs to no patch.
@@ -334,7 +350,8 @@ impl<Id> Nodes<Id> {
             wires: BTreeSet::new(),
             speaker_inputs,
             recorded_outputs: Vec::new(),
-            next_key: FIRST_NODE_KEY,
+            keys: BTreeMap::new(),
+            next_tap_key: FIRST_NODE_KEY,
         }
     }
 
@@ -371,6 +388,13 @@ impl<Id: NodeId> Nodes<Id> {
         for node in &patch.nodes {
             if !plan.ids.insert(node.id.clone()) {
                 return Err(PatchError::DuplicateId(node.id.clone()));
+            }
+            let key = find_node_key(&node.id);
+            if let Some(first) = plan.keys.insert(key, node.id.clone()) {
+                return Err(PatchError::SameNodeKey {
+                    first,
+                    second: node.id.clone(),
+                });
             }
         }
         for wire in &patch.wires {
@@ -419,13 +443,14 @@ impl<Id: NodeId> Nodes<Id> {
                     continue;
                 }
             };
+            let key = find_node_key(id);
             let node = GraphNode {
-                input_part: GraphPart::new(&mut self.next_key),
+                input_part: GraphPart::new(key),
                 output_part: built
                     .add
                     .output_part
                     .is_some()
-                    .then(|| GraphPart::new(&mut self.next_key)),
+                    .then(|| GraphPart::new(second_part_key(key))),
                 settings: settings.take().expect("they are there"),
                 controls: built.controls,
                 params: Vec::new(),
@@ -477,12 +502,25 @@ impl<Id: NodeId> Nodes<Id> {
         graph: &mut Graph<f32>,
         plan: &mut PatchPlan<Id>,
     ) -> Result<NodeChanges<Id>, PatchError<Id>> {
-        // New nodes are added beside the old ones. The graph takes back all of it if any part is
-        // refused.
+        // A node that is built again has the number of the old one, so the old ones go first. The
+        // graph takes back all of it if any part is refused.
+        let is_removed = |id: &Id| plan.new_nodes.contains_key(id) || !plan.ids.contains(id);
+        let removed_ids: BTreeSet<_> = self
+            .nodes
+            .keys()
+            .filter(|id| is_removed(id))
+            .cloned()
+            .collect();
         let wires = graph.transaction(|graph| {
+            for id in &removed_ids {
+                remove_node(graph, &self.nodes[id]);
+            }
             add_nodes(graph, plan)?;
             let wires = self.resolve_wires(plan)?;
-            change_wires(graph, &self.wires, &wires)?;
+            // The wires of a removed node went with it.
+            let is_there = |wire: &&Wire| graph.topology().contains_wire(**wire);
+            let old_wires = self.wires.iter().filter(is_there).copied().collect();
+            change_wires(graph, &old_wires, &wires)?;
             Ok::<_, PatchError<Id>>(wires)
         })?;
         self.wires = wires.into_keys().collect();
@@ -498,11 +536,12 @@ impl<Id: NodeId> Nodes<Id> {
             };
             plan.old_settings.push(unused);
         }
-        let is_removed = |id: &Id| plan.new_nodes.contains_key(id) || !plan.ids.contains(id);
-        let removed: BTreeMap<_, _> = self.nodes.extract_if(.., |id, _| is_removed(id)).collect();
-        for node in removed.values() {
-            remove_node(graph, node);
-        }
+        let removed: BTreeMap<_, _> = self
+            .nodes
+            .extract_if(.., |id, _| removed_ids.contains(id))
+            .collect();
+        // The old ids are dropped with the plan.
+        std::mem::swap(&mut self.keys, &mut plan.keys);
         let new_nodes = plan.new_nodes.iter();
         let added = new_nodes
             .map(|(id, node)| (id.clone(), node.controls.clone()))
@@ -558,8 +597,8 @@ impl<Id: NodeId> Nodes<Id> {
         recording: Arc<ActiveRecording>,
     ) -> Result<(), RecordError<Id>> {
         let (port, channels) = self.find_recorded_port(&source)?;
-        let tap_key = NodeKey::new(self.next_key);
-        self.next_key += 1;
+        let tap_key = NodeKey::new(self.next_tap_key);
+        self.next_tap_key += 1;
         let added = graph.add(tap_key, tap).map_err(|error| error.to_string());
         let declaration = added.expect("the key is new, and a new tap can be prepared");
         let [input] = declaration.audio_inputs().indices().expect("one input");
@@ -606,8 +645,8 @@ impl<Id: NodeId> Nodes<Id> {
 
     /// Returns the id and the controls of the clip that the graph has under `key`.
     pub(crate) fn find_clip(&self, key: NodeKey) -> Option<(Id, ClipControls)> {
-        let mut nodes = self.nodes.iter();
-        let (id, node) = nodes.find(|(_, node)| node.input_part.key == key)?;
+        let id = self.keys.get(&key)?;
+        let node = self.nodes.get(id)?;
         let controls: &dyn Any = &*node.controls;
         let clip: &ClipControls = controls.downcast_ref()?;
         Some((id.clone(), clip.clone()))
@@ -662,7 +701,8 @@ impl<Id: NodeId> Nodes<Id> {
                     (find_wire(from, node, id, *input, target)?, Some(id))
                 }
             };
-            wires.insert(wire, (from.id.clone(), id.cloned()));
+            let place = wires.len();
+            wires.insert(wire, (place, from.id.clone(), id.cloned()));
         }
         for output in &self.recorded_outputs {
             let source = &output.source;
@@ -674,7 +714,7 @@ impl<Id: NodeId> Nodes<Id> {
                 find_sound_output(source, None, self.find_node(plan, &source.id))
                 && channels == output.channels
             {
-                let ends = (source.id.clone(), None);
+                let ends = (wires.len(), source.id.clone(), None);
                 wires.insert(Wire::audio(port, output.tap_input), ends);
             }
         }
@@ -916,7 +956,10 @@ fn change_wires<Id: NodeId>(
     let added = new_wires
         .iter()
         .filter(|(wire, _)| !old_wires.contains(wire));
-    for (wire, (from, to)) in added {
+    // In the order of the patch, so that a refusal names the wire written last.
+    let mut added: Vec<_> = added.collect();
+    added.sort_by_key(|(_, (place, ..))| *place);
+    for (wire, (_, from, to)) in added {
         if let Err(refused) = graph.connect(*wire) {
             let from = from.clone();
             return Err(match (refused, to.clone()) {
@@ -952,10 +995,9 @@ mod tests {
     const KEYS: [NodeKey; 2] = [NodeKey::new(1), NodeKey::new(2)];
 
     fn plan_two_parts(built: BuiltNode) -> (GraphNode, NodeToAdd) {
-        let mut next_key = 1;
         let node = GraphNode {
-            input_part: GraphPart::new(&mut next_key),
-            output_part: Some(GraphPart::new(&mut next_key)),
+            input_part: GraphPart::new(KEYS[0]),
+            output_part: Some(GraphPart::new(KEYS[1])),
             settings: Box::new(()),
             controls: built.controls,
             params: Vec::new(),

@@ -210,7 +210,7 @@ impl Processor<f32> for AllPortsProcessor {
 }
 
 /// The ids of the nodes in the tests.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub(crate) enum TestId {
     Level(u32),

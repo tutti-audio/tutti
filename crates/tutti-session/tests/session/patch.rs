@@ -1,5 +1,6 @@
 //! What a patch keeps, builds, removes and wires.
 
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -7,9 +8,14 @@ use crate::support::{
     Add, AllPorts, Level, TestId, add, add_node, level, level_node, render_value, session,
 };
 use tutti_param::{Controls, Param};
+use tutti_rt_lock::Mutex;
 use tutti_session::NoControls;
+use tutti_session::tutti_buffers::ChannelMap;
+use tutti_session::tutti_graph::{
+    Declaration, Io, Node, NodeKey, PrepareContext, PrepareError, Processor,
+};
 use tutti_session::{
-    IntoPatch, Key, Patch, Session, Speakers, Uncompared, UnknownNode, node, wire,
+    IntoPatch, Key, Patch, PatchError, Session, Speakers, Uncompared, UnknownNode, node, wire,
 };
 use tutti_units::Gain;
 
@@ -40,6 +46,110 @@ fn a_refused_patch_takes_back_only_its_own_changes() {
     }
     assert_eq!(heard, 2.0);
     assert!(second.applied.is_finished());
+}
+
+/// The node that was to be built again is the one that goes on.
+#[test]
+fn a_refused_patch_leaves_a_node_that_it_would_have_built_again() {
+    let (session, mut offline) = session();
+    session
+        .patch((level_node(1, 1.0), wire(level(1), Speakers)))
+        .unwrap();
+    let level_then = session.controls(level(1)).unwrap().now().level.load();
+    let circle = (
+        (level_node(1, 2.0), wire(level(1), Speakers)),
+        add_node(1, 0.0),
+        add_node(2, 0.0),
+        [wire(add(1), add(2)), wire(add(2), add(1))],
+    );
+    assert!(session.patch(circle).is_err());
+    assert_eq!(render_value(&mut offline), 1.0);
+    let level_now = session.controls(level(1)).unwrap().now().level.load();
+    assert_eq!(level_now, level_then);
+}
+
+/// Puts out silence, and writes down the number it has in the graph.
+struct Numbered(Keys);
+
+type Keys = Arc<Mutex<Vec<Option<NodeKey>>>>;
+
+struct Silence;
+
+impl Node<f32> for Numbered {
+    fn prepare(
+        &mut self,
+        context: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<f32>>), PrepareError> {
+        self.0.lock().push(context.key());
+        let mut declaration = Declaration::new();
+        declaration.audio_output(ChannelMap::MONO);
+        Ok((declaration, Box::new(Silence)))
+    }
+}
+
+impl Processor<f32> for Silence {
+    fn process(&mut self, _: &mut Io<'_, '_, f32>) {}
+}
+
+fn numbered_node(id: u32, keys: &Keys, version: u32) -> Patch<u32> {
+    let key: Key<NoControls> = Key::new(id);
+    node(key, (Uncompared(Arc::clone(keys)), version), |settings| {
+        (Numbered(Arc::clone(&(settings.0).0)), NoControls)
+    })
+}
+
+/// The order of sums and of merged events is that of the numbers, so it does not depend on what
+/// was patched before.
+#[test]
+fn a_node_has_the_number_of_its_id_whatever_was_patched_before() {
+    let keys = Keys::default();
+    let (first, _offline) = Session::builder().offline().unwrap();
+    first.patch(numbered_node(7, &keys, 0)).unwrap();
+    // Built again, with the old one still running.
+    first.patch(numbered_node(7, &keys, 1)).unwrap();
+    let (second, _offline) = Session::builder().offline().unwrap();
+    let others = (
+        numbered_node(1, &Keys::default(), 0),
+        numbered_node(2, &Keys::default(), 0),
+    );
+    second.patch(others).unwrap();
+    second.patch(numbered_node(7, &keys, 0)).unwrap();
+    let keys = keys.lock();
+    assert!(keys[0].is_some());
+    assert_eq!(keys[..], [keys[0]; 3]);
+}
+
+/// An id that hashes like any other.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Alike(u32);
+
+impl Hash for Alike {
+    fn hash<H: Hasher>(&self, _: &mut H) {}
+}
+
+#[test]
+fn two_ids_with_one_number_are_refused() {
+    let (session, _offline) = Session::builder().offline().unwrap();
+    let silent = |id| {
+        let key: Key<NoControls, Alike> = Key::new(Alike(id));
+        node(key, (), |()| (Numbered(Keys::default()), NoControls))
+    };
+    session.patch(silent(1)).unwrap();
+    // One takes the place of the other: they are not there at once.
+    session.patch(silent(2)).unwrap();
+    let refused = session.patch((silent(2), silent(3))).unwrap_err();
+    assert!(matches!(
+        refused,
+        PatchError::SameNodeKey {
+            first: Alike(2),
+            second: Alike(3),
+        }
+    ));
+    assert!(
+        session
+            .controls(Key::<NoControls, _>::new(Alike(2)))
+            .is_ok()
+    );
 }
 
 #[test]

@@ -207,6 +207,7 @@ mod midi_input;
     not(all(target_arch = "wasm32", target_os = "unknown"))
 ))]
 mod midi_output;
+mod node_key;
 mod nodes;
 mod notes;
 mod offline;

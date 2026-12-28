@@ -33,7 +33,7 @@ fn tone() -> Patch {
 /// Renders a tenth of a second and returns its loudest sample.
 fn peak<Id>(offline: &mut Offline<Id>) -> f32
 where
-    Id: Clone + Ord + std::fmt::Debug + Send + Sync + 'static,
+    Id: tutti::session::NodeId,
 {
     let mut peak = 0.0_f32;
     offline.render(Samples::new(4_800), |block| {
