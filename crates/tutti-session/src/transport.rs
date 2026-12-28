@@ -46,7 +46,7 @@ use following::DeviceFollowing;
     feature = "midi",
     not(all(target_arch = "wasm32", target_os = "unknown"))
 ))]
-pub(crate) use following::{LossesOfFollow, disarmed};
+pub(crate) use following::status_of_no_follow;
 #[cfg(all(
     feature = "midi",
     not(all(target_arch = "wasm32", target_os = "unknown"))

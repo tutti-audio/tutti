@@ -2,8 +2,9 @@
 //! [`DeviceFollower`]: what is here gives it the transport and the time, and sends what it asks of
 //! the device.
 
+use std::collections::VecDeque;
 use std::mem;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use tutti_audio_device::OutputClock;
 use tutti_graph::RenderMode;
@@ -14,6 +15,7 @@ use tutti_sync_midi::tutti_sync::{AppTransport, Following, Heard, Status};
 use tutti_sync_midi::{
     CommandRoute, DeviceFollower, FollowConfig, FollowerLosses, Outgoing, RenderPosition,
 };
+use tutti_timeline::tutti_units::Losses;
 use tutti_timeline::{Command, CommandError, CommandId, Machine, WaitingCommand};
 
 use super::{SessionTransport, TransportControls, TransportState};
@@ -33,28 +35,16 @@ pub(super) struct DeviceFollowing {
     clock: Clock,
     /// Where commands to the device go, for as long as there is something to send.
     control: Option<Arc<OutputConnection>>,
-    /// The losses of the newest `follow`, which its handle shares.
-    losses: Arc<LossesOfFollow>,
+    /// Whether the newest `follow` has ended, so that nothing more becomes due.
+    has_ended: bool,
+    /// What was due to a device when another `follow` took over, each with the output that it was
+    /// asked on. It goes first, and is tried once.
+    handed_over: VecDeque<(Outgoing, Arc<OutputConnection>)>,
+    /// The losses that `follower` does not count: those of followers that are gone, and the
+    /// handed-over messages that a port refused.
+    other_losses: FollowerLosses,
     /// What could not be given back to the app, until the driver tells it.
     refused: Vec<CommandError>,
-}
-
-/// Which of the follower's losses are those of one `follow`. It counts over all of them.
-#[derive(Default)]
-pub(crate) struct LossesOfFollow {
-    /// The follower's losses when this `follow` began.
-    before: OnceLock<FollowerLosses>,
-    /// Those of this `follow`, once another has taken its place or the follower is gone.
-    last: OnceLock<FollowerLosses>,
-}
-
-impl LossesOfFollow {
-    fn since_start(&self, mut losses: FollowerLosses) -> FollowerLosses {
-        let before = self.before.get().copied().unwrap_or_default();
-        losses.commands = losses.commands.saturating_sub(before.commands);
-        losses.messages = losses.messages.saturating_sub(before.messages);
-        losses
-    }
 }
 
 /// What the driver is to do after a look at the follower.
@@ -74,25 +64,44 @@ impl DeviceFollowing {
             is_offline: mode == RenderMode::Offline,
             clock: Clock::new(),
             control: None,
-            losses: Arc::default(),
+            has_ended: false,
+            handed_over: VecDeque::new(),
+            other_losses: FollowerLosses::default(),
             refused: Vec::new(),
         }
     }
 
     /// Follows nothing any more, because nothing is rendered that could follow. Returns the
-    /// output to the device, which is to be dropped without the transport's lock.
+    /// outputs to devices, which are to be dropped without the transport's lock.
     #[must_use]
-    pub(super) fn close(&mut self) -> Option<Arc<OutputConnection>> {
-        self.remove()
+    pub(super) fn close(&mut self) -> impl Sized + use<> {
+        (self.remove(), mem::take(&mut self.handed_over))
     }
 
     fn remove(&mut self) -> Option<Arc<OutputConnection>> {
-        if let Some(follower) = self.follower.take() {
-            let last = self.losses.since_start(follower.losses());
-            let _ = self.losses.last.set(last);
-        }
+        self.other_losses = self.total_losses();
+        self.follower = None;
         self.control.take()
     }
+
+    /// Returns what was lost by all `follow`s of the session.
+    fn total_losses(&self) -> FollowerLosses {
+        let mut total = self.other_losses;
+        if let Some(follower) = &self.follower {
+            let losses = follower.losses();
+            total.commands += losses.commands;
+            total.messages += losses.messages;
+        }
+        total
+    }
+}
+
+/// What `start_following` returns of a `follow`.
+pub(crate) struct Started {
+    /// Its number.
+    pub(crate) id: u64,
+    /// What the session had lost by then.
+    pub(crate) losses_before: FollowerLosses,
 }
 
 impl TransportControls {
@@ -108,14 +117,13 @@ impl SessionTransport {
         !state.is_closed && !state.following.is_offline
     }
 
-    /// Follows a device as `config` says in place of any earlier one, sending to it on `control`,
-    /// and returns the number of this `follow`. Returns `None` if the session follows nothing.
+    /// Follows a device as `config` says in place of any earlier one, sending to it on `control`.
+    /// Returns `None` if the session follows nothing.
     pub(crate) fn start_following(
         &self,
         config: FollowConfig,
         control: Option<Arc<OutputConnection>>,
-        losses: Arc<LossesOfFollow>,
-    ) -> Option<u64> {
+    ) -> Option<Started> {
         let mut state = self.state.lock();
         if state.is_closed || state.following.is_offline {
             drop(state);
@@ -123,11 +131,15 @@ impl SessionTransport {
             return None;
         }
         state.update_from_clock();
-        let taken = state.take_over(config, &losses);
+        let taken = state.take_over(config);
         let old_control = mem::replace(&mut state.following.control, control);
+        state.following.has_ended = false;
         state.following.follow_count += 1;
-        let id = state.following.follow_count;
-        let left = state.leave(taken);
+        let started = Started {
+            id: state.following.follow_count,
+            losses_before: state.following.total_losses(),
+        };
+        let left = state.take_waiting_changes(taken);
         drop(state);
         drop(old_control);
         // A change that ends can run code of the app, which may call the session.
@@ -135,7 +147,7 @@ impl SessionTransport {
             change.finish(Ok(ChangeResult::LeftToDevice));
         }
         self.wake_driver();
-        Some(id)
+        Some(started)
     }
 
     /// Ends the following with the number `id`, unless a newer one has taken its place.
@@ -146,6 +158,7 @@ impl SessionTransport {
         }
         state.update_from_clock();
         state.with_follower(|follower, machine, position| follower.end(machine, position));
+        state.following.has_ended = true;
         drop(state);
         self.wake_driver();
     }
@@ -156,7 +169,7 @@ impl SessionTransport {
     /// The port's function calls it, under the lock of the connections. So no connection may be
     /// made, asked or dropped under the lock of the transport.
     pub(crate) fn follow_input(&self, id: u64, event: InputEvent) {
-        let told = clone_unless_data(&event);
+        let app_event = clone_unless_data(&event);
         let has_outgoing = {
             let mut state = self.state.lock();
             let following = &mut state.following;
@@ -183,7 +196,7 @@ impl SessionTransport {
         if has_outgoing {
             self.wake_driver();
         }
-        if let (Some(event), Some(notify)) = (told, self.midi.followed_notifier.get()) {
+        if let (Some(event), Some(notify)) = (app_event, self.midi.followed_notifier.get()) {
             notify(event);
         }
     }
@@ -196,21 +209,27 @@ impl SessionTransport {
             state.update_from_clock();
             state.step_follower();
         }
-        // No connection is used under the lock.
+        // No connection is used or dropped under the lock.
+        let mut used_up = Vec::new();
         while let Some((outgoing, control)) = state.next_outgoing() {
             drop(state);
             let is_sent = control.send_at(Instant::now(), &outgoing.packets).is_ok();
-            drop(control);
             state = self.state.lock();
-            // A port that refuses it is tried again at the next look.
-            match &mut state.following.follower {
-                Some(follower) if is_sent => follower.mark_sent(&outgoing),
-                _ => break,
+            let goes_on = state.following.tried(&outgoing, is_sent, &mut used_up);
+            used_up.push(control);
+            if !goes_on {
+                break;
             }
         }
         let following = &mut state.following;
-        let is_finished = following.follower.as_ref().is_some_and(|f| f.is_finished());
-        let finished_control = is_finished.then(|| following.remove()).flatten();
+        let follower = following.follower.as_ref();
+        if follower.is_some_and(DeviceFollower::is_finished) {
+            used_up.extend(following.remove());
+        } else if following.has_ended && follower.is_some_and(|f| f.outgoing().is_none()) {
+            // What is left of the following waits for something to be rendered, and sends
+            // nothing.
+            used_up.extend(following.control.take());
+        }
         let clock = following.clock;
         let ump_now = clock.to_instant(now);
         let deadline = following
@@ -222,7 +241,7 @@ impl SessionTransport {
             refused: mem::take(&mut following.refused),
         };
         drop(state);
-        drop(finished_control);
+        drop(used_up);
         poll
     }
 
@@ -239,13 +258,42 @@ impl SessionTransport {
         Some(follower.app_transport().clone())
     }
 
-    /// Returns the follower's losses of the following with the number `id`.
-    pub(crate) fn follower_losses(&self, id: u64, losses: &LossesOfFollow) -> FollowerLosses {
-        let state = self.state.lock();
-        let live = state.follower_with(id).map(DeviceFollower::losses);
-        let now = live.map(|live| losses.since_start(live));
-        now.or_else(|| losses.last.get().copied())
-            .unwrap_or_default()
+    /// Returns what the session lost after it had lost `before`.
+    pub(crate) fn follower_losses_since(&self, before: FollowerLosses) -> FollowerLosses {
+        let mut losses = self.state.lock().following.total_losses();
+        losses.commands = losses.commands.saturating_sub(before.commands);
+        losses.messages = losses.messages.saturating_sub(before.messages);
+        losses
+    }
+}
+
+impl DeviceFollowing {
+    /// Takes note that `outgoing` was given to its port, which took it if `is_sent`. Returns
+    /// whether to go on with what comes next.
+    fn tried(
+        &mut self,
+        outgoing: &Outgoing,
+        is_sent: bool,
+        used_up: &mut Vec<Arc<OutputConnection>>,
+    ) -> bool {
+        // Also one that another `follow` handed over while it was being sent.
+        let is_handed_over = self
+            .handed_over
+            .front()
+            .is_some_and(|(first, _)| first == outgoing);
+        if is_handed_over {
+            used_up.extend(self.handed_over.pop_front().map(|(_, control)| control));
+            if !is_sent {
+                self.other_losses.messages += Losses::refused(1);
+            }
+            return true;
+        }
+        // A port that refuses it is tried again at the next look.
+        match &mut self.follower {
+            Some(follower) if is_sent => follower.mark_sent(outgoing),
+            _ => return false,
+        }
+        true
     }
 }
 
@@ -294,12 +342,7 @@ impl TransportState {
 
     /// Makes the follower of the newest `follow`. Returns the changes of the app that the device
     /// decides from now on, which the follower has cancelled.
-    fn take_over(
-        &mut self,
-        config: FollowConfig,
-        losses: &Arc<LossesOfFollow>,
-    ) -> Vec<WaitingCommand> {
-        let previous = mem::replace(&mut self.following.losses, Arc::clone(losses));
+    fn take_over(&mut self, config: FollowConfig) -> Vec<WaitingCommand> {
         let Some(mut follower) = self.following.follower.take() else {
             let (follower, taken) = self
                 .with_machine(|machine, position| DeviceFollower::new(config, machine, position));
@@ -313,17 +356,23 @@ impl TransportState {
             follower.poll(machine, &position.with_heard(None), now)
         });
         self.following.refused.extend(polled.refused);
+        // `set_config` drops what is due, which the app may have asked for just now.
+        if let Some(control) = &self.following.control {
+            while let Some(outgoing) = follower.outgoing() {
+                follower.mark_sent(&outgoing);
+                let handed_over = (outgoing, Arc::clone(control));
+                self.following.handed_over.push_back(handed_over);
+            }
+        }
         let taken =
             self.with_machine(|machine, position| follower.set_config(config, machine, position));
-        let total = follower.losses();
-        let _ = previous.last.set(previous.since_start(total));
-        let _ = losses.before.set(total);
         self.following.follower = Some(follower);
         taken
     }
 
-    /// Takes the changes that wait for `taken` out, to be ended as left to the device.
-    fn leave(&mut self, taken: Vec<WaitingCommand>) -> Vec<PendingChange> {
+    /// Takes the app's changes that wait for the commands `taken` out, to be ended as left to the
+    /// device.
+    fn take_waiting_changes(&mut self, taken: Vec<WaitingCommand>) -> Vec<PendingChange> {
         let waiting = &mut self.waiting_commands;
         taken
             .into_iter()
@@ -342,6 +391,9 @@ impl TransportState {
 
     fn next_outgoing(&self) -> Option<(Outgoing, Arc<OutputConnection>)> {
         let following = &self.following;
+        if let Some((outgoing, control)) = following.handed_over.front() {
+            return Some((outgoing.clone(), Arc::clone(control)));
+        }
         let outgoing = following.follower.as_ref()?.outgoing()?;
         Some((outgoing, Arc::clone(following.control.as_ref()?)))
     }
@@ -367,8 +419,9 @@ impl TransportState {
     }
 }
 
-/// Returns the status of a `follow` that follows nothing.
-pub(crate) fn disarmed() -> Status {
+/// Returns the status of a `follow` that follows nothing: a newer one has its place, or the
+/// session follows no device.
+pub(crate) fn status_of_no_follow() -> Status {
     Status {
         following: Following::Disarmed,
         error: None,

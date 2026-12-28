@@ -436,11 +436,13 @@ fn refuse_the_end_of_a_note(stop: impl FnOnce(&mut Studio, &Synthesizer)) {
     studio.render(3);
     synthesizer.wait_for(1);
     synthesizer.0.lock().is_full = true;
+    let controls = studio.controls();
     stop(&mut studio, &synthesizer);
     assert_eq!(synthesizer.received().len(), 1);
     synthesizer.0.lock().is_full = false;
     studio.driver.poll(studio.now).unwrap();
     assert_ends_note(synthesizer.wait_for(2)[1], 60);
+    assert_eq!(controls.losses().total(), 0);
 }
 
 #[test]
@@ -491,6 +493,7 @@ fn an_end_of_a_note_that_was_taken_is_not_sent_again() {
     synthesizer.wait_for(2);
     // Room for the end of one of the two notes.
     synthesizer.0.lock().room = Some(1);
+    let controls = studio.controls();
     studio.session.patch(Patch::new()).unwrap();
     studio.render(5);
     synthesizer.wait_for(3);
@@ -502,6 +505,7 @@ fn an_end_of_a_note_that_was_taken_is_not_sent_again() {
         .map(|packet| packet.decode().unwrap().ended_note())
         .collect();
     assert_eq!(ended, [release(60).ended_note(), release(62).ended_note()]);
+    assert_eq!(controls.losses().total(), 0);
 }
 
 #[test]
@@ -526,6 +530,7 @@ fn a_pedal_is_lifted_later_if_that_was_refused() {
     synthesizer.0.lock().is_full = false;
     studio.driver.poll(studio.now).unwrap();
     assert_eq!(synthesizer.wait_for(2)[1], pedal(ControlValue::MIN).into());
+    assert_eq!(studio.controls().losses().total(), 0);
 }
 
 #[test]

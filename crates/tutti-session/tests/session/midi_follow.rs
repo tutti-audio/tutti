@@ -1506,6 +1506,124 @@ fn what_is_due_when_the_handle_is_dropped_is_still_sent() {
     run_until_sent(&mut studio, &[STOP]);
 }
 
+/// The app's loop polls the driver, so nothing is sent between the command and the next
+/// `follow`.
+#[test]
+fn what_is_due_when_the_app_follows_again_is_sent_first() {
+    let commands: [fn(&TransportControls); 2] = [
+        |transport| drop(transport.stop(StopMode::Pause, At::NextBlock).unwrap()),
+        |transport| drop(transport.play(At::NextBlock).unwrap()),
+    ];
+    for (command, words) in commands.into_iter().zip([STOP, DEFERRED_PLAY]) {
+        for is_dropped_first in [true, false] {
+            let mut studio = Studio::new();
+            let first = follow_and_control(&mut studio, controlling());
+            command(&studio.transport());
+            // Kept, or dropped before the next `follow`.
+            let kept = if is_dropped_first {
+                drop(first);
+                None
+            } else {
+                Some(first)
+            };
+            let _second = studio.transport().follow(&studio.ports, controlling());
+            run_until_sent(&mut studio, &[words]);
+            drop(kept);
+        }
+    }
+}
+
+/// Each message goes to the output that it was asked on, in the order of the app, and the output
+/// is closed once it has its message.
+#[test]
+fn what_was_asked_of_an_earlier_follow_goes_to_its_output() {
+    let mut studio = Studio::new();
+    studio.keyboard.list(vec![
+        port(1),
+        output_port(1),
+        output_port(2),
+        output_port(3),
+    ]);
+    let choose = |number| {
+        let mut config = controlling();
+        config.control_output = Some(MidiOutputConfig::port(&output_port(number)));
+        config
+    };
+    let follow = |studio: &mut Studio, number| {
+        let device = studio.follow(choose(number));
+        wait_until(|| device.open_control_port().is_some());
+        device
+    };
+    let transport = studio.transport();
+    let first = follow(&mut studio, 1);
+    assert_left_to_device(transport.play(At::NextBlock).unwrap());
+    drop(first);
+    // Without a poll of the driver, which `Studio::follow` does not make either.
+    let second = follow(&mut studio, 2);
+    drop(transport.stop(StopMode::Pause, At::NextBlock).unwrap());
+    drop(second);
+    let _third = follow(&mut studio, 3);
+    assert_left_to_device(transport.play(At::NextBlock).unwrap());
+    studio.run_until(None, |studio| studio.keyboard.received().len() >= 3);
+    let sent_to = |number: u64, words| (PortId::from(100 + number), Ump::masked(words));
+    assert_eq!(
+        studio.keyboard.received(),
+        [
+            sent_to(1, DEFERRED_PLAY),
+            sent_to(2, STOP),
+            sent_to(3, DEFERRED_PLAY)
+        ]
+    );
+    let closings = |number| studio.keyboard.closings(output_port(number).id);
+    wait_until(|| closings(1) == 1 && closings(2) == 1);
+    assert_eq!(closings(3), 0);
+}
+
+/// The earlier output is not waited for: what it refuses is lost, and counted.
+#[test]
+fn a_port_of_an_earlier_follow_that_takes_nothing_holds_nothing_up() {
+    let mut studio = Studio::new();
+    studio
+        .keyboard
+        .list(vec![port(1), output_port(1), output_port(2)]);
+    let choose = |number| {
+        let mut config = controlling();
+        config.control_output = Some(MidiOutputConfig::port(&output_port(number)));
+        config
+    };
+    let first = studio.follow(choose(1));
+    wait_until(|| first.open_control_port().is_some());
+    studio.keyboard.0.lock().full = Some(output_port(1).id);
+    let transport = studio.transport();
+    assert_left_to_device(transport.play(At::NextBlock).unwrap());
+    let second = studio.follow(choose(2));
+    wait_until(|| second.open_control_port().is_some());
+    drop(transport.stop(StopMode::Pause, At::NextBlock).unwrap());
+    run_until_sent(&mut studio, &[STOP]);
+    assert_eq!(second.follower_losses().messages, Losses::refused(1));
+}
+
+/// The app's tempo and loop come back only once something is rendered, but the device has been
+/// told all by then.
+#[test]
+fn the_port_for_commands_is_closed_without_a_sound_card() {
+    let mut studio = Studio::new();
+    let device = follow_and_control(&mut studio, controlling());
+    studio.speakers.unplug();
+    studio.run(5 * TICK, None);
+    drop(
+        studio
+            .transport()
+            .stop(StopMode::Pause, At::NextBlock)
+            .unwrap(),
+    );
+    let output = output_port(1).id;
+    assert_eq!(studio.keyboard.closings(output), 0);
+    drop(device);
+    run_until_sent(&mut studio, &[STOP]);
+    studio.run_until(None, |studio| studio.keyboard.closings(output) == 1);
+}
+
 #[test]
 fn what_is_due_when_the_driver_ends_is_still_sent() {
     let mut studio = Studio::new();
@@ -1563,9 +1681,10 @@ fn a_loop_that_cannot_be_given_back_is_an_event() {
     assert!(matches!(command, Command::Loop { region, .. } if region == short));
 }
 
-/// A move that MIDI Clock cannot state is counted, by the handle of the follow that was asked.
+/// A move that MIDI Clock cannot state is counted. A handle counts from its `follow` on, also
+/// what a newer one loses, and keeps the count when the follower of the session is gone.
 #[test]
-fn the_losses_of_the_follower_are_those_of_one_follow() {
+fn the_losses_of_the_follower_are_counted_from_the_follow_on() {
     let mut studio = Studio::new();
     let first = follow_and_control(&mut studio, controlling());
     let transport = studio.transport();
@@ -1578,7 +1697,15 @@ fn the_losses_of_the_follower_are_those_of_one_follow() {
     assert_left_to_device(transport.seek(far, At::NextBlock).unwrap());
     assert_left_to_device(transport.seek(far, At::NextBlock).unwrap());
     assert_eq!(second.follower_losses().messages, Losses::refused(2));
-    assert_eq!(first.follower_losses().messages, Losses::refused(1));
+    assert_eq!(first.follower_losses().messages, Losses::refused(3));
+    drop(second);
+    // The follower is done and gone, and the count stays.
+    studio.run(20 * TICK, None);
+    assert_eq!(first.follower_losses().messages, Losses::refused(3));
+    let third = studio.follow(controlling());
+    assert_eq!(third.follower_losses().messages, Losses::ZERO);
+    assert_left_to_device(transport.seek(far, At::NextBlock).unwrap());
+    assert_eq!(first.follower_losses().messages, Losses::refused(4));
 }
 
 #[test]

@@ -35,6 +35,10 @@ pub(crate) struct KeyboardState {
     received: Vec<(PortId, Ump)>,
     /// Each time one of its ports was opened.
     opened: Vec<PortId>,
+    /// The output that takes nothing.
+    pub(crate) full: Option<PortId>,
+    /// Each time one of its outputs was closed.
+    closed: Vec<PortId>,
 }
 
 impl Keyboard {
@@ -85,6 +89,16 @@ impl Keyboard {
             .opened
             .iter()
             .filter(|opened| **opened == port)
+            .count()
+    }
+
+    /// Returns how many times the output was closed.
+    pub(crate) fn closings(&self, port: PortId) -> usize {
+        let system = self.0.lock();
+        system
+            .closed
+            .iter()
+            .filter(|closed| **closed == port)
             .count()
     }
 
@@ -153,11 +167,16 @@ impl OutputInterface for KeyboardOutput {
 
     fn send_at(&self, _: ClientInstant, packets: &[Ump]) -> Result<(), TrySendError<()>> {
         let sent = packets.iter().map(|packet| (self.1, *packet));
-        (self.0).0.lock().received.extend(sent);
+        let mut system = (self.0).0.lock();
+        if system.full == Some(self.1) {
+            return Err(TrySendError::Full(()));
+        }
+        system.received.extend(sent);
         Ok(())
     }
 
     fn close(&self) -> Result<(), Error> {
+        (self.0).0.lock().closed.push(self.1);
         Ok(())
     }
 }

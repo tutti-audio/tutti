@@ -13,7 +13,7 @@ use tutti_sync_midi::tutti_universal_sysex::mtc::Labels;
 use tutti_sync_midi::{FollowConfig as FollowerConfig, FollowerLosses};
 use tutti_timeline::tutti_units::Losses;
 
-use crate::transport::{LossesOfFollow, SessionTransport, TransportControls, disarmed};
+use crate::transport::{SessionTransport, TransportControls, status_of_no_follow};
 
 /// Which device a transport follows, and how, for [`TransportControls::follow`].
 ///
@@ -60,7 +60,9 @@ pub struct FollowConfig {
     /// [`follow.control`](tutti_sync_midi::FollowConfig::control) says to whom.
     ///
     /// `None` is the output of the same identity as [`port`](Self::port), or else the one output
-    /// of its name. If there is none, or there are several of that name, nothing is sent:
+    /// of its name, which is how it is found where the input and the output of a device
+    /// share no identity. So with two devices of one name, choose the output here. If there is none, or
+    /// there are several of that name, nothing is sent:
     /// the connection says [`Missing`](crate::MidiOutputEvent::Missing), in
     /// [`Event::ControlledDevice`](crate::Event::ControlledDevice), and
     /// [`FollowedDevice::control_state`] is lost until such a port comes.
@@ -143,9 +145,12 @@ impl TransportControls {
     /// also asked to do what the app's [`play`](Self::play), [`stop`](Self::stop) and
     /// [`seek`](Self::seek) say, by MIDI Machine Control, or by a Song Position Pointer for a
     /// move with MIDI Clock. See [`tutti_sync_midi::DeviceFollower`]. The session sends it on
-    /// [`control_output`](FollowConfig::control_output) from the driver, which a command wakes.
-    /// What the port does not take is tried again for as long as the device is followed; what is
-    /// still to be sent when the following ends is tried once more.
+    /// [`control_output`](FollowConfig::control_output) from the driver. Under
+    /// [`start`](crate::SessionBuilder::start) and [`Driver::run`](crate::Driver::run) a command
+    /// wakes it; with a loop of the app that calls [`Driver::poll`](crate::Driver::poll), it goes
+    /// at the next call. What the port does not take is tried again for as long as the device is
+    /// followed; what is still to be sent when the following ends, or when another `follow` takes
+    /// its place, is tried once more.
     ///
     /// When the following ends, what the follower has waiting to start, stop or move the song
     /// still happens. So an app that drops the handle as soon as the device stops gets the stop.
@@ -206,22 +211,23 @@ impl TransportControls {
             id: None,
             connection: None,
             control: None,
-            losses: Arc::default(),
+            losses_before: FollowerLosses::default(),
         };
         if !device.transport.can_follow() {
             return device;
         }
         device.control = config.output().map(|output| {
             let receiver = Arc::clone(&device.transport);
-            let tell = move |event| receiver.controlled_event(event);
-            Arc::new(ports.connect_output(output, tell))
+            let on_event = move |event| receiver.controlled_event(event);
+            Arc::new(ports.connect_output(output, on_event))
         });
-        device.id = device.transport.start_following(
-            config.follow,
-            device.control.clone(),
-            Arc::clone(&device.losses),
-        );
-        if device.id.is_none() {
+        let started = device
+            .transport
+            .start_following(config.follow, device.control.clone());
+        if let Some(started) = started {
+            device.id = Some(started.id);
+            device.losses_before = started.losses_before;
+        } else {
             device.control = None;
         }
         // Made after the id, so that a panic of `connect_input` stops following.
@@ -277,7 +283,8 @@ pub struct FollowedDevice {
     connection: Option<InputConnection>,
     /// The output to the device, which the session holds too for as long as it sends.
     control: Option<Arc<OutputConnection>>,
-    losses: Arc<LossesOfFollow>,
+    /// What the followers of the session had lost at this `follow`.
+    losses_before: FollowerLosses,
 }
 
 impl FollowedDevice {
@@ -304,7 +311,7 @@ impl FollowedDevice {
     #[must_use]
     pub fn status(&self) -> Status {
         let status = self.id.and_then(|id| self.transport.follower_status(id));
-        status.unwrap_or_else(disarmed)
+        status.unwrap_or_else(status_of_no_follow)
     }
 
     /// Returns the tempo map and loop of the app, with what it gave while following: what comes
@@ -333,16 +340,19 @@ impl FollowedDevice {
         self.transport.follower_app_transport(self.id?)
     }
 
-    /// Returns what the follower of the session lost since this `follow`: the commands that the
+    /// Returns what was lost in following since this `follow`: the commands that the
     /// transport's queue had no room for, and the messages for the device that were dropped, such
     /// as a move to a beat that MIDI Clock cannot state. It only grows.
+    ///
+    /// The session counts them for all its `follow`s together, so after a newer one this handle
+    /// goes on counting, what the newer one loses too.
     ///
     /// [`losses`](Self::losses) counts what the input lost.
     #[must_use]
     pub fn follower_losses(&self) -> FollowerLosses {
         let losses = self
             .id
-            .map(|id| self.transport.follower_losses(id, &self.losses));
+            .map(|_| self.transport.follower_losses_since(self.losses_before));
         losses.unwrap_or_default()
     }
 
