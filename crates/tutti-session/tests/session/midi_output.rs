@@ -682,13 +682,16 @@ fn assert_ends_note(packet: Ump, note: u8) {
     assert_eq!(ended, release(note).ended_note().unwrap());
 }
 
-/// A wheel, a bend, a pressure or a program change that the device refuses is lost, and ends no
-/// note.
+/// A wheel, a pedal press, a bend, a pressure or a program change that the device refuses is
+/// lost, and ends no note.
 #[test]
 fn a_refused_change_of_a_control_ends_no_note() {
     let wheel = ControllerNumber::new(1).unwrap();
     let changes = [
         ChannelVoice::control_change(wheel, ControlValue::MAX),
+        ChannelVoice::control_change(ControllerNumber::DAMPER_PEDAL, ControlValue::MAX),
+        ChannelVoice::control_change(ControllerNumber::SOSTENUTO, ControlValue::CENTER),
+        ChannelVoice::control_change(ControllerNumber::HOLD_2, ControlValue::MAX),
         ChannelVoice::PitchBend(BendValue::CENTER),
         ChannelVoice::ChannelPressure(ControlValue::MAX),
         ChannelVoice::ProgramChange {
