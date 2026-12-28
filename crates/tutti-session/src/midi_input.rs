@@ -195,7 +195,10 @@ fn plan_node<Id: NodeId>(
                 events.send(&Event::MidiInput { id, event });
             }
         });
-        connection.set(&Arc::new(new_connection));
+        let new_connection = Arc::new(new_connection);
+        connection.set(&new_connection);
+        // Before the connection can be dropped, as it is if the node is gone already: that
+        // waits for the function, which may wait for this.
         drop(held);
     })))
 }
