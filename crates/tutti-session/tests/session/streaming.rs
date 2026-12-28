@@ -345,6 +345,32 @@ impl Playing {
     }
 }
 
+/// With a sound card, the threads of the session read, and tell of a clip that fails.
+#[test]
+fn a_clip_that_fails_on_a_thread_is_told_of() {
+    let mut playing = Playing::new(&TestFile::new());
+    let mut events = playing.session.events();
+    while events.try_next().is_some() {}
+    let file = TestFile::new();
+    let sound = file.stream(&playing.session);
+    file.set_behavior(Behavior::CannotRead);
+    playing
+        .session
+        .patch(song(ClipConfig::new(sound, Beat::ZERO)))
+        .unwrap();
+    let mut told = None;
+    wait_until(|| {
+        playing.render();
+        told = events.try_next();
+        told.is_some()
+    });
+    let Some(Event::ClipFailed { clip: 1, error, .. }) = told else {
+        panic!("{told:?}");
+    };
+    let fault = playing.clip.now().fault().expect("it has failed");
+    assert!(is_same_error(&error, &fault), "{error} and {fault}");
+}
+
 #[test]
 fn offline_a_streamed_clip_sounds_as_a_loaded_one() {
     let render_all = |to_sound: &dyn Fn(&Session<u32>) -> ClipSound| {
