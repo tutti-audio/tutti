@@ -54,7 +54,7 @@
 //!   sources in [`files`].
 //! * `pipewire`, `pulseaudio`: on Linux, playing through PipeWire or PulseAudio where it runs, and
 //!   through ALSA elsewhere. PipeWire needs `libpipewire-0.3-dev` and `libclang-dev` to build.
-//! * `serde`: saving and loading with serde, for the types of all these crates.
+//! * `serde`: saving and loading with serde, for those types of these crates that have it.
 //! * `wasm-bindgen`: playing in a web page, together with `cpal`. See [`session`].
 #![forbid(unsafe_code)]
 

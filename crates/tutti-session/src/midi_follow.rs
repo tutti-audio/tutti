@@ -153,9 +153,9 @@ impl TransportControls {
     /// [`start`](crate::SessionBuilder::start) and [`Driver::run`](crate::Driver::run) a command
     /// wakes it; with a loop of the app that calls [`Driver::poll`](crate::Driver::poll), it goes
     /// at the next call. A message that a full port refuses is tried again while the device is
-    /// followed. Once the following has ended it is dropped, so that the device does not start
-    /// long after. One for a port that is still being opened waits for it, and one for a port that
-    /// is not there is dropped. What is dropped is counted in
+    /// followed. Once the following has ended it is dropped, so that the device does not start long
+    /// after. One for a port that is still being opened waits for it while the device is followed,
+    /// and one for a port that is not there is dropped. What is dropped is counted in
     /// [`follower_losses`](FollowedDevice::follower_losses). What is still to be sent when another
     /// `follow` takes this one's place is tried once.
     ///

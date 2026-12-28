@@ -2,7 +2,7 @@
 
 use std::fmt;
 use std::sync::Arc;
-use std::sync::mpsc::TrySendError;
+use std::sync::mpsc::{Receiver, Sender, TrySendError};
 use std::time::{Duration, Instant};
 
 use tutti_rt_lock::Mutex;
@@ -39,10 +39,19 @@ pub(crate) struct KeyboardState {
     received: Vec<(PortId, Ump)>,
     /// Each time one of its ports was opened.
     opened: Vec<PortId>,
+    /// Holds the next send back.
+    pub(crate) held_send: Option<HeldSend>,
     /// The output that takes nothing.
     pub(crate) full: Option<PortId>,
     /// Each time one of its outputs was closed.
     closed: Vec<PortId>,
+}
+
+/// A send that waits for the test: it says that it has begun, and goes on once the test says so,
+/// or drops the sender.
+pub(crate) struct HeldSend {
+    pub(crate) has_begun: Sender<()>,
+    pub(crate) go_on: Receiver<()>,
 }
 
 impl Keyboard {
@@ -177,6 +186,12 @@ impl OutputInterface for KeyboardOutput {
 
     fn send_at(&self, _: ClientInstant, packets: &[Ump]) -> Result<(), TrySendError<()>> {
         let sent = packets.iter().map(|packet| (self.1, *packet));
+        let held = (self.0).0.lock().held_send.take();
+        if let Some(held) = held {
+            let _ = held.has_begun.send(());
+            // An error says that the test has let go.
+            let _ = held.go_on.recv();
+        }
         let mut system = (self.0).0.lock();
         if system.full == Some(self.1) {
             return Err(TrySendError::Full(()));

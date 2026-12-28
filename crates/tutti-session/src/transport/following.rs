@@ -237,10 +237,13 @@ impl SessionTransport {
         let mut used_up = Vec::new();
         while let Some((outgoing, control)) = state.next_outgoing() {
             drop(state);
+            // A port that is being opened is not one that is missing. It is asked before and after
+            // the send, as it can open, or be closed to open again, while that runs.
+            let is_opening = || matches!(control.state(), MidiState::Opening);
+            let was_opening = is_opening();
             let at = Instant::now();
             let sent = control.send_at(at, &outgoing.packets);
-            // A port that is being opened is not one that is missing.
-            let is_opening = matches!(control.state(), MidiState::Opening);
+            let is_opening = was_opening || is_opening();
             used_up.push(control);
             state = self.state.lock();
             let ump_at = state.following.clock.to_instant(at);
