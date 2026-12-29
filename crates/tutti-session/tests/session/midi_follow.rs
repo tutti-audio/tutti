@@ -13,6 +13,7 @@ use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::notes::{counter, press, release};
 use tutti_session::MidiConnectionState;
 use tutti_session::tutti_audio_device::{
     DeviceError, DeviceId, OutputCallback, OutputDevice, Reporter, Stream, StreamConfig, TestDevice,
@@ -376,6 +377,63 @@ impl Studio {
         let mut clocks = Sending::clocks();
         self.run(duration, Some(&mut clocks));
         clocks
+    }
+}
+
+/// Keys struck while the transport follows a clock, into an instrument with latency behind it and
+/// a patch that changes the latency: each is on the beat that was shown as it was struck.
+#[test]
+fn what_is_played_on_a_followed_transport_is_on_the_beat_that_is_shown() {
+    use tutti_session::{
+        MidiInputConfig, MidiInputControls, MidiPorts, NoControls, Patch, midi_input,
+    };
+
+    const PLAYED: Key<MidiInputControls, TestId> = Key::new(TestId::Other(31));
+    const NOTES_DOWN: Key<NoControls, TestId> = Key::new(TestId::Other(32));
+    fn instrument(ports: &MidiPorts, latency: usize) -> Patch<TestId, TestSample> {
+        let keys = midi_input(PLAYED, ports, MidiInputConfig::default());
+        let counted = (counter(NOTES_DOWN), wire(PLAYED, NOTES_DOWN));
+        let late = (delay_node(latency), wire(NOTES_DOWN, DELAY));
+        (keys, counted, late, wire(DELAY, Speakers)).into_patch()
+    }
+
+    let mut studio = Studio::new();
+    let ports = studio.ports.clone();
+    studio.session.patch(instrument(&ports, 4_800)).unwrap();
+    wait_until(|| {
+        let keys = studio.session.controls(PLAYED).unwrap();
+        !keys.now().open_ports().is_empty()
+    });
+    let device = studio.follow_clock();
+    let mut clocks = studio.start_clock(Duration::from_millis(1_500));
+    studio.run_until(Some(&mut clocks), |_| {
+        device.status().following == Following::Rolling
+    });
+    let mut recording = studio.session.record_events(PLAYED, ..).unwrap();
+
+    let (mut shown, mut recorded) = (Vec::new(), Vec::new());
+    for (index, latency) in [4_800, 4_800, 14_400, 14_400, 480, 480]
+        .into_iter()
+        .enumerate()
+    {
+        studio.session.patch(instrument(&ports, latency)).unwrap();
+        studio.run(Duration::from_millis(300), Some(&mut clocks));
+        let number = 60 + index as u8;
+        studio.keyboard.play(press(number));
+        shown.push(studio.position().beat.get());
+        studio.run(Duration::from_millis(100), Some(&mut clocks));
+        studio.keyboard.play(release(number));
+        studio.run(Duration::from_millis(100), Some(&mut clocks));
+        while let Some((beat, message)) = recording.try_next() {
+            if (message.words()[0] >> 20) & 0xF == 9 {
+                recorded.push(beat.get());
+            }
+        }
+    }
+    assert_eq!(recorded.len(), shown.len(), "{recorded:?} and {shown:?}");
+    // 0.03 beat is 12 ms at the 150 beats per minute of the clock. Each latency is more.
+    for (recorded, shown) in recorded.iter().zip(&shown) {
+        assert!((recorded - shown).abs() < 0.03, "{recorded} and {shown}");
     }
 }
 

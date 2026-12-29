@@ -11,13 +11,14 @@ use tutti_session::tutti_audio_device::TestDevice;
 use tutti_session::tutti_graph::ChannelMap;
 use tutti_session::tutti_midi_connection::InputEvent;
 use tutti_session::tutti_midi_connection::tutti_midi_os::{Arrival, Builder, Error, PortId};
+use tutti_session::tutti_timeline::At;
 use tutti_session::tutti_ump::midi1::MidiChannel;
 use tutti_session::tutti_ump::midi1::system::{Message as System, RealTime};
 use tutti_session::tutti_ump::midi2::{ChannelVoice, ControlValue};
 use tutti_session::tutti_ump::{Group, Message};
 use tutti_session::{
-    Driver, Event, IntoPatch, Key, MidiInputConfig, MidiInputControls, MidiInputEvent, MidiPorts,
-    NoControls, Patch, Session, Speakers, midi_input, wire,
+    Driver, Event, EventRecording, IntoPatch, Key, MidiInputConfig, MidiInputControls,
+    MidiInputEvent, MidiPorts, NoControls, Patch, Session, Speakers, midi_input, wire,
 };
 use tutti_units::Losses;
 
@@ -42,7 +43,10 @@ struct Studio {
 
 impl Studio {
     fn new() -> Self {
-        let speakers = TestDevice::new("speakers");
+        Self::on(TestDevice::new("speakers"))
+    }
+
+    fn on(speakers: TestDevice) -> Self {
         let plugged_in = speakers.clone();
         let builder = session_builder()
             .speakers(ChannelMap::MONO)
@@ -549,4 +553,96 @@ fn reopening_a_keyboard_opens_its_port_again() {
     assert_eq!(studio.count_notes(), 0.0);
     keyboard.play(press(62));
     assert_eq!(studio.count_notes(), 1.0);
+}
+
+/// The keys that go down and come up in `recording`, as they were read.
+fn keys(recording: &mut EventRecording) -> Vec<(bool, u8)> {
+    std::iter::from_fn(|| recording.try_next())
+        .filter_map(|(_, message)| {
+            let word = message.words()[0];
+            let status = (word >> 20) & 0xF;
+            matches!(status, 8 | 9).then_some((status == 9, (word >> 8) as u8 & 0x7F))
+        })
+        .collect()
+}
+
+#[test]
+fn a_recording_lets_go_what_an_unplugged_keyboard_held() {
+    let keyboard = Keyboard::default();
+    let ports = keyboard.open();
+    let mut studio = Studio::new();
+    studio.patch(&ports, MidiInputConfig::default());
+    assert_eq!(studio.count_notes(), 0.0);
+    // Held as the recording begins.
+    keyboard.play(press(55));
+    assert_eq!(studio.count_notes(), 1.0);
+    let mut recording = studio.session.record_events(KEYBOARD, ..).unwrap();
+    studio.session.transport().play(At::NextBlock).unwrap();
+    studio.render(10);
+    keyboard.play(press(60));
+    assert_eq!(studio.count_notes(), 2.0);
+    keyboard.unplug();
+    wait_until(|| studio.controls().open_ports().is_empty());
+    studio.render(10);
+    keyboard.plug_in();
+    wait_until(|| !studio.controls().open_ports().is_empty());
+    keyboard.play(press(64));
+    assert_eq!(studio.count_notes(), 1.0);
+    let expected = [(true, 55), (true, 60), (false, 55), (false, 60), (true, 64)];
+    assert_eq!(keys(&mut recording), expected);
+
+    // The node is taken away, and another one comes under its key.
+    studio.session.patch(counter(COUNTER)).unwrap();
+    studio.render(10);
+    assert_eq!(keys(&mut recording), [(false, 64)]);
+    studio.patch(&ports, MidiInputConfig::default());
+    keyboard.play(press(67));
+    assert_eq!(studio.count_notes(), 1.0);
+    assert_eq!(keys(&mut recording), [(true, 67)]);
+    assert_eq!(recording.losses(), Losses::default());
+}
+
+/// The keys of a node that was taken away are let go ahead of what is heard. The node that comes
+/// under its key has inputs of its own, so a key struck on it before then stays down.
+#[test]
+fn a_new_keyboard_node_keeps_the_keys_struck_on_it() {
+    let keyboard = Keyboard::default();
+    let ports = keyboard.open();
+    let speakers = TestDevice::new("speakers").with_latency(Duration::from_millis(100));
+    let mut studio = Studio::on(speakers);
+    studio.patch(&ports, MidiInputConfig::default());
+    let mut recording = studio.session.record_events(KEYBOARD, ..).unwrap();
+    studio.session.transport().play(At::NextBlock).unwrap();
+    studio.render(20);
+    keyboard.play(press(60));
+    studio.render(20);
+    assert_eq!(keys(&mut recording), [(true, 60)]);
+    studio.session.patch(counter(COUNTER)).unwrap();
+    studio.patch(&ports, MidiInputConfig::default());
+    keyboard.play(press(62));
+    studio.render(40);
+    assert_eq!(keys(&mut recording), [(true, 62), (false, 60)]);
+}
+
+#[test]
+fn a_recording_counts_the_messages_a_keyboard_lost_and_ends_its_notes() {
+    let keyboard = Keyboard::default();
+    let ports = keyboard.open_with(Builder::new().event_capacity(16));
+    let mut studio = Studio::new();
+    studio.patch(&ports, MidiInputConfig::default());
+    let mut recording = studio.session.record_events(KEYBOARD, ..).unwrap();
+    studio.session.transport().play(At::NextBlock).unwrap();
+    studio.render(3);
+    keyboard.play(press(60));
+    assert_eq!(studio.count_notes(), 1.0);
+    let input = &keyboard.inputs()[0];
+    for _ in 0..100 {
+        let pressure = ChannelVoice::ChannelPressure(ControlValue::MAX);
+        let message = Message::midi2(MidiChannel::MIN, pressure);
+        input.push(Arrival::new(message.into(), input.now()));
+    }
+    input.notify();
+    assert_eq!(studio.count_notes(), 0.0);
+    assert!(recording.losses().lost > 0);
+    assert_eq!(keys(&mut recording), [(true, 60), (false, 60)]);
 }

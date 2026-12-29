@@ -1,7 +1,11 @@
 //! A value that a thread or a task can wait for.
 
 use std::sync::MutexGuard;
+use std::sync::mpsc::RecvTimeoutError;
 use std::task::{Context, Poll, Waker};
+use std::time::Duration;
+
+use tutti_audio_device::web_time::Instant;
 
 use tutti_rt_lock::{Condvar, Mutex};
 
@@ -84,6 +88,45 @@ impl<T> Waitable<T> {
             }
             assert_can_block();
             value = self.changed.wait(value);
+        }
+    }
+
+    /// Blocks until `take_ready` finds something in the value, for no longer than `timeout`.
+    ///
+    /// # Panics
+    ///
+    /// As [`wait`](Self::wait).
+    pub(crate) fn wait_timeout<R>(
+        &self,
+        timeout: Duration,
+        mut take_ready: impl FnMut(&mut T) -> Poll<R>,
+    ) -> Option<R> {
+        let start = Instant::now();
+        let mut value = self.lock();
+        loop {
+            if let Poll::Ready(ready) = take_ready(&mut value) {
+                return Some(ready);
+            }
+            let left = timeout.checked_sub(start.elapsed())?;
+            assert_can_block();
+            value = self.changed.wait_timeout(value, left).0;
+        }
+    }
+
+    /// As [`wait_timeout`](Self::wait_timeout), for one of many things: `take_next` finds `None`
+    /// once no more come.
+    ///
+    /// # Panics
+    ///
+    /// As [`wait`](Self::wait).
+    pub(crate) fn wait_next_timeout<R>(
+        &self,
+        timeout: Duration,
+        take_next: impl FnMut(&mut T) -> Poll<Option<R>>,
+    ) -> Result<R, RecvTimeoutError> {
+        match self.wait_timeout(timeout, take_next) {
+            Some(next) => next.ok_or(RecvTimeoutError::Disconnected),
+            None => Err(RecvTimeoutError::Timeout),
         }
     }
 

@@ -6,6 +6,7 @@ mod applied;
 mod clip;
 mod closing;
 mod controls;
+mod event_recording;
 #[cfg(all(feature = "export", feature = "wav"))]
 mod export;
 mod feedback;

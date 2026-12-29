@@ -174,7 +174,8 @@ impl<F: SessionSample> fmt::Debug for Recording<F> {
     }
 }
 
-/// Why [`Session::record`](crate::Session::record) refused.
+/// Why [`Session::record`](crate::Session::record) or
+/// [`Session::record_events`](crate::Session::record_events) refused.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum RecordError<Id: fmt::Debug> {
@@ -192,9 +193,21 @@ pub enum RecordError<Id: fmt::Debug> {
         /// The output.
         index: usize,
     },
-    /// The output is for events, and only sound can be recorded.
-    #[error("the output of {0:?} is for events, and only sound can be recorded")]
+    /// The output is for events, which
+    /// [`record_events`](crate::Session::record_events) records.
+    #[error("the output of {0:?} is for events: record it with `record_events`")]
     Events(Id),
+    /// The output is for sound, which [`record`](crate::Session::record) records.
+    #[error("the output of {0:?} is for sound: record it with `record`")]
+    Sound(Id),
+    /// The node does not have this event output.
+    #[error("{id:?} has no event output {index}")]
+    MissingEventOutput {
+        /// The node.
+        id: Id,
+        /// The output.
+        index: usize,
+    },
     /// The end beat is not after the start beat, or one of them is infinite or not a number.
     #[error("the end beat is not after the start beat, or one of them is not finite")]
     EmptyRange,
@@ -207,9 +220,14 @@ pub(crate) struct ActiveRecording<F: SessionSample>(Waitable<RecordingState<F>>)
 pub(crate) trait FollowedRecording: Send + Sync {
     fn is_finished(&self) -> bool;
     fn follow(&self, transport: &Transport, frames: Range<Frame>);
-    fn follow_input(&self, output_clock: Option<&OutputClock>);
+    /// Takes what has come since the last time, after [`follow`](Self::follow).
+    fn catch_up(&self, output_clock: Option<&OutputClock>);
     fn wake_if_ready(&self);
     fn close(&self);
+    /// Whether it begins with what is heard when it is added, not with what is rendered next.
+    fn begins_with_what_is_heard(&self) -> bool {
+        false
+    }
 }
 
 impl<F: SessionSample> FollowedRecording for ActiveRecording<F> {
@@ -219,7 +237,7 @@ impl<F: SessionSample> FollowedRecording for ActiveRecording<F> {
     fn follow(&self, transport: &Transport, frames: Range<Frame>) {
         self.follow(transport, frames);
     }
-    fn follow_input(&self, output_clock: Option<&OutputClock>) {
+    fn catch_up(&self, output_clock: Option<&OutputClock>) {
         self.follow_input(output_clock);
     }
     fn wake_if_ready(&self) {
