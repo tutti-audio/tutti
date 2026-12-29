@@ -17,7 +17,9 @@ use tutti_session::tutti_audio_device::{DeviceErrorKind, TestDevice};
 use tutti_session::tutti_graph::{ChannelMap, Frame, SampleRate, Samples, Seconds};
 use tutti_session::tutti_timeline::tutti_music::{MeterChange, MeterMap, TimeSignature};
 use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
-use tutti_session::tutti_timeline::{At, LoopRegion, PlayState, StopMode, tutti_units::Beat};
+use tutti_session::tutti_timeline::{
+    At, LoopRegion, PlayState, Position, StopMode, tutti_units::Beat,
+};
 use tutti_session::web_time::Instant;
 use tutti_session::{
     Applied, ApplyError, ChangeResult, ClipConfig, ClipControls, ClipSound, ConnectionConfig,
@@ -749,6 +751,205 @@ fn what_was_given_without_a_device_shows_whatever_happens() {
             script.step();
         }
     }
+}
+
+/// A pause is given without a device, and then other commands, patches and follows in an order
+/// left to chance: what `position` shows is what the next device plays.
+#[cfg(feature = "midi")]
+#[test]
+fn what_shows_without_a_device_is_what_the_next_one_plays() {
+    for seed in 1..=100 {
+        show_and_play(seed);
+    }
+}
+
+#[cfg(feature = "midi")]
+fn show_and_play(seed: u64) {
+    let mut script = Script::new(seed);
+    let mut history = Vec::new();
+    let delayed = |latency| {
+        (
+            level_node(1, 0.0),
+            delay_node(latency),
+            wire(level(1), DELAY),
+            wire(DELAY, Speakers),
+        )
+    };
+    script.test.session().patch(delayed(8_000)).unwrap();
+    let transport = script.test.session().transport();
+    transport.play(At::NextBlock).unwrap();
+    let speakers = script.speakers.take().unwrap();
+    for _ in 0..40 {
+        speakers.render(512);
+        script.poll();
+    }
+    script.test.set_devices(&[]);
+    speakers.unplug();
+    for _ in 0..4 {
+        script.poll();
+    }
+
+    let ports = crate::midi_support::Keyboard::default().open();
+    // A pause waits from the start.
+    transport.stop(StopMode::Pause, At::NextBlock).unwrap();
+    let mut followed = None;
+    for _ in 0..1 + script.below(5) {
+        let op = script.below(10);
+        history.push(op);
+        match op {
+            0 => drop(transport.seek(Beat::new(8.0), At::NextBlock).unwrap()),
+            1 => drop(transport.play(At::NextBlock).unwrap()),
+            2 => drop(transport.stop(StopMode::Pause, At::NextBlock).unwrap()),
+            3 => drop(transport.stop(StopMode::Stop, At::NextBlock).unwrap()),
+            4 => {
+                let region = LoopRegion::new(Beat::ZERO, Beat::new(1_000.0));
+                drop(transport.set_loop(region, At::NextBlock).unwrap());
+            }
+            5 => {
+                let map = TempoMap::constant(Bpm::new(90.0).unwrap());
+                drop(transport.set_tempo(map, At::NextBlock).unwrap());
+            }
+            6 => {
+                let latency = [0, 2_000, 24_000, 48_000][script.below(4) as usize];
+                script.test.session().patch(delayed(latency)).unwrap();
+            }
+            7 | 8 => {
+                let port = crate::midi_support::port(1);
+                let config = tutti_session::FollowConfig::midi_clock(&port);
+                followed = Some(transport.follow(&ports, config));
+            }
+            _ => followed = None,
+        }
+        script.poll();
+    }
+
+    let shown = transport.position();
+    let speakers = device("speakers").with_channels(ChannelMap::MONO);
+    script.test.set_devices(&[&speakers]);
+    script.poll();
+    script.poll();
+    for _ in 0..200 {
+        speakers.render(512);
+        script.test.now += Duration::from_millis(11);
+        script.test.poll();
+    }
+    let played = transport.position();
+    assert!(
+        played.beat != shown.beat || played.state == PlayState::Stopped,
+        "the card played"
+    );
+    drop(followed);
+    let context = format!("seed {seed}: {history:?}, shown {shown:?}, then {played:?}");
+    assert_eq!(shown.state, played.state, "{context}");
+    let (shown, played) = (shown.beat.get(), played.beat.get());
+    if transport.position().state == PlayState::Stopped {
+        assert!((shown - played).abs() < 1e-6, "{context}");
+    } else {
+        assert!(played >= shown - 0.01, "{context}");
+    }
+}
+
+/// A patch whose latency is `latency` frames.
+fn delayed_tone(latency: usize) -> impl IntoPatch<TestId, TestSample> {
+    (
+        level_node(1, 0.0),
+        delay_node(latency),
+        wire(level(1), DELAY),
+        wire(DELAY, Speakers),
+    )
+}
+
+/// A script whose song played on a device behind a node with latency when the device was lost.
+fn played_and_lost(latency: usize) -> Script {
+    let mut script = Script::new(1);
+    let session = script.test.session();
+    session.patch(delayed_tone(latency)).unwrap();
+    session.transport().play(At::NextBlock).unwrap();
+    let speakers = script.speakers.take().unwrap();
+    for _ in 0..40 {
+        speakers.render(512);
+        script.poll();
+    }
+    script.test.set_devices(&[]);
+    speakers.unplug();
+    for _ in 0..4 {
+        script.poll();
+    }
+    script
+}
+
+/// Lets a device play everything out, and returns where the song is then.
+fn play_out(script: &mut Script) -> Position {
+    let speakers = device("speakers").with_channels(ChannelMap::MONO);
+    script.test.set_devices(&[&speakers]);
+    script.poll();
+    script.poll();
+    for _ in 0..200 {
+        speakers.render(512);
+        script.test.now += Duration::from_millis(11);
+        script.test.poll();
+    }
+    script.test.session().transport().position()
+}
+
+/// The follow takes the later command back. The pause before it still waits.
+#[cfg(feature = "midi")]
+#[test]
+fn a_pause_without_a_device_shows_after_a_follow_takes_back_what_came_later() {
+    let later: [fn(&TransportControls); 4] = [
+        |transport| drop(transport.seek(Beat::new(8.0), At::NextBlock).unwrap()),
+        |transport| drop(transport.set_tempo(slow_tempo(), At::NextBlock).unwrap()),
+        |transport| {
+            let region = LoopRegion::new(Beat::ZERO, Beat::new(1_000.0));
+            drop(transport.set_loop(region, At::NextBlock).unwrap());
+        },
+        |transport| drop(transport.play(At::NextBlock).unwrap()),
+    ];
+    for give in later {
+        let mut script = played_and_lost(8_000);
+        let transport = script.test.session().transport();
+        transport.stop(StopMode::Pause, At::NextBlock).unwrap();
+        give(&transport);
+        let ports = crate::midi_support::Keyboard::default().open();
+        let config = tutti_session::FollowConfig::midi_clock(&crate::midi_support::port(1));
+        let followed = transport.follow(&ports, config);
+        let shown = transport.position();
+        assert_eq!(shown.state, PlayState::Stopped);
+        let played = play_out(&mut script);
+        assert_eq!(played.state, PlayState::Stopped);
+        assert_eq!(played.beat, shown.beat);
+        drop(followed);
+    }
+}
+
+#[cfg(feature = "midi")]
+fn slow_tempo() -> TempoMap {
+    TempoMap::constant(Bpm::new(90.0).unwrap())
+}
+
+#[test]
+fn a_patch_with_the_same_latency_leaves_the_position_without_a_device() {
+    for latency in [0, 8_000] {
+        let mut script = played_and_lost(latency);
+        let transport = script.test.session().transport();
+        transport.play(At::NextBlock).unwrap();
+        let before = transport.position().beat;
+        script.test.session().patch(delayed_tone(latency)).unwrap();
+        script.poll();
+        assert_eq!(transport.position().beat, before, "latency {latency}");
+    }
+}
+
+#[test]
+fn a_patch_with_more_latency_moves_what_is_shown_without_a_device() {
+    let mut script = played_and_lost(2_000);
+    let transport = script.test.session().transport();
+    transport.stop(StopMode::Pause, At::NextBlock).unwrap();
+    transport.seek(Beat::new(8.0), At::NextBlock).unwrap();
+    script.test.session().patch(delayed_tone(8_000)).unwrap();
+    assert_eq!(transport.position().state, PlayState::Stopped);
+    assert_eq!(transport.position().beat, Beat::new(8.0));
+    assert_eq!(play_out(&mut script).beat, Beat::new(8.0));
 }
 
 #[test]

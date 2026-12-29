@@ -93,10 +93,10 @@ const CAPACITY: usize = 128;
 /// ```
 ///
 /// Playing with other programs through a port that this program publishes. What they send plays the
-/// synthesizer here, and they get what the keys on the screen play. The two nodes are those of a
-/// device. The others see the port until its value is dropped, so the program keeps what `publish`
-/// returns. The port and the synthesizer speak MIDI 1.0 here, and the keys may send notes of either
-/// version: see [`midi_output`](crate::midi_output).
+/// synthesizer here, and they get what the keys on the screen play. The port is read and written
+/// with the same two nodes as a device. The others see the port until its value is dropped, so the
+/// program keeps what `publish` returns. The port and the synthesizer speak MIDI 1.0 here, and the
+/// keys may send notes of either version: see [`midi_output`](crate::midi_output).
 ///
 /// ```no_run
 /// use tutti_session::tutti_midi_connection::tutti_midi_os::Error;

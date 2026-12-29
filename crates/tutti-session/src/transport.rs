@@ -54,6 +54,8 @@ use without_midi::{DeviceFollowing, SessionMidi};
 ///
 /// [`At::NextBlock`] is the first frame that no node has rendered. Behind a node with latency,
 /// nodes render ahead of what is heard, so it is heard that much later.
+/// It never comes before what it was for a command given earlier, so commands for the next block
+/// take effect in the order given, also after a patch that takes latency out.
 ///
 /// A command that follows a [patch](crate::Session::patch) or a [`record`](crate::Session::record),
 /// or that follows the session taking a finished recording out of the graph, takes effect only once
@@ -362,14 +364,6 @@ impl Drop for SentNotesGuard {
     }
 }
 
-/// A command whose effect is shown before it is heard.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ShownCommand {
-    Waiting(CommandId),
-    /// It took effect on this frame.
-    Applied(Frame),
-}
-
 struct TransportState {
     transport: TransportPublisher,
     /// The first frame that is not rendered yet.
@@ -378,8 +372,11 @@ struct TransportState {
     heard: Frame,
     /// The first frame at which a command that is given now can take effect.
     earliest_frame: Frame,
-    /// The last command for the next block that was given while no device played.
-    command_without_device: Option<ShownCommand>,
+    /// The commands for the next block that were given while no device played and still wait, in
+    /// the order they were given. One that was cancelled stays until the next is added.
+    waiting_without_device: Vec<CommandId>,
+    /// The latest frame on which one of those took effect.
+    applied_without_device: Option<Frame>,
     waiting_commands: BTreeMap<CommandId, PendingChange>,
     /// The changes that took effect, each until the sound before its frame is heard. That sound has
     /// the change at its end.
@@ -420,11 +417,12 @@ impl TransportState {
         let mut finished = Vec::new();
         let ended: Vec<_> = self.transport.finished().to_vec();
         for command in ended {
-            if self.command_without_device == Some(ShownCommand::Waiting(command.id)) {
-                self.command_without_device = match command.result {
-                    CommandResult::Applied { frame } => Some(ShownCommand::Applied(frame)),
-                    CommandResult::Cancelled => None,
-                };
+            let mut without_device = self.waiting_without_device.iter();
+            if let Some(index) = without_device.position(|id| *id == command.id) {
+                self.waiting_without_device.remove(index);
+                if let CommandResult::Applied { frame } = command.result {
+                    self.applied_without_device = self.applied_without_device.max(Some(frame));
+                }
             }
             let Some(change) = self.waiting_commands.remove(&command.id) else {
                 continue;
@@ -460,17 +458,24 @@ impl TransportState {
         self.earliest_frame + self.transport.latency()
     }
 
-    /// Returns the position that is heard, but not one before the last command for the next block
-    /// that was given without a device. So what was given then shows at once, and still does when
-    /// a device comes and until what is heard has caught up.
+    /// Adds `id`, a command for the next block given without a device, to those that wait. Those
+    /// that a `follow` or a stop took back are forgotten here, so no more are kept than can wait.
+    fn remember_without_device(&mut self, id: CommandId) {
+        let machine = self.transport.machine();
+        self.waiting_without_device
+            .retain(|id| machine.is_waiting(*id));
+        self.waiting_without_device.push(id);
+    }
+
+    /// Returns the position that is heard, but not one before the commands for the next block that
+    /// were given without a device. So what was given then shows at once, and still does when a
+    /// device comes and until what is heard has caught up.
     fn shown_position(&self) -> Position {
-        let given = self
-            .command_without_device
-            .and_then(|command| match command {
-                // A patch may move the frame, so it is asked for every time.
-                ShownCommand::Waiting(id) => self.transport.command_frame(id),
-                ShownCommand::Applied(frame) => Some(frame),
-            });
+        // Commands for the next block take effect in the order given, so the last one that still
+        // waits has the latest frame. A patch may move it, so it is asked for every time.
+        let mut waiting = self.waiting_without_device.iter().rev();
+        let waiting = waiting.find_map(|id| self.transport.command_frame(*id));
+        let given = waiting.max(self.applied_without_device);
         let frame = given.map_or(self.heard, |given| self.heard.max(given));
         let position = self.transport.position_at(frame);
         // It is older than the past that is kept only if nothing has been rendered for long.
@@ -496,7 +501,8 @@ impl SessionTransport {
                 rendered: Frame::ZERO,
                 heard: Frame::ZERO,
                 earliest_frame: Frame::ZERO,
-                command_without_device: None,
+                waiting_without_device: Vec::new(),
+                applied_without_device: None,
                 waiting_commands: BTreeMap::new(),
                 reached_changes: Vec::new(),
                 output_clock: None,
@@ -596,7 +602,7 @@ impl SessionTransport {
             && clock.is_some_and(|clock| clock.status().is_none())
             && let Some(id) = id
         {
-            state.command_without_device = Some(ShownCommand::Waiting(id));
+            state.remember_without_device(id);
         }
         let left = match id {
             Some(id) => {
@@ -782,6 +788,29 @@ impl SessionTransport {
             let rendered = state.rendered;
             state.follow(rendered);
             state.recordings.push(recording);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A command that is taken back ends in no `advance`, which is where the others are forgotten.
+    #[test]
+    fn a_command_taken_back_without_a_device_is_not_kept() {
+        let transport = SessionTransport::new(&RenderConfig::default());
+        let mut state = transport.state.lock();
+        for _ in 0..3 * Machine::CAPACITY {
+            let seek = Command::Seek {
+                to: Beat::new(8.0),
+                at: At::NextBlock,
+            };
+            let id = state.transport.command(seek, Frame::ZERO).unwrap();
+            state.remember_without_device(id);
+            assert_eq!(state.waiting_without_device, [id]);
+            let taken = state.transport.cancel_if(Frame::ZERO, |_, _| true);
+            assert_eq!(taken.len(), 1);
         }
     }
 }
