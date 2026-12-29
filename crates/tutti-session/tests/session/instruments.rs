@@ -222,6 +222,113 @@ mod soundfont {
         assert_same(&export_samples(offline, beats(0.0, 2.0)), &played);
     }
 
+    /// The sounds in `frames`, each as the frames it lasts: what is between two silences of 1,000
+    /// frames or more.
+    fn sounds(frames: &[f32]) -> Vec<std::ops::Range<usize>> {
+        let mut sounds: Vec<std::ops::Range<usize>> = Vec::new();
+        for (frame, _) in frames
+            .iter()
+            .enumerate()
+            .filter(|(_, value)| **value != 0.0)
+        {
+            match sounds.last_mut() {
+                Some(sound) if frame - sound.end < 1_000 => sound.end = frame + 1,
+                _ => sounds.push(frame..frame + 1),
+            }
+        }
+        sounds
+    }
+
+    /// The steps of the example `midi_file`, offline: a MIDI file of three notes at 90 beats a
+    /// minute, the first on beat 0.
+    #[test]
+    fn a_midi_file_is_heard_note_for_note() {
+        use tutti_session::tutti_nodes_midi::tutti_midi_file::smf::header::{
+            Division, FirstTrack, Format,
+        };
+        use tutti_session::tutti_nodes_midi::tutti_midi_file::smf::meta;
+        use tutti_session::tutti_nodes_midi::tutti_midi_file::smf::track::Track;
+        use tutti_session::tutti_nodes_midi::tutti_midi_file::tutti_midi1::{
+            MidiChannel, U7, channel_voice::NoteNumber,
+        };
+        use tutti_session::tutti_nodes_midi::tutti_midi_file::{Smf, Tick};
+        use tutti_session::tutti_timeline::At;
+        use tutti_session::tutti_timeline::tutti_units::{Beat, Bpm};
+        use tutti_session::{ClipTimeline, MidiClipConfig, MidiClipControls, midi_clip};
+
+        const SONG: Key<MidiClipControls> = Key::new(3);
+        // A beat is two thirds of a second, 32,000 frames, and 480 ticks.
+        let frame = |tick: u64| tick as usize * 32_000 / 480;
+        // Each note: its key, its pitch in Hz, and the ticks where it starts and is released.
+        let written = [
+            (69, 440.0, 0, 240),
+            (76, 659.3, 480, 720),
+            (81, 880.0, 960, 1_440),
+        ];
+
+        let tempo = meta::Event::tempo(Bpm::new(90.0).unwrap()).unwrap();
+        let mut track = Track::new().meta(Tick::new(0), tempo);
+        for (key, _, start, end) in written {
+            let key = NoteNumber::new(key).unwrap();
+            let (start, end) = (Tick::new(start), Tick::new(end));
+            let velocity = U7::new(100).unwrap();
+            track = track.note(start, end, MidiChannel::MIN, key, velocity);
+        }
+        let format = Format::Format0(FirstTrack::new(track));
+        let file = Smf::new(Division::per_quarter_note(480), format).unwrap();
+        let file = Smf::from_bytes(&file.to_bytes()).unwrap();
+
+        let sequence = file.sequences().next().unwrap();
+        let tempo = sequence.tempo_map();
+        let notes = ClipTimeline::try_from(&sequence.timeline(&tempo)).unwrap();
+        assert_eq!(notes.end(), Beat::new(3.0));
+        let (session, mut offline) = offline_session();
+        // As a session that has played for a while, so that the song is not on its first frame.
+        offline.render(Samples::new(2_000), |_| {});
+        let loader = BankLoader::new(square_wave_file());
+        let bank = session.load_soundfont(loader).wait().unwrap();
+        let transport = session.transport();
+        transport
+            .set_tempo((*tempo).clone(), At::NextBlock)
+            .unwrap();
+        session
+            .patch((
+                midi_clip(SONG, notes, MidiClipConfig::new(Beat::ZERO)),
+                node(PIANO, bank, |bank| {
+                    soundfont_instrument(SoundFontConfig::default(), bank.clone())
+                }),
+                wire(SONG, PIANO),
+                wire(PIANO, Speakers),
+            ))
+            .unwrap();
+        transport.play(At::NextBlock).unwrap();
+        let mut left = Vec::new();
+        offline.render(Samples::new(150_000), |block| {
+            left.extend(to_f32(block.plane(0)));
+        });
+
+        let heard = sounds(&left);
+        assert_eq!(heard.len(), written.len(), "{heard:?}");
+        // Counted from where the first note is heard, which the file has on beat 0.
+        let song_start = heard[0].start;
+        for (sound, (key, pitch, start, end)) in heard.iter().zip(written) {
+            let (from, to) = (sound.start - song_start, sound.end - song_start);
+            let (start, end) = (frame(start), frame(end));
+            // A few frames for the resampling and the release of the instrument.
+            assert!(from.abs_diff(start) < 100, "{key} starts at {from}");
+            assert!(to.abs_diff(end) < 500, "{key} ends at {to}");
+            let rises = left[sound.clone()]
+                .windows(2)
+                .filter(|pair| pair[0] < 0.0 && pair[1] >= 0.0);
+            let seconds = sound.len() as f64 / 48_000.0;
+            let heard_pitch = rises.count() as f64 / seconds;
+            assert!(
+                (heard_pitch / pitch - 1.0).abs() < 0.02,
+                "{key} is {heard_pitch} Hz"
+            );
+        }
+    }
+
     #[test]
     fn what_is_no_soundfont_ends_the_task_with_an_error() {
         let (session, _offline) = offline_session();
