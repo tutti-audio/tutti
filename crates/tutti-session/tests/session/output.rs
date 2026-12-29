@@ -631,7 +631,7 @@ impl Script {
     }
 
     fn step(&mut self) {
-        let choice = self.below(10);
+        let choice = self.below(11);
         let is_lost = self.speakers.is_none();
         let transport = self.test.session().transport().clone();
         match choice {
@@ -692,6 +692,17 @@ impl Script {
                     }
                     self.history.push("find".to_owned());
                 }
+            }
+            8 => {
+                // For a beat that the song does not get to: what shows stays as it is.
+                let at = At::Beat(Beat::new(900.0));
+                match self.below(3) {
+                    0 => transport.seek(Beat::new(100.0), at).map(drop),
+                    1 => transport.stop(StopMode::Stop, at).map(drop),
+                    _ => transport.set_loop(None, at).map(drop),
+                }
+                .unwrap();
+                self.history.push("later".to_owned());
             }
             _ => {
                 let blocks = 1 + self.below(12);
