@@ -41,11 +41,11 @@ const CAPACITY: usize = 1024;
 /// sound at once: the ones after them are not sent, and count as
 /// [lost](MidiOutputControls::losses).
 ///
-/// Messages are sent as they are. Most devices speak MIDI 1.0, and a port that does takes no note
-/// of MIDI 2.0: it is not sent, and counts as refused in the [losses](MidiOutputControls::losses).
-/// Wire a [`ToMidi1`](crate::tutti_nodes_midi::ToMidi1) before the device where such notes can
-/// come. For a port that speaks MIDI 2.0 and notes of MIDI 1.0 it is a
-/// [`ToMidi2`](crate::tutti_nodes_midi::ToMidi2).
+/// Messages are sent as they are. Most devices speak MIDI 1.0, and a port that does refuses the
+/// channel messages of MIDI 2.0, notes among them. They are not sent, and count as refused in the
+/// [losses](MidiOutputControls::losses). Wire a [`ToMidi1`](crate::tutti_nodes_midi::ToMidi1)
+/// before the device where such messages can come. A port that speaks MIDI 2.0 refuses those of
+/// MIDI 1.0 in the same way: there it is a [`ToMidi2`](crate::tutti_nodes_midi::ToMidi2).
 ///
 /// An [offline](crate::SessionBuilder::offline) session sends nothing.
 ///

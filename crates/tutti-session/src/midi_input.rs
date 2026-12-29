@@ -95,7 +95,8 @@ const CAPACITY: usize = 128;
 /// Playing with other programs through a port that this program publishes. What they send plays the
 /// synthesizer here, and they get what the keys on the screen play. The two nodes are those of a
 /// device. The others see the port until its value is dropped, so the program keeps what `publish`
-/// returns:
+/// returns. The port and the synthesizer speak MIDI 1.0 here, and the keys may send notes of either
+/// version: see [`midi_output`](crate::midi_output).
 ///
 /// ```no_run
 /// use tutti_session::tutti_midi_connection::tutti_midi_os::Error;
@@ -106,16 +107,19 @@ const CAPACITY: usize = 128;
 /// use tutti_session::tutti_midi_connection::tutti_midi_os::tutti_ump::stream::{
 ///     EndpointName, Protocol,
 /// };
+/// use tutti_session::tutti_nodes_midi::{ToMidi1, ToMidi1Readings};
+/// use tutti_session::tutti_ump::translation::Translation;
 /// use tutti_session::{
 ///     IntoPatch, Key, MainThreadMarker, MidiInputConfig, MidiInputControls, MidiOutputConfig,
 ///     MidiOutputControls, MidiPorts, MidiVirtualPort, NotesControls, Session, midi_input,
-///     midi_output, notes, wire,
+///     midi_output, node, notes, wire,
 /// };
 ///
 /// const FROM_OTHERS: Key<MidiInputControls> = Key::new(1);
 /// const SYNTH: Key<MidiOutputControls> = Key::new(2);
 /// const KEYS: Key<NotesControls> = Key::new(3);
-/// const TO_OTHERS: Key<MidiOutputControls> = Key::new(4);
+/// const TO_MIDI1: Key<ToMidi1Readings> = Key::new(4);
+/// const TO_OTHERS: Key<MidiOutputControls> = Key::new(5);
 ///
 /// /// Makes the port, on the main thread. There is `None` on Windows and in a web page, where a
 /// /// program makes no port.
@@ -139,7 +143,7 @@ const CAPACITY: usize = 128;
 /// }
 ///
 /// /// Returns all that plays. Every patch has the nodes of the port, or they are taken out.
-/// fn everything(
+/// fn whole_patch(
 ///     ports: &MidiPorts,
 ///     synth: MidiOutputConfig,
 ///     port: Option<&MidiVirtualPort>,
@@ -150,8 +154,10 @@ const CAPACITY: usize = 128;
 ///         port.map(|port| {
 ///             (
 ///                 midi_input(FROM_OTHERS, ports, MidiInputConfig::port(port)),
+///                 wire(FROM_OTHERS, SYNTH),
+///                 node(TO_MIDI1, (), |()| ToMidi1::new(Translation::Default)),
 ///                 midi_output(TO_OTHERS, ports, MidiOutputConfig::port(port)),
-///                 (wire(FROM_OTHERS, SYNTH), wire(KEYS, TO_OTHERS)),
+///                 (wire(KEYS, TO_MIDI1), wire(TO_MIDI1, TO_OTHERS)),
 ///             )
 ///         }),
 ///     )
@@ -161,7 +167,7 @@ const CAPACITY: usize = 128;
 /// #     -> Result<Option<MidiVirtualPort>, Box<dyn std::error::Error>> {
 /// let ports = MidiPorts::open()?;
 /// let port = publish(&ports)?; // to keep
-/// session.patch(everything(&ports, synth, port.as_ref()))?;
+/// session.patch(whole_patch(&ports, synth, port.as_ref()))?;
 /// # Ok(port)
 /// # }
 /// ```
