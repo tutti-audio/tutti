@@ -2,6 +2,7 @@
 
 use crate::TestSample;
 use crate::support::session_builder;
+use std::cell::RefCell;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -528,24 +529,22 @@ fn reopening_a_keyboard_opens_its_port_again() {
     let keyboard = Keyboard::default();
     let ports = keyboard.open();
     let mut studio = Studio::new();
+    let events = RefCell::new(studio.session.events());
+    let is_told_of_opening = || {
+        std::iter::from_fn(|| events.borrow_mut().try_next()).any(|event| {
+            let opened = |event: &MidiInputEvent| matches!(event, MidiInputEvent::Opened(_));
+            matches!(event, Event::MidiInput { event, .. } if opened(&event))
+        })
+    };
     studio.patch(&ports, MidiInputConfig::default());
+    // The port is open before the app is told so.
+    wait_until(is_told_of_opening);
     assert_eq!(studio.count_notes(), 0.0);
     keyboard.play(press(60));
     assert_eq!(studio.count_notes(), 1.0);
-    let mut events = studio.session.events();
     studio.controls().reopen();
     // The node has been told of the port again, and takes what it sends from then on.
-    let start = Instant::now();
-    let mut is_opened = false;
-    while !is_opened {
-        // It only guards a hang.
-        assert!(start.elapsed() < Duration::from_secs(30), "it takes long");
-        is_opened = std::iter::from_fn(|| events.try_next()).any(|event| {
-            let opened = |event: &MidiInputEvent| matches!(event, MidiInputEvent::Opened(_));
-            matches!(event, Event::MidiInput { event, .. } if opened(&event))
-        });
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    wait_until(is_told_of_opening);
     assert_eq!(keyboard.openings(port(1).id), 2);
     assert_eq!(studio.count_notes(), 0.0);
     keyboard.play(press(62));
