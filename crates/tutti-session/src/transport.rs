@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use tutti_audio_device::OutputClock;
 use tutti_graph::{RenderConfig, Samples};
-use tutti_nodes_control::{TransportPublisher, TransportSource};
+use tutti_graph_transport::{TransportPublisher, TransportSource};
 use tutti_rt_lock::Mutex;
 use tutti_timeline::tutti_music::MeterMap;
 use tutti_timeline::tutti_tempo::TempoMap;

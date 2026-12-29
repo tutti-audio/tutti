@@ -8,8 +8,8 @@ use std::sync::atomic::Ordering;
 
 use tutti_graph::port::{AudioSink, AudioSource, EventSink, EventSource, PortLabel};
 use tutti_graph::{ChannelMap, Declaration, EditError, Graph, NodeKey, Port, PrepareError, Wire};
+use tutti_graph_controls::control_label;
 use tutti_nodes_clip::ClipError;
-use tutti_nodes_control::control_label;
 use tutti_nodes_feedback::DelayTooLong;
 use tutti_nodes_midi::tutti_midi_effects::MidiClipError;
 use tutti_nodes_tap::AudioTap;

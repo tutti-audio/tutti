@@ -1,6 +1,6 @@
 //! The MIDI clip node: notes at a place in the song.
 
-use tutti_nodes_control::SetError;
+use tutti_graph_controls::SetError;
 use tutti_nodes_midi::tutti_midi_effects::{ClipTimeline, MidiClipConfig};
 use tutti_nodes_midi::{MidiClip, MidiClipControls};
 

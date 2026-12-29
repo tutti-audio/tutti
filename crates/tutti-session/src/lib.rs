@@ -297,6 +297,7 @@ pub use tutti_export;
 #[doc(inline)]
 pub use tutti_export::ExportTail;
 pub use tutti_graph;
+pub use tutti_graph_transport::TransportSource;
 #[cfg(feature = "midi")]
 pub use tutti_midi_connection::{
     self, ConnectionState as MidiConnectionState, InputConfig as MidiInputConfig,
@@ -311,7 +312,6 @@ pub use tutti_nodes_clip::{
     ClipAudio, ClipConfig, ClipFade, ClipInterpolation, ClipLosses, ClipMap, ClipPitch, ClipSound,
 };
 pub use tutti_nodes_clip::{ClipSourceError, StreamCapacity, VocoderSettings};
-pub use tutti_nodes_control::TransportSource;
 pub use tutti_nodes_feedback::DelayTooLong;
 pub use tutti_nodes_midi;
 /// What the app sets through these controls stays until a patch gives another value.

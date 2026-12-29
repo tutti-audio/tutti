@@ -84,7 +84,9 @@ tutti-nodes-clip = { workspace = true, features = ["fft"] }
 # The two ends of a `feedback` loop.
 tutti-nodes-feedback = { workspace = true }
 # `control_label`, which finds the input that moves a parameter.
-tutti-nodes-control = { workspace = true }
+tutti-graph-controls = { workspace = true }
+# The transport that nodes follow.
+tutti-graph-transport = { workspace = true }
 # `MidiClip`, which plays notes at a place in the song.
 tutti-nodes-midi = { workspace = true }
 # The nodes that play SFZ and SoundFont instruments, and their loaders.
