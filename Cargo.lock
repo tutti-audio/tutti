@@ -1801,7 +1801,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tutti-buffers",
- "tutti-graph 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph",
  "tutti-midi-os",
  "tutti-nodes-convolution",
  "tutti-nodes-delay",
@@ -1853,15 +1853,15 @@ dependencies = [
 [[package]]
 name = "tutti-audio-device"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-audio-device?rev=286a08e27d28da6f6dd4a1b93b36504989f6ff32#286a08e27d28da6f6dd4a1b93b36504989f6ff32"
+source = "git+https://github.com/tutti-audio/tutti-audio-device?rev=9de6b4a59438a30eb2203b67e0dd078e5d1c9d53#9de6b4a59438a30eb2203b67e0dd078e5d1c9d53"
 dependencies = [
  "bytemuck",
  "rubato",
  "serde",
  "thiserror 2.0.24",
  "tutti-buffers",
- "tutti-graph 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=9f42cac6ddf46c4362c227b97bb4e980f5082534)",
- "tutti-nodes-inlet 0.1.0 (git+https://github.com/tutti-audio/tutti-nodes?rev=3c20d0d08ad4803c815fb1d0445e25c738d35bc2)",
+ "tutti-graph",
+ "tutti-nodes-inlet",
  "tutti-rt-lock",
  "tutti-rt-metrics",
  "tutti-rt-notify",
@@ -1919,13 +1919,13 @@ dependencies = [
 [[package]]
 name = "tutti-cpal"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-audio-device?rev=286a08e27d28da6f6dd4a1b93b36504989f6ff32#286a08e27d28da6f6dd4a1b93b36504989f6ff32"
+source = "git+https://github.com/tutti-audio/tutti-audio-device?rev=9de6b4a59438a30eb2203b67e0dd078e5d1c9d53#9de6b4a59438a30eb2203b67e0dd078e5d1c9d53"
 dependencies = [
  "cpal",
  "js-sys",
  "tutti-audio-device",
  "tutti-buffers",
- "tutti-graph 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=9f42cac6ddf46c4362c227b97bb4e980f5082534)",
+ "tutti-graph",
 ]
 
 [[package]]
@@ -2346,38 +2346,12 @@ dependencies = [
  "thread-priority",
  "tutti-buffers",
  "tutti-events",
- "tutti-graph-memory 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
- "tutti-graph-plan 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
- "tutti-graph-pool 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
- "tutti-graph-render 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
- "tutti-graph-spec 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
- "tutti-rt-lock",
- "tutti-rt-log",
- "tutti-rt-notify",
- "tutti-rt-panic",
- "tutti-rt-seqlock",
- "tutti-ump",
- "tutti-units",
- "web-time",
-]
-
-[[package]]
-name = "tutti-graph"
-version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=9f42cac6ddf46c4362c227b97bb4e980f5082534#9f42cac6ddf46c4362c227b97bb4e980f5082534"
-dependencies = [
- "arc-lend",
- "thiserror 2.0.24",
- "thread-priority",
- "tutti-buffers",
- "tutti-events",
- "tutti-graph-memory 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=9f42cac6ddf46c4362c227b97bb4e980f5082534)",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=9f42cac6ddf46c4362c227b97bb4e980f5082534)",
- "tutti-graph-plan 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=9f42cac6ddf46c4362c227b97bb4e980f5082534)",
- "tutti-graph-pool 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=9f42cac6ddf46c4362c227b97bb4e980f5082534)",
- "tutti-graph-render 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=9f42cac6ddf46c4362c227b97bb4e980f5082534)",
- "tutti-graph-spec 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=9f42cac6ddf46c4362c227b97bb4e980f5082534)",
+ "tutti-graph-memory",
+ "tutti-graph-node",
+ "tutti-graph-plan",
+ "tutti-graph-pool",
+ "tutti-graph-render",
+ "tutti-graph-spec",
  "tutti-rt-lock",
  "tutti-rt-log",
  "tutti-rt-notify",
@@ -2397,7 +2371,7 @@ dependencies = [
  "thiserror 2.0.24",
  "tutti-buffers",
  "tutti-dsp-interpolation",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-param",
  "tutti-rt-lock",
  "tutti-rt-metrics",
@@ -2426,37 +2400,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "tutti-graph-memory"
-version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=9f42cac6ddf46c4362c227b97bb4e980f5082534#9f42cac6ddf46c4362c227b97bb4e980f5082534"
-dependencies = [
- "bytemuck",
- "loom",
- "offset-allocator",
- "thiserror 2.0.24",
-]
-
-[[package]]
 name = "tutti-graph-node"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03#723e3fd414490641627dbf2a88780b15aeb31d03"
-dependencies = [
- "arc-lend",
- "arrayvec",
- "bytemuck",
- "thiserror 2.0.24",
- "tutti-buffers",
- "tutti-events",
- "tutti-rt-notify",
- "tutti-rt-seqlock",
- "tutti-ump",
- "tutti-units",
-]
-
-[[package]]
-name = "tutti-graph-node"
-version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=9f42cac6ddf46c4362c227b97bb4e980f5082534#9f42cac6ddf46c4362c227b97bb4e980f5082534"
 dependencies = [
  "arc-lend",
  "arrayvec",
@@ -2477,20 +2423,8 @@ source = "git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627
 dependencies = [
  "thiserror 2.0.24",
  "tutti-buffers",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
- "tutti-graph-spec 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
- "tutti-units",
-]
-
-[[package]]
-name = "tutti-graph-plan"
-version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=9f42cac6ddf46c4362c227b97bb4e980f5082534#9f42cac6ddf46c4362c227b97bb4e980f5082534"
-dependencies = [
- "thiserror 2.0.24",
- "tutti-buffers",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=9f42cac6ddf46c4362c227b97bb4e980f5082534)",
- "tutti-graph-spec 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=9f42cac6ddf46c4362c227b97bb4e980f5082534)",
+ "tutti-graph-node",
+ "tutti-graph-spec",
  "tutti-units",
 ]
 
@@ -2498,16 +2432,6 @@ dependencies = [
 name = "tutti-graph-pool"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03#723e3fd414490641627dbf2a88780b15aeb31d03"
-dependencies = [
- "loom",
- "thiserror 2.0.24",
- "web-time",
-]
-
-[[package]]
-name = "tutti-graph-pool"
-version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=9f42cac6ddf46c4362c227b97bb4e980f5082534#9f42cac6ddf46c4362c227b97bb4e980f5082534"
 dependencies = [
  "loom",
  "thiserror 2.0.24",
@@ -2526,38 +2450,10 @@ dependencies = [
  "thiserror 2.0.24",
  "tutti-buffers",
  "tutti-events",
- "tutti-graph-memory 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
- "tutti-graph-pool 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
- "tutti-graph-spec 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
- "tutti-rt-log",
- "tutti-rt-metrics",
- "tutti-rt-notify",
- "tutti-rt-panic",
- "tutti-rt-scope",
- "tutti-rt-seqlock",
- "tutti-rt-slot",
- "tutti-ump",
- "tutti-units",
- "web-time",
-]
-
-[[package]]
-name = "tutti-graph-render"
-version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=9f42cac6ddf46c4362c227b97bb4e980f5082534#9f42cac6ddf46c4362c227b97bb4e980f5082534"
-dependencies = [
- "arrayvec",
- "atomic_refcell",
- "bytemuck",
- "flush-denormals",
- "thiserror 2.0.24",
- "tutti-buffers",
- "tutti-events",
- "tutti-graph-memory 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=9f42cac6ddf46c4362c227b97bb4e980f5082534)",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=9f42cac6ddf46c4362c227b97bb4e980f5082534)",
- "tutti-graph-pool 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=9f42cac6ddf46c4362c227b97bb4e980f5082534)",
- "tutti-graph-spec 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=9f42cac6ddf46c4362c227b97bb4e980f5082534)",
+ "tutti-graph-memory",
+ "tutti-graph-node",
+ "tutti-graph-pool",
+ "tutti-graph-spec",
  "tutti-rt-log",
  "tutti-rt-metrics",
  "tutti-rt-notify",
@@ -2577,19 +2473,7 @@ source = "git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627
 dependencies = [
  "thiserror 2.0.24",
  "tutti-buffers",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
- "tutti-rt-seqlock",
- "tutti-units",
-]
-
-[[package]]
-name = "tutti-graph-spec"
-version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-graph?rev=9f42cac6ddf46c4362c227b97bb4e980f5082534#9f42cac6ddf46c4362c227b97bb4e980f5082534"
-dependencies = [
- "thiserror 2.0.24",
- "tutti-buffers",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=9f42cac6ddf46c4362c227b97bb4e980f5082534)",
+ "tutti-graph-node",
  "tutti-rt-seqlock",
  "tutti-units",
 ]
@@ -2602,7 +2486,7 @@ dependencies = [
  "arc-lend",
  "thiserror 2.0.24",
  "tutti-graph-controls",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-param",
  "tutti-rt-lock",
  "tutti-rt-metrics",
@@ -2835,7 +2719,7 @@ dependencies = [
  "tutti-dsp-stft",
  "tutti-dsp-window",
  "tutti-graph-controls",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-graph-transport",
  "tutti-nodes-stream",
  "tutti-param",
@@ -2862,7 +2746,7 @@ dependencies = [
  "tutti-dsp-fir",
  "tutti-graph-controls",
  "tutti-graph-idle",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-param",
  "tutti-rt-lock",
  "tutti-rt-metrics",
@@ -2882,7 +2766,7 @@ dependencies = [
  "tutti-dsp-time-varying-delay",
  "tutti-graph-controls",
  "tutti-graph-idle",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-graph-transport",
  "tutti-param",
  "tutti-rt-metrics",
@@ -2902,7 +2786,7 @@ dependencies = [
  "tutti-dsp-quantization",
  "tutti-graph-controls",
  "tutti-graph-idle",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-param",
  "tutti-rt-metrics",
  "tutti-units",
@@ -2921,7 +2805,7 @@ dependencies = [
  "tutti-dsp-section",
  "tutti-graph-controls",
  "tutti-graph-idle",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-param",
  "tutti-units",
 ]
@@ -2932,7 +2816,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-nodes?rev=8771f207ba1a333cc231f778d1a14a58080ff5be#8771f207ba1a333cc231f778d1a14a58080ff5be"
 dependencies = [
  "tutti-buffers",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-rt-metrics",
  "tutti-units",
 ]
@@ -2952,7 +2836,7 @@ dependencies = [
  "tutti-dsp-section",
  "tutti-graph-controls",
  "tutti-graph-idle",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-param",
  "tutti-units",
 ]
@@ -2966,27 +2850,8 @@ dependencies = [
  "tutti-dsp-interpolation",
  "tutti-graph-controls",
  "tutti-graph-idle",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-param",
- "tutti-units",
-]
-
-[[package]]
-name = "tutti-nodes-inlet"
-version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-nodes?rev=3c20d0d08ad4803c815fb1d0445e25c738d35bc2#3c20d0d08ad4803c815fb1d0445e25c738d35bc2"
-dependencies = [
- "bytemuck",
- "rtrb",
- "rubato",
- "serde",
- "tutti-buffers",
- "tutti-events",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=9f42cac6ddf46c4362c227b97bb4e980f5082534)",
- "tutti-rt-lock",
- "tutti-rt-metrics",
- "tutti-rt-seqlock",
- "tutti-ump",
  "tutti-units",
 ]
 
@@ -3001,7 +2866,7 @@ dependencies = [
  "serde",
  "tutti-buffers",
  "tutti-events",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-rt-lock",
  "tutti-rt-metrics",
  "tutti-rt-seqlock",
@@ -3027,7 +2892,7 @@ dependencies = [
  "tutti-dsp-synthesis",
  "tutti-general-midi",
  "tutti-graph-controls",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-param",
  "tutti-rt-metrics",
  "tutti-ump",
@@ -3046,7 +2911,7 @@ dependencies = [
  "tutti-dsp-synthesis",
  "tutti-graph-controls",
  "tutti-graph-idle",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-graph-transport",
  "tutti-param",
  "tutti-rt-metrics",
@@ -3063,7 +2928,7 @@ dependencies = [
  "tutti-buffers",
  "tutti-events",
  "tutti-graph-controls",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-graph-transport",
  "tutti-midi-effects",
  "tutti-param",
@@ -3087,7 +2952,7 @@ dependencies = [
  "tutti-dsp-synthesis",
  "tutti-graph-controls",
  "tutti-graph-idle",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-graph-transport",
  "tutti-nodes-tap",
  "tutti-param",
@@ -3108,7 +2973,7 @@ dependencies = [
  "tutti-dsp-oscillator",
  "tutti-graph-controls",
  "tutti-graph-idle",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-graph-transport",
  "tutti-param",
  "tutti-timeline",
@@ -3130,7 +2995,7 @@ dependencies = [
  "tutti-dsp-oscillator",
  "tutti-dsp-synthesis",
  "tutti-graph-controls",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-param",
  "tutti-rt-metrics",
  "tutti-units",
@@ -3147,7 +3012,7 @@ dependencies = [
  "tutti-dsp-synthesis",
  "tutti-graph-controls",
  "tutti-graph-idle",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-param",
  "tutti-units",
 ]
@@ -3165,7 +3030,7 @@ dependencies = [
  "tutti-dsp-stft",
  "tutti-graph-controls",
  "tutti-graph-idle",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-nodes-convolution",
  "tutti-param",
  "tutti-units",
@@ -3189,7 +3054,7 @@ dependencies = [
  "tutti-dsp-splice",
  "tutti-general-midi",
  "tutti-graph-controls",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-graph-transport",
  "tutti-midi-receiver",
  "tutti-midi-set",
@@ -3221,7 +3086,7 @@ dependencies = [
  "tutti-buffers",
  "tutti-general-midi",
  "tutti-graph-controls",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-nodes-instrument",
  "tutti-nodes-stream",
  "tutti-param",
@@ -3247,7 +3112,7 @@ dependencies = [
  "tutti-dsp-spatial",
  "tutti-graph-controls",
  "tutti-graph-idle",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-param",
  "tutti-units",
 ]
@@ -3265,7 +3130,7 @@ dependencies = [
  "tutti-dsp-spectral-mask",
  "tutti-dsp-stft",
  "tutti-graph-controls",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-param",
  "tutti-rt-metrics",
  "tutti-spectrum",
@@ -3286,7 +3151,7 @@ dependencies = [
  "tutti-dsp-paging",
  "tutti-dsp-sample",
  "tutti-flac",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-mp3",
  "tutti-rt-lock",
  "tutti-rt-panic",
@@ -3307,7 +3172,7 @@ dependencies = [
  "tutti-dsp-interpolation",
  "tutti-dsp-synthesis",
  "tutti-graph-controls",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-param",
  "tutti-rt-metrics",
  "tutti-units",
@@ -3321,7 +3186,7 @@ dependencies = [
  "rtrb",
  "tutti-buffers",
  "tutti-graph-controls",
- "tutti-graph-node 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph-node",
  "tutti-rt-metrics",
  "tutti-rt-notify",
  "tutti-rt-slot",
@@ -3446,7 +3311,7 @@ dependencies = [
  "tutti-cpal",
  "tutti-dsp-interpolation",
  "tutti-export",
- "tutti-graph 0.1.0 (git+https://github.com/tutti-audio/tutti-graph?rev=723e3fd414490641627dbf2a88780b15aeb31d03)",
+ "tutti-graph",
  "tutti-graph-controls",
  "tutti-graph-transport",
  "tutti-midi-connection",
@@ -3455,7 +3320,7 @@ dependencies = [
  "tutti-nodes-feedback",
  "tutti-nodes-filter",
  "tutti-nodes-gain",
- "tutti-nodes-inlet 0.1.0 (git+https://github.com/tutti-audio/tutti-nodes?rev=8771f207ba1a333cc231f778d1a14a58080ff5be)",
+ "tutti-nodes-inlet",
  "tutti-nodes-instrument",
  "tutti-nodes-metronome",
  "tutti-nodes-midi",
