@@ -161,6 +161,19 @@ fn a_sound_is_converted_to_the_rate_of_the_session() {
     assert!((middle - 0.5).abs() < 1e-3, "{middle}");
 }
 
+/// A damaged file can hold any bits.
+#[test]
+fn a_sample_that_is_no_number_does_not_keep_a_sound_from_loading() {
+    let (session, _offline) = offline_session();
+    let mut samples = vec![0.5; 44_100];
+    samples[1_000] = f32::NAN;
+    let source = MemorySource::new(mono_sound(SampleRate::HZ_44100, &samples));
+    let sound = session.load(source).wait().unwrap();
+    assert_eq!(sound.frames(), Samples::new(48_000));
+    let late = loaded(&sound).as_planes().plane(0)[40_000];
+    assert!((late - 0.5).abs() < 1e-3, "{late}");
+}
+
 #[test]
 fn progress_goes_up_while_a_sound_is_read() {
     let (session, _offline) = offline_session();
