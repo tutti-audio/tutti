@@ -1,5 +1,6 @@
 //! Recording what is played on a node, as messages on the beats of the song.
 
+use std::ops::Bound;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Barrier};
 use std::thread;
@@ -8,7 +9,7 @@ use std::time::Duration;
 use futures_lite::StreamExt;
 use futures_lite::future::{block_on, poll_once};
 use tutti_rt_lock::Mutex;
-use tutti_session::tutti_audio_device::TestDevice;
+use tutti_session::tutti_audio_device::{ConnectionConfig, TestDevice};
 use tutti_session::tutti_graph::{
     ChannelMap, Declaration, EventOutput, FixedRate, Io, Node, PrepareContext, PrepareError,
     Processor, Samples,
@@ -20,14 +21,17 @@ use tutti_session::tutti_ump::Ump;
 use tutti_session::web_time::Instant;
 use tutti_session::{
     ClipTimeline, Driver, EventRecording, IntoPatch, Key, MidiClipConfig, MidiClipControls,
-    NoControls, NotesControls, Offline, Patch, RecordError, Session, Speakers, midi_clip, node,
-    notes, wire,
+    NoControls, NotesControls, Offline, Patch, RecordError, Recording, Session, Speakers,
+    midi_clip, node, notes, wire,
 };
-use tutti_units::{Beat, Bpm, Losses};
+use tutti_units::{Beat, BeatDuration, Bpm, Losses};
 
 use crate::TestSample;
+use crate::input::{MICROPHONE, Room, microphone};
 use crate::notes::{counter, press, release};
+use crate::support::as_f32;
 use crate::support::{DELAY, TestId, delay_node, level, level_node, session, session_builder};
+use crate::transport::{BEATS, beats};
 
 const NOTES: Key<NotesControls, TestId> = Key::new(TestId::Other(10));
 const COUNTER: Key<NoControls, TestId> = Key::new(TestId::Other(11));
@@ -556,7 +560,9 @@ enum Move {
 }
 
 /// A stop or a seek given before a recording is made never ends it, whether it still waits, is
-/// rendered, or is heard, and the key struck after it is on the beat that is shown.
+/// rendered, or is heard. Of the notes and of the sound: the key struck after it is on the beat
+/// that is shown, and the sound begins where the song goes on from, or with what is rendered next
+/// if that is later. It has nothing from before.
 #[test]
 fn a_move_given_before_a_recording_does_not_end_it() {
     let moves = [
@@ -572,16 +578,19 @@ fn a_move_given_before_a_recording_does_not_end_it() {
             for (start, end) in ranges {
                 let case = format!("{given:?} after {buffers} buffers, {start:?}..{end:?}");
                 let mut card = Card::new();
-                card.session.patch(instrument(0)).unwrap();
+                let source = card.session.transport().source();
+                let heard_beats = (beats(source), wire(BEATS, Speakers));
+                let patch = (instrument(0), heard_beats.into_patch()).into_patch();
+                card.session.patch(patch).unwrap();
                 let transport = card.session.transport();
                 transport.play(At::NextBlock).unwrap();
                 card.run(100);
                 match given {
                     Move::Pause => transport.stop(StopMode::Pause, At::NextBlock),
                     Move::ReturnToStart => transport.stop(StopMode::ReturnToStart, At::NextBlock),
-                    Move::Seek => transport.seek(Beat::new(2.0), At::NextBlock),
+                    Move::Seek => transport.seek(Beat::new(1.0), At::NextBlock),
                     Move::SeekAndPlay => {
-                        transport.seek(Beat::new(2.0), At::NextBlock).unwrap();
+                        transport.seek(Beat::new(1.0), At::NextBlock).unwrap();
                         transport.play(At::NextBlock)
                     }
                 }
@@ -596,8 +605,18 @@ fn a_move_given_before_a_recording_does_not_end_it() {
                     (Some(start), None) => card.session.record_events(NOTES, Beat::new(start)..),
                 };
                 let mut recording = beats.unwrap();
-                transport.play(At::NextBlock).unwrap();
+                let range = (
+                    start.map_or(Bound::Unbounded, |beat| Bound::Included(Beat::new(beat))),
+                    end.map_or(Bound::Unbounded, |beat| Bound::Excluded(Beat::new(beat))),
+                );
+                let mut sound = card.session.record(BEATS, range).unwrap();
+                // Where the song goes on from is heard by then.
                 card.run(20);
+                let goes_on_from = match given {
+                    Move::Pause | Move::ReturnToStart => card.position(),
+                    Move::Seek | Move::SeekAndPlay => 1.0,
+                };
+                transport.play(At::NextBlock).unwrap();
                 while card.position() < 4.5 {
                     card.run(1);
                 }
@@ -612,9 +631,145 @@ fn a_move_given_before_a_recording_does_not_end_it() {
                     "{case}: {struck:?}, shown {shown}"
                 );
                 assert!(!recording.is_finished(), "{case}");
+                let first = f64::from(read_samples(&mut sound)[0]);
+                // With no first beat, what was rendered before the call is not in it.
+                let rendered = if start.is_some() {
+                    0.0
+                } else {
+                    buffers as f64 * 0.02
+                };
+                let expected = start.unwrap_or(goes_on_from);
+                assert!(
+                    (expected - 0.001..=expected + rendered + 0.001).contains(&first),
+                    "{case}: the sound begins at {first}, not {expected}"
+                );
+                assert!(!sound.is_finished(), "{case}");
             }
         }
     }
+}
+
+/// A stop or a seek for later, given before a recording is made, does not hold it back, and ends
+/// it when it comes. Of the notes and of the sound.
+#[test]
+fn a_move_for_later_holds_no_recording_back() {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Later {
+        Stop,
+        SeekBack,
+        StopInALoop,
+        StopAtTheBar,
+        /// Given while the song is stopped, which plays after the recording is made.
+        StopWhileStopped,
+        /// The seek is for now, and counts. The stop is for later.
+        StopThenSeekNow,
+    }
+    for later in [
+        Later::Stop,
+        Later::SeekBack,
+        Later::StopInALoop,
+        Later::StopAtTheBar,
+        Later::StopWhileStopped,
+        Later::StopThenSeekNow,
+    ] {
+        let (session, mut offline) = session();
+        let source = session.transport().source();
+        let heard_beats = (beats(source), wire(BEATS, Speakers));
+        session
+            .patch((instrument(0), heard_beats.into_patch()).into_patch())
+            .unwrap();
+        let transport = session.transport();
+        let (at_8, at_16) = (At::Beat(Beat::new(8.0)), At::Beat(Beat::new(16.0)));
+        if later != Later::StopWhileStopped {
+            transport.play(At::NextBlock).unwrap();
+        }
+        if later == Later::StopInALoop {
+            let bar = LoopRegion::new(Beat::ZERO, Beat::new(4.0)).unwrap();
+            transport.set_loop(Some(bar), At::NextBlock).unwrap();
+        }
+        render(&mut offline, BEAT / 2);
+        match later {
+            Later::Stop | Later::StopWhileStopped | Later::StopThenSeekNow => {
+                transport.stop(StopMode::Pause, at_8).unwrap();
+            }
+            Later::SeekBack => drop(transport.seek(Beat::ZERO, at_16).unwrap()),
+            Later::StopInALoop => {
+                let at = At::Beat(Beat::new(100.0));
+                transport.stop(StopMode::Pause, at).unwrap();
+            }
+            Later::StopAtTheBar => {
+                let bar = At::NextGrid(BeatDuration::new(4.0));
+                transport.stop(StopMode::Pause, bar).unwrap();
+            }
+        }
+        let now_at = if later == Later::StopThenSeekNow {
+            transport.seek(Beat::new(1.0), At::NextBlock).unwrap();
+            Some(1.0)
+        } else {
+            None
+        };
+        let range = Beat::new(1.0)..Beat::new(3.0);
+        let mut ranged = session.record_events(NOTES, range.clone()).unwrap();
+        // It goes on round a loop, so nothing but a move ends it.
+        let mut open = session.record_events(NOTES, ..).unwrap().every_lap();
+        let mut sound = session.record(BEATS, range).unwrap();
+        if later == Later::StopWhileStopped {
+            transport.play(At::NextBlock).unwrap();
+        }
+        render(&mut offline, 3 * BEAT / 2);
+        let shown = strike(&session, press(60));
+        render(&mut offline, BEAT / 5);
+        send(&session, release(60));
+        render(&mut offline, 2 * BEAT);
+        assert_beats(&struck(&read(&mut ranged)), &[shown]);
+        assert_beats(&struck(&read(&mut open)), &[shown]);
+        assert!(ranged.is_finished(), "{later:?}");
+        let samples = read_samples(&mut sound);
+        assert_eq!(samples.len(), 2 * BEAT, "{later:?}");
+        assert_eq!(f64::from(samples[0]), 1.0, "{later:?}: {now_at:?}");
+        assert!(sound.is_finished(), "{later:?}");
+        // To where the move comes, if it does.
+        render(&mut offline, 20 * BEAT);
+        read(&mut open);
+        let comes = later != Later::StopInALoop;
+        assert_eq!(open.is_finished(), comes, "{later:?}");
+    }
+}
+
+/// An input comes later than what is heard, and its recording is moved back for that: not into
+/// the time before a seek.
+#[test]
+fn a_recording_of_an_input_has_nothing_from_before_a_seek() {
+    for buffers in [0, 4, 30] {
+        let microphone = microphone("microphone").with_latency(Duration::from_millis(20));
+        let mut room = Room::with_latency(&[&microphone], 100, 20);
+        room.patch(ConnectionConfig::new());
+        let transport = room.session.transport();
+        transport.play(At::NextBlock).unwrap();
+        room.run(100);
+        transport.seek(Beat::new(16.0), At::NextBlock).unwrap();
+        room.run(buffers);
+        let mut recording = room.session.record(MICROPHONE, ..).unwrap();
+        room.run(150);
+        let samples = read_samples(&mut recording);
+        // The song was at beat 2 before the seek. The device's samples are converted, so those
+        // at the seek are near beat 16, not on it.
+        let lowest = samples.iter().copied().fold(f32::MAX, f32::min);
+        assert!(lowest > 15.0, "{buffers}: {lowest}");
+        let early = f64::from(samples[100]);
+        let rendered = buffers as f64 * 0.02;
+        assert!(
+            (16.0..16.01 + rendered).contains(&early),
+            "{buffers}: {early}"
+        );
+        assert!(!recording.is_finished(), "{buffers}");
+    }
+}
+
+fn read_samples(recording: &mut Recording<TestSample>) -> Vec<f32> {
+    let blocks = std::iter::from_fn(|| recording.try_next());
+    let samples = blocks.flat_map(|block| block.into_vec());
+    samples.map(as_f32).collect()
 }
 
 /// Puts out a Note On in its first block, and its Note Off half a second later.

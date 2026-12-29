@@ -272,6 +272,13 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     /// Record first, and play then. If the song reaches the start sooner than the session can
     /// connect the recording, [the start is lost](Recording#lost-sound).
     ///
+    /// A recording is of the song as the app has commanded it when the call is made. A stop or a
+    /// seek for now, with [`At::NextBlock`](crate::tutti_timeline::At::NextBlock), that was given
+    /// before never ends it, also while it still waits. One for later, such as at a beat, does not
+    /// hold the recording back, and ends it when it comes, as any stop or seek does. It
+    /// begins with what is rendered next, or where the last stop or seek for now that still waits
+    /// takes effect.
+    ///
     /// The recording goes on across a patch, also with a node that is built again. It is silent
     /// while the node is not there or has other channels.
     ///
@@ -372,6 +379,13 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     /// notes of the same beats lie on one another in the song. But what is played live on an
     /// instrument and recorded as sound is as late as the device and the instrument make it, and
     /// its notes are not.
+    ///
+    /// A recording is of the song as the app has commanded it when the call is made. A stop or a
+    /// seek for now, with [`At::NextBlock`](crate::tutti_timeline::At::NextBlock), that was given
+    /// before never ends it, also while it still waits. One for later, such as at a beat, does not
+    /// hold the recording back, and ends it when it comes, as any stop or seek does. It
+    /// begins with what is heard then, or where the last stop or seek for now that still waits
+    /// takes effect. A change of tempo does not move where it begins.
     ///
     /// [`EventRecording`] says what is recorded, and when it ends. To hear the take, add
     /// [`midi_clip`](crate::midi_clip()) with it to your patch, wired to the instrument, and keep

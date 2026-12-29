@@ -888,14 +888,9 @@ impl SessionTransport {
             let rendered = state.rendered;
             state.follow(rendered);
             let is_heard_first = recording.begins_with_what_is_heard();
-            let waiting_moves = if is_heard_first {
-                state.waiting_moves.clone()
-            } else {
-                Vec::new()
-            };
             let mut recorded = Recorded {
                 recording,
-                waiting_moves,
+                waiting_moves: state.waiting_moves.clone(),
             };
             if is_heard_first {
                 // Nothing from before a stop or a seek that took effect: it was given before this.
