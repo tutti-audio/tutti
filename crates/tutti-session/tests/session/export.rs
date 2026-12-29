@@ -7,6 +7,7 @@ use std::io::{self, Cursor, Seek, SeekFrom, Write};
 use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -516,6 +517,25 @@ fn an_export_fails_when_any_node_does() {
         session.events().try_next(),
         Some(Event::NodeFailed { id: Some(9), .. })
     ));
+}
+
+#[test]
+fn a_timeout_tells_apart_no_event_and_no_more() {
+    let (session, mut offline, _) = unreliable_song();
+    let mut events = session.events();
+    let soon = Duration::from_millis(1);
+    let none = events.wait_next_timeout(soon);
+    assert!(matches!(none, Err(RecvTimeoutError::Timeout)), "{none:?}");
+    offline.render(Samples::new(512), |_| {});
+    let failed = events.wait_next_timeout(Duration::MAX);
+    assert!(matches!(failed, Ok(Event::NodeFailed { .. })), "{failed:?}");
+    drop(offline);
+    while events.try_next().is_some() {}
+    let end = events.wait_next_timeout(soon);
+    assert!(
+        matches!(end, Err(RecvTimeoutError::Disconnected)),
+        "{end:?}"
+    );
 }
 
 /// Returns how many times the events say that a clip failed.

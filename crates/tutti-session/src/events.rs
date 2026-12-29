@@ -1,8 +1,10 @@
 use std::collections::VecDeque;
 use std::fmt;
 use std::pin::Pin;
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Weak};
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use futures_core::Stream;
 use tutti_audio_device::ConnectionEvent;
@@ -189,6 +191,43 @@ impl<E> Events<E> {
     /// Or if there is no event in a web page, which cannot wait. Read them as a stream there.
     pub fn wait_next(&mut self) -> Option<E> {
         self.0.wait(EventQueueState::take_next)
+    }
+
+    /// Blocks until there is an event, for no longer than `timeout`, and returns it.
+    ///
+    /// # Errors
+    ///
+    /// [`Timeout`](RecvTimeoutError::Timeout) if none came in that time, and
+    /// [`Disconnected`](RecvTimeoutError::Disconnected) once the session is closed and all events
+    /// are read.
+    ///
+    /// # Panics
+    ///
+    /// As [`wait_next`](Self::wait_next).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::sync::mpsc::RecvTimeoutError;
+    /// use std::time::Duration;
+    ///
+    /// use tutti_session::Session;
+    ///
+    /// let (session, offline) = Session::builder().offline::<u32>()?;
+    /// let mut events = session.events();
+    /// let soon = Duration::from_millis(1);
+    /// let next = events.wait_next_timeout(soon);
+    /// assert!(matches!(next, Err(RecvTimeoutError::Timeout)));
+    ///
+    /// // The session ends.
+    /// drop(offline);
+    /// let next = events.wait_next_timeout(soon);
+    /// assert!(matches!(next, Err(RecvTimeoutError::Disconnected)));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn wait_next_timeout(&mut self, timeout: Duration) -> Result<E, RecvTimeoutError> {
+        self.0
+            .wait_next_timeout(timeout, EventQueueState::take_next)
     }
 
     /// Returns the next event if there is one now, for example once for every frame of a user

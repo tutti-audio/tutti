@@ -4,7 +4,9 @@ use std::fmt;
 use std::ops::Range;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::mpsc::RecvTimeoutError;
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use futures_core::Stream;
 use tutti_audio_device::OutputClock;
@@ -119,6 +121,25 @@ impl<F: SessionSample> Recording<F> {
     #[must_use]
     pub fn wait_next(&mut self) -> Option<InterleavedBuf<F>> {
         self.active.0.wait(RecordingState::read)
+    }
+
+    /// Waits for the next block, for no longer than `timeout`.
+    ///
+    /// # Errors
+    ///
+    /// [`Timeout`](RecvTimeoutError::Timeout) if none came in that time, and
+    /// [`Disconnected`](RecvTimeoutError::Disconnected) if the recording has ended.
+    ///
+    /// # Panics
+    ///
+    /// As [`wait_next`](Self::wait_next).
+    pub fn wait_next_timeout(
+        &mut self,
+        timeout: Duration,
+    ) -> Result<InterleavedBuf<F>, RecvTimeoutError> {
+        self.active
+            .0
+            .wait_next_timeout(timeout, RecordingState::read)
     }
 
     /// Returns whether it has ended and all of its blocks are read.

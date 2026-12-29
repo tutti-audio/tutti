@@ -153,8 +153,8 @@
 //!   was started before waits for one, and [`ConnectionState::WaitingForUser`] says so. Then it
 //!   starts by itself in Chrome. Other browsers may want a session that is started in the click.
 //! * A page cannot block, so [`Applied::wait`], [`Events::wait_next`], [`Recording::wait_next`],
-//!   [`EventRecording::wait_next`] and [`MidiClipTask::wait`] panic there. Use the futures and
-//!   streams.
+//!   [`EventRecording::wait_next`], the `wait_next_timeout` beside each `wait_next` and
+//!   [`MidiClipTask::wait`] panic there. Use the futures and streams.
 //! * Browsers slow the timers of a page that is not seen. A patch is heard all the same, as
 //!   [`Session::patch`] sends it itself, but what waits for a timer is late, by a second or more:
 //!   that an [`Applied`] finishes, the events, and the work of nodes, such as loading a sound. What
