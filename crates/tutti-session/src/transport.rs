@@ -592,8 +592,12 @@ impl SessionTransport {
         let is_next_block = matches!(command.at(), At::NextBlock);
         let id = state.queue(command)?;
         let clock = state.output_clock.as_ref();
-        if is_next_block && clock.is_some_and(|clock| clock.status().is_none()) {
-            state.command_without_device = id.map(ShownCommand::Waiting);
+        // A command that is left to a followed device has no number: what was shown stays.
+        if is_next_block
+            && clock.is_some_and(|clock| clock.status().is_none())
+            && let Some(id) = id
+        {
+            state.command_without_device = Some(ShownCommand::Waiting(id));
         }
         let left = match id {
             Some(id) => {

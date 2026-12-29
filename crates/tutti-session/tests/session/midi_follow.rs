@@ -1056,6 +1056,28 @@ fn a_tempo_given_after_a_restore_wins_at_the_next_follow() {
     assert_eq!(studio.position().tempo.get(), 90.0);
 }
 
+/// Without a sound card the position shows the last command for the next block at once. A seek
+/// that is left to the device leaves a stop that still waits shown.
+#[test]
+fn a_command_left_to_the_device_leaves_a_waiting_stop_shown_without_a_card() {
+    let mut studio = Studio::new();
+    let patch = (delay_node(24_000), wire(DELAY, Speakers));
+    studio.session.patch(patch.into_patch()).unwrap();
+    let transport = studio.transport();
+    transport.play(At::NextBlock).unwrap();
+    studio.run(80 * TICK, None);
+    let _device = studio.follow_clock();
+    studio.speakers.unplug();
+    studio.run(5 * TICK, None);
+    assert_eq!(transport.position().state, PlayState::Playing);
+
+    transport.stop(StopMode::Pause, At::NextBlock).unwrap();
+    assert_eq!(transport.position().state, PlayState::Stopped);
+    let seek = transport.seek(Beat::new(8.0), At::NextBlock).unwrap();
+    assert_eq!(seek.wait().unwrap(), ChangeResult::LeftToDevice);
+    assert_eq!(transport.position().state, PlayState::Stopped);
+}
+
 /// The restore was queued behind more latency than the graph has when the next follower comes.
 #[test]
 fn a_second_follow_after_a_latency_drop_takes_back_what_waits() {
