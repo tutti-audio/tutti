@@ -33,9 +33,34 @@ use crate::sample::SessionSample;
 /// # MIDI files
 ///
 /// [`tutti_midi_file`](crate::tutti_nodes_midi::tutti_midi_file) reads a Standard MIDI File, and a
-/// `ClipTimeline` is made of one of its timelines. A clip holds at most
-/// [`ClipTimeline::CAPACITY`](crate::ClipTimeline::CAPACITY) messages. A longer file needs a clip
-/// for each of its tracks, for example.
+/// `ClipTimeline` is made of one of its timelines. A clip takes a file of any length, at a cost in
+/// memory and time. It keeps 24 bytes for each message of a note and 32 for each controller change.
+/// On a desktop machine, making one of a million messages takes about 0.04 s for notes and 0.4 s
+/// for controller changes, and up to about 80 MB while it is made, after reading the file. Make a
+/// very long one on a thread that does not draw.
+///
+/// # Loops
+///
+/// A [`content_loop`](crate::MidiClipConfig::content_loop) in the config repeats a part of the
+/// notes. A loop in it goes round until the clip's [`length`](crate::MidiClipConfig::length) is
+/// over. With no length it goes round without end. The notes play from
+/// [`content_start`](crate::MidiClipConfig::content_start) to the loop's end, and then the loop
+/// again and again. The notes that sound end at each return. It is another loop than that of the
+/// transport.
+///
+/// One bar that plays for eight:
+///
+/// ```
+/// use tutti_session::tutti_timeline::LoopRegion;
+/// use tutti_session::tutti_timeline::tutti_units::{Beat, BeatDuration};
+/// use tutti_session::MidiClipConfig;
+///
+/// let bar = LoopRegion::new(Beat::ZERO, Beat::new(4.0)).ok_or("a bar")?;
+/// let config = MidiClipConfig::new(Beat::new(16.0))
+///     .with_content_loop(bar)
+///     .with_length(BeatDuration::new(32.0));
+/// # Ok::<(), &str>(())
+/// ```
 ///
 /// # Saving a clip
 ///

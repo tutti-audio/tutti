@@ -22,6 +22,9 @@ use crate::sample::SessionSample;
 /// patch runs as well, unless the patch builds the clip again. So a patch with a streamed sound
 /// that has no [room](crate::StreamCapacity::cues) for the cues is refused.
 ///
+/// A loop in the [`layout`](ClipConfig::layout) goes round until its repeats are done or the clip's
+/// [`length`](ClipConfig::length) is over. With neither it goes round without end.
+///
 /// Frames of a streamed sound that are not read in time are silent, and
 /// [`losses`](ClipControls::losses) counts them. A clip whose sound cannot be read says why in
 /// [`fault`](ClipControls::fault) and in [`Event::NodeFailed`](crate::Event::NodeFailed). One that
