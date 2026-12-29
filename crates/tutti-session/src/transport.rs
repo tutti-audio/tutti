@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use tutti_audio_device::OutputClock;
 use tutti_graph::{RenderConfig, Samples};
-use tutti_nodes_control::{TransportPublisher, TransportSource};
+use tutti_graph_transport::{TransportPublisher, TransportSource};
 use tutti_rt_lock::Mutex;
 use tutti_timeline::tutti_music::MeterMap;
 use tutti_timeline::tutti_tempo::TempoMap;
@@ -303,8 +303,7 @@ impl TransportControls {
     /// delay, a command shows here only once it is heard. While no device plays, before the first
     /// and after one is lost, the song stands at the place where the next one goes on, and commands
     /// show at once. What shows then stays until the next device has played up to it. It is cheap
-    /// enough to read for every frame of a user
-    /// interface.
+    /// enough to read for every frame of a user interface.
     ///
     /// # Examples
     ///
@@ -461,21 +460,6 @@ impl TransportState {
         self.earliest_frame + self.transport.latency()
     }
 
-    /// Returns the frame on which the command `id`, which waits, takes effect as things are. A
-    /// patch may move it, so it is asked for every time.
-    fn frame_of_waiting(&self, id: CommandId) -> Option<Frame> {
-        // No command for the next block is later than one given now would be.
-        let last = self.transport.earliest_command_frame(self.earliest_frame);
-        let mut ahead = self.transport.machine().clone();
-        ahead.advance(last);
-        ahead.finished().iter().find_map(|finished| {
-            let CommandResult::Applied { frame } = finished.result else {
-                return None;
-            };
-            (finished.id == id).then_some(frame)
-        })
-    }
-
     /// Returns the position that is heard, but not one before the last command for the next block
     /// that was given without a device. So what was given then shows at once, and still does when
     /// a device comes and until what is heard has caught up.
@@ -483,7 +467,8 @@ impl TransportState {
         let given = self
             .command_without_device
             .and_then(|command| match command {
-                ShownCommand::Waiting(id) => self.frame_of_waiting(id),
+                // A patch may move the frame, so it is asked for every time.
+                ShownCommand::Waiting(id) => self.transport.command_frame(id),
                 ShownCommand::Applied(frame) => Some(frame),
             });
         let frame = given.map_or(self.heard, |given| self.heard.max(given));
@@ -606,8 +591,12 @@ impl SessionTransport {
         let is_next_block = matches!(command.at(), At::NextBlock);
         let id = state.queue(command)?;
         let clock = state.output_clock.as_ref();
-        if is_next_block && clock.is_some_and(|clock| clock.status().is_none()) {
-            state.command_without_device = id.map(ShownCommand::Waiting);
+        // A command that is left to a followed device has no number: what was shown stays.
+        if is_next_block
+            && clock.is_some_and(|clock| clock.status().is_none())
+            && let Some(id) = id
+        {
+            state.command_without_device = Some(ShownCommand::Waiting(id));
         }
         let left = match id {
             Some(id) => {

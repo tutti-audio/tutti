@@ -1,7 +1,7 @@
 //! The clip node: recorded sound at a place in the song.
 
+use tutti_graph_controls::SetError;
 use tutti_nodes_clip::{Clip, ClipConfig, ClipControls, ClipError, ClipSound};
-use tutti_nodes_control::SetError;
 
 use crate::key::{Key, NodeId};
 use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, RunningNode};

@@ -613,6 +613,11 @@ mod thread_tests {
             assert!(start.elapsed() < Duration::from_secs(30), "it takes long");
             play(&mut driver);
         }
+        // The port may have opened before anything was rendered, and the song starts a few blocks
+        // after the patch.
+        for _ in 0..10 {
+            play(&mut driver);
+        }
         // Any message does.
         let clock = SystemMessage::RealTime(RealTime::TimingClock);
         let clock = Ump::from(Message::System(Group::MIN, clock));

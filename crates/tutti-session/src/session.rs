@@ -93,7 +93,8 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     /// one that another thread is making.
     ///
     /// The `Drop` of a node or a processor must not call `patch` or [`record`](Self::record): it
-    /// can run while one of them is being made, and would then wait for ever.
+    /// can run while one of them is being made, or on the driver's thread as it frees what the
+    /// renderer no longer uses, and would then wait for ever.
     ///
     /// # Cost
     ///
@@ -282,7 +283,8 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     /// [`patch`](Self::patch) has, under its *Cost*.
     ///
     /// The `Drop` of a node or a processor must not call [`patch`](Self::patch) or `record`: it
-    /// can run while one of them is being made, and would then wait for ever.
+    /// can run while one of them is being made, or on the driver's thread as it frees what the
+    /// renderer no longer uses, and would then wait for ever.
     ///
     /// # Errors
     ///

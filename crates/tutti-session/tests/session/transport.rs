@@ -7,7 +7,7 @@ use tutti_session::tutti_audio_device::TestDevice;
 use crate::TestSample;
 use crate::support::{DELAY, SPEAKERS, TestId, delay_node, session};
 use crate::support::{session_builder, to_f32};
-use tutti_nodes_control::{SyncedTransport, TransportReadings};
+use tutti_graph_transport::{SyncedTransport, TransportReadings};
 use tutti_session::NoControls;
 use tutti_session::tutti_graph::{
     AudioOutput, Declaration, Io, Node, PrepareContext, PrepareError, Processor, Samples,

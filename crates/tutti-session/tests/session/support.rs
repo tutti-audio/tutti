@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use tutti_dsp_interpolation::Offset;
-use tutti_nodes_control::{Control, Ports};
+use tutti_graph_controls::{Control, Ports};
 use tutti_param::{Controls, Param};
 use tutti_session::tutti_buffers::{AudioBuf, Sample as _};
 use tutti_session::tutti_graph::{
