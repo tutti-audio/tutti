@@ -96,7 +96,7 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     /// can run while one of them is being made, or while what the renderer no longer uses is freed,
     /// and would then wait for ever. That happens on the driver's thread, on the thread that calls
     /// [`Offline::render`](crate::Offline::render), and on the one that runs an
-    /// [export](crate::Offline::export).
+    /// export.
     ///
     /// # Cost
     ///
@@ -288,7 +288,7 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     /// can run while one of them is being made, or while what the renderer no longer uses is freed,
     /// and would then wait for ever. That happens on the driver's thread, on the thread that calls
     /// [`Offline::render`](crate::Offline::render), and on the one that runs an
-    /// [export](crate::Offline::export).
+    /// export.
     ///
     /// # Errors
     ///

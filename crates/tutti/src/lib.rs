@@ -50,7 +50,7 @@
 //! * `midi`, on by default: MIDI devices, with `midi_input`, `midi_output` and
 //!   `TransportControls::follow`. On Linux it needs the ALSA headers. In a web page it is the
 //!   browser's Web MIDI: see [`session`] for what is different there. `MidiPorts::publish` makes a
-//!   port that other programs see, on Linux and macOS: see [`midi_input`].
+//!   port that other programs see, on Linux and macOS: see `midi_input`.
 //! * `nodes`, on by default: the module `nodes`.
 //! * `wav`, `aiff`, `flac`, `mp3`, `vorbis`, all on by default: reading these sound files, with the
 //!   sources in [`files`].
