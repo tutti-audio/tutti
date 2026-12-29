@@ -461,21 +461,6 @@ impl TransportState {
         self.earliest_frame + self.transport.latency()
     }
 
-    /// Returns the frame on which the command `id`, which waits, takes effect as things are. A
-    /// patch may move it, so it is asked for every time.
-    fn frame_of_waiting(&self, id: CommandId) -> Option<Frame> {
-        // No command for the next block is later than one given now would be.
-        let last = self.transport.earliest_command_frame(self.earliest_frame);
-        let mut ahead = self.transport.machine().clone();
-        ahead.advance(last);
-        ahead.finished().iter().find_map(|finished| {
-            let CommandResult::Applied { frame } = finished.result else {
-                return None;
-            };
-            (finished.id == id).then_some(frame)
-        })
-    }
-
     /// Returns the position that is heard, but not one before the last command for the next block
     /// that was given without a device. So what was given then shows at once, and still does when
     /// a device comes and until what is heard has caught up.
@@ -483,7 +468,8 @@ impl TransportState {
         let given = self
             .command_without_device
             .and_then(|command| match command {
-                ShownCommand::Waiting(id) => self.frame_of_waiting(id),
+                // A patch may move the frame, so it is asked for every time.
+                ShownCommand::Waiting(id) => self.transport.command_frame(id),
                 ShownCommand::Applied(frame) => Some(frame),
             });
         let frame = given.map_or(self.heard, |given| self.heard.max(given));
