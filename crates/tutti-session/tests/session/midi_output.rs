@@ -26,6 +26,7 @@ use tutti_session::tutti_sync_midi::tutti_midi1::system::{Message as SystemMessa
 use tutti_session::tutti_timeline::At;
 use tutti_session::tutti_ump::midi1::MidiChannel;
 use tutti_session::tutti_ump::midi1::U7;
+use tutti_session::tutti_ump::midi1::channel_voice::NoteNumber;
 use tutti_session::tutti_ump::midi1::control_change::ControllerNumber;
 use tutti_session::tutti_ump::midi2::{BendValue, ChannelVoice, ControlValue};
 use tutti_session::tutti_ump::{Group, Message, Ump};
@@ -63,6 +64,8 @@ struct SynthesizerState {
     refused: usize,
     /// How many more messages it takes before it is full, if it says.
     room: Option<usize>,
+    /// Whether it speaks MIDI 1.0, and not MIDI 2.0.
+    speaks_midi1: bool,
 }
 
 impl Synthesizer {
@@ -87,7 +90,13 @@ impl Synthesizer {
     }
 
     fn plug_in(&self) {
-        self.list(vec![Self::port()]);
+        let port = Self::port();
+        let speaks_midi1 = self.0.lock().speaks_midi1;
+        self.list(vec![if speaks_midi1 {
+            port.with_protocol(Protocol::Midi1)
+        } else {
+            port
+        }]);
     }
 
     fn unplug(&self) {
@@ -247,6 +256,29 @@ fn a_synthesizer_gets_what_is_played() {
     let played = packets(&[press(60), release(60)]);
     assert_eq!(synthesizer.wait_for(2), played);
     assert_eq!(studio.controls().losses(), Losses::default());
+}
+
+#[test]
+fn a_synthesizer_of_midi_1_gets_notes_of_midi_2() {
+    let synthesizer = Synthesizer::default();
+    synthesizer.0.lock().speaks_midi1 = true;
+    let ports = synthesizer.open();
+    let mut studio = Studio::new(&synthesizer, &ports);
+    studio.play(press(60));
+    studio.render(2);
+    let received = synthesizer.wait_for(1);
+    // A Note On of MIDI 1.0 for key 60, at full velocity.
+    assert_eq!(received, [Ump::masked([0x2090_3C7F, 0, 0, 0])]);
+    assert_eq!(studio.controls().losses(), Losses::default());
+
+    let bend = ChannelVoice::PerNotePitchBend {
+        note: NoteNumber::new(60).unwrap(),
+        value: BendValue::CENTER,
+    };
+    studio.play(Message::midi2(MidiChannel::MIN, bend));
+    studio.render(2);
+    wait_until(|| studio.controls().losses().refused == 1);
+    assert_eq!(synthesizer.received(), received);
 }
 
 /// Presses a key at the start of its first block, and lets it go 5 ms later.

@@ -41,11 +41,10 @@ const CAPACITY: usize = 1024;
 /// sound at once: the ones after them are not sent, and count as
 /// [lost](MidiOutputControls::losses).
 ///
-/// Messages are sent as they are. Most devices speak MIDI 1.0, and a port that does refuses the
-/// channel messages of MIDI 2.0, notes among them. They are not sent, and count as refused in the
-/// [losses](MidiOutputControls::losses). Wire a [`ToMidi1`](crate::tutti_nodes_midi::ToMidi1)
-/// before the device where such messages can come. A port that speaks MIDI 2.0 refuses those of
-/// MIDI 1.0 in the same way: there it is a [`ToMidi2`](crate::tutti_nodes_midi::ToMidi2).
+/// Notes and controllers can be of MIDI 1.0 or MIDI 2.0, whichever the device speaks: they are
+/// translated where it speaks the other one. MIDI 1.0 has no message for some of MIDI 2.0, such as
+/// a pitch bend of a single note. Those are not sent to a device of MIDI 1.0, and count as refused
+/// in the [losses](MidiOutputControls::losses).
 ///
 /// An [offline](crate::SessionBuilder::offline) session sends nothing.
 ///
@@ -307,7 +306,8 @@ impl MidiOutputControls {
         self.connection.ports_not_opened()
     }
 
-    /// Returns how many messages were not sent, because too many came or the device was not there.
+    /// Returns how many messages were not sent, because too many came, the device was not there, or
+    /// the version of MIDI that it speaks has no such message.
     ///
     /// It counts from when the node was made, and only grows.
     #[must_use]

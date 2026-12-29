@@ -46,8 +46,8 @@ tutti-nodes-filter = { git = "https://github.com/tutti-audio/tutti-nodes", rev =
 tutti-nodes-gain = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "8771f207ba1a333cc231f778d1a14a58080ff5be", version = "0.1.0" }
 tutti-nodes-inlet = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "8771f207ba1a333cc231f778d1a14a58080ff5be", version = "0.1.0" }
 tutti-nodes-instrument = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "8771f207ba1a333cc231f778d1a14a58080ff5be", version = "0.1.0" }
-tutti-midi-connection = { git = "https://github.com/tutti-audio/tutti-midi", rev = "5018d383346a06d59ce6604dd832773084d33d38", version = "0.1.0" }
-tutti-midi-os = { git = "https://github.com/tutti-audio/tutti-midi", rev = "5018d383346a06d59ce6604dd832773084d33d38", version = "0.1.0" }
+tutti-midi-connection = { git = "https://github.com/tutti-audio/tutti-midi", rev = "d2b24e0b3e5a9e975a67e45bbcd2d5e72e9752c4", version = "0.1.0" }
+tutti-midi-os = { git = "https://github.com/tutti-audio/tutti-midi", rev = "d2b24e0b3e5a9e975a67e45bbcd2d5e72e9752c4", version = "0.1.0" }
 tutti-nodes-midi = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "8771f207ba1a333cc231f778d1a14a58080ff5be", version = "0.1.0" }
 tutti-nodes-sfz = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "8771f207ba1a333cc231f778d1a14a58080ff5be", version = "0.1.0" }
 tutti-nodes-soundfont = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "8771f207ba1a333cc231f778d1a14a58080ff5be", version = "0.1.0" }
