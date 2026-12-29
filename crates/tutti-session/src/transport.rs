@@ -54,6 +54,8 @@ use without_midi::{DeviceFollowing, SessionMidi};
 ///
 /// [`At::NextBlock`] is the first frame that no node has rendered. Behind a node with latency,
 /// nodes render ahead of what is heard, so it is heard that much later.
+/// It never comes before what it was for a command given earlier, so commands for the next block
+/// take effect in the order given, also after a patch that takes latency out.
 ///
 /// A command that follows a [patch](crate::Session::patch) or a [`record`](crate::Session::record),
 /// or that follows the session taking a finished recording out of the graph, takes effect only once
