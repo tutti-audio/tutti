@@ -26,8 +26,8 @@ use crate::transport::SessionTransport;
 /// How many keyboards have a queue of their own into the node. More of them share.
 const WRITERS: NonZeroUsize = NonZeroUsize::new(8).expect("not zero");
 
-/// How many messages of a keyboard can wait for the next block. With this, the writers cost an input
-/// about 370 kB.
+/// How many messages of a keyboard can wait for the next block. With this, the writers cost an
+/// input about 370 kB.
 const CAPACITY: usize = 128;
 
 /// Makes a patch with one node that plays what comes from MIDI keyboards and other controllers.

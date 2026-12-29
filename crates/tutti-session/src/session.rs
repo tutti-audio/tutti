@@ -670,7 +670,7 @@ impl<Id, F: SessionSample> Session<Id, F> {
     ///     let mut events = session.events();
     ///     std::thread::spawn(move || {
     ///         // Ends when the session does.
-    ///         while let Some(event) = events.wait() {
+    ///         while let Some(event) = events.wait_next() {
     ///             match event {
     ///                 Event::Output(ConnectionEvent::Opened(device)) => println!("on {}", device.name),
     ///                 Event::Output(ConnectionEvent::Lost { error, .. }) => println!("no sound: {error}"),

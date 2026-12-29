@@ -387,7 +387,7 @@ fn a_source_that_panics_in_its_drop_does_not_keep_the_session_open() {
     for task in queued_tasks {
         assert!(matches!(task.wait(), Err(LoadError::Closed)));
     }
-    assert!(events.wait().is_none());
+    assert!(events.wait_next().is_none());
 
     let late = session.load(PanicsInDrop::new(&drops));
     assert_eq!(drops.load(Ordering::SeqCst), 3);

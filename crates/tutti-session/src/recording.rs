@@ -34,11 +34,11 @@ const DELAY_TIMEOUT: Seconds = Seconds::new(1.0);
 /// # Reading the blocks
 ///
 /// * [`try_next`](Self::try_next) does not wait.
-/// * [`wait`](Self::wait) blocks a thread until there is a block.
+/// * [`wait_next`](Self::wait_next) blocks a thread until there is a block.
 /// * In async code, this is a [`Stream`]. The crate `futures-lite`, `futures-util` or
 ///   `tokio-stream` has the methods for it, in a trait `StreamExt`. No block is lost when the
-///   future of its `next` is dropped. Like `wait`, it panics if it has to wait inside the function
-///   that finds the devices.
+///   future of its `next` is dropped. Like `wait_next`, it panics if it has to wait inside the
+///   function that finds the devices.
 ///
 /// # Lost sound
 ///
@@ -117,7 +117,7 @@ impl<F: SessionSample> Recording<F> {
     /// Panics if it has to wait inside the function that finds the devices, or in a web page, which
     /// cannot wait. Read it as a stream there.
     #[must_use]
-    pub fn wait(&mut self) -> Option<InterleavedBuf<F>> {
+    pub fn wait_next(&mut self) -> Option<InterleavedBuf<F>> {
         self.active.0.wait(RecordingState::read)
     }
 

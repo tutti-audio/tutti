@@ -63,11 +63,11 @@ pub struct FollowConfig {
     /// The port on which the device is sent MIDI Machine Control, if
     /// [`follow.control`](tutti_sync_midi::FollowConfig::control) says to whom.
     ///
-    /// `None` is the output of the same identity as [`port`](Self::port), or else the one output
-    /// of its name, which is how it is found where the input and the output of a device
-    /// share no identity. So with two devices of one name, choose the output here. If there is none, or
-    /// there are several of that name, nothing is sent:
-    /// the connection says [`Missing`](crate::MidiOutputEvent::Missing), in
+    /// `None` is the output of the same identity as [`port`](Self::port), or else the one output of
+    /// its name, which is how it is found where the input and the output of a device share no
+    /// identity. So with two devices of one name, choose the output here. If there is none, or
+    /// there are several of that name, nothing is sent: the connection says
+    /// [`Missing`](crate::MidiOutputEvent::Missing), in
     /// [`Event::ControlledDevice`](crate::Event::ControlledDevice), and
     /// [`FollowedDevice::control_state`] is lost until such a port comes.
     #[cfg_attr(feature = "serde", serde(default))]
@@ -119,7 +119,8 @@ impl TransportControls {
     /// Follows another device: the transport plays, stops and moves with it, at its tempo or speed.
     ///
     /// It goes on until the [`FollowedDevice`] is dropped. The newest `follow` of a session wins:
-    /// the handle of an earlier one says [`Following::Disarmed`](tutti_sync_midi::tutti_sync::Following::Disarmed) from then on.
+    /// the handle of an earlier one says
+    /// [`Following::Disarmed`](tutti_sync_midi::tutti_sync::Following::Disarmed) from then on.
     ///
     /// Meanwhile the device decides. [`play`](Self::play), [`seek`](Self::seek) and
     /// [`set_loop`](Self::set_loop) end as
@@ -311,8 +312,8 @@ impl FollowedDevice {
 
     /// Returns where the transport is with the device.
     ///
-    /// It is [`Following::Disarmed`](tutti_sync_midi::tutti_sync::Following::Disarmed) after a stop, after another `follow`, and in a session that
-    /// follows nothing.
+    /// It is [`Following::Disarmed`](tutti_sync_midi::tutti_sync::Following::Disarmed) after a
+    /// stop, after another `follow`, and in a session that follows nothing.
     ///
     /// [`FollowedDevice`] has an example.
     #[must_use]

@@ -101,8 +101,8 @@
 //! * [`node`] and [`wire`] are its parts. [`Key`] names a node, and [`Speakers`] is where it ends.
 //! * [`clip`] is a node that plays recorded sound at a place in the song. [`Session::load`] reads
 //!   the sound from a file, and [`Session::stream`] reads it while it plays.
-//! * `Session::load_soundfont` and `Session::load_sfz` read instruments of recorded sounds, with the
-//!   features `soundfont` and `sfz`. Their nodes are those of `tutti-nodes-soundfont` and
+//! * `Session::load_soundfont` and `Session::load_sfz` read instruments of recorded sounds, with
+//!   the features `soundfont` and `sfz`. Their nodes are those of `tutti-nodes-soundfont` and
 //!   `tutti-nodes-sfz`, in [`node`].
 //! * [`midi_clip`] is a node that plays notes at a place in the song, such as those of a MIDI file.
 //! * [`feedback`] is a node that lets sound go in a circle, for echoes of any kind.
@@ -148,9 +148,9 @@
 //!
 //! * Browsers let a page play only after the user has clicked on it or pressed a key. It is best to
 //!   call [`start`](SessionBuilder::start) in the function that handles the click. A session that
-//!   was started before waits for one, and [`ConnectionState::WaitingForUser`] says so. Then it starts
-//!   by itself in Chrome. Other browsers may want a session that is started in the click.
-//! * A page cannot block, so [`Applied::wait`], [`Events::wait`] and [`Recording::wait`]
+//!   was started before waits for one, and [`ConnectionState::WaitingForUser`] says so. Then it
+//!   starts by itself in Chrome. Other browsers may want a session that is started in the click.
+//! * A page cannot block, so [`Applied::wait`], [`Events::wait_next`] and [`Recording::wait_next`]
 //!   panic there. Use the futures and streams.
 //! * Browsers slow the timers of a page that is not seen. A patch is heard all the same, as
 //!   [`Session::patch`] sends it itself, but what waits for a timer is late, by a second or more:

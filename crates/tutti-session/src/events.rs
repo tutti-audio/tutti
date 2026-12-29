@@ -38,8 +38,8 @@ pub enum Event<Id = u32> {
     },
     #[cfg(feature = "midi")]
     /// What happened to the connection of a [`midi_input`](crate::midi_input). It is never
-    /// [`Received`](crate::MidiInputEvent::Received) or [`PacketsLost`](crate::MidiInputEvent::PacketsLost):
-    /// the node takes those.
+    /// [`Received`](crate::MidiInputEvent::Received) or
+    /// [`PacketsLost`](crate::MidiInputEvent::PacketsLost): the node takes those.
     ///
     /// [`MidiInputControls::state`](crate::MidiInputControls::state) says where the connection is.
     /// One to all ports can change that with no event, as when a port that did not work goes away:
@@ -55,7 +55,8 @@ pub enum Event<Id = u32> {
     #[cfg(feature = "midi")]
     /// What happened to the connection of a [`midi_output`](crate::midi_output).
     ///
-    /// [`MidiOutputControls::state`](crate::MidiOutputControls::state) says where the connection is.
+    /// [`MidiOutputControls::state`](crate::MidiOutputControls::state) says where the connection
+    /// is.
     #[non_exhaustive]
     MidiOutput {
         /// The node.
@@ -65,7 +66,8 @@ pub enum Event<Id = u32> {
     },
     #[cfg(feature = "midi")]
     /// What happened to the connection to the device that is followed. It is never
-    /// [`Received`](crate::MidiInputEvent::Received) or [`PacketsLost`](crate::MidiInputEvent::PacketsLost).
+    /// [`Received`](crate::MidiInputEvent::Received) or
+    /// [`PacketsLost`](crate::MidiInputEvent::PacketsLost).
     ///
     /// [`FollowedDevice::state`](crate::FollowedDevice::state) says where the connection is.
     FollowedDevice(crate::MidiInputEvent),
@@ -123,7 +125,7 @@ pub enum Event<Id = u32> {
 ///
 /// * [`try_next`](Self::try_next) does not wait. A user interface calls it for every frame it
 ///   draws.
-/// * [`wait`](Self::wait) blocks a thread until there is an event.
+/// * [`wait_next`](Self::wait_next) blocks a thread until there is an event.
 /// * In async code, this is a [`Stream`]. The crate `futures-lite`, `futures-util` or
 ///   `tokio-stream` has the methods for it, in a trait `StreamExt`. No event is lost when the
 ///   future of its `next` is dropped.
@@ -185,7 +187,7 @@ impl<E> Events<E> {
     /// If there is no event, and it is called in the function that
     /// [finds the devices](crate::SessionBuilder::output_devices). The session waits for that one.
     /// Or if there is no event in a web page, which cannot wait. Read them as a stream there.
-    pub fn wait(&mut self) -> Option<E> {
+    pub fn wait_next(&mut self) -> Option<E> {
         self.0.wait(EventQueueState::take_next)
     }
 
