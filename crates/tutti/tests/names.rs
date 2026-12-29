@@ -12,8 +12,8 @@ use tutti::{ExportConfig, ExportTail};
 #[cfg(feature = "midi")]
 #[allow(unused_imports)]
 use tutti::{
-    AppTransport, FollowerLosses, MachineControl, MidiConnectionState, MidiInputEvent,
-    MidiOutputEvent,
+    AppTransport, FollowerLosses, MachineControl, MainThreadMarker, MidiConnectionState,
+    MidiInputEvent, MidiOutputEvent, MidiVirtualPort,
 };
 
 #[test]

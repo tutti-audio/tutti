@@ -87,8 +87,8 @@ impl<F: SessionSample> SessionBuilder<F> {
 
     /// Sets the most frames that are rendered at once. The default is 512.
     ///
-    /// A device asks for as many, unless [`ConnectionConfig::buffer_size`] says otherwise. Fewer mean
-    /// less delay between a change and hearing it, and more work.
+    /// A device asks for as many, unless [`ConnectionConfig::buffer_size`] says otherwise. Fewer
+    /// mean less delay between a change and hearing it, and more work.
     ///
     /// It is used like [`sample_rate`](Self::sample_rate), which has an example.
     pub fn max_block(mut self, max_block: MaxBlock) -> Self {

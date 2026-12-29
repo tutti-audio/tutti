@@ -41,6 +41,12 @@ const CAPACITY: usize = 1024;
 /// sound at once: the ones after them are not sent, and count as
 /// [lost](MidiOutputControls::losses).
 ///
+/// Messages are sent as they are. Most devices speak MIDI 1.0, and a port that does refuses the
+/// channel messages of MIDI 2.0, notes among them. They are not sent, and count as refused in the
+/// [losses](MidiOutputControls::losses). Wire a [`ToMidi1`](crate::tutti_nodes_midi::ToMidi1)
+/// before the device where such messages can come. A port that speaks MIDI 2.0 refuses those of
+/// MIDI 1.0 in the same way: there it is a [`ToMidi2`](crate::tutti_nodes_midi::ToMidi2).
+///
 /// An [offline](crate::SessionBuilder::offline) session sends nothing.
 ///
 /// In a web page the [driver](crate::Driver) sends, and a message can be late there: see
@@ -260,6 +266,11 @@ impl MidiOutputControls {
     ///
     /// It also ends if the thread that sends cannot be started. After the MIDI system has failed,
     /// open new [`MidiPorts`](crate::MidiPorts) and patch the node with them.
+    ///
+    /// If `MidiPorts::open` then fails with
+    /// [`ServiceExited`](crate::tutti_midi_connection::tutti_midi_os::Unavailable::ServiceExited),
+    /// the program has to be started again. macOS gives it when it stops its MIDI service just as
+    /// the program connects.
     #[must_use]
     pub fn state(&self) -> Option<MidiState> {
         self.connection.state()

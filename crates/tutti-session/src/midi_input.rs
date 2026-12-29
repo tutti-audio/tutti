@@ -26,8 +26,8 @@ use crate::transport::SessionTransport;
 /// How many keyboards have a queue of their own into the node. More of them share.
 const WRITERS: NonZeroUsize = NonZeroUsize::new(8).expect("not zero");
 
-/// How many messages of a keyboard can wait for the next block. With this, the writers cost an input
-/// about 370 kB.
+/// How many messages of a keyboard can wait for the next block. With this, the writers cost an
+/// input about 370 kB.
 const CAPACITY: usize = 128;
 
 /// Makes a patch with one node that plays what comes from MIDI keyboards and other controllers.
@@ -91,6 +91,95 @@ const CAPACITY: usize = 128;
 /// # Ok(())
 /// # }
 /// ```
+///
+/// Playing with other programs through a port that this program publishes. What they send plays the
+/// synthesizer here, and they get what the keys on the screen play. The two nodes are those of a
+/// device. The others see the port until its value is dropped, so the program keeps what `publish`
+/// returns. The port and the synthesizer speak MIDI 1.0 here, and the keys may send notes of either
+/// version: see [`midi_output`](crate::midi_output).
+///
+/// ```no_run
+/// use tutti_session::tutti_midi_connection::tutti_midi_os::Error;
+/// use tutti_session::tutti_midi_connection::tutti_midi_os::tutti_ump::discovery::{
+///     Capabilities, Endpoint, Protocols,
+/// };
+/// use tutti_session::tutti_midi_connection::tutti_midi_os::tutti_ump::midi1::device_inquiry::IdentityReply;
+/// use tutti_session::tutti_midi_connection::tutti_midi_os::tutti_ump::stream::{
+///     EndpointName, Protocol,
+/// };
+/// use tutti_session::tutti_nodes_midi::{ToMidi1, ToMidi1Readings};
+/// use tutti_session::tutti_ump::translation::Translation;
+/// use tutti_session::{
+///     IntoPatch, Key, MainThreadMarker, MidiInputConfig, MidiInputControls, MidiOutputConfig,
+///     MidiOutputControls, MidiPorts, MidiVirtualPort, NotesControls, Session, midi_input,
+///     midi_output, node, notes, wire,
+/// };
+///
+/// const FROM_OTHERS: Key<MidiInputControls> = Key::new(1);
+/// const SYNTH: Key<MidiOutputControls> = Key::new(2);
+/// const KEYS: Key<NotesControls> = Key::new(3);
+/// const TO_MIDI1: Key<ToMidi1Readings> = Key::new(4);
+/// const TO_OTHERS: Key<MidiOutputControls> = Key::new(5);
+///
+/// /// Makes the port, on the main thread. There is `None` on Windows and in a web page, where a
+/// /// program makes no port.
+/// fn publish(ports: &MidiPorts) -> Result<Option<MidiVirtualPort>, Box<dyn std::error::Error>> {
+///     // A page has no main thread to show.
+///     if cfg!(target_family = "wasm") {
+///         return Ok(None);
+///     }
+///     let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+///     // Who makes the port. This one is free software: a product that is sold needs its maker's
+///     // own System Exclusive id.
+///     let endpoint = Endpoint::builder(Capabilities::new(Protocols::Midi1), Protocol::Midi1)
+///         .identity(IdentityReply::MIDI2_NON_COMMERCIAL)
+///         .name(EndpointName::new("My Synth")?)
+///         .build()?;
+///     match ports.publish(main, &endpoint) {
+///         Ok(port) => Ok(Some(port)),
+///         Err(Error::Unsupported(_)) => Ok(None),
+///         Err(error) => Err(error.into()),
+///     }
+/// }
+///
+/// /// Returns all that plays. Every patch has the nodes of the port, or they are taken out.
+/// fn whole_patch(
+///     ports: &MidiPorts,
+///     synth: MidiOutputConfig,
+///     port: Option<&MidiVirtualPort>,
+/// ) -> impl IntoPatch<u32> {
+///     (
+///         midi_output(SYNTH, ports, synth),
+///         notes(KEYS),
+///         port.map(|port| {
+///             (
+///                 midi_input(FROM_OTHERS, ports, MidiInputConfig::port(port)),
+///                 wire(FROM_OTHERS, SYNTH),
+///                 node(TO_MIDI1, (), |()| ToMidi1::new(Translation::Default)),
+///                 midi_output(TO_OTHERS, ports, MidiOutputConfig::port(port)),
+///                 (wire(KEYS, TO_MIDI1), wire(TO_MIDI1, TO_OTHERS)),
+///             )
+///         }),
+///     )
+/// }
+///
+/// # fn start(session: &Session, synth: MidiOutputConfig)
+/// #     -> Result<Option<MidiVirtualPort>, Box<dyn std::error::Error>> {
+/// let ports = MidiPorts::open()?;
+/// let port = publish(&ports)?; // to keep
+/// session.patch(whole_patch(&ports, synth, port.as_ref()))?;
+/// # Ok(port)
+/// # }
+/// ```
+///
+/// A saved config finds the port by its name, and waits until the program publishes it. A node for
+/// all ports leaves the published ones out.
+///
+/// The nodes open a published port as they open a device, a moment after the patch. Until then an
+/// output to it is `Disconnected`: [`open_port`](crate::MidiOutputControls::open_port) is `None`,
+/// and what reaches the node is not sent, and counts as
+/// [lost](crate::MidiOutputControls::losses). So wait for the port before playing what must be
+/// heard.
 pub fn midi_input<Id: NodeId, F: SessionSample>(
     key: Key<MidiInputControls, Id>,
     ports: &Ports,
@@ -152,6 +241,11 @@ impl MidiInputControls {
     ///
     /// After the MIDI system has failed, open new [`MidiPorts`](crate::MidiPorts) and patch the
     /// node with them.
+    ///
+    /// If `MidiPorts::open` then fails with
+    /// [`ServiceExited`](crate::tutti_midi_connection::tutti_midi_os::Unavailable::ServiceExited),
+    /// the program has to be started again. macOS gives it when it stops its MIDI service just as
+    /// the program connects.
     #[must_use]
     pub fn state(&self) -> Option<MidiState> {
         self.connection.state()

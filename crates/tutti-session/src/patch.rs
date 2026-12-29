@@ -23,8 +23,8 @@ use crate::values::Values;
 /// [`Session::patch`](crate::Session::patch) compares it with what sounds now, and changes only the
 /// difference.
 ///
-/// `F` is the type of the samples of the session that the patch is for. Where no type is written, the
-/// session that the patch is handed to says which it is. A written type without it, such as
+/// `F` is the type of the samples of the session that the patch is for. Where no type is written,
+/// the session that the patch is handed to says which it is. A written type without it, such as
 /// `Patch<Part>` in the signature of a function, means [`f32`]: an `f64` app writes
 /// `Patch<Part, f64>`.
 #[must_use = "a patch does nothing until a session gets it"]

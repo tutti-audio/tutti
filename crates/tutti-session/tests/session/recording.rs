@@ -726,10 +726,10 @@ fn it_ends_with_the_session() {
     drop(offline);
     assert_eq!(read_all(&mut recording).len(), 3_000);
     assert!(recording.is_finished());
-    assert!(recording.wait().is_none());
+    assert!(recording.wait_next().is_none());
     let mut late = session.record(BEATS, ..).unwrap();
     assert!(late.is_finished());
-    assert!(late.wait().is_none());
+    assert!(late.wait_next().is_none());
 }
 
 struct WakeFlag(AtomicBool);
@@ -821,7 +821,7 @@ fn it_records_while_a_device_plays() {
     let mut samples = Vec::new();
     let (sender, blocks) = std::sync::mpsc::channel();
     let reader = std::thread::spawn(move || {
-        while let Some(block) = recording.wait() {
+        while let Some(block) = recording.wait_next() {
             sender.send(block).unwrap();
         }
         recording.losses()

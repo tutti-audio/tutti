@@ -21,7 +21,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut events = session.events();
     println!("{:?}", session.output_state());
     thread::spawn(move || {
-        while let Some(event) = events.wait() {
+        while let Some(event) = events.wait_next() {
             println!("{event:?}");
         }
     });

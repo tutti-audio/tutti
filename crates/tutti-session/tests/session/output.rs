@@ -141,7 +141,7 @@ fn next_event(events: &mut Events<Event>) -> Option<Event> {
     let end = std::time::Instant::now() + 20 * SECOND;
     while std::time::Instant::now() < end {
         if events.is_closed() {
-            return events.wait();
+            return events.wait_next();
         }
         if let Some(event) = events.try_next() {
             return Some(event);
@@ -959,7 +959,7 @@ fn a_function_that_waits_for_the_session_finds_nothing_instead() {
     let waits_for_ever: [fn(Applied, Events<Event>); 4] = [
         |applied, _| drop(applied.wait()),
         |applied, _| poll(pin!(async { drop(applied.await) })),
-        |_, mut events| while events.wait().is_some() {},
+        |_, mut events| while events.wait_next().is_some() {},
         |_, mut events| poll(pin!(async { while events.next().await.is_some() {} })),
     ];
     let mut find = |wait: Wait| {
@@ -978,7 +978,7 @@ fn a_function_that_waits_for_the_session_finds_nothing_instead() {
     let state = find(Box::new(move || {
         assert_eq!(one.wait().unwrap(), ChangeResult::Replaced);
         poll(pin!(async { drop(two.await) }));
-        assert!(full.wait().is_some());
+        assert!(full.wait_next().is_some());
     }));
     assert!(
         matches!(state, Some(ConnectionState::Running(_))),
@@ -1383,9 +1383,9 @@ fn the_sound_ends_with_the_last_session() {
     drop(test.driver);
     assert_eq!(speakers.opened_output_config(), None);
     assert!(test.events.is_closed());
-    let left = [(); 2].map(|()| test.events.wait().unwrap());
+    let left = [(); 2].map(|()| test.events.wait_next().unwrap());
     assert_eq!(describe_events(&left), ["running speakers"]);
-    assert!(test.events.wait().is_none());
+    assert!(test.events.wait_next().is_none());
 }
 
 #[test]
