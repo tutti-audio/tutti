@@ -29,6 +29,7 @@ cargo test --workspace --all-features --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked
 cargo deny check
 ci/check-revisions.sh Cargo.lock      # one revision of each tutti-audio repository
+python3 -I ci/check-serde-reach.py    # `serde` reaches the tutti types a crate re-exports
 ```
 
 `rust-toolchain.toml` pins the toolchain and `Cargo.lock` is committed. A bump is its own PR.

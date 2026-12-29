@@ -303,8 +303,7 @@ impl TransportControls {
     /// delay, a command shows here only once it is heard. While no device plays, before the first
     /// and after one is lost, the song stands at the place where the next one goes on, and commands
     /// show at once. What shows then stays until the next device has played up to it. It is cheap
-    /// enough to read for every frame of a user
-    /// interface.
+    /// enough to read for every frame of a user interface.
     ///
     /// # Examples
     ///
