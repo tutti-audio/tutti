@@ -72,12 +72,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                     eprintln!("no sound: {error}. It goes on when a sound card is there.");
                 }
                 Event::Output(ConnectionEvent::Ended { error, .. }) => return Err(error.into()),
+                Event::NodeFailed { error, .. } => return Err(error.into()),
                 _ => {}
             }
         }
         thread::sleep(Duration::from_millis(50));
     }
-    // The sound stops when the session is dropped. Two seconds more let the last notes die away.
+    // The sound stops when the session is dropped. Two seconds more give the last notes
+    // time to die away.
     thread::sleep(Duration::from_secs(2));
     Ok(())
 }
