@@ -152,6 +152,11 @@ impl MidiInputControls {
     ///
     /// After the MIDI system has failed, open new [`MidiPorts`](crate::MidiPorts) and patch the
     /// node with them.
+    ///
+    /// If `MidiPorts::open` then fails with
+    /// [`ServiceExited`](crate::tutti_midi_connection::tutti_midi_os::Unavailable::ServiceExited),
+    /// the program has to be started again. macOS gives it when it stops its MIDI service just as
+    /// the program connects.
     #[must_use]
     pub fn state(&self) -> Option<MidiState> {
         self.connection.state()

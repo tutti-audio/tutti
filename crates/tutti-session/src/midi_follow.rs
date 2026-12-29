@@ -410,6 +410,11 @@ impl FollowedDevice {
     /// After the MIDI system has failed, open new [`MidiPorts`](crate::MidiPorts) and follow with
     /// them.
     ///
+    /// If `MidiPorts::open` then fails with
+    /// [`ServiceExited`](crate::tutti_midi_connection::tutti_midi_os::Unavailable::ServiceExited),
+    /// the program has to be started again. macOS gives it when it stops its MIDI service just as
+    /// the program connects.
+    ///
     /// [`FollowedDevice`] has an example.
     #[must_use]
     pub fn state(&self) -> Option<MidiState> {
