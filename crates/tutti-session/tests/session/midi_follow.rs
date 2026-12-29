@@ -37,7 +37,7 @@ use tutti_session::tutti_sync_midi::tutti_universal_sysex::universal::{
     NonRealTime, RealTime as UniversalRealTime,
 };
 use tutti_session::tutti_sync_midi::tutti_universal_sysex::{Addressed, Recipient, Universal};
-use tutti_session::tutti_timeline::tutti_music::MeterMap;
+use tutti_session::tutti_timeline::tutti_music::{MeterChange, MeterMap, TimeSignature};
 use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_session::tutti_timeline::tutti_units::{Beat, Bpm};
 use tutti_session::tutti_timeline::{At, Command, LoopRegion, PlayState, Position, StopMode};
@@ -2034,6 +2034,61 @@ fn what_to_follow_is_saved_in_this_form() {
             config
         );
     }
+}
+
+#[test]
+fn a_play_given_after_an_ended_follow_does_not_overtake_a_waiting_pause() {
+    let mut studio = Studio::new();
+    let patch = (delay_node(24_000), wire(DELAY, Speakers));
+    studio.session.patch(patch.into_patch()).unwrap();
+    studio.transport().play(At::NextBlock).unwrap();
+    studio.run(80 * TICK, None);
+    studio.speakers.unplug();
+    studio.run(TICK, None);
+    let device = studio.follow_clock();
+    drop(device);
+    studio
+        .transport()
+        .stop(StopMode::Pause, At::NextBlock)
+        .unwrap();
+    let patch = (delay_node(48_000), wire(DELAY, Speakers));
+    studio.session.patch(patch.into_patch()).unwrap();
+    studio.transport().play(At::NextBlock).unwrap();
+    let played = studio.heard.len();
+    studio.speakers.plug_in();
+    // The driver takes a moment to open the card again.
+    studio.run_until(None, |studio| studio.heard.len() > played);
+    // Past the latency, so that all that was given is heard.
+    studio.run(200 * TICK, None);
+    assert_eq!(studio.position().state, PlayState::Playing);
+}
+
+fn signature(beats: u32) -> MeterMap {
+    let signature = TimeSignature::from_numbers(beats, 4).unwrap();
+    MeterMap::new([MeterChange::new(Beat::ZERO, signature)]).unwrap()
+}
+
+#[test]
+fn a_meter_given_while_following_does_not_overtake_a_waiting_one() {
+    let mut studio = Studio::new();
+    studio.run(20 * TICK, None);
+    studio.speakers.unplug();
+    studio.run(TICK, None);
+    studio
+        .transport()
+        .set_meter(signature(3), At::NextBlock)
+        .unwrap();
+    let patch = (delay_node(48_000), wire(DELAY, Speakers));
+    studio.session.patch(patch.into_patch()).unwrap();
+    let device = studio.follow_clock();
+    studio
+        .transport()
+        .set_meter(signature(5), At::NextBlock)
+        .unwrap();
+    studio.speakers.plug_in();
+    studio.run(20 * TICK, None);
+    assert_eq!(studio.transport().meter(), signature(5));
+    drop(device);
 }
 
 /// The user asks to try again: both ports are opened anew, and the device is followed as before.
