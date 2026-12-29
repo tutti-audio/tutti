@@ -15,6 +15,7 @@ what is playing to match, without a break in the sound.
 * Play notes at a place in the song, such as those of a MIDI file.
 * Load instruments from SoundFont and SFZ files, in the background.
 * Play MIDI keyboards and synthesizers, and follow the MIDI Clock or Time Code of another device.
+* Make a MIDI port that other programs see and connect to, on Linux and macOS.
 * Carry on by itself when the headphones are unplugged.
 * Play on the device that the user chose, and return to it when it is plugged in again.
 * Compute in `f32`, or in `f64` where rounding would add up.

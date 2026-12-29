@@ -49,7 +49,8 @@
 //! * `soundfont`, `sfz`: instruments from SoundFont and SFZ files.
 //! * `midi`, on by default: MIDI devices, with `midi_input`, `midi_output` and
 //!   `TransportControls::follow`. On Linux it needs the ALSA headers. In a web page it is the
-//!   browser's Web MIDI: see [`session`] for what is different there.
+//!   browser's Web MIDI: see [`session`] for what is different there. `MidiPorts::publish` makes a
+//!   port that other programs see, on Linux and macOS: see [`midi_input`].
 //! * `nodes`, on by default: the module `nodes`.
 //! * `wav`, `aiff`, `flac`, `mp3`, `vorbis`, all on by default: reading these sound files, with the
 //!   sources in [`files`].
@@ -186,8 +187,9 @@ pub use tutti_units as units;
 #[doc(inline)]
 pub use tutti_session::{
     AppTransport, FollowConfig, FollowSource, FollowedDevice, FollowerLosses, MachineControl,
-    MidiConnectionState, MidiInputConfig, MidiInputControls, MidiInputEvent, MidiOutputConfig,
-    MidiOutputControls, MidiOutputEvent, MidiPorts, midi_input, midi_output,
+    MainThreadMarker, MidiConnectionState, MidiInputConfig, MidiInputControls, MidiInputEvent,
+    MidiOutputConfig, MidiOutputControls, MidiOutputEvent, MidiPorts, MidiVirtualPort, midi_input,
+    midi_output,
 };
 #[doc(inline)]
 pub use tutti_session::{

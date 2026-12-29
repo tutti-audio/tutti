@@ -164,3 +164,10 @@ tutti-midi-os = { workspace = true, features = ["test-system"] }
 # `Offset`, which a control input of a test node needs.
 tutti-dsp-interpolation = { workspace = true }
 tutti-units = { workspace = true }
+
+# Publishing needs the process's main thread, so this target runs its cases on `main()`.
+[[test]]
+name = "virtual_port"
+path = "tests/virtual_port.rs"
+harness = false
+required-features = ["midi", "cpal"]

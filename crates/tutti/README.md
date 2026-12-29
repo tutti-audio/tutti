@@ -11,6 +11,7 @@ An app says what should be heard, and tutti plays it without a break in the soun
 * Connect one to another, and change that while they play.
 * Play synthesizers from MIDI keyboards or from keys on the screen, also those that are MIDI
   devices.
+* Make a MIDI port that other programs connect to, on Linux and macOS.
 * Set a parameter from any thread, as from a knob that the user turns.
 * Play, stop, seek and loop a song's beat, for a metronome and for effects that follow its tempo.
 * Follow the MIDI Clock or Time Code of another device, or send it a MIDI Clock.

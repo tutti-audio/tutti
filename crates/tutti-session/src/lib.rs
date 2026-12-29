@@ -112,6 +112,8 @@
 //!   feature `midi`.
 //! * `TransportControls::follow` makes the transport follow the MIDI Clock or MIDI Time Code of
 //!   another device, with the feature `midi`.
+//! * `MidiPorts::publish` makes a port that other programs see, which the two MIDI nodes use as any
+//!   port, with the feature `midi`: see `midi_input`.
 //! * [`Uncompared`] is for a setting that cannot be compared.
 //!
 //! To change and save it:
@@ -302,7 +304,8 @@ pub use tutti_graph_transport::TransportSource;
 pub use tutti_midi_connection::{
     self, ConnectionState as MidiConnectionState, InputConfig as MidiInputConfig,
     InputEvent as MidiInputEvent, OutputConfig as MidiOutputConfig, OutputEvent as MidiOutputEvent,
-    Ports as MidiPorts,
+    Ports as MidiPorts, VirtualPort as MidiVirtualPort,
+    tutti_midi_os::tutti_rt_main_thread::MainThreadMarker,
 };
 pub use tutti_nodes_clip;
 /// What the app sets through these controls stays until a patch gives another value.

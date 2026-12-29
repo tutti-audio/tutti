@@ -24,6 +24,7 @@ that chaos with Rust's expressive type system.
 * Turn a knob from any thread, and hear it at once.
 * Play sound files at a place in the song, from memory or from the disk.
 * Play synthesizers from MIDI keyboards, or from keys on the screen.
+* Make a MIDI port that other programs connect to, on Linux and macOS.
 * Play, stop, seek and loop a song's beat.
 
 **It is not finished.** Plugins cannot be played with it yet. Most of their parts are
