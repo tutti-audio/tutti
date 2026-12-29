@@ -133,7 +133,7 @@ impl<F: SessionSample> Recording<F> {
     ///
     /// # Panics
     ///
-    /// As [`wait_next`](Self::wait_next).
+    /// As [`wait_next`](Self::wait_next). With a `timeout` of zero it never blocks.
     pub fn wait_next_timeout(
         &mut self,
         timeout: Duration,

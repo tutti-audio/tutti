@@ -3,6 +3,7 @@
 use crate::TestSample;
 use crate::support::mono_sound;
 use crate::support::session_builder;
+use std::error::Error as _;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -17,7 +18,8 @@ use futures_lite::future::block_on;
 use tutti_nodes_stream::{ClipSource, MemorySource};
 use tutti_session::tutti_buffers::{AudioBuf, ChannelMap, InterleavedMut, SignalSpec};
 use tutti_session::tutti_graph::{Frame, SampleRate, Samples};
-use tutti_session::{ClipSound, LoadError, Offline, Session, Task};
+use tutti_session::web_time::Instant;
+use tutti_session::{ClipSound, LoadError, Offline, Session, Task, TryWaitError, WaitTimeoutError};
 
 /// Longer than anything here takes, even on a busy machine.
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -193,6 +195,77 @@ fn progress_goes_up_while_a_sound_is_read() {
     assert!(last_progress < 1.0, "{last_progress}");
     drop(go_on);
     assert_eq!(task.wait().unwrap().frames(), Samples::new(1_000_000));
+}
+
+#[test]
+fn a_task_that_has_not_ended_can_be_waited_for_again() {
+    let (session, _offline) = offline_session();
+    let (source, is_read, go_on) = TestSource::waiting();
+    let mut task = session.load(source);
+    is_read.recv_timeout(TIMEOUT).unwrap();
+    assert!(matches!(task.try_wait(), Err(TryWaitError::Pending)));
+    for timeout in [Duration::ZERO, Duration::from_millis(5)] {
+        let none = task.wait_timeout(timeout);
+        assert!(matches!(none, Err(WaitTimeoutError::Timeout)), "{none:?}");
+    }
+    let passed = task.wait_deadline(Instant::now());
+    assert!(
+        matches!(passed, Err(WaitTimeoutError::Timeout)),
+        "{passed:?}"
+    );
+    // It ends while it is waited for.
+    let releasing = thread::spawn(move || {
+        // So that the wait has most likely begun. What is asserted holds either way.
+        thread::sleep(Duration::from_millis(20));
+        drop(go_on);
+    });
+    let sound = task.wait_timeout(TIMEOUT).unwrap();
+    assert_eq!(sound.frames(), Samples::new(100));
+    releasing.join().unwrap();
+    assert!(task.is_finished());
+    assert!(matches!(task.try_wait(), Err(TryWaitError::Taken)));
+    let again = task.wait_timeout(TIMEOUT);
+    assert!(matches!(again, Err(WaitTimeoutError::Taken)), "{again:?}");
+    let again = task.wait_deadline(Instant::now());
+    assert!(matches!(again, Err(WaitTimeoutError::Taken)), "{again:?}");
+}
+
+#[test]
+fn each_wait_says_why_a_task_failed() {
+    let (session, _offline) = offline_session();
+    let load = || session.load(TestSource::new(OnRead::Fail));
+    let (mut tried, mut timed, mut dated) = (load(), load(), load());
+    wait_until(|| tried.is_finished() && dated.is_finished());
+    assert!(matches!(
+        tried.try_wait(),
+        Err(TryWaitError::Failed(LoadError::Read(_)))
+    ));
+    assert!(matches!(
+        timed.wait_timeout(TIMEOUT),
+        Err(WaitTimeoutError::Failed(LoadError::Read(_)))
+    ));
+    assert!(matches!(
+        dated.wait_deadline(Instant::now()),
+        Err(WaitTimeoutError::Failed(LoadError::Read(_)))
+    ));
+}
+
+/// The errors of the waits say what the error of the work says, and have its source.
+#[test]
+fn a_wait_error_shows_the_error_of_the_work() {
+    let (session, _offline) = offline_session();
+    let error = session.load(TestSource::new(OnRead::Fail)).wait();
+    let error = error.unwrap_err();
+    let (shown, cause) = (error.to_string(), error.source().unwrap().to_string());
+    let failed = TryWaitError::Failed(error);
+    assert_eq!(failed.to_string(), shown);
+    assert_eq!(failed.source().unwrap().to_string(), cause);
+    let TryWaitError::Failed(error) = failed else {
+        unreachable!();
+    };
+    let failed = WaitTimeoutError::Failed(error);
+    assert_eq!(failed.to_string(), shown);
+    assert_eq!(failed.source().unwrap().to_string(), cause);
 }
 
 #[test]

@@ -10,6 +10,7 @@ use tutti_graph::CommitError;
 
 use crate::completion::Completion;
 use crate::values::SetValueError;
+use crate::waiting::{TryWaitError, WaitTimeoutError};
 
 type AppliedResult = Result<ChangeResult, ApplyError>;
 
@@ -30,7 +31,9 @@ pub struct Patched<Id: fmt::Debug> {
 /// A change that is on its way to the audio thread, such as a patch.
 ///
 /// Most code ignores it. Await it, or call [`wait`](Self::wait), to know when the change is heard.
-/// Dropping it cancels nothing: the change still happens.
+/// To not block for good, call [`try_wait`](Self::try_wait) now and then, or
+/// [`wait_timeout`](Self::wait_timeout). The result is given once. Dropping it cancels nothing:
+/// the change still happens.
 ///
 /// # Examples
 ///
@@ -62,7 +65,8 @@ impl Applied {
         (change, Self(completion))
     }
 
-    /// Returns whether the change has ended, so that [`wait`](Self::wait) returns at once.
+    /// Returns whether the change has ended. It takes nothing, and stays `true` once the result is
+    /// given. [`try_wait`](Self::try_wait) gives the result.
     #[must_use]
     pub fn is_finished(&self) -> bool {
         self.0.is_complete()
@@ -85,9 +89,113 @@ impl Applied {
     ///
     /// If the change has not ended, and this is called in the function that
     /// [finds the devices](crate::SessionBuilder::output_devices). The session waits for that one.
-    /// Or if this is called in a web page, which cannot wait. Use the future there.
+    /// Or if this is called in a web page, which cannot wait. Use the future there. Or if the
+    /// result was given before, here or to a poll of the future; polling it then panics too.
     pub fn wait(self) -> Result<ChangeResult, ApplyError> {
         self.0.wait()
+    }
+
+    /// Returns how the change ended, if it has. It never blocks.
+    ///
+    /// # Errors
+    ///
+    /// - [`Pending`](TryWaitError::Pending): it has not ended.
+    /// - [`Failed`](TryWaitError::Failed): it is never heard.
+    /// - [`Taken`](TryWaitError::Taken): the result was given before.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_session::tutti_graph::Samples;
+    /// use tutti_session::{ChangeResult, Patch, Session, TryWaitError};
+    ///
+    /// let (session, mut offline) = Session::builder().offline::<u32>()?;
+    /// let mut applied = session.patch(Patch::new())?.applied;
+    /// assert!(matches!(applied.try_wait(), Err(TryWaitError::Pending)));
+    /// offline.render(Samples::new(64), |_| {});
+    /// assert_eq!(applied.try_wait()?, ChangeResult::Applied);
+    /// assert!(matches!(applied.try_wait(), Err(TryWaitError::Taken)));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn try_wait(&mut self) -> Result<ChangeResult, TryWaitError<ApplyError>> {
+        self.0.try_wait()
+    }
+
+    /// Blocks until the change has ended, for no longer than `timeout`.
+    ///
+    /// On the thread that polls the [`Driver`](crate::Driver) or renders
+    /// [`Offline`](crate::Offline) it can only time out, as that one ends the change.
+    ///
+    /// # Errors
+    ///
+    /// - [`Timeout`](WaitTimeoutError::Timeout): it has not ended in time. Wait again, or await it.
+    /// - [`Failed`](WaitTimeoutError::Failed): it is never heard.
+    /// - [`Taken`](WaitTimeoutError::Taken): the result was given before.
+    ///
+    /// # Panics
+    ///
+    /// If it has to block where [`wait`](Self::wait) panics. With a `timeout` of zero it never
+    /// blocks.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use tutti_session::tutti_graph::Samples;
+    /// use tutti_session::{ChangeResult, Patch, Session, WaitTimeoutError};
+    ///
+    /// let (session, mut offline) = Session::builder().offline::<u32>()?;
+    /// let mut applied = session.patch(Patch::new())?.applied;
+    /// let soon = Duration::from_millis(1);
+    /// assert!(matches!(applied.wait_timeout(soon), Err(WaitTimeoutError::Timeout)));
+    /// offline.render(Samples::new(64), |_| {});
+    /// assert_eq!(applied.wait_timeout(soon)?, ChangeResult::Applied);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn wait_timeout(
+        &mut self,
+        timeout: Duration,
+    ) -> Result<ChangeResult, WaitTimeoutError<ApplyError>> {
+        // A time that no clock can show is as good as no limit.
+        self.0.wait_until(Instant::now().checked_add(timeout))
+    }
+
+    /// Blocks until the change has ended, until `deadline` at most.
+    ///
+    /// A `deadline` that has passed gives a result that is there, and never blocks.
+    ///
+    /// # Errors
+    ///
+    /// As [`wait_timeout`](Self::wait_timeout).
+    ///
+    /// # Panics
+    ///
+    /// As [`wait_timeout`](Self::wait_timeout).
+    ///
+    /// # Examples
+    ///
+    /// One deadline for two changes:
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use tutti_session::tutti_graph::Samples;
+    /// use tutti_session::web_time::Instant;
+    /// use tutti_session::{Patch, Session};
+    ///
+    /// let (session, mut offline) = Session::builder().offline::<u32>()?;
+    /// let mut first = session.patch(Patch::new())?.applied;
+    /// let mut second = session.patch(Patch::new())?.applied;
+    /// offline.render(Samples::new(64), |_| {});
+    /// let deadline = Instant::now() + Duration::from_secs(1);
+    /// first.wait_deadline(deadline)?;
+    /// second.wait_deadline(deadline)?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn wait_deadline(
+        &mut self,
+        deadline: Instant,
+    ) -> Result<ChangeResult, WaitTimeoutError<ApplyError>> {
+        self.0.wait_until(Some(deadline))
     }
 }
 

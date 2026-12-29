@@ -24,7 +24,7 @@ use tutti_session::web_time::Instant;
 use tutti_session::{
     Applied, ApplyError, ChangeResult, ClipConfig, ClipControls, ClipSound, ConnectionConfig,
     ConnectionError, DeviceId, Driver, Events, IntoPatch, Key, Patch, Session, SessionBuilder,
-    Speakers, TransportControls, clip, node, wire,
+    Speakers, TransportControls, TryWaitError, WaitTimeoutError, clip, node, wire,
 };
 use tutti_session::{ConnectionEvent, ConnectionState};
 use tutti_units::{Bpm, Gain, Losses};
@@ -1157,8 +1157,9 @@ fn a_function_that_waits_for_the_session_finds_nothing_instead() {
     };
     let mut full = session.events();
     let [one, two] = [replaced(&session), replaced(&session)];
-    let waits_for_ever: [fn(Applied, Events<Event>); 4] = [
+    let waits_for_ever: [fn(Applied, Events<Event>); 5] = [
         |applied, _| drop(applied.wait()),
+        |mut applied, _| drop(applied.wait_timeout(SECOND)),
         |applied, _| poll(pin!(async { drop(applied.await) })),
         |_, mut events| while events.wait_next().is_some() {},
         |_, mut events| poll(pin!(async { while events.next().await.is_some() {} })),
@@ -1176,7 +1177,14 @@ fn a_function_that_waits_for_the_session_finds_nothing_instead() {
         let is_none = state == Some(ConnectionState::Lost(ConnectionError::NoDevice));
         assert!(is_none, "{state:?}");
     }
+    let mut pending = change();
     let state = find(Box::new(move || {
+        // What has no time to block in looks, and returns.
+        assert!(matches!(pending.try_wait(), Err(TryWaitError::Pending)));
+        let at_once = pending.wait_timeout(Duration::ZERO);
+        assert!(matches!(at_once, Err(WaitTimeoutError::Timeout)));
+        let passed = pending.wait_deadline(Instant::now());
+        assert!(matches!(passed, Err(WaitTimeoutError::Timeout)));
         assert_eq!(one.wait().unwrap(), ChangeResult::Replaced);
         poll(pin!(async { drop(two.await) }));
         assert!(full.wait_next().is_some());

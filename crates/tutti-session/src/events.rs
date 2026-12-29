@@ -203,7 +203,7 @@ impl<E> Events<E> {
     ///
     /// # Panics
     ///
-    /// As [`wait_next`](Self::wait_next).
+    /// As [`wait_next`](Self::wait_next). With a `timeout` of zero it never blocks.
     ///
     /// # Examples
     ///
