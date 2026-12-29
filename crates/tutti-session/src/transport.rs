@@ -456,6 +456,15 @@ impl TransportState {
         self.earliest_frame + self.transport.latency()
     }
 
+    /// Adds `id`, a command for the next block given without a device, to those that wait. Those
+    /// that a `follow` or a stop took back are forgotten here, so no more are kept than can wait.
+    fn remember_without_device(&mut self, id: CommandId) {
+        let machine = self.transport.machine();
+        self.waiting_without_device
+            .retain(|id| machine.is_waiting(*id));
+        self.waiting_without_device.push(id);
+    }
+
     /// Returns the position that is heard, but not one before the commands for the next block that
     /// were given without a device. So what was given then shows at once, and still does when a
     /// device comes and until what is heard has caught up.
@@ -591,13 +600,7 @@ impl SessionTransport {
             && clock.is_some_and(|clock| clock.status().is_none())
             && let Some(id) = id
         {
-            let state = &mut *state;
-            let machine = state.transport.machine();
-            // Those that a `follow` or a stop took back are forgotten here.
-            state
-                .waiting_without_device
-                .retain(|id| machine.is_waiting(*id));
-            state.waiting_without_device.push(id);
+            state.remember_without_device(id);
         }
         let left = match id {
             Some(id) => {
@@ -783,6 +786,29 @@ impl SessionTransport {
             let rendered = state.rendered;
             state.follow(rendered);
             state.recordings.push(recording);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A command that is taken back ends in no `advance`, which is where the others are forgotten.
+    #[test]
+    fn a_command_taken_back_without_a_device_is_not_kept() {
+        let transport = SessionTransport::new(&RenderConfig::default());
+        let mut state = transport.state.lock();
+        for _ in 0..3 * Machine::CAPACITY {
+            let seek = Command::Seek {
+                to: Beat::new(8.0),
+                at: At::NextBlock,
+            };
+            let id = state.transport.command(seek, Frame::ZERO).unwrap();
+            state.remember_without_device(id);
+            assert_eq!(state.waiting_without_device, [id]);
+            let taken = state.transport.cancel_if(Frame::ZERO, |_, _| true);
+            assert_eq!(taken.len(), 1);
         }
     }
 }
