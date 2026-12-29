@@ -98,7 +98,6 @@ impl<Id: NodeId, F: SessionSample> Offline<Id, F> {
         let frames = frame..frame + length;
         self.session_state
             .complete_rendered(frames.start, frames.end);
-        self.session_state.send_change();
         let (_, failure) = self.session_state.serve_node_work(MAX_NODE_WORK_TIME);
         (frames, failure)
     }

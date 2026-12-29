@@ -19,10 +19,8 @@ use tutti::buffers::{AudioBuf, ChannelMap};
 use tutti::files::MemorySource;
 use tutti::midi::midi1::{MidiChannel, channel_voice::NoteNumber};
 use tutti::midi::midi2::{ChannelVoice, Velocity};
-use tutti::midi::utility::TicksPerQuarterNote;
 use tutti::midi::{Message, Ump};
-use tutti::midi_file::clip::{ConfigurationHeader, SequenceData};
-use tutti::midi_file::{Clip, Tick};
+use tutti::midi_file::Clip;
 use tutti::nodes::clip::{ClipFade, Law, SampleLayout, VocoderSettings};
 use tutti::nodes::gain::{Gain as Level, GainControls};
 use tutti::nodes::oscillator::{Oscillator, OscillatorControls, OscillatorWave};
@@ -56,9 +54,6 @@ const HUM_LEVEL: Key<GainControls> = Key::new(6);
 const STRINGS: Key<SfzControls<f32>> = Key::new(7);
 const KEYBOARD: Key<MidiInputControls> = Key::new(8);
 const SYNTH: Key<MidiOutputControls> = Key::new(9);
-
-/// The beats by which the notes are moved in the file, because a file holds none before beat 0.
-const NOTES_MOVED: f64 = 4.0;
 
 /// What the app writes. Sounds are files of the app, which it names.
 #[derive(Serialize, Deserialize)]
@@ -385,7 +380,8 @@ fn save(session: &Session, song: &Song, follow: FollowConfig, export: ExportConf
         }
     };
     let (notes, config) = session.controls(MELODY).unwrap().now().notes_and_config();
-    let (notes, config) = clip_file(&notes, config);
+    let (file, config) = notes.to_clip(&config).unwrap();
+    let notes = file.to_bytes();
     let project = Project {
         tempo: session.transport().tempo(),
         loop_region: session.transport().loop_region(),
@@ -408,23 +404,6 @@ fn save(session: &Session, song: &Song, follow: FollowConfig, export: ExportConf
         export,
     };
     serde_json::to_string(&project).unwrap()
-}
-
-/// The notes as a MIDI Clip File and the config to save with it, as the docs of `midi_clip` say.
-fn clip_file(notes: &ClipTimeline, config: MidiClipConfig) -> (Vec<u8>, MidiClipConfig) {
-    let ticks = TicksPerQuarterNote::new(61_440).unwrap();
-    let tick = |beat: Beat| {
-        Tick::from_beat(Beat::new(beat.get() + NOTES_MOVED), ticks).expect("moved far enough")
-    };
-    let packets = notes.packets().iter();
-    let sequence: SequenceData = packets
-        .map(|&(beat, packet)| (tick(beat), packet))
-        .collect();
-    let start = tick(config.content_start).to_beats(ticks);
-    let end = tick(config.content_start + config.length.expect("it has one")).to_beats(ticks);
-    let file = Clip::new(ticks, ConfigurationHeader::new(), sequence).unwrap();
-    let config = config.with_content_start(start).with_length(end - start);
-    (file.to_bytes(), config)
 }
 
 fn read(project: &Project) -> Song {

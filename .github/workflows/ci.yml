@@ -27,6 +27,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: ci/check-revisions.sh Cargo.lock
       - run: ci/check-revisions-test.sh
+      - run: python3 -I ci/check-serde-reach.py
       - run: cargo clippy --workspace --all-targets --all-features --locked
       - run: cargo clippy --workspace --all-targets --no-default-features --locked
       - run: cargo test --workspace --all-features --locked

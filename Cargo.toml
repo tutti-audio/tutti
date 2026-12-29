@@ -29,48 +29,48 @@ missing_panics_doc = "warn"
 tutti-session = { path = "crates/tutti-session", version = "0.0.1" }
 # Pinned by full revision until they are on crates.io. Every tutti-audio repository is taken at one
 # revision, the one its other users here take, or the types do not unify (`ci/check-revisions.sh`).
-tutti-audio-device = { git = "https://github.com/tutti-audio/tutti-audio-device", rev = "1e1a1458d37d0f494af8db1d972984801da0f53a", version = "0.1.0" }
-tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "5f103203335a83a6633aab0b29190628eb8fd31e", version = "0.1.0" }
-tutti-cpal = { git = "https://github.com/tutti-audio/tutti-audio-device", rev = "1e1a1458d37d0f494af8db1d972984801da0f53a", version = "0.1.0" }
-tutti-dsp-interpolation = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "916c90cc7564429302344f09ae6aa489c99983d5", version = "0.1.0" }
-tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "b7298c5b4d32e8ad311cda78ce565ba511f74f70", version = "0.1.0" }
-tutti-nodes-clip = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ca82b182a613fd696725ffdc1814bded02715670", version = "0.1.0" }
-tutti-nodes-feedback = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ca82b182a613fd696725ffdc1814bded02715670", version = "0.1.0" }
-tutti-nodes-control = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ca82b182a613fd696725ffdc1814bded02715670", version = "0.1.0" }
-tutti-nodes-convolution = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ca82b182a613fd696725ffdc1814bded02715670", version = "0.1.0" }
-tutti-nodes-delay = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ca82b182a613fd696725ffdc1814bded02715670", version = "0.1.0" }
-tutti-nodes-distortion = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ca82b182a613fd696725ffdc1814bded02715670", version = "0.1.0" }
-tutti-nodes-dynamics = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ca82b182a613fd696725ffdc1814bded02715670", version = "0.1.0" }
-tutti-nodes-filter = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ca82b182a613fd696725ffdc1814bded02715670", version = "0.1.0" }
-tutti-nodes-gain = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ca82b182a613fd696725ffdc1814bded02715670", version = "0.1.0" }
-tutti-nodes-inlet = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ca82b182a613fd696725ffdc1814bded02715670", version = "0.1.0" }
-tutti-nodes-instrument = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ca82b182a613fd696725ffdc1814bded02715670", version = "0.1.0" }
-tutti-midi-connection = { git = "https://github.com/tutti-audio/tutti-midi", rev = "910cbf593ed65cc9fcf2b305ce6548711c81c1db", version = "0.1.0" }
-tutti-midi-os = { git = "https://github.com/tutti-audio/tutti-midi", rev = "910cbf593ed65cc9fcf2b305ce6548711c81c1db", version = "0.1.0" }
-tutti-nodes-midi = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ca82b182a613fd696725ffdc1814bded02715670", version = "0.1.0" }
-tutti-nodes-sfz = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ca82b182a613fd696725ffdc1814bded02715670", version = "0.1.0" }
-tutti-nodes-soundfont = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ca82b182a613fd696725ffdc1814bded02715670", version = "0.1.0" }
-tutti-nodes-metronome = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ca82b182a613fd696725ffdc1814bded02715670", version = "0.1.0" }
-tutti-nodes-modulation = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ca82b182a613fd696725ffdc1814bded02715670", version = "0.1.0" }
-tutti-nodes-modulator = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ca82b182a613fd696725ffdc1814bded02715670", version = "0.1.0" }
-tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ca82b182a613fd696725ffdc1814bded02715670", version = "0.1.0" }
-tutti-nodes-resonator = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ca82b182a613fd696725ffdc1814bded02715670", version = "0.1.0" }
-tutti-nodes-reverb = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ca82b182a613fd696725ffdc1814bded02715670", version = "0.1.0" }
-tutti-nodes-spatial = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ca82b182a613fd696725ffdc1814bded02715670", version = "0.1.0" }
-tutti-nodes-spectral = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ca82b182a613fd696725ffdc1814bded02715670", version = "0.1.0" }
-tutti-export = { git = "https://github.com/tutti-audio/tutti-export", rev = "35c704baf864d938b172195f967803065a026079", version = "0.1.0" }
-tutti-nodes-stream = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ca82b182a613fd696725ffdc1814bded02715670", version = "0.1.0" }
-tutti-nodes-tap = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ca82b182a613fd696725ffdc1814bded02715670", version = "0.1.0" }
-tutti-nodes-synthesis = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "ca82b182a613fd696725ffdc1814bded02715670", version = "0.1.0" }
-tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "32086b675e342afe54a4151e9310e12e62a6181b", version = "0.1.0" }
-tutti-rt-lock = { git = "https://github.com/tutti-audio/tutti-rt", rev = "22c99620604a85db60f4042acb035b0eabaef97e", version = "0.1.0" }
-tutti-rt-metrics = { git = "https://github.com/tutti-audio/tutti-rt", rev = "22c99620604a85db60f4042acb035b0eabaef97e", version = "0.1.0" }
-tutti-rt-notify = { git = "https://github.com/tutti-audio/tutti-rt", rev = "22c99620604a85db60f4042acb035b0eabaef97e", version = "0.1.0" }
-tutti-rt-panic = { git = "https://github.com/tutti-audio/tutti-rt", rev = "22c99620604a85db60f4042acb035b0eabaef97e", version = "0.1.0" }
-tutti-sync-midi = { git = "https://github.com/tutti-audio/tutti-sync", rev = "7095154cfdfb66cadbca2648ccb0c0fefae123b6", version = "0.1.0" }
-tutti-timeline = { git = "https://github.com/tutti-audio/tutti-timeline", rev = "98131df71a13dd78bd90f18b0e27113f65367013", version = "0.1.0" }
-tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "01533541e1c5891ac4f7477e6d7e1f531369f250", version = "0.1.0" }
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "32086b675e342afe54a4151e9310e12e62a6181b", version = "0.1.0" }
+tutti-audio-device = { git = "https://github.com/tutti-audio/tutti-audio-device", rev = "9043f8f6b8d9e6ec1fa73dc63d5c74bacc8e40eb", version = "0.1.0" }
+tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "955bc68ef4d0e0bdcbf189701225a91fac2a0d4b", version = "0.1.0" }
+tutti-cpal = { git = "https://github.com/tutti-audio/tutti-audio-device", rev = "9043f8f6b8d9e6ec1fa73dc63d5c74bacc8e40eb", version = "0.1.0" }
+tutti-dsp-interpolation = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "0a5cb25ea2cc6ca7fdad1091b77f8a9fab7a2bdc", version = "0.1.0" }
+tutti-graph = { git = "https://github.com/tutti-audio/tutti-graph", rev = "637743e549dc4fef0b486fde1ad837518cdba1d7", version = "0.1.0" }
+tutti-nodes-clip = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "3be4ffc4c0b7a3f601e67841b77a3e045868366d", version = "0.1.0" }
+tutti-nodes-feedback = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "3be4ffc4c0b7a3f601e67841b77a3e045868366d", version = "0.1.0" }
+tutti-nodes-control = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "3be4ffc4c0b7a3f601e67841b77a3e045868366d", version = "0.1.0" }
+tutti-nodes-convolution = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "3be4ffc4c0b7a3f601e67841b77a3e045868366d", version = "0.1.0" }
+tutti-nodes-delay = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "3be4ffc4c0b7a3f601e67841b77a3e045868366d", version = "0.1.0" }
+tutti-nodes-distortion = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "3be4ffc4c0b7a3f601e67841b77a3e045868366d", version = "0.1.0" }
+tutti-nodes-dynamics = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "3be4ffc4c0b7a3f601e67841b77a3e045868366d", version = "0.1.0" }
+tutti-nodes-filter = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "3be4ffc4c0b7a3f601e67841b77a3e045868366d", version = "0.1.0" }
+tutti-nodes-gain = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "3be4ffc4c0b7a3f601e67841b77a3e045868366d", version = "0.1.0" }
+tutti-nodes-inlet = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "3be4ffc4c0b7a3f601e67841b77a3e045868366d", version = "0.1.0" }
+tutti-nodes-instrument = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "3be4ffc4c0b7a3f601e67841b77a3e045868366d", version = "0.1.0" }
+tutti-midi-connection = { git = "https://github.com/tutti-audio/tutti-midi", rev = "0db0fe26b1ea83d93e24f38d80a06a0e007d684d", version = "0.1.0" }
+tutti-midi-os = { git = "https://github.com/tutti-audio/tutti-midi", rev = "0db0fe26b1ea83d93e24f38d80a06a0e007d684d", version = "0.1.0" }
+tutti-nodes-midi = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "3be4ffc4c0b7a3f601e67841b77a3e045868366d", version = "0.1.0" }
+tutti-nodes-sfz = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "3be4ffc4c0b7a3f601e67841b77a3e045868366d", version = "0.1.0" }
+tutti-nodes-soundfont = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "3be4ffc4c0b7a3f601e67841b77a3e045868366d", version = "0.1.0" }
+tutti-nodes-metronome = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "3be4ffc4c0b7a3f601e67841b77a3e045868366d", version = "0.1.0" }
+tutti-nodes-modulation = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "3be4ffc4c0b7a3f601e67841b77a3e045868366d", version = "0.1.0" }
+tutti-nodes-modulator = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "3be4ffc4c0b7a3f601e67841b77a3e045868366d", version = "0.1.0" }
+tutti-nodes-oscillator = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "3be4ffc4c0b7a3f601e67841b77a3e045868366d", version = "0.1.0" }
+tutti-nodes-resonator = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "3be4ffc4c0b7a3f601e67841b77a3e045868366d", version = "0.1.0" }
+tutti-nodes-reverb = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "3be4ffc4c0b7a3f601e67841b77a3e045868366d", version = "0.1.0" }
+tutti-nodes-spatial = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "3be4ffc4c0b7a3f601e67841b77a3e045868366d", version = "0.1.0" }
+tutti-nodes-spectral = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "3be4ffc4c0b7a3f601e67841b77a3e045868366d", version = "0.1.0" }
+tutti-export = { git = "https://github.com/tutti-audio/tutti-export", rev = "3b64ee72b24c029883d73a47496485fa008ee8aa", version = "0.1.0" }
+tutti-nodes-stream = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "3be4ffc4c0b7a3f601e67841b77a3e045868366d", version = "0.1.0" }
+tutti-nodes-tap = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "3be4ffc4c0b7a3f601e67841b77a3e045868366d", version = "0.1.0" }
+tutti-nodes-synthesis = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "3be4ffc4c0b7a3f601e67841b77a3e045868366d", version = "0.1.0" }
+tutti-param = { git = "https://github.com/tutti-audio/tutti-units", rev = "d757fbc54ab9a88609597d8fbdbe2e471e058f75", version = "0.1.0" }
+tutti-rt-lock = { git = "https://github.com/tutti-audio/tutti-rt", rev = "0b51f4f6b169e93bce4f5d22303728229e34f1f4", version = "0.1.0" }
+tutti-rt-metrics = { git = "https://github.com/tutti-audio/tutti-rt", rev = "0b51f4f6b169e93bce4f5d22303728229e34f1f4", version = "0.1.0" }
+tutti-rt-notify = { git = "https://github.com/tutti-audio/tutti-rt", rev = "0b51f4f6b169e93bce4f5d22303728229e34f1f4", version = "0.1.0" }
+tutti-rt-panic = { git = "https://github.com/tutti-audio/tutti-rt", rev = "0b51f4f6b169e93bce4f5d22303728229e34f1f4", version = "0.1.0" }
+tutti-sync-midi = { git = "https://github.com/tutti-audio/tutti-sync", rev = "e908d2293d99aa158f954302a8295356ebd1dc6c", version = "0.1.0" }
+tutti-timeline = { git = "https://github.com/tutti-audio/tutti-timeline", rev = "d4fe63f6929d67920bf324b995c8af8d53ef74e7", version = "0.1.0" }
+tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "4380a8b183c13fbd3bd3786b15c89ece49d892a5", version = "0.1.0" }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "d757fbc54ab9a88609597d8fbdbe2e471e058f75", version = "0.1.0" }
 
 ciborium = "0.2.1"
 futures-core = { version = "0.3.31", default-features = false }
@@ -82,3 +82,7 @@ postcard = { version = "1", default-features = false, features = ["alloc"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.45"
 thiserror = "2"
+
+# Line numbers for a backtrace, and no more: the first test build is much faster without the rest.
+[profile.test]
+debug = "line-tables-only"

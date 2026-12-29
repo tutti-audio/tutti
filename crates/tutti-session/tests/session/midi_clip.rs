@@ -4,17 +4,13 @@ use crate::TestSample;
 use crate::notes::counter;
 use crate::support::{TestId, session, to_f32};
 use tutti_session::tutti_graph::Samples;
+#[cfg(feature = "serde")]
+use tutti_session::tutti_nodes_midi::tutti_midi_file::Clip;
 use tutti_session::tutti_nodes_midi::tutti_midi_file::clip::Timeline;
-#[cfg(feature = "serde")]
-use tutti_session::tutti_nodes_midi::tutti_midi_file::clip::{ConfigurationHeader, SequenceData};
-#[cfg(feature = "serde")]
-use tutti_session::tutti_nodes_midi::tutti_midi_file::{Clip, Tick};
 use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_session::tutti_timeline::{At, LoopRegion, StopMode};
 use tutti_session::tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
 use tutti_session::tutti_ump::midi2::{ChannelVoice, Velocity};
-#[cfg(feature = "serde")]
-use tutti_session::tutti_ump::utility::TicksPerQuarterNote;
 use tutti_session::tutti_ump::{Message, Ump};
 use tutti_session::{
     ClipTimeline, IntoPatch, Key, MidiClipConfig, MidiClipControls, MidiClipError, NoControls,
@@ -95,6 +91,17 @@ fn a_midi_clip_plays_its_notes_on_their_beats() {
     let (_session, mut offline) = playing(one_note(1.0), at(1.0));
     let heard = notes_down(&mut offline, 3 * BEAT);
     assert_down(&heard, BEAT..2 * BEAT);
+}
+
+/// Once the session has rendered, the play waits up to three blocks for the new graph.
+#[test]
+fn a_play_right_after_a_patch_plays_a_midi_clip_from_its_first_note() {
+    let (session, mut offline) = session();
+    notes_down(&mut offline, 2_000);
+    session.patch(song(one_note(1.0), at(0.0))).unwrap();
+    session.transport().play(At::NextBlock).unwrap();
+    let heard = notes_down(&mut offline, 2 * BEAT);
+    assert_down(&heard, 3 * 512..3 * 512 + BEAT);
 }
 
 #[test]
@@ -220,14 +227,7 @@ fn a_saved_clip_has_the_same_notes_at_both_ends_of_its_content() {
         .with_content_start(Beat::new(seventh(1)))
         .with_length(BeatDuration::new(seventh(9) - seventh(1)));
 
-    let ticks = TicksPerQuarterNote::new(61_440).unwrap();
-    let tick = |beat: Beat| Tick::from_beat(beat, ticks).unwrap();
-    let packets = notes.packets().iter();
-    let sequence: SequenceData = packets.map(|&(beat, ump)| (tick(beat), ump)).collect();
-    let start = tick(config.content_start).to_beats(ticks);
-    let end = tick(config.content_start + config.length.unwrap()).to_beats(ticks);
-    let file = Clip::new(ticks, ConfigurationHeader::new(), sequence).unwrap();
-    let saved = config.with_content_start(start).with_length(end - start);
+    let (file, saved) = notes.to_clip(&config).unwrap();
     let json = serde_json::to_string(&saved).unwrap();
     let file = Clip::from_bytes(&file.to_bytes()).unwrap();
     let loaded = ClipTimeline::try_from(&file.timeline()).unwrap();
@@ -246,6 +246,26 @@ fn a_saved_clip_has_the_same_notes_at_both_ends_of_its_content() {
     };
     let (before, after) = (heard(notes, config), heard(loaded, saved));
     assert!(before.abs_diff(after) <= 1, "{before} and {after}");
+}
+
+/// A bound on a tick that `serde_json` reads back a step of an `f64` high, past the note on it.
+#[cfg(feature = "serde")]
+#[test]
+fn a_saved_clip_keeps_a_note_on_a_bound_that_is_read_back_high() {
+    let beat = (2.0_f64 / 11.0 * 61_440.0).round() / 61_440.0;
+    let notes = content(&[(60, beat, beat + 1.0)]);
+    let config = at(0.0)
+        .with_content_start(Beat::new(beat))
+        .with_length(BeatDuration::new(2.0));
+    let (file, saved) = notes.to_clip(&config).unwrap();
+    let json = serde_json::to_string(&saved).unwrap();
+    let file = Clip::from_bytes(&file.to_bytes()).unwrap();
+    let loaded = ClipTimeline::try_from(&file.timeline()).unwrap();
+    let read: MidiClipConfig = serde_json::from_str(&json).unwrap();
+    assert!(read.content_start > saved.content_start, "not read high");
+    assert_eq!(loaded.packets()[0].0, saved.content_start);
+    let (_session, mut offline) = playing(loaded, read);
+    assert_down(&notes_down(&mut offline, 2 * BEAT), 0..BEAT);
 }
 
 #[test]

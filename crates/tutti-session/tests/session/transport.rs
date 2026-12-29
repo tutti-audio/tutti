@@ -237,12 +237,15 @@ fn latency_that_is_gone_delays_nothing() {
     song(Some(delay_node(600)));
     render(&mut offline, 1_024);
     song(None);
-    render(&mut offline, 1_024);
+    // A lower latency counts once the new graph is sure to run, three blocks on, and no command
+    // reaches back before that plus the old latency.
+    render(&mut offline, 2_560);
     transport.play(At::NextBlock).unwrap();
     assert_eq!(render(&mut offline, 2), [0.0, beat_after(1)]);
 }
 
-/// Until the new graph runs, the nodes of the old one are ahead by the old latency.
+/// Until the new graph is sure to run, three blocks on, the nodes of the old one are ahead by the
+/// old latency.
 #[test]
 fn a_command_counts_the_latency_of_the_graph_that_still_runs() {
     let (session, mut offline) = session();
@@ -253,7 +256,7 @@ fn a_command_counts_the_latency_of_the_graph_that_still_runs() {
     render(&mut offline, 64);
     session.patch(Patch::new()).unwrap();
     let play = transport.play(At::NextBlock).unwrap();
-    render(&mut offline, 600);
+    render(&mut offline, 3 * 512 + 600);
     assert!(!play.is_finished());
     render(&mut offline, 1);
     assert!(play.is_finished());
@@ -361,4 +364,21 @@ fn the_song_is_returned_without_a_sound_card() {
     to.play(At::NextBlock).unwrap();
     render(&mut offline, 48_000);
     assert_eq!(to.position().beat, Beat::new(1.5));
+}
+
+#[test]
+fn what_is_given_after_a_patch_reads_at_once_offline() {
+    let (session, mut offline) = session();
+    let transport = session.transport();
+    render(&mut offline, 2_000);
+    session.patch(Patch::new()).unwrap();
+    let play = transport.play(At::NextBlock).unwrap();
+    let slow = TempoMap::constant(Bpm::new(60.0).unwrap());
+    transport.set_tempo(slow.clone(), At::NextBlock).unwrap();
+    assert_eq!(transport.tempo(), slow);
+    // The position is what has been rendered.
+    assert_eq!(transport.position().state, PlayState::Stopped);
+    render(&mut offline, 3 * 512 + 1);
+    assert!(play.is_finished());
+    assert_eq!(transport.position().state, PlayState::Playing);
 }

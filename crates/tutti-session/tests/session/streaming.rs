@@ -861,6 +861,8 @@ fn cues_stay_when_a_patch_makes_a_new_node() {
         });
         // From here on, only what is in memory can be heard.
         file.set_behavior(Behavior::CannotRead);
+        // So that the seek and the play do not wait for the graph of the patch.
+        render(&mut offline, 3 * 512);
         session.transport().seek(cue, At::NextBlock).unwrap();
         session.transport().play(At::NextBlock).unwrap();
         let heard = render(&mut offline, 1_000);
@@ -1014,6 +1016,10 @@ fn a_clip_goes_on_where_it_failed() {
 fn a_clip_is_read_while_the_device_plays() {
     let mut playing = Playing::new(&TestFile::new());
     playing.wait_until_ready();
+    // Past three blocks of the session, so that the play does not wait for the graph of the patch.
+    for _ in 0..4 * 512 / 64 {
+        playing.render();
+    }
     playing.session.transport().play(At::NextBlock).unwrap();
     // Longer than what is read before it starts, no faster than a device plays.
     for block in 0..2_250 {
