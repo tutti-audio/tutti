@@ -179,6 +179,41 @@ fn a_content_loop_with_no_length_goes_round_without_end() {
     assert_down_in_first_halves(&heard, 0..40);
 }
 
+/// The note starts before the loop, so it is not heard again.
+#[test]
+fn a_content_loop_ends_the_note_that_is_down_where_it_returns() {
+    let content_loop = LoopRegion::new(Beat::new(0.5), Beat::new(1.5)).unwrap();
+    let (_session, mut offline) = playing(one_note(3.0), at(0.0).with_content_loop(content_loop));
+    let heard = notes_down(&mut offline, 5 * BEAT);
+    assert_down(&heard, 0..BEAT + BEAT / 2);
+}
+
+#[test]
+fn a_content_loop_that_cannot_play_is_refused() {
+    let refused = |config| {
+        let (session, _offline) = session();
+        let error = session.patch(song(one_note(1.0), config)).unwrap_err();
+        let PatchError::MidiClip { error, .. } = error else {
+            panic!("{error:?}");
+        };
+        error
+    };
+    let before_the_content = at(0.0)
+        .with_content_start(Beat::new(1.0))
+        .with_content_loop(first_beat());
+    let error = refused(before_the_content);
+    assert!(
+        matches!(error, MidiClipError::LoopBeforeContent { .. }),
+        "{error:?}"
+    );
+    let short = LoopRegion::new(Beat::ZERO, Beat::new(0.01)).unwrap();
+    let error = refused(at(0.0).with_content_loop(short));
+    assert!(
+        matches!(error, MidiClipError::LoopTooShort { .. }),
+        "{error:?}"
+    );
+}
+
 #[test]
 fn a_patch_gives_a_playing_clip_a_content_loop_and_takes_it_away() {
     let (session, mut offline) = playing(one_note(0.5), at(0.0));

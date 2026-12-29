@@ -94,7 +94,8 @@ const CAPACITY: usize = 128;
 ///
 /// Playing with other programs through a port that this program publishes. What they send plays the
 /// synthesizer here, and they get what the keys on the screen play. The two nodes are those of a
-/// device:
+/// device. The port is gone once its value is dropped, so the program keeps what this returns for
+/// as long as the others are to see it:
 ///
 /// ```no_run
 /// use tutti_session::tutti_midi_connection::tutti_midi_os::Error;
@@ -107,7 +108,8 @@ const CAPACITY: usize = 128;
 /// };
 /// use tutti_session::{
 ///     Key, MainThreadMarker, MidiInputConfig, MidiInputControls, MidiOutputConfig,
-///     MidiOutputControls, MidiPorts, NotesControls, Session, midi_input, midi_output, notes, wire,
+///     MidiOutputControls, MidiPorts, MidiVirtualPort, NotesControls, Session, midi_input,
+///     midi_output, wire,
 /// };
 ///
 /// const FROM_OTHERS: Key<MidiInputControls> = Key::new(1);
@@ -115,34 +117,31 @@ const CAPACITY: usize = 128;
 /// const KEYS: Key<NotesControls> = Key::new(3);
 /// const TO_OTHERS: Key<MidiOutputControls> = Key::new(4);
 ///
-/// # fn start(session: &Session, synth: MidiOutputConfig)
-/// #     -> Result<(), Box<dyn std::error::Error>> {
-/// let ports = MidiPorts::open()?;
-/// // Who makes the port. This one is free software: a product that is sold needs its maker's own
-/// // System Exclusive id.
-/// let endpoint = Endpoint::builder(Capabilities::new(Protocols::Both), Protocol::Midi2)
-///     .identity(IdentityReply::MIDI2_NON_COMMERCIAL)
-///     .name(EndpointName::new("My Synth")?)
-///     .build()?;
-/// let main = MainThreadMarker::new().expect("on the main thread");
-/// // The other programs see the port for as long as this lives.
-/// let port = match ports.publish(main, &endpoint) {
-///     Ok(port) => port,
-///     // Windows and web pages make no port: the program goes on without one.
-///     Err(Error::Unsupported(_)) => return Ok(()),
-///     Err(error) => return Err(error.into()),
-/// };
-/// session.patch((
-///     midi_input(FROM_OTHERS, &ports, MidiInputConfig::port(&port)),
-///     midi_output(SYNTH, &ports, synth),
-///     notes(KEYS),
-///     midi_output(TO_OTHERS, &ports, MidiOutputConfig::port(&port)),
-///     (wire(FROM_OTHERS, SYNTH), wire(KEYS, TO_OTHERS)),
-/// ))?;
-/// # std::thread::park();
-/// # drop(port);
-/// # Ok(())
-/// # }
+/// /// Publishes the port for a session that has the nodes `SYNTH` and `KEYS`. Call it on the main
+/// /// thread. `None` is a system on which a program makes no port: Windows, and a web page.
+/// fn publish(
+///     session: &Session,
+///     ports: &MidiPorts,
+/// ) -> Result<Option<MidiVirtualPort>, Box<dyn std::error::Error>> {
+///     // Who makes the port. This one is free software: a product that is sold needs its maker's
+///     // own System Exclusive id.
+///     let endpoint = Endpoint::builder(Capabilities::new(Protocols::Both), Protocol::Midi2)
+///         .identity(IdentityReply::MIDI2_NON_COMMERCIAL)
+///         .name(EndpointName::new("My Synth")?)
+///         .build()?;
+///     let main = MainThreadMarker::new().ok_or("not on the main thread")?;
+///     let port = match ports.publish(main, &endpoint) {
+///         Ok(port) => port,
+///         Err(Error::Unsupported(_)) => return Ok(None),
+///         Err(error) => return Err(error.into()),
+///     };
+///     session.patch((
+///         midi_input(FROM_OTHERS, ports, MidiInputConfig::port(&port)),
+///         midi_output(TO_OTHERS, ports, MidiOutputConfig::port(&port)),
+///         (wire(FROM_OTHERS, SYNTH), wire(KEYS, TO_OTHERS)),
+///     ))?;
+///     Ok(Some(port))
+/// }
 /// ```
 ///
 /// A saved config finds the port by its name, and waits until the program publishes it. A node for

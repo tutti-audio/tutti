@@ -42,8 +42,8 @@ use crate::sample::SessionSample;
 /// # Loops
 ///
 /// A [`content_loop`](crate::MidiClipConfig::content_loop) in the config repeats a part of the
-/// notes. A loop in it goes round until the clip's [`length`](crate::MidiClipConfig::length) is
-/// over. With no length it goes round without end. The notes play from
+/// notes. It goes round until the clip's [`length`](crate::MidiClipConfig::length) is over. With no
+/// length it goes round without end. The notes play from
 /// [`content_start`](crate::MidiClipConfig::content_start) to the loop's end, and then the loop
 /// again and again. The notes that sound end at each return. It is another loop than that of the
 /// transport.
@@ -129,8 +129,12 @@ use crate::sample::SessionSample;
 /// # Errors
 ///
 /// The patch is refused with [`PatchError::MidiClip`](crate::PatchError::MidiClip) if the clip is
-/// new or changed and its `config` has a start or a `content_start` that is not a finite beat, or a
-/// length that is not above zero and finite.
+/// new or changed and its `config` has
+///
+/// * a start or a `content_start` that is not a finite beat,
+/// * a length that is not above zero and finite, or
+/// * a `content_loop` that ends at or before `content_start`, or is shorter than
+///   [`MIN_CONTENT_LOOP`](crate::MidiClipConfig::MIN_CONTENT_LOOP), a 64th of a beat.
 ///
 /// # Examples
 ///
