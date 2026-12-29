@@ -22,6 +22,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --lock
 cargo check --workspace --target wasm32-unknown-unknown --locked
 cargo deny check
 ci/check-revisions.sh Cargo.lock
+python3 -I ci/check-serde-reach.py
 ```
 
 On Linux, `--all-features` needs the headers of ALSA and PipeWire, and libclang: `libasound2-dev`,

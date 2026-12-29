@@ -16,7 +16,9 @@ use tutti_session::tutti_graph::{ChannelMap, Samples};
 use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_session::tutti_timeline::{At, LoopRegion, StopMode};
 use tutti_session::web_time::Instant;
-use tutti_session::{Key, Offline, RecordError, Recording, Session, Speakers, wire};
+use tutti_session::{
+    ChangeResult, IntoPatch, Key, Offline, Patch, RecordError, Recording, Session, Speakers, wire,
+};
 use tutti_units::{Beat, Bpm};
 
 use crate::support::{
@@ -429,6 +431,8 @@ fn a_node_with_latency_that_is_not_heard_is_recorded() {
         render(&mut offline, latency);
         let mut one_beat = session.record(DELAY, beat(1.0)..beat(2.0)).unwrap();
         let mut open = session.record(DELAY, ..).unwrap();
+        // So that the play does not wait for the graph that `record` sent.
+        render(&mut offline, 3 * 512);
         session.transport().play(At::NextBlock).unwrap();
         let (mut one_beat_samples, mut open_samples) = (Vec::new(), Vec::new());
         for _ in 0..200 {
@@ -563,54 +567,99 @@ fn a_loss_is_distinguished_from_a_change_of_latency() {
     }
 }
 
-/// The session connects the recording at the next poll, when the song has moved on already.
+/// The song jumps back to the start of its loop before the recording is connected to it, so there
+/// is no tap for what played before the jump.
 #[test]
-fn an_open_recording_starts_after_a_jump_that_came_too_soon() {
-    // An app that reads between two polls learns first that there is nothing before the jump.
-    for reads_at_once in [false, true] {
-        let device = TestDevice::new("speakers");
-        let plugged_in = device.clone();
-        let builder = session_builder().speakers(ChannelMap::MONO);
-        let builder = builder.output_devices(move || [plugged_in.clone()]);
-        let (session, mut driver) = builder.build::<TestId>().unwrap();
-        let source = session.transport().source();
-        session
-            .patch((beats(source), wire(BEATS, Speakers)))
-            .unwrap();
-        let mut now = Instant::now();
-        let mut play = |polls| {
-            for _ in 0..polls {
-                driver.poll(now).unwrap();
-                now += Duration::from_millis(1);
-            }
-            device.render(512).unwrap();
-        };
-        play(3);
-        play(3);
-        let mut recording = session.record(BEATS, ..).unwrap();
-        session.transport().play(At::NextBlock).unwrap();
-        play(0);
-        session.transport().seek(beat(5.0), At::NextBlock).unwrap();
-        for _ in 0..3 {
-            play(0);
-        }
-        // The driver learns of the jump, and the sound of the recording begins behind it.
-        play(1);
-        let mut samples = Vec::new();
-        if reads_at_once {
-            samples.append(&mut read_all(&mut recording));
-        }
-        for _ in 0..8 {
-            play(3);
-        }
-        play(3);
-        samples.append(&mut read_all(&mut recording));
-        assert!(!recording.is_finished());
-        assert!(samples.len() > 512, "{}", samples.len());
-        assert!(samples[0] > 5.0);
-        assert_beats(&samples, f64::from(samples[0]));
-        assert_eq!(recording.losses().lost, 0);
+fn an_open_recording_starts_after_a_jump_that_came_before_its_tap() {
+    let (session, mut offline) = beat_session();
+    let two_beats = LoopRegion::new(beat(0.0), beat(2.0));
+    session
+        .transport()
+        .set_loop(two_beats, At::NextBlock)
+        .unwrap();
+    session.transport().play(At::NextBlock).unwrap();
+    // The loop ends at frame 48,000.
+    render(&mut offline, 47_700);
+    let mut recording = None;
+    offline.render(Samples::new(2_048), |_| {
+        recording.get_or_insert_with(|| session.record(BEATS, ..).unwrap());
+    });
+    render(&mut offline, 4_096);
+    let mut recording = recording.expect("a block was rendered");
+    let samples = read_all(&mut recording);
+    assert!(!recording.is_finished());
+    assert!(!samples.is_empty());
+    assert_beats(&samples, f64::from(samples[0]));
+}
+
+/// The graph of a recording takes the place of that of a patch the renderer has not taken. The
+/// patch still waits for it, so a newer patch takes the place of the first, too.
+#[test]
+fn a_patch_behind_a_recording_is_replaced_by_the_next_patch() {
+    let (session, mut offline) = beat_session();
+    render(&mut offline, 512);
+    let first = session
+        .patch(beats_and_a_node(&session, 1))
+        .unwrap()
+        .applied;
+    let _recording = session.record(BEATS, ..).unwrap();
+    let second = session
+        .patch(beats_and_a_node(&session, 2))
+        .unwrap()
+        .applied;
+    render(&mut offline, 4_096);
+    assert_eq!(first.wait().unwrap(), ChangeResult::Replaced);
+    assert_eq!(second.wait().unwrap(), ChangeResult::Applied);
+}
+
+/// As above, for the graph without a finished recording, which the driver sends.
+#[test]
+fn a_patch_behind_the_removal_of_a_recording_is_replaced_by_the_next_patch() {
+    let device = TestDevice::new("speakers");
+    let plugged_in = device.clone();
+    let builder = session_builder().speakers(ChannelMap::MONO);
+    let builder = builder.output_devices(move || [plugged_in.clone()]);
+    let (session, mut driver) = builder.build::<TestId>().unwrap();
+    let source = session.transport().source();
+    session
+        .patch((beats(source), wire(BEATS, Speakers)))
+        .unwrap();
+    let mut now = Instant::now();
+    let mut turn = || {
+        driver.poll(now).unwrap();
+        now += Duration::from_millis(1);
+    };
+    for _ in 0..3 {
+        turn();
+        device.render(512);
     }
+    let recording = session.record(BEATS, ..).unwrap();
+    for _ in 0..3 {
+        turn();
+        device.render(512);
+    }
+    let first = session
+        .patch(beats_and_a_node(&session, 1))
+        .unwrap()
+        .applied;
+    drop(recording);
+    turn();
+    let second = session
+        .patch(beats_and_a_node(&session, 2))
+        .unwrap()
+        .applied;
+    for _ in 0..8 {
+        device.render(512);
+        turn();
+    }
+    assert_eq!(first.wait().unwrap(), ChangeResult::Replaced);
+    assert_eq!(second.wait().unwrap(), ChangeResult::Applied);
+}
+
+/// The beats, and a silent node `id`, so that the graph changes.
+fn beats_and_a_node(session: &Session<TestId, TestSample>, id: u32) -> Patch<TestId, TestSample> {
+    let beats = (beats(session.transport().source()), wire(BEATS, Speakers));
+    (beats, level_node(id, 0.0)).into_patch()
 }
 
 /// The nodes go on 1,000 frames ahead of what they had rendered.
@@ -633,6 +682,39 @@ fn what_a_patch_adds_to_the_latency_is_silence() {
     assert_eq!(recording.losses().lost, 1_000);
     assert_beats(&samples[..5_000], 0.0);
     assert_beats(&samples[7_000..], 7_000.0 / BEAT as f64);
+}
+
+/// The graph with the tap is sent before `record` returns, so a play cannot be heard before it,
+/// also with no turn of the driver in between.
+#[test]
+fn a_play_right_after_a_recording_on_a_device_loses_nothing() {
+    let device = TestDevice::new("speakers");
+    let plugged_in = device.clone();
+    let builder = session_builder().speakers(ChannelMap::MONO);
+    let builder = builder.output_devices(move || [plugged_in.clone()]);
+    let (session, mut driver) = builder.build::<TestId>().unwrap();
+    let source = session.transport().source();
+    session
+        .patch((beats(source), wire(BEATS, Speakers)))
+        .unwrap();
+    let mut now = Instant::now();
+    for _ in 0..10 {
+        driver.poll(now).unwrap();
+        now += Duration::from_millis(1);
+        device.render(512);
+    }
+    // A patch that no block has taken yet, which the graph with the tap has to follow.
+    session.patch(beats_and_a_node(&session, 1)).unwrap();
+    let mut recording = session.record(BEATS, beat(0.0)..).unwrap();
+    session.transport().play(At::NextBlock).unwrap();
+    for _ in 0..8 {
+        device.render(512);
+    }
+    driver.poll(now).unwrap();
+    let samples = read_all(&mut recording);
+    assert_eq!(recording.losses().lost, 0);
+    assert_eq!(samples.first(), Some(&0.0), "{} frames", samples.len());
+    assert_beats(&samples, 0.0);
 }
 
 #[test]
@@ -797,6 +879,10 @@ fn it_has_everything_that_was_played_when_the_driver_ends() {
     let dropped = session.record(BEATS, ..).unwrap();
     play(512);
     drop(dropped);
+    // So that the play does not wait for the graph that `record` sent.
+    for _ in 0..3 {
+        play(512);
+    }
     session.transport().play(At::NextBlock).unwrap();
     for _ in 0..8 {
         play(512);

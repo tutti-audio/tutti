@@ -41,6 +41,7 @@ serde = [
     "tutti-midi-connection?/serde",
     "tutti-nodes-clip/serde",
     "tutti-nodes-inlet/serde",
+    "tutti-nodes-midi/serde",
     "tutti-nodes-sfz?/serde",
     "tutti-nodes-soundfont?/serde",
     "tutti-nodes-spatial/serde",

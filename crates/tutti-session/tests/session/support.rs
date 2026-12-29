@@ -320,11 +320,14 @@ pub(crate) fn loaded(sound: &ClipSound<TestSample>) -> &AudioBuf<TestSample> {
     }
 }
 
-/// Plays `config` for a moment in a session of its own.
-pub(crate) fn play_once(config: &ClipConfig<TestSample>) {
+/// Plays `sound` as `config` says for a moment, in a session of its own.
+pub(crate) fn play_once(sound: &ClipSound<TestSample>, config: &ClipConfig) {
     let (session, mut offline) = session_builder().offline::<u32>().unwrap();
     let key: Key<ClipControls<TestSample>> = Key::new(1);
-    let patch = (clip(key, config.clone()), wire(key, Speakers));
+    let patch = (
+        clip(key, sound.clone(), config.clone()),
+        wire(key, Speakers),
+    );
     session.patch(patch).unwrap();
     session.transport().play(At::NextBlock).unwrap();
     offline.render(Samples::new(64), |_| {});

@@ -231,8 +231,8 @@ impl ClipSource<TestSample> for TestSource {
     }
 }
 
-fn song(config: ClipConfig<TestSample>) -> Patch<u32, TestSample> {
-    let mut patch = clip(CLIP, config);
+fn song(sound: &ClipSound<TestSample>, config: ClipConfig) -> Patch<u32, TestSample> {
+    let mut patch = clip(CLIP, sound.clone(), config);
     patch.extend([wire(CLIP, Speakers)]);
     patch
 }
@@ -329,7 +329,7 @@ impl Playing {
         let sound = file.stream(&session);
         file.set_behavior(behavior);
         session
-            .patch(song(ClipConfig::new(sound.clone(), Beat::ZERO)))
+            .patch(song(&sound, ClipConfig::new(Beat::ZERO)))
             .unwrap();
         let playing = Self {
             clip: session.controls(CLIP).unwrap(),
@@ -367,7 +367,7 @@ fn a_clip_that_fails_on_a_thread_is_told_of() {
     file.set_behavior(Behavior::CannotRead);
     playing
         .session
-        .patch(song(ClipConfig::new(sound, Beat::ZERO)))
+        .patch(song(&sound, ClipConfig::new(Beat::ZERO)))
         .unwrap();
     let mut told = None;
     wait_until(|| {
@@ -390,10 +390,10 @@ fn offline_a_streamed_clip_sounds_as_a_loaded_one() {
     let render_all = |to_sound: &dyn Fn(&Session<u32, TestSample>) -> ClipSound<TestSample>| {
         let (session, mut offline) = offline_session();
         let sound = to_sound(&session);
-        let at = |beat| ClipConfig::new(sound.clone(), Beat::new(beat));
+        let at = |beat| ClipConfig::new(Beat::new(beat));
         let transport = session.transport();
         let mut heard = Vec::new();
-        session.patch(song(at(1.0))).unwrap();
+        session.patch(song(&sound, at(1.0))).unwrap();
         transport.play(At::NextBlock).unwrap();
         heard.extend(render(&mut offline, 3 * BEAT));
         // To a place that is not in memory.
@@ -401,7 +401,7 @@ fn offline_a_streamed_clip_sounds_as_a_loaded_one() {
         heard.extend(render(&mut offline, BEAT));
         // The clip moves under the song.
         session
-            .patch(song(at(6.0).with_gain(Gain::new(0.5))))
+            .patch(song(&sound, at(6.0).with_gain(Gain::new(0.5))))
             .unwrap();
         heard.extend(render(&mut offline, BEAT));
         let region = LoopRegion::new(Beat::new(7.0), Beat::new(7.25)).unwrap();
@@ -410,14 +410,14 @@ fn offline_a_streamed_clip_sounds_as_a_loaded_one() {
         heard.extend(render(&mut offline, BEAT));
         transport.set_loop(None, At::NextBlock).unwrap();
         // Far away, and from there to the place that plays.
-        session.patch(song(at(1_000.0))).unwrap();
+        session.patch(song(&sound, at(1_000.0))).unwrap();
         heard.extend(render(&mut offline, 3 * BEAT));
-        session.patch(song(at(8.0))).unwrap();
+        session.patch(song(&sound, at(8.0))).unwrap();
         heard.extend(render(&mut offline, BEAT));
         // A new clip under the song.
         session.patch(Patch::new()).unwrap();
         heard.extend(render(&mut offline, 1_000));
-        session.patch(song(at(6.0))).unwrap();
+        session.patch(song(&sound, at(6.0))).unwrap();
         heard.extend(render(&mut offline, BEAT));
         transport.stop(StopMode::Pause, At::NextBlock).unwrap();
         heard.extend(render(&mut offline, 1_000));
@@ -443,9 +443,12 @@ fn a_patch_opens_no_file_and_each_clip_opens_it_once() {
     assert_eq!(sound.frames(), Samples::new(FRAMES));
     assert!(sound.is_streamed());
     let song = |beat| {
-        let config = ClipConfig::new(sound.clone(), Beat::new(beat));
-        let later = ClipConfig::new(sound.clone(), Beat::new(beat + 0.5));
-        (clip(CLIP, config), clip(OTHER, later))
+        let config = ClipConfig::new(Beat::new(beat));
+        let later = ClipConfig::new(Beat::new(beat + 0.5));
+        (
+            clip(CLIP, sound.clone(), config),
+            clip(OTHER, sound.clone(), later),
+        )
     };
     session.patch(song(0.0)).unwrap();
     assert_eq!(file.open_count(), 1);
@@ -474,8 +477,8 @@ fn another_sound_takes_the_place_of_a_streamed_one() {
     ];
     session.transport().play(At::NextBlock).unwrap();
     let heard = sounds.map(|sound| {
-        let config = ClipConfig::new(sound, Beat::ZERO);
-        session.patch(song(config)).unwrap();
+        let config = ClipConfig::new(Beat::ZERO);
+        session.patch(song(&sound, config)).unwrap();
         render(&mut offline, 1_000)[999]
     });
     assert_eq!(heard, [ramp_value(999), 0.75, ramp_value(2_999)]);
@@ -486,18 +489,20 @@ fn a_refused_patch_leaves_a_streamed_clip_as_it_is() {
     let (session, mut offline) = offline_session();
     let file = TestFile::new();
     let sound = file.stream(&session);
-    let config = ClipConfig::new(sound, Beat::ZERO);
-    session.patch(song(config.clone())).unwrap();
+    let config = ClipConfig::new(Beat::ZERO);
+    session.patch(song(&sound, config.clone())).unwrap();
     session.transport().play(At::NextBlock).unwrap();
     render(&mut offline, 1_000);
-    let mut patch = song(config.clone().with_gain(Gain::new(0.1)));
+    let mut patch = song(&sound, config.clone().with_gain(Gain::new(0.1)));
     patch.extend([wire(CLIP.output(1), Speakers)]);
     let refused = session.patch(patch).unwrap_err();
     assert!(matches!(refused, PatchError::MissingOutput { .. }));
     assert_eq!(render(&mut offline, 1_000)[999], ramp_value(1_999));
     // A sound of two frames is too short for the layout of the other one.
     let layout = SampleLayout::new(Samples::new(2)).unwrap();
-    let refused = session.patch(song(config.with_layout(layout))).unwrap_err();
+    let refused = session
+        .patch(song(&sound, config.with_layout(layout)))
+        .unwrap_err();
     assert!(matches!(refused, PatchError::Clip { id: 1, .. }));
     assert_eq!(render(&mut offline, 1_000)[999], ramp_value(2_999));
 }
@@ -660,8 +665,9 @@ fn stream_and_play_once(
 ) -> ClipSound<TestSample> {
     let sound = file.stream(session);
     let (other, mut offline) = offline_session();
-    let config = ClipConfig::new(sound.clone(), Beat::ZERO);
-    other.patch(song(config)).unwrap();
+    other
+        .patch(song(&sound, ClipConfig::new(Beat::ZERO)))
+        .unwrap();
     other.transport().play(At::NextBlock).unwrap();
     render(&mut offline, 64);
     sound
@@ -683,9 +689,10 @@ fn assert_fails(behavior: Behavior, is_expected: &dyn Fn(&WorkError) -> bool) ->
     let mut events = session.events();
     let file = TestFile::new();
     let sound = stream_and_play_once(&file, &session);
-    let config = ClipConfig::new(sound, Beat::ZERO);
     file.set_behavior(behavior);
-    session.patch(song(config)).unwrap();
+    session
+        .patch(song(&sound, ClipConfig::new(Beat::ZERO)))
+        .unwrap();
     session.transport().play(At::NextBlock).unwrap();
     let controls = session.controls(CLIP).unwrap();
 
@@ -775,8 +782,8 @@ fn the_first_source_of_a_sound_can_fail() {
             let file = TestFile::new();
             let sound = file.stream(&session);
             file.set_behavior(behavior);
-            let config = ClipConfig::new(sound, Beat::ZERO).with_pitch(pitch);
-            session.patch(song(config)).unwrap();
+            let config = ClipConfig::new(Beat::ZERO).with_pitch(pitch);
+            session.patch(song(&sound, config)).unwrap();
             session.transport().play(At::NextBlock).unwrap();
             assert_eq!(render(&mut offline, 1_000)[999], 0.0);
             let error = next_failure(&mut events);
@@ -829,7 +836,7 @@ fn cues_stay_when_a_patch_makes_a_new_node() {
         let (first, second) = (long(), long());
         let sound = first.stream(&session).with_capacity(capacity);
         session
-            .patch(song(ClipConfig::new(sound.clone(), Beat::ZERO)))
+            .patch(song(&sound, ClipConfig::new(Beat::ZERO)))
             .unwrap();
         let cue = Beat::new((CUE / BEAT) as f64);
         let controls = session.controls(CLIP).unwrap();
@@ -845,7 +852,7 @@ fn cues_stay_when_a_patch_makes_a_new_node() {
             (sound, &first)
         };
         session
-            .patch(song(ClipConfig::new(sound, Beat::ZERO)))
+            .patch(song(&sound, ClipConfig::new(Beat::ZERO)))
             .unwrap();
         // Offline it reads a part before each block.
         wait_until(|| {
@@ -854,6 +861,8 @@ fn cues_stay_when_a_patch_makes_a_new_node() {
         });
         // From here on, only what is in memory can be heard.
         file.set_behavior(Behavior::CannotRead);
+        // So that the seek and the play do not wait for the graph of the patch.
+        render(&mut offline, 3 * 512);
         session.transport().seek(cue, At::NextBlock).unwrap();
         session.transport().play(At::NextBlock).unwrap();
         let heard = render(&mut offline, 1_000);
@@ -871,12 +880,12 @@ fn a_sound_without_room_for_the_cues_is_refused() {
     };
     let sound = file.stream(&session).with_capacity(capacity);
     session
-        .patch(song(ClipConfig::new(sound, Beat::ZERO)))
+        .patch(song(&sound, ClipConfig::new(Beat::ZERO)))
         .unwrap();
     let controls = session.controls(CLIP).unwrap();
     controls.now().set_cues(&[Beat::new(1.0)]).unwrap();
-    let without_room = ClipConfig::new(file.stream(&session), Beat::ZERO);
-    let refused = session.patch(song(without_room)).unwrap_err();
+    let without_room = song(&file.stream(&session), ClipConfig::new(Beat::ZERO));
+    let refused = session.patch(without_room).unwrap_err();
     assert!(matches!(
         refused,
         PatchError::Clip {
@@ -894,7 +903,7 @@ fn a_file_that_is_whole_at_the_next_try_is_read() {
     let sound = stream_and_play_once(&file, &session);
     file.set_behavior(Behavior::EndsEarlyWithSound);
     session
-        .patch(song(ClipConfig::new(sound, Beat::ZERO)))
+        .patch(song(&sound, ClipConfig::new(Beat::ZERO)))
         .unwrap();
     session.transport().play(At::NextBlock).unwrap();
     assert_eq!(render(&mut offline, 1_000)[999], 0.0);
@@ -969,10 +978,15 @@ fn a_new_clip_in_a_refused_patch_is_not_read() {
         let amplitude = Amplitude::new(0.0).unwrap();
         Oscillator::new(OscillatorWave::Sine, Hz::new(440.0), amplitude)
     });
-    let config = ClipConfig::new(sound, Beat::ZERO);
-    let patch = (song(config), slow_node, wire(CLIP.output(1), Speakers));
+    let config = ClipConfig::new(Beat::ZERO);
+    let patch = (
+        song(&sound, config),
+        slow_node,
+        wire(CLIP.output(1), Speakers),
+    );
     assert!(playing.session.patch(patch).is_err());
     assert_eq!(file.open_count(), 1);
+    drop(sound);
     assert!(file.is_unused());
 }
 
@@ -982,7 +996,7 @@ fn a_clip_goes_on_where_it_failed() {
     let file = TestFile::new();
     let sound = file.stream(&session);
     session
-        .patch(song(ClipConfig::new(sound, Beat::ZERO)))
+        .patch(song(&sound, ClipConfig::new(Beat::ZERO)))
         .unwrap();
     session.transport().play(At::NextBlock).unwrap();
     render(&mut offline, 1_000);
@@ -1002,6 +1016,10 @@ fn a_clip_goes_on_where_it_failed() {
 fn a_clip_is_read_while_the_device_plays() {
     let mut playing = Playing::new(&TestFile::new());
     playing.wait_until_ready();
+    // Past three blocks of the session, so that the play does not wait for the graph of the patch.
+    for _ in 0..4 * 512 / 64 {
+        playing.render();
+    }
     playing.session.transport().play(At::NextBlock).unwrap();
     // Longer than what is read before it starts, no faster than a device plays.
     for block in 0..2_250 {
@@ -1028,8 +1046,8 @@ fn a_clip_beside_a_slow_source_is_not_starved() {
     }
     // It comes in while the song plays, so it is behind from its first block on.
     let patch = (
-        song(ClipConfig::new(sound, Beat::ZERO)),
-        clip(SLOW, ClipConfig::new(slow, Beat::ZERO)),
+        song(&sound, ClipConfig::new(Beat::ZERO)),
+        clip(SLOW, slow, ClipConfig::new(Beat::ZERO)),
         wire(SLOW, Speakers),
     );
     playing.session.patch(patch).unwrap();
@@ -1144,7 +1162,7 @@ fn a_panic_in_the_drop_of_a_removed_node_does_not_stop_a_new_clip() {
         Oscillator::new(OscillatorWave::Sine, Hz::new(440.0), amplitude)
     });
     session.patch(tone).unwrap();
-    let new_clip = song(ClipConfig::new(sound, Beat::ZERO));
+    let new_clip = song(&sound, ClipConfig::new(Beat::ZERO));
     let patched = catch_unwind(AssertUnwindSafe(|| session.patch(new_clip).map(|_| ())));
     assert!(patched.is_err());
     session.transport().play(At::NextBlock).unwrap();
@@ -1168,8 +1186,11 @@ fn a_clip_that_is_kept_under_another_hash_still_says_that_it_failed() {
     let sound: ClipSound<TestSample> = session.stream(move || opened.open()).wait().unwrap();
     let song = |salt| {
         let key: Key<ClipControls<TestSample>, Salted> = Key::new(Salted { name: 1, salt });
-        let config = ClipConfig::new(sound.clone(), Beat::ZERO);
-        (clip(key.clone(), config), wire(key, Speakers))
+        let config = ClipConfig::new(Beat::ZERO);
+        (
+            clip(key.clone(), sound.clone(), config),
+            wire(key, Speakers),
+        )
     };
     file.set_behavior(Behavior::CannotRead);
     let mut events = session.events();
@@ -1260,7 +1281,7 @@ fn a_late_error_of_a_replaced_clip_is_not_told() {
     while events.try_next().is_some() {}
     playing
         .session
-        .patch(song(ClipConfig::new(late, Beat::ZERO)))
+        .patch(song(&late, ClipConfig::new(Beat::ZERO)))
         .unwrap();
     wait_until(|| {
         playing.render();
@@ -1268,7 +1289,7 @@ fn a_late_error_of_a_replaced_clip_is_not_told() {
     });
     playing
         .session
-        .patch(song(ClipConfig::new(good_sound, Beat::ZERO)))
+        .patch(song(&good_sound, ClipConfig::new(Beat::ZERO)))
         .unwrap();
     state.may_fail.store(true, Ordering::SeqCst);
     // The thread lets go of the source after it has told of the error.
@@ -1363,7 +1384,7 @@ fn a_clip_that_is_retrying_still_says_that_it_failed() {
     while events.try_next().is_some() {}
     playing
         .session
-        .patch(song(ClipConfig::new(sound, Beat::ZERO)))
+        .patch(song(&sound, ClipConfig::new(Beat::ZERO)))
         .unwrap();
     let controls = playing.session.controls(CLIP).unwrap().now().clone();
     *state.clip.lock() = Some(controls);
@@ -1434,7 +1455,7 @@ fn a_failure_of_a_node_that_a_patch_replaces_meanwhile_is_not_told() {
         })
         .wait()
         .unwrap();
-    let clip = song(ClipConfig::new(failing, Beat::ZERO));
+    let clip = song(&failing, ClipConfig::new(Beat::ZERO));
     playing.session.patch(clip).unwrap();
     wait_until(|| {
         playing.render();
@@ -1449,7 +1470,7 @@ fn a_failure_of_a_node_that_a_patch_replaces_meanwhile_is_not_told() {
         thread::sleep(Duration::from_millis(300));
         (Delay(0), NoControls)
     });
-    let clip = song(ClipConfig::new(good, Beat::ZERO));
+    let clip = song(&good, ClipConfig::new(Beat::ZERO));
     playing.session.patch((clip, slow)).unwrap();
     for _ in 0..300 {
         playing.render();

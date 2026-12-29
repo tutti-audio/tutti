@@ -69,7 +69,8 @@ tutti = { git = "https://github.com/tutti-audio/tutti" }
 * `soundfont`, `sfz`: instruments from SoundFont and SFZ files.
 * `pipewire`, `pulseaudio`: on Linux, playing through PipeWire or PulseAudio where it runs. Without
   them, the sound goes through ALSA. PipeWire needs `libpipewire-0.3-dev` and `libclang-dev` to build.
-* `serde`: saving and loading with [serde](https://serde.rs).
+* `serde`: saving and loading the settings of a project, such as clips and knobs, with
+  [serde](https://serde.rs). Sounds and notes are files of their own.
 
 ## More
 

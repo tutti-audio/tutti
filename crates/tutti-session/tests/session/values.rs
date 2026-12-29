@@ -8,8 +8,8 @@ use tutti_param::{Controls, Param, Stepped};
 use tutti_session::NoControls;
 use tutti_session::tutti_graph::{Declaration, Node, PrepareContext, PrepareError, Processor};
 use tutti_session::{
-    Key, NodeValues, PatchError, SavedValue, Session, SetValueError, Speakers, Uncompared, Values,
-    node, wire,
+    ChangeResult, Key, NodeValues, PatchError, SavedValue, Session, SetValueError, Speakers,
+    Uncompared, Values, node, wire,
 };
 use tutti_units::{Db, Gain, Hz, Pan};
 
@@ -197,6 +197,28 @@ fn a_refused_patch_sets_no_value() {
         session.controls(level(1)).unwrap().now().level.load().get(),
         2.0
     );
+}
+
+#[test]
+fn the_values_of_a_replaced_patch_are_heard_with_the_newer_one() {
+    // For a node that the replaced patch added, and for one that was there.
+    for is_there in [false, true] {
+        let (session, mut offline) = session();
+        let values = values_for_node(level(1), node_values([("level", number(5.0))]));
+        let song = || (level_node(1, 2.0), wire(level(1), Speakers));
+        // A second node, so that the graph changes and the first patch has one to be replaced.
+        let more = || (song(), level_node(2, 0.0));
+        if is_there {
+            session.patch(song()).unwrap();
+            assert_eq!(render_value(&mut offline), 2.0);
+        }
+        let first = session.patch((more(), values)).unwrap().applied;
+        let second = session.patch(more()).unwrap().applied;
+        assert_eq!(first.wait().unwrap(), ChangeResult::Replaced);
+        assert!(!second.is_finished());
+        assert_eq!(render_value(&mut offline), 5.0, "was there: {is_there}");
+        assert_eq!(second.wait().unwrap(), ChangeResult::Applied);
+    }
 }
 
 /// An app can undo with all values it has, also those of nodes it no longer has.

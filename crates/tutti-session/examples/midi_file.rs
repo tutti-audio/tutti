@@ -54,7 +54,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .transport()
         .set_tempo((*tempo).clone(), At::NextBlock)?;
     session.patch((
-        midi_clip(SONG, MidiClipConfig::new(notes, Beat::ZERO)),
+        midi_clip(SONG, notes, MidiClipConfig::new(Beat::ZERO)),
         node(PIANO, bank, |bank| {
             soundfont_instrument(SoundFontConfig::default(), bank.clone())
         }),

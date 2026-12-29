@@ -30,7 +30,8 @@ const TIME_PER_STEP: Duration = Duration::from_millis(8);
 const MAX_PREPARATION: Seconds = Seconds::new(2.0);
 
 /// Which part of a song [`Offline::export`] writes, and how.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct ExportConfig {
     /// The format of the file, its channels and sample rate, and changes to the sound such as its

@@ -150,8 +150,10 @@
 //!   by itself in Chrome. Other browsers may want a session that is started in the click.
 //! * A page cannot block, so [`Applied::wait`], [`Events::wait`] and [`Recording::wait`]
 //!   panic there. Use the futures and streams.
-//! * Browsers slow the timers of a page that is not seen, so a patch can take a second or more to
-//!   be heard then. What plays goes on.
+//! * Browsers slow the timers of a page that is not seen. A patch is heard all the same, as
+//!   [`Session::patch`] sends it itself, but what waits for a timer is late, by a second or more:
+//!   that an [`Applied`] finishes, the events, and the work of nodes, such as loading a sound. What
+//!   plays goes on.
 //! * An [`input`] finds no device.
 //!
 //! With the feature `midi`, MIDI devices work through the browser's Web MIDI:
@@ -185,10 +187,12 @@
 //!   Linux it needs the ALSA headers. [In a web page](#in-a-web-page) says what is different
 //!   there.
 //! * `soundfont`, `sfz`: instruments from SoundFont and SFZ files.
-//! * `serde`: saving and loading of [`Values`], [`ConnectionConfig`], [`FeedbackConfig`],
-//!   `MidiInputConfig`, `MidiOutputConfig` and `FollowConfig`, and of those types of the crates
-//!   below that have it, such as a clip's `ClipFade`, `ClipPitch` and `SampleLayout`, `SfzConfig`
-//!   and `SoundFontConfig`. `ClipConfig` and `MidiClipConfig` cannot be saved.
+//! * `serde`: saving and loading of [`Values`], [`ClipConfig`], [`MidiClipConfig`],
+//!   [`ConnectionConfig`], [`FeedbackConfig`], `ExportConfig`, `MidiInputConfig`,
+//!   `MidiOutputConfig` and `FollowConfig`. It turns on the `serde` feature of the crates that
+//!   this one re-exports too, for settings such as `SfzConfig`, `SoundFontConfig` and
+//!   `StreamSettings`. Sounds and notes are not saved this way: see [`clip`](clip()) and
+//!   [`midi_clip`](midi_clip()).
 //! * `pipewire`, `pulseaudio`: on Linux, a session plays through PipeWire or PulseAudio where it
 //!   runs, and through ALSA elsewhere. With both features, PipeWire comes first. They turn on
 //!   `cpal`. PipeWire needs its headers and libclang to build.

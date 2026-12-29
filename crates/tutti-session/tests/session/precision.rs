@@ -41,9 +41,9 @@ fn a_loaded_sound_is_not_rounded() {
     let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[NOT_AN_F32; 4_800]);
     let sound = session.load(MemorySource::new(audio)).wait().unwrap();
     let drums: Key<ClipControls<f64>, TestId> = Key::new(TestId::Other(1));
-    let config = ClipConfig::new(sound, Beat::ZERO);
+    let config = ClipConfig::new(Beat::ZERO);
     session
-        .patch((clip(drums, config), wire(drums, Speakers)))
+        .patch((clip(drums, sound, config), wire(drums, Speakers)))
         .unwrap();
     session.transport().play(At::NextBlock).unwrap();
     assert_eq!(render(&mut offline), [NOT_AN_F32; 64]);

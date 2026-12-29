@@ -47,10 +47,11 @@ const DELAY_TIMEOUT: Seconds = Seconds::new(1.0);
 ///
 /// The same goes for sound that no node has rendered for it:
 ///
-/// * The start, if the song reaches it before the session has connected the recording. That takes
-///   until the next poll of the [`Driver`](crate::Driver), and as long as the latency of the graph.
-///   With `..` the recording starts that much later instead, or with the next play if the song has
-///   stopped by then.
+/// * The start, if the song reaches it before the recording is connected. That takes up to three
+///   blocks, and as long as the latency of the graph. A play given right after
+///   [`record`](crate::Session::record) waits for it, so nothing is lost then. With `..` the
+///   recording starts that much later instead, or with the next play if the song has stopped by
+///   then.
 /// * As many frames as a patch adds to the latency between the node and the speakers while the song
 ///   plays.
 ///

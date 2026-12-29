@@ -9,7 +9,7 @@ use std::time::Duration;
 use tutti_audio_device::{ConnectionConfig, ConnectionState, ListedDevice};
 use tutti_buffers::SignalSpec;
 use tutti_graph::{
-    CommitError, Frame, Generation, Graph, NodeKey, SampleRate, WorkFailure, WorkQueue,
+    CommitError, Frame, Generation, Graph, NodeKey, SampleRate, SendError, WorkFailure, WorkQueue,
 };
 use tutti_nodes_clip::tutti_graph_node::WorkError;
 use tutti_nodes_clip::{ClipControls, ClipSound};
@@ -88,8 +88,23 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     /// before the rest of the change, and a new node is never heard without them. Those that do not
     /// fit are in [`Patched::skipped`].
     ///
-    /// The call does not wait for the audio thread. [`Patched::applied`] tells when the change is
-    /// heard, and can be ignored. A patch waits for one that another thread is making.
+    /// The call builds the new graph on the calling thread, and does not wait for the audio thread.
+    /// [`Patched::applied`] tells when the change is heard, and can be ignored. A patch waits for
+    /// one that another thread is making.
+    ///
+    /// The `Drop` of a node or a processor must not call `patch` or [`record`](Self::record): it
+    /// can run while one of them is being made, and would then wait for ever.
+    ///
+    /// # Cost
+    ///
+    /// The whole graph is built each time, however small the change: with 1,000 sounds into one bus
+    /// that takes about 2.5 ms, and with 10,000 nodes about 85 ms to 650 ms, by the shape of the
+    /// graph. To change a parameter while the user drags it, set it through
+    /// [`controls`](Self::controls), which builds nothing.
+    ///
+    /// A play can be given right after a patch: it takes effect only once the new graph runs, so it
+    /// starts with the new sound. Every command given after a patch takes effect up to three blocks
+    /// later than without it, as [`TransportControls`](crate::TransportControls) says.
     ///
     /// # Errors
     ///
@@ -149,18 +164,15 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
         let mut graph_state = self.0.graph_state.lock();
         let node_changes = nodes.apply(&mut graph_state.graph, &mut plan)?;
         let is_closed = graph_state.is_closed;
-        let ended_change = if is_closed {
-            Some((change, Err(ApplyError::Closed)))
-        } else {
-            let replaced = graph_state.waiting_change.replace(change);
-            replaced.map(|replaced| (replaced, Ok(ChangeResult::Replaced)))
-        };
         let mut controls = self.0.controls.lock();
         let old_controls = controls.replace(node_changes.removed.keys(), node_changes.added);
         // The app can have set a value since the new nodes were built. From here on its handles have the
         // new controls, and the renderer gets no new node before `graph_state` is unlocked.
         nodes.set_and_keep_values(&plan, &node_changes.removed);
         drop(controls);
+        // Sent before the patch returns, so that a command given after it is for frames that the
+        // new graph renders.
+        let ended_change = graph_state.send(Some(change), &self.0.transport);
         drop(graph_state);
         let skipped = nodes.skipped_values(&plan);
         drop(nodes);
@@ -266,6 +278,12 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     /// It must not be called from the function that builds a [`node`](crate::node): it would wait
     /// for the patch for ever.
     ///
+    /// The call builds the whole graph on the calling thread, at the cost that
+    /// [`patch`](Self::patch) has, under its *Cost*.
+    ///
+    /// The `Drop` of a node or a processor must not call [`patch`](Self::patch) or `record`: it
+    /// can run while one of them is being made, and would then wait for ever.
+    ///
     /// # Errors
     ///
     /// [`RecordError`] says which node or output is not there, or that the range is empty.
@@ -325,10 +343,11 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
         let recording = Arc::new(recording);
         let graph = &mut graph_state.graph;
         nodes.add_recording(graph, source, tap, Arc::clone(&recording))?;
-        graph_state.request_commit();
+        // Before the graph is sent, so that the recording is told the beats of its first block.
+        self.0.transport.add_recording(recording.clone());
+        graph_state.send(None, &self.0.transport);
         drop(graph_state);
         drop(nodes);
-        self.0.transport.add_recording(recording.clone());
         self.0.output.wake_driver();
         Ok(Recording::new(recording, spec))
     }
@@ -457,7 +476,7 @@ impl<Id, F: SessionSample> Session<Id, F> {
     /// let open = || FlacSource::new(File::open("piano.flac")?).map_err(io::Error::other);
     /// let piano = session.stream(open).wait()?;
     /// session.patch((
-    ///     clip(PIANO, ClipConfig::new(piano, Beat::ZERO)),
+    ///     clip(PIANO, piano, ClipConfig::new(Beat::ZERO)),
     ///     wire(PIANO, Speakers),
     /// ))?;
     /// # }
@@ -804,10 +823,8 @@ pub(crate) struct SessionState<Id, F: SessionSample> {
 
 struct GraphState<F: SessionSample> {
     graph: Graph<F>,
-    /// The latest change, not sent to the renderer yet.
-    waiting_change: Option<PendingChange>,
-    /// The change the renderer was sent, until it runs.
-    sent_change: Option<(Generation, PendingChange)>,
+    /// The changes the renderer was sent, each until it runs.
+    sent_changes: Vec<(Generation, PendingChange)>,
     is_closed: bool,
 }
 
@@ -846,8 +863,6 @@ impl<Id: NodeId, F: SessionSample> SessionState<Id, F> {
         output: SessionOutput<Id>,
         work_queue: WorkQueue,
     ) -> Self {
-        // The empty graph is the first change: the renderer renders nothing before it has one.
-        let (first_change, _) = Applied::new();
         let config = *graph.config();
         let transport = Arc::new(SessionTransport::new(&config));
         transport.set_event_sender(&output.event_sender);
@@ -855,16 +870,18 @@ impl<Id: NodeId, F: SessionSample> SessionState<Id, F> {
             config,
             transport: Arc::clone(&transport),
         };
+        let mut graph_state = GraphState {
+            graph,
+            sent_changes: Vec::new(),
+            is_closed: false,
+        };
+        // The empty graph is sent at once: the renderer renders nothing before it has one.
+        graph_state.send(None, &transport);
         Self {
             node_context,
             nodes: Mutex::new(nodes),
             transport,
-            graph_state: Mutex::new(GraphState {
-                graph,
-                waiting_change: Some(first_change),
-                sent_change: None,
-                is_closed: false,
-            }),
+            graph_state: Mutex::new(graph_state),
             controls: Mutex::new(ControlsMap::new()),
             worker: Worker::new(),
             output,
@@ -975,12 +992,12 @@ impl<Id, F: SessionSample> SessionState<Id, F> {
     /// Returns whether a change is on its way to the audio thread.
     pub(crate) fn is_changing(&self) -> bool {
         let graph_state = self.graph_state.lock();
-        graph_state.waiting_change.is_some() || graph_state.sent_change.is_some()
+        !graph_state.sent_changes.is_empty()
     }
 
     /// Completes the changes that are heard by now.
     pub(crate) fn complete_heard(&self) {
-        if let Some(change) = self.take_applied_change() {
+        for change in self.take_applied_changes() {
             self.transport.complete_when_heard(change);
         }
         self.transport.complete_heard();
@@ -988,7 +1005,7 @@ impl<Id, F: SessionSample> SessionState<Id, F> {
 
     /// As [`complete_heard`](Self::complete_heard), after the device was lost.
     pub(crate) fn complete_before_loss(&self, heard: Frame) {
-        if let Some(change) = self.take_applied_change() {
+        for change in self.take_applied_changes() {
             self.transport.complete_when_heard(change);
         }
         self.transport.complete_before_loss(heard);
@@ -997,26 +1014,17 @@ impl<Id, F: SessionSample> SessionState<Id, F> {
     /// Completes the changes that are in the frames before `rendered`, which are all heard. A
     /// command that is given now can take effect from `earliest_frame` on.
     pub(crate) fn complete_rendered(&self, rendered: Frame, earliest_frame: Frame) {
-        let applied_change = self.take_applied_change();
+        let applied_changes = self.take_applied_changes();
         self.transport.advance_heard(rendered, earliest_frame);
         // A change that ends can run code of the app, which may call the session.
-        if let Some(change) = applied_change {
+        for change in applied_changes {
             change.finish(Ok(ChangeResult::Applied));
         }
     }
 
-    /// Returns the change that the renderer has taken since the last call.
-    fn take_applied_change(&self) -> Option<PendingChange> {
-        self.graph_state.lock().take_applied_change()
-    }
-
-    /// Sends the latest change to the renderer. Call it only when a block is rendered next: a later
-    /// change has to wait until that block has taken this one.
-    pub(crate) fn send_change(&self) {
-        let failed = self.graph_state.lock().send_waiting_change(&self.transport);
-        if let Some((change, error)) = failed {
-            change.finish(Err(error));
-        }
+    /// Returns the changes that the renderer has taken since the last call.
+    fn take_applied_changes(&self) -> Vec<PendingChange> {
+        self.graph_state.lock().take_applied_changes()
     }
 
     /// Completes the changes that are not heard yet and that `is_over` returns `true` for. They are
@@ -1027,8 +1035,10 @@ impl<Id, F: SessionSample> SessionState<Id, F> {
     ) {
         let mut graph_state_guard = self.graph_state.lock();
         let graph_state = &mut *graph_state_guard;
-        let sent = graph_state.sent_change.iter_mut().map(|(_, change)| change);
-        let changes = sent.chain(&mut graph_state.waiting_change);
+        let changes = graph_state
+            .sent_changes
+            .iter_mut()
+            .map(|(_, change)| change);
         let changes = changes.filter_map(|change| is_over(change).then(|| change.clone()));
         let changes: Vec<_> = changes.collect();
         drop(graph_state_guard);
@@ -1044,7 +1054,7 @@ impl<Id, F: SessionSample> SessionState<Id, F> {
         if let Some(mut nodes) = self.nodes.try_lock() {
             let mut graph_state = self.graph_state.lock();
             if nodes.remove_finished_recordings(&mut graph_state.graph) {
-                graph_state.request_commit();
+                graph_state.send(None, &self.transport);
             }
         }
         self.graph_state.lock().graph.reclaim();
@@ -1054,10 +1064,7 @@ impl<Id, F: SessionSample> SessionState<Id, F> {
     pub(crate) fn close(&self) {
         let mut graph_state = self.graph_state.lock();
         graph_state.is_closed = true;
-        let changes = (
-            graph_state.waiting_change.take(),
-            graph_state.sent_change.take(),
-        );
+        let changes = std::mem::take(&mut graph_state.sent_changes);
         drop(graph_state);
         drop(changes);
         self.transport.close();
@@ -1068,44 +1075,67 @@ impl<Id, F: SessionSample> SessionState<Id, F> {
 }
 
 impl<F: SessionSample> GraphState<F> {
-    /// Makes the driver send the graph, for a change that nobody waits for.
-    fn request_commit(&mut self) {
-        if !self.is_closed && self.waiting_change.is_none() {
-            let (change, _) = Applied::new();
-            self.waiting_change = Some(change);
-        }
-    }
-
-    fn take_applied_change(&mut self) -> Option<PendingChange> {
+    fn take_applied_changes(&mut self) -> Vec<PendingChange> {
         let graph = &self.graph;
-        let sent = self
-            .sent_change
-            .take_if(|(sent, _)| graph.is_running(*sent));
-        sent.map(|(_, change)| change)
+        let applied = self
+            .sent_changes
+            .extract_if(.., |(sent, _)| graph.is_running(*sent));
+        applied.map(|(_, change)| change).collect()
     }
 
-    /// Sends the latest change, unless the one before it is still on its way.
-    fn send_waiting_change(
+    /// Sends the graph to the renderer, with `change` waiting for it, or nobody. Returns the
+    /// change that ended with that, to finish once no lock is held. It returns `None` if there is
+    /// no `change`.
+    fn send(
         &mut self,
+        change: Option<PendingChange>,
         transport: &SessionTransport,
-    ) -> Option<(PendingChange, ApplyError)> {
-        if self.sent_change.is_some() {
-            return None;
+    ) -> Option<(PendingChange, Result<ChangeResult, ApplyError>)> {
+        if self.is_closed {
+            return change.map(|change| (change, Err(ApplyError::Closed)));
         }
-        let change = self.waiting_change.take()?;
-        let latency = self.graph.topology().timing().alignment();
-        match transport.change_latency(latency.get(), || self.graph.commit()) {
-            Ok(generation) => {
-                self.sent_change = Some((generation, change));
-                None
+        // Built before the transport is locked, which holds it up for the send alone: the build
+        // takes long, and drops processors, whose drops may call the transport.
+        let sent = loop {
+            let prepared = match self.graph.prepare_commit() {
+                Ok(prepared) => prepared,
+                Err(CommitError::Disconnected) => break Err(ApplyError::Closed),
+                Err(error) => break Err(ApplyError::Commit(error)),
+            };
+            let latency = prepared.output_latency().get();
+            match transport.change_latency(latency, || prepared.send()) {
+                Ok(commit) => break Ok(commit),
+                // The renderer took the graph this one was to replace: build it to follow that.
+                Err(SendError::Overtaken) => {}
+                Err(_) => break Err(ApplyError::Closed),
             }
-            Err(CommitError::InFlight) => {
-                self.waiting_change = Some(change);
-                None
+        };
+        // What the send displaced, with the transport unlocked.
+        self.graph.reclaim();
+        let commit = match sent {
+            Ok(commit) => commit,
+            Err(error) => return change.map(|change| (change, Err(error))),
+        };
+        // Its place is that of the change whose graph this one replaced before the renderer took
+        // it. A commit that changes nothing sends nothing, and keeps the generation on its way.
+        let graph = &self.graph;
+        let earlier = self.sent_changes.iter_mut().find(|(sent, _)| {
+            Some(*sent) == commit.replaced
+                || (*sent == commit.generation && !graph.is_running(*sent))
+        });
+        match (earlier, change) {
+            (Some(earlier), Some(change)) => {
+                let (_, replaced) = std::mem::replace(earlier, (commit.generation, change));
+                return Some((replaced, Ok(ChangeResult::Replaced)));
             }
-            Err(CommitError::Disconnected) => Some((change, ApplyError::Closed)),
-            Err(error) => Some((change, ApplyError::Commit(error))),
+            // Nobody waits for this graph, so who waited for the last still does.
+            (Some(earlier), None) => earlier.0 = commit.generation,
+            (None, change) => {
+                self.sent_changes
+                    .extend(change.map(|change| (commit.generation, change)));
+            }
         }
+        None
     }
 }
 

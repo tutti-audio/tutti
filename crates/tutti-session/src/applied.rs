@@ -115,6 +115,11 @@ pub enum ChangeResult {
     Applied,
     /// A newer change took its place before it was heard. This is normal while a user drags
     /// something.
+    ///
+    /// A patch whose graph a newer one takes the place of ends like this as soon as the newer one
+    /// is made, and is not lost: the nodes it added and the [`Values`](crate::Values) it set are
+    /// part of the newer patch, unless that one takes them out or sets others. To know when they
+    /// are heard, wait for the newer one.
     Replaced,
     /// No sound card plays, or it was lost before this was heard, or a web page has waited half a
     /// second for the user to click. The change is made all the same, and is heard when there is

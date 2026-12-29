@@ -1,6 +1,7 @@
 //! Playing on a device, with a [`TestDevice`] and a clock that the test moves.
 
 use crate::TestSample;
+use crate::support::mono_sound;
 use crate::support::session_builder;
 use std::future::Future;
 use std::pin::{Pin, pin};
@@ -14,15 +15,17 @@ use tutti_buffers::{ChannelCount, SoundSystem, Speaker, SpeakerArrangement};
 use tutti_rt_lock::Mutex;
 use tutti_session::tutti_audio_device::{DeviceErrorKind, TestDevice};
 use tutti_session::tutti_graph::{ChannelMap, Frame, SampleRate, Samples, Seconds};
-use tutti_session::tutti_timeline::tutti_music::MeterMap;
-use tutti_session::tutti_timeline::{At, PlayState, StopMode, tutti_units::Beat};
+use tutti_session::tutti_timeline::tutti_music::{MeterChange, MeterMap, TimeSignature};
+use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
+use tutti_session::tutti_timeline::{At, LoopRegion, PlayState, StopMode, tutti_units::Beat};
 use tutti_session::web_time::Instant;
 use tutti_session::{
-    Applied, ApplyError, ChangeResult, ConnectionConfig, ConnectionError, DeviceId, Driver, Events,
-    Session, SessionBuilder, Speakers, TransportControls, node, wire,
+    Applied, ApplyError, ChangeResult, ClipConfig, ClipControls, ClipSound, ConnectionConfig,
+    ConnectionError, DeviceId, Driver, Events, IntoPatch, Key, Patch, Session, SessionBuilder,
+    Speakers, TransportControls, clip, node, wire,
 };
 use tutti_session::{ConnectionEvent, ConnectionState};
-use tutti_units::{Gain, Losses};
+use tutti_units::{Bpm, Gain, Losses};
 
 use crate::support::{DELAY, Level, TestId, delay_node, level, level_node, numbers, numbers_node};
 
@@ -526,6 +529,217 @@ fn commands_go_on_after_the_only_device_is_lost() {
     play_and_pause_many_times(&mut test);
 }
 
+/// What was given while no device played shows until the next one has played up to it.
+#[test]
+fn what_was_given_without_a_device_stays_shown_when_one_comes() {
+    let speakers = device("speakers").with_channels(ChannelMap::MONO);
+    let mut test = TestSession::new(&[&speakers]);
+    test.start();
+    test.run(SECOND);
+    test.set_devices(&[]);
+    speakers.unplug();
+    test.poll();
+    // So that the commands take effect some blocks later than where the card was lost.
+    test.session().patch(level_node(1, 0.0)).unwrap();
+    let transport = test.session().transport();
+    transport.seek(Beat::new(8.0), At::NextBlock).unwrap();
+    transport.play(At::NextBlock).unwrap();
+    let mut shown = vec![transport.position().beat];
+    let speakers = device("speakers").with_channels(ChannelMap::MONO);
+    test.set_devices(&[&speakers]);
+    for _ in 0..200 {
+        test.poll();
+        shown.push(transport.position().beat);
+        speakers.render(512);
+        shown.push(transport.position().beat);
+    }
+    assert_eq!(shown[0], Beat::new(8.0));
+    assert!(shown.is_sorted(), "{shown:?}");
+    assert!(shown[shown.len() - 1] > Beat::new(8.0), "the song plays on");
+}
+
+/// What `position` has to show after the last command that was given, as long as no other is.
+#[derive(Clone, Copy, Debug)]
+struct Given {
+    state: PlayState,
+    /// The beat of the last seek. The song is shown there or after it.
+    from: Option<f64>,
+    /// A device has rendered since that seek, which may have played the song on.
+    is_played_on: bool,
+}
+
+/// Plays, stops, seeks, loops, patches and devices that come and go, in an order left to chance.
+struct Script {
+    test: TestSession,
+    speakers: Option<TestDevice>,
+    random: u64,
+    state: PlayState,
+    given: Option<Given>,
+    latency: usize,
+    history: Vec<String>,
+}
+
+impl Script {
+    fn new(seed: u64) -> Self {
+        let speakers = device("speakers").with_channels(ChannelMap::MONO);
+        let mut test = TestSession::new(&[&speakers]);
+        test.start();
+        Self {
+            test,
+            speakers: Some(speakers),
+            random: seed,
+            state: PlayState::Stopped,
+            given: None,
+            latency: 0,
+            history: Vec::new(),
+        }
+    }
+
+    fn below(&mut self, count: u64) -> u64 {
+        self.random ^= self.random << 13;
+        self.random ^= self.random >> 7;
+        self.random ^= self.random << 17;
+        self.random % count
+    }
+
+    fn poll(&mut self) {
+        self.test.now += Duration::from_millis(500);
+        self.test.poll();
+    }
+
+    /// Checks what `position` shows against the last command.
+    #[track_caller]
+    fn check(&self) {
+        let Some(given) = self.given else {
+            return;
+        };
+        let position = self.test.session().transport().position();
+        let beat = position.beat.get();
+        let history = &self.history;
+        assert_eq!(position.state, given.state, "{history:?}");
+        let Some(from) = given.from else {
+            return;
+        };
+        // Half a beat is more than the latencies and the blocks that a patch waits for.
+        assert!(beat >= from, "{beat} is before {from}: {history:?}");
+        if !given.is_played_on {
+            assert!(
+                beat < from + 0.5,
+                "{beat} is far behind {from}: {history:?}"
+            );
+        }
+    }
+
+    fn step(&mut self) {
+        let choice = self.below(10);
+        let is_lost = self.speakers.is_none();
+        let transport = self.test.session().transport().clone();
+        match choice {
+            0 => {
+                transport.play(At::NextBlock).unwrap();
+                self.state = PlayState::Playing;
+                self.command(is_lost, self.given.and_then(|given| given.from), "play");
+            }
+            1 => {
+                transport.stop(StopMode::Pause, At::NextBlock).unwrap();
+                self.state = PlayState::Stopped;
+                // A song that played on was stopped further on.
+                self.command(is_lost, self.given.and_then(|given| given.from), "stop");
+            }
+            2 => {
+                let to = 4.0 * (1 + self.below(8)) as f64;
+                transport.seek(Beat::new(to), At::NextBlock).unwrap();
+                self.command(is_lost, Some(to), &format!("seek {to}"));
+            }
+            3 => {
+                // Far beyond where the song gets to, so that it does not wrap and `from` holds.
+                let region = LoopRegion::new(Beat::new(0.0), Beat::new(1_000.0));
+                transport.set_loop(region, At::NextBlock).unwrap();
+                self.command(is_lost, self.given.and_then(|given| given.from), "loop");
+            }
+            4 | 5 => {
+                let latency = [0, 600, 2_000, 8_000][self.below(4) as usize];
+                let patch = (
+                    level_node(1, 0.0),
+                    delay_node(latency),
+                    wire(level(1), DELAY),
+                    wire(DELAY, Speakers),
+                );
+                self.test.session().patch(patch).unwrap();
+                self.latency = latency;
+                self.history.push(format!("patch {latency}"));
+            }
+            6 => {
+                self.poll();
+                self.history.push("poll".to_owned());
+            }
+            7 => {
+                if let Some(speakers) = self.speakers.take() {
+                    self.test.set_devices(&[]);
+                    speakers.unplug();
+                    for _ in 0..4 {
+                        self.poll();
+                    }
+                    // What was given to the card and not heard does not show.
+                    self.given = self.given.filter(|given| given.from.is_some());
+                    self.history.push("lose".to_owned());
+                } else {
+                    let speakers = device("speakers").with_channels(ChannelMap::MONO);
+                    self.test.set_devices(&[&speakers]);
+                    self.speakers = Some(speakers);
+                    for _ in 0..2 {
+                        self.poll();
+                    }
+                    self.history.push("find".to_owned());
+                }
+            }
+            _ => {
+                let blocks = 1 + self.below(12);
+                for _ in 0..blocks {
+                    if let Some(speakers) = &self.speakers {
+                        speakers.render(512);
+                        if let Some(given) = &mut self.given {
+                            given.is_played_on = true;
+                        }
+                    }
+                    self.test.now += Duration::from_millis(11);
+                    self.test.poll();
+                    self.check();
+                }
+                self.history.push(format!("render {blocks}"));
+            }
+        }
+        self.check();
+    }
+
+    /// Notes a command. One that is given to a card shows once it is heard, so nothing is known
+    /// of the position from then on.
+    fn command(&mut self, is_lost: bool, from: Option<f64>, name: &str) {
+        let state = self.state;
+        // A seek puts the song somewhere new; the others leave it where it has got to.
+        let is_played_on =
+            !name.starts_with("seek") && self.given.is_some_and(|given| given.is_played_on);
+        self.given = is_lost.then_some(Given {
+            state,
+            from,
+            is_played_on,
+        });
+        self.history.push(name.to_owned());
+    }
+}
+
+/// While no device plays, the position is where the last command for the next block put the song,
+/// whatever is patched; and when a device comes, it does not go back behind that.
+#[test]
+fn what_was_given_without_a_device_shows_whatever_happens() {
+    for seed in 1..=600 {
+        let mut script = Script::new(seed);
+        for _ in 0..40 {
+            script.step();
+        }
+    }
+}
+
 #[test]
 fn commands_go_on_without_a_device_from_the_start() {
     let mut test = TestSession::new(&[]);
@@ -619,7 +833,7 @@ fn changes_on_their_way_to_the_ear_are_lost_with_the_device() {
         let transport = test.session().transport();
         let playing = transport.play(At::NextBlock).unwrap();
         test.poll();
-        speakers.render(4_800);
+        speakers.render(9_600);
         assert_eq!(last_frame(&speakers), [2.0; 2]);
         if is_polled_before {
             test.poll();
@@ -685,8 +899,10 @@ fn a_change_of_the_device_ends_no_change() {
     test.start();
     assert_eq!(speakers.open_count(), 2);
     assert!(!applied.is_finished() && !stop.is_finished());
-    speakers.render(FADE);
-    speakers.render(FADE);
+    // Past the blocks that the commands wait for the new graph.
+    for _ in 0..6 {
+        speakers.render(FADE);
+    }
     test.poll();
     assert_eq!(finished_result(applied).unwrap(), ChangeResult::Applied);
     assert_eq!(finished_result(stop).unwrap(), ChangeResult::Applied);
@@ -1768,4 +1984,291 @@ fn the_choice_of_the_user_can_be_saved() {
     // A file from before there were settings for it.
     let loaded: ConnectionConfig = serde_json::from_str("{}").unwrap();
     assert_eq!(loaded, ConnectionConfig::new());
+}
+
+/// Frame `n` of a ramp is `(n + 1) / 65536`, so what is heard tells which frame of a clip it is.
+fn ramp_value(frame: usize) -> f32 {
+    (frame + 1) as f32 / 65_536.0
+}
+
+/// A clip that plays the ramp from `beat` on, at `level(id)` of the ids.
+fn ramp_clip(id: u32, beat: f64) -> Patch<TestId, TestSample> {
+    let key: Key<ClipControls<TestSample>, TestId> = Key::new(TestId::Level(id));
+    let ramp: Vec<f32> = (0..48_000).map(ramp_value).collect();
+    let ramp = ClipSound::from(mono_sound(SampleRate::HZ_48000, &ramp));
+    let config = ClipConfig::new(Beat::new(beat));
+    (clip(key, ramp, config), wire(key, Speakers)).into_patch()
+}
+
+/// A session on speakers of one channel that have played for a while, so that the callbacks are
+/// of one block and the driver has nothing left to do.
+fn running_session() -> (TestSession, TestDevice) {
+    let speakers = device("speakers").with_channels(ChannelMap::MONO);
+    let mut test = TestSession::new(&[&speakers]);
+    test.start();
+    for _ in 0..10 {
+        render_block(&speakers);
+        test.poll();
+    }
+    (test, speakers)
+}
+
+/// Asks the speakers for one block, without a turn of the driver.
+fn render_block(speakers: &TestDevice) -> Vec<f32> {
+    speakers.render(512).expect("the speakers play")
+}
+
+/// Returns what two blocks are with no turn of the driver, and six after it.
+///
+/// A command takes effect one callback ahead, and a play or a seek after a patch up to three blocks
+/// after that, so it takes five to get to it.
+fn render_around_a_poll(test: &mut TestSession, speakers: &TestDevice) -> (Vec<f32>, Vec<f32>) {
+    let before: Vec<f32> = (0..2).flat_map(|_| render_block(speakers)).collect();
+    let mut after = Vec::new();
+    for _ in 0..6 {
+        test.poll();
+        after.extend(render_block(speakers));
+    }
+    (before, after)
+}
+
+/// Returns the first frame that is not silent, which is the first that a clip plays.
+#[track_caller]
+fn first_sound(frames: &[f32]) -> f32 {
+    let first = frames.iter().copied().find(|&value| value != 0.0);
+    first.expect("the clip is heard")
+}
+
+fn is_silent(frames: &[f32]) -> bool {
+    frames.iter().all(|&value| value == 0.0)
+}
+
+#[test]
+fn a_play_after_a_patch_starts_with_the_first_frame_of_the_new_clip() {
+    let (mut test, speakers) = running_session();
+    test.session().patch(ramp_clip(90, 0.0)).unwrap();
+    let transport = test.session().transport();
+    transport.play(At::NextBlock).unwrap();
+    // What was asked for reads at once, also while it waits for the graph of the patch.
+    let slow = TempoMap::constant(Bpm::new(60.0).unwrap());
+    transport.set_tempo(slow.clone(), At::NextBlock).unwrap();
+    assert_eq!(transport.tempo(), slow);
+
+    let (before, after) = render_around_a_poll(&mut test, &speakers);
+    assert_eq!(first_sound(&[before, after].concat()), ramp_value(0));
+    assert_eq!(test.session().transport().tempo(), slow);
+}
+
+/// The empty first graph is still on its way to the renderer then, and the patch replaces it.
+#[test]
+fn a_play_after_a_patch_before_the_first_block_starts_with_its_first_frame() {
+    let speakers = device("speakers").with_channels(ChannelMap::MONO);
+    let mut test = TestSession::new(&[&speakers]);
+    test.start();
+    test.session().patch(ramp_clip(90, 0.0)).unwrap();
+    test.session().transport().play(At::NextBlock).unwrap();
+    let (before, after) = render_around_a_poll(&mut test, &speakers);
+    assert_eq!(first_sound(&[before, after].concat()), ramp_value(0));
+}
+
+/// Each patch takes the clip of the one before it out and puts another in. Only the last one is at
+/// the start of the song, so one of the others is not heard there.
+#[test]
+fn a_play_after_many_patches_starts_with_the_clip_of_the_last() {
+    let (mut test, speakers) = running_session();
+    for id in 90..110 {
+        let beat = if id == 109 { 0.0 } else { 8.0 };
+        test.session().patch(ramp_clip(id, beat)).unwrap();
+        // Some are taken by the renderer, and most are replaced before that.
+        if id % 7 == 0 {
+            render_block(&speakers);
+            test.poll();
+        }
+    }
+    test.session().transport().play(At::NextBlock).unwrap();
+    let (before, after) = render_around_a_poll(&mut test, &speakers);
+    assert_eq!(first_sound(&[before, after].concat()), ramp_value(0));
+}
+
+#[test]
+fn a_play_after_a_patch_with_latency_loses_no_frame() {
+    let (mut test, speakers) = running_session();
+    let clip_key: Key<ClipControls<TestSample>, TestId> = Key::new(TestId::Level(90));
+    let ramp: Vec<f32> = (0..48_000).map(ramp_value).collect();
+    let ramp = ClipSound::from(mono_sound(SampleRate::HZ_48000, &ramp));
+    let patch = (
+        clip(clip_key, ramp, ClipConfig::new(Beat::ZERO)),
+        delay_node(600),
+        wire(clip_key, DELAY),
+        wire(DELAY, Speakers),
+    );
+    test.session().patch(patch).unwrap();
+    test.session().transport().play(At::NextBlock).unwrap();
+    let (before, after) = render_around_a_poll(&mut test, &speakers);
+    assert_eq!(first_sound(&[before, after].concat()), ramp_value(0));
+}
+
+/// Every command waits for the graph of a patch before it, a stop too.
+#[test]
+fn a_stop_after_a_patch_waits_for_its_graph() {
+    let (mut test, speakers) = running_session();
+    test.session().patch(ramp_clip(90, 0.0)).unwrap();
+    test.session().transport().play(At::NextBlock).unwrap();
+    render_around_a_poll(&mut test, &speakers);
+
+    let and_more = (ramp_clip(90, 0.0), level_node(1, 0.0));
+    test.session().patch(and_more).unwrap();
+    let transport = test.session().transport();
+    transport.stop(StopMode::Pause, At::NextBlock).unwrap();
+    let blocks: Vec<f32> = (0..6).flat_map(|_| render_block(&speakers)).collect();
+    // One callback ahead and three blocks for the graph: it still plays in the fourth block.
+    assert!(
+        !is_silent(&blocks[3 * 512..4 * 512]),
+        "it stopped before the graph"
+    );
+    // And the clip fades out.
+    assert!(is_silent(&blocks[5 * 512..]), "it plays on");
+}
+
+#[test]
+fn a_seek_while_playing_waits_for_the_patch_before_it() {
+    let (mut test, speakers) = running_session();
+    test.session().transport().play(At::NextBlock).unwrap();
+    render_around_a_poll(&mut test, &speakers);
+
+    // Nothing of the song is here yet, but the clip on beat 4.
+    test.session().patch(ramp_clip(90, 4.0)).unwrap();
+    let transport = test.session().transport();
+    transport.seek(Beat::new(4.0), At::NextBlock).unwrap();
+    let (before, after) = render_around_a_poll(&mut test, &speakers);
+    assert_eq!(first_sound(&[before, after].concat()), ramp_value(0));
+}
+
+#[test]
+fn a_play_waits_for_the_second_of_two_patches() {
+    let (mut test, speakers) = running_session();
+    test.session().patch(level_node(1, 0.0)).unwrap();
+    // The renderer has not taken the first one: the second replaces it.
+    test.poll();
+    test.session().patch(ramp_clip(90, 0.0)).unwrap();
+    test.session().transport().play(At::NextBlock).unwrap();
+    test.poll();
+    let (before, after) = render_around_a_poll(&mut test, &speakers);
+    assert_eq!(first_sound(&[before, after].concat()), ramp_value(0));
+}
+
+#[test]
+fn a_session_that_closes_ends_the_play_that_waits_for_a_patch() {
+    let (test, _speakers) = running_session();
+    let patched = test.session().patch(ramp_clip(90, 0.0)).unwrap().applied;
+    let play = test.session().transport().play(At::NextBlock).unwrap();
+    drop(test.driver);
+    assert!(matches!(finished_result(patched), Err(ApplyError::Closed)));
+    assert!(matches!(finished_result(play), Err(ApplyError::Closed)));
+}
+
+/// No graph is taken without a device. What waits for one must not fill the queue.
+#[test]
+fn commands_after_a_patch_show_and_never_fill_the_queue_without_a_device() {
+    let mut test = TestSession::new(&[]);
+    test.start();
+    test.session().patch(ramp_clip(90, 0.0)).unwrap();
+    let transport = test.session().transport();
+    for beat in 0..100 {
+        let at = Beat::new(f64::from(beat));
+        transport.seek(at, At::NextBlock).expect("there is room");
+        assert_eq!(transport.position().beat, at);
+        test.poll();
+    }
+    let slow = TempoMap::constant(Bpm::new(60.0).unwrap());
+    let transport = test.session().transport();
+    transport.set_tempo(slow, At::NextBlock).unwrap();
+    assert_eq!(transport.position().tempo.get(), 60.0);
+}
+
+/// What was patched is heard without any turn of the driver.
+#[test]
+fn a_patch_is_heard_without_a_turn_of_the_driver() {
+    let (test, speakers) = running_session();
+    test.session().patch(ramp_clip(90, 0.0)).unwrap();
+    test.session().transport().play(At::NextBlock).unwrap();
+    let blocks: Vec<f32> = (0..6).flat_map(|_| render_block(&speakers)).collect();
+    assert_eq!(first_sound(&blocks), ramp_value(0));
+}
+
+/// Gives a tempo, a loop and a meter, and checks that each reads back.
+#[track_caller]
+fn assert_the_song_reads_what_is_given(transport: &TransportControls) {
+    let slow = TempoMap::constant(Bpm::new(60.0).unwrap());
+    transport.set_tempo(slow.clone(), At::NextBlock).unwrap();
+    assert_eq!(transport.tempo(), slow);
+    let region = LoopRegion::new(Beat::new(0.0), Beat::new(8.0));
+    transport.set_loop(region, At::NextBlock).unwrap();
+    assert_eq!(transport.loop_region(), region);
+    let waltz = TimeSignature::from_numbers(3, 4).unwrap();
+    let meter = MeterMap::new([MeterChange::new(Beat::ZERO, waltz)]).unwrap();
+    transport.set_meter(meter.clone(), At::NextBlock).unwrap();
+    assert_eq!(transport.meter(), meter);
+}
+
+#[test]
+fn what_is_given_after_a_patch_reads_at_once() {
+    let (test, speakers) = running_session();
+    test.session().patch(ramp_clip(90, 0.0)).unwrap();
+    let transport = test.session().transport();
+    transport.play(At::NextBlock).unwrap();
+    assert_the_song_reads_what_is_given(&transport);
+    // The position is what is heard.
+    assert_eq!(transport.position().state, PlayState::Stopped);
+    for _ in 0..6 {
+        render_block(&speakers);
+    }
+    assert_eq!(transport.position().state, PlayState::Playing);
+}
+
+#[test]
+fn what_is_given_after_a_patch_reads_at_once_before_the_first_block() {
+    let speakers = device("speakers");
+    let mut test = TestSession::new(&[&speakers]);
+    test.start();
+    test.session().patch(ramp_clip(90, 0.0)).unwrap();
+    let transport = test.session().transport();
+    transport.play(At::NextBlock).unwrap();
+    assert_the_song_reads_what_is_given(&transport);
+}
+
+#[test]
+fn what_is_given_after_a_patch_shows_at_once_without_a_device() {
+    for latency in [0, 600] {
+        let (mut test, speakers) = running_session();
+        test.set_devices(&[]);
+        speakers.unplug();
+        test.poll();
+        let patch = (ramp_clip(90, 0.0), delay_node(latency));
+        test.session().patch(patch).unwrap();
+        let transport = test.session().transport();
+        assert_eq!(transport.position().state, PlayState::Stopped);
+        transport.play(At::NextBlock).unwrap();
+        assert_eq!(transport.position().state, PlayState::Playing);
+        assert_the_song_reads_what_is_given(&transport);
+        assert_eq!(transport.position().tempo.get(), 60.0);
+        transport.seek(Beat::new(5.0), At::NextBlock).unwrap();
+        assert_eq!(transport.position().beat, Beat::new(5.0));
+        transport.stop(StopMode::Pause, At::NextBlock).unwrap();
+        assert_eq!(transport.position().state, PlayState::Stopped);
+    }
+}
+
+/// The commands wait behind the blocks that the graph of the patch may take, which nothing renders.
+#[test]
+fn commands_go_on_after_a_patch_without_a_device() {
+    let (mut test, speakers) = running_session();
+    test.set_devices(&[]);
+    speakers.unplug();
+    test.poll();
+    test.session().patch(ramp_clip(90, 0.0)).unwrap();
+    play_and_pause_many_times(&mut test);
+    let transport = test.session().transport();
+    transport.seek(Beat::new(5.0), At::NextBlock).unwrap();
+    assert_eq!(transport.position().beat, Beat::new(5.0));
 }
