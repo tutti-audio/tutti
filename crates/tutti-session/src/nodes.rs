@@ -30,7 +30,7 @@ use crate::recording::{ActiveRecording, FollowedRecording, RecordError};
 use crate::sample::SessionSample;
 use crate::speakers::{FIRST_NODE_KEY, SpeakerInputs};
 use crate::transport::SessionTransport;
-use crate::values::{SetValueError, Values};
+use crate::values::{NodeValues, SetValueError, Values};
 
 /// Why a patch was refused. What sounded before goes on unchanged.
 #[derive(Debug, thiserror::Error)]
@@ -373,7 +373,7 @@ impl<Id: NodeId, F: SessionSample> PatchPlan<Id, F> {
     /// Sets the saved values of the patch on the new nodes, to be prepared with. A parameter that
     /// runs is left out, and one that shares its value with one that runs.
     fn set_new_values(&mut self) {
-        for (id, values) in self.values.iter().flat_map(Values::iter) {
+        for (id, values) in values_in_store_order(&self.values) {
             let params = self.new_nodes.get(id).into_iter();
             for (param, _) in params.flat_map(|node| &node.params) {
                 if !is_running(&self.running_params, param)
@@ -396,9 +396,9 @@ impl<Id: NodeId, F: SessionSample> PatchPlan<Id, F> {
     /// Stores the values of the patch in the parameters of `nodes` that ran when it began, and
     /// leaves alone each that has been set since.
     fn store_values(&self, nodes: &BTreeMap<Id, GraphNode>) {
-        // Two parameters can share a value, and a patch can name one twice: the last one counts.
+        // Two parameters can share a value, and a patch can name one twice.
         let mut last_values = BTreeMap::new();
-        for (id, values) in self.values.iter().flat_map(Values::iter) {
+        for (id, values) in values_in_store_order(&self.values) {
             let params = nodes.get(id).into_iter().flat_map(|node| &node.params);
             for (param, _) in params {
                 let label = label_value(param.cell());
@@ -413,6 +413,16 @@ impl<Id: NodeId, F: SessionSample> PatchPlan<Id, F> {
             store_unless_moved(cell, seen, number);
         }
     }
+}
+
+/// The saved values of a patch, in the order in which to store them: the last one stored counts,
+/// which for a value that nodes share is that of the node whose id comes first, and for one node
+/// the last one of the patch.
+fn values_in_store_order<Id: NodeId>(values: &[Values<Id>]) -> Vec<(&Id, &NodeValues)> {
+    let mut entries: Vec<_> = values.iter().flat_map(Values::iter).collect();
+    // A stable sort: the entries of one id stay as they were.
+    entries.sort_by(|(one, _), (other, _)| other.cmp(one));
+    entries
 }
 
 /// The place of a wire among those of its patch, and the nodes where it starts and ends, or `None`
@@ -722,7 +732,12 @@ impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
     /// One that cannot, being in a bank or followed or following already, gets a copy of what the
     /// old one has now. A value of the patch for it stays instead if the old one has not moved.
     ///
-    /// Call it once the patch is accepted, before a handle to the new controls can be had.
+    /// Nodes that shared a value and are built again with the same first values share it still, also
+    /// those with parameters of their own.
+    ///
+    /// Call it once the patch is accepted, and before the controls are replaced: what is set on a
+    /// handle to a new node must not be thrown away by the sharing. For a parameter that gets a
+    /// copy, what is set on the old handle between the copy and the replacement is lost.
     pub(crate) fn share_values(&self, plan: &PatchPlan<Id, F>, removed: &BTreeMap<Id, GraphNode>) {
         let patched = plan.values.iter().flat_map(Values::iter);
         let patched: BTreeSet<_> = patched

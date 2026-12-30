@@ -20,7 +20,8 @@ mod serde_impls;
 /// Leave them out of a patch that should not move what the user has set in the meantime. A
 /// parameter without a saved value is not changed, and a value without a node or parameter that it
 /// fits is skipped and [reported](crate::Patched::skipped). If a patch has several values for a
-/// parameter, the last one counts.
+/// parameter, the last one counts. For a value that several nodes share, the node whose id comes
+/// first of those that have one counts.
 ///
 /// It holds parameters and nothing else. The settings of a node, and data such as a sound or a
 /// pattern, are the app's own. How to save a clip is in the docs of [`clip`](crate::clip()) and

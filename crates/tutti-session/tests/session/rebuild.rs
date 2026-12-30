@@ -417,3 +417,46 @@ fn a_patch_value_for_either_of_two_rebuilt_nodes_on_one_parameter_stays() {
         }
     }
 }
+
+#[test]
+fn a_parameter_with_another_first_value_is_not_set_by_an_old_handle() {
+    let (session, mut offline) = session();
+    session
+        .patch((built(1, 'a'), wire(level(1), Speakers)))
+        .unwrap();
+    let before = handle(&session, 1);
+    before.store(Gain::new(7.0));
+    let apps = Param::new(Gain::new(5.0));
+    session
+        .patch((built_with(1, 'b', &apps), wire(level(1), Speakers)))
+        .unwrap();
+    assert_eq!(render_value(&mut offline), 5.0);
+    before.store(Gain::new(4.0));
+    assert_eq!(apps.load().get(), 5.0);
+    assert_eq!(render_value(&mut offline), 5.0);
+}
+
+/// Two ids of a patch have a value for one parameter: the one that comes first counts, also where it
+/// is stored in a parameter that runs, and whatever the order of the values.
+#[test]
+fn of_two_values_for_one_parameter_the_first_ids_counts() {
+    for (first, second) in [(1, 2), (2, 1)] {
+        let (session, _offline) = session();
+        let apps = Param::new(Gain::new(2.0));
+        let both = |settings| {
+            (
+                built_with(1, settings, &apps),
+                built_with(2, settings, &apps),
+            )
+        };
+        let value = |id| saved_level(id, f64::from(id) * 10.0);
+        // New nodes, then nodes that run.
+        for settings in ['a', 'a', 'b'] {
+            session
+                .patch((both(settings), value(first), value(second)))
+                .unwrap();
+            assert_eq!(apps.load().get(), 10.0, "{settings}");
+            apps.store(Gain::new(2.0));
+        }
+    }
+}

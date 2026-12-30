@@ -53,9 +53,10 @@ impl<C> NodeControls<C> {
     /// Returns the controls of the node that runs now.
     ///
     /// Use them at once, and call this again the next time. They, and a
-    /// [`Param`](tutti_param::Param) that is cloned out of them, belong to this node, and do
-    /// nothing once a patch replaces it. If another thread makes such a patch at the same moment,
-    /// the new node can miss a value.
+    /// [`Param`](tutti_param::Param) that is cloned out of them, belong to this node. Once a patch
+    /// replaces it, one that the new node shares still sets it, and the others do nothing:
+    /// [`Session::patch`](crate::Session::patch) says which are shared. If another thread makes such
+    /// a patch at the same moment, the new node can miss a value of a parameter that is not.
     #[must_use]
     pub fn now(&self) -> CurrentControls<'_, C> {
         CurrentControls {

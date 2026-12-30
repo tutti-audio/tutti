@@ -34,6 +34,7 @@ mod midi_input;
 mod midi_output;
 #[cfg(feature = "midi")]
 mod midi_support;
+mod model_values;
 mod notes;
 mod output;
 mod patch;
@@ -44,6 +45,7 @@ mod refused;
 #[cfg(feature = "serde")]
 mod saved_configs;
 mod speakers;
+mod spin_values;
 mod streaming;
 mod support;
 mod transport;
