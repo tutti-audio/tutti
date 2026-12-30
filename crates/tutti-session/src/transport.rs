@@ -484,7 +484,7 @@ impl TransportState {
 }
 
 impl SessionTransport {
-    pub(crate) fn new(config: &RenderConfig) -> Self {
+    pub(crate) fn new(config: &RenderConfig, running: tutti_graph::RunningReader) -> Self {
         let tempo = TempoMap::constant(Bpm::new(120.0).expect("120 is a tempo"));
         let initial_transport = Transport::new(
             tempo,
@@ -492,7 +492,7 @@ impl SessionTransport {
             config.sample_rate(),
             config.max_block().samples(),
         );
-        let transport = TransportPublisher::new(initial_transport);
+        let transport = TransportPublisher::with_graph(initial_transport, running);
         Self {
             midi: SessionMidi::default(),
             source: transport.source(),
@@ -641,11 +641,11 @@ impl SessionTransport {
 
     /// Sends a graph with `latency`, which `commit` does: no command that waits takes effect in a
     /// frame that the nodes of that graph have computed by then.
-    pub(crate) fn change_latency<T, E>(
+    pub(crate) fn change_latency<E>(
         &self,
         latency: Samples,
-        commit: impl FnOnce() -> Result<T, E>,
-    ) -> Result<T, E> {
+        commit: impl FnOnce() -> Result<tutti_graph::Commit, E>,
+    ) -> Result<tutti_graph::Commit, E> {
         let mut state = self.state.lock();
         state.update_from_clock();
         let TransportState {
@@ -799,7 +799,12 @@ mod tests {
     /// A command that is taken back ends in no `advance`, which is where the others are forgotten.
     #[test]
     fn a_command_taken_back_without_a_device_is_not_kept() {
-        let transport = SessionTransport::new(&RenderConfig::default());
+        let parts = tutti_graph::Graph::<f32>::builder()
+            .workers(0)
+            .build()
+            .expect("a graph");
+        let running = parts.graph.running_reader();
+        let transport = SessionTransport::new(&RenderConfig::default(), running);
         let mut state = transport.state.lock();
         for _ in 0..3 * Machine::CAPACITY {
             let seek = Command::Seek {

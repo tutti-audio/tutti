@@ -237,8 +237,8 @@ fn latency_that_is_gone_delays_nothing() {
     song(Some(delay_node(600)));
     render(&mut offline, 1_024);
     song(None);
-    // A lower latency counts once the new graph is sure to run, three blocks on, and no command
-    // reaches back before that plus the old latency.
+    // A lower latency counts once the renderer runs the new graph. Commands wait for three blocks
+    // after the patch, and none reaches back before that plus the old latency.
     render(&mut offline, 2_560);
     transport.play(At::NextBlock).unwrap();
     assert_eq!(render(&mut offline, 2), [0.0, beat_after(1)]);
