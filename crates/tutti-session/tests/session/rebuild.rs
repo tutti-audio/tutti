@@ -222,6 +222,7 @@ fn a_refused_patch_shares_nothing() {
     let refused = session.patch((built_with(1, 'b', &apps), bad, saved_level(1, 9.0)));
     assert!(matches!(refused, Err(PatchError::MissingOutput { .. })));
     assert_eq!(before.load().get(), 7.0);
+    assert_eq!(apps.load().get(), 2.0, "a refused patch moves nothing");
     apps.store(Gain::new(3.0));
     assert_eq!(before.load().get(), 7.0, "the app's follows nothing");
     before.store(Gain::new(4.0));
@@ -303,4 +304,78 @@ fn a_value_is_stored_in_a_running_cell_of_a_bank() {
     let other = turning(2, 'a', &knob, 7.0);
     session.patch((song(), other, saved_level(1, 3.0))).unwrap();
     assert_eq!(render_value(&mut offline), 7.0);
+}
+
+/// Builds `level(1)` again with `again`, which cannot share its parameter, while the old handle
+/// goes from 5 to `moved_to`. Returns what the node plays after.
+fn rebuilt_without_sharing(
+    again: Patch<TestId, TestSample>,
+    moved_to: f64,
+    values: Option<f64>,
+) -> f32 {
+    let (session, mut offline) = session();
+    let wired = || wire(level(1), Speakers);
+    session.patch((built(1, 'a'), wired())).unwrap();
+    let knob = handle(&session, 1);
+    knob.store(Gain::new(5.0));
+    // Built after `level(1)`: the move comes between the copy and the send.
+    let other = turning(2, 'a', &knob, moved_to);
+    let patch = (again, other, wired());
+    match values {
+        Some(value) => session.patch((patch, saved_level(1, value))),
+        None => session.patch(patch),
+    }
+    .unwrap();
+    render_value(&mut offline)
+}
+
+fn in_a_new_bank() -> Patch<TestId, TestSample> {
+    node(level(1), 'b', |_| {
+        let (cells, _writes) = bank([2.0]);
+        Level::with_level(cells.param::<Gain>(0).expect("there is one"))
+    })
+}
+
+/// A parameter of the app's that another of its own follows.
+fn followed() -> (Patch<TestId, TestSample>, Param<Gain>) {
+    let apps = Param::new(Gain::new(2.0));
+    let follower = Param::new(Gain::new(2.0));
+    follower.share_with(&apps).unwrap();
+    (built_with(1, 'b', &apps), follower)
+}
+
+/// A parameter of the app's that follows another of its own.
+fn following() -> Patch<TestId, TestSample> {
+    let root = Param::new(Gain::new(2.0));
+    let apps = Param::new(Gain::new(2.0));
+    apps.share_with(&root).unwrap();
+    built_with(1, 'b', &apps)
+}
+
+#[test]
+fn a_move_reaches_a_rebuilt_parameter_in_a_bank() {
+    assert_eq!(rebuilt_without_sharing(in_a_new_bank(), 7.0, None), 7.0);
+}
+
+#[test]
+fn a_move_reaches_a_rebuilt_parameter_that_others_follow() {
+    let (again, follower) = followed();
+    assert_eq!(rebuilt_without_sharing(again, 7.0, None), 7.0);
+    assert_eq!(follower.load().get(), 7.0);
+}
+
+#[test]
+fn a_move_reaches_a_rebuilt_parameter_that_follows_another() {
+    assert_eq!(rebuilt_without_sharing(following(), 7.0, None), 7.0);
+}
+
+/// Where the parameter cannot share, the patch's value stays unless the old one has moved.
+#[test]
+fn a_patch_value_stays_in_a_parameter_that_cannot_share_unless_the_old_one_moved() {
+    for (moved_to, played) in [(5.0, 3.0), (7.0, 7.0)] {
+        for again in [in_a_new_bank(), followed().0, following()] {
+            let value = rebuilt_without_sharing(again, moved_to, Some(3.0));
+            assert_eq!(value, played, "moved to {moved_to}");
+        }
+    }
 }

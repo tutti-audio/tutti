@@ -291,6 +291,37 @@ pub(crate) struct PatchPlan<Id, F: SessionSample> {
     /// What each running value was before any code of the app ran for this patch. Empty if the
     /// patch has no [`Values`].
     seen_values: BTreeMap<PortLabel, SeenValue>,
+    /// What planning wrote into the parameters of the new nodes, one of which can be the app's
+    /// own: see [`take_back_writes`](Self::take_back_writes).
+    writes: Vec<NotedWrite>,
+}
+
+/// A value that was written for a patch that may still be refused.
+struct NotedWrite {
+    cell: ParamCell,
+    before: f64,
+    written: SeenValue,
+}
+
+/// Writes into `cell` with `write`, and notes what was there.
+fn write_noted(writes: &mut Vec<NotedWrite>, cell: &ParamCell, write: impl FnOnce()) {
+    let before = cell.load(Ordering::Acquire);
+    write();
+    writes.push(NotedWrite {
+        cell: cell.clone(),
+        before,
+        written: cell.seen(),
+    });
+}
+
+/// Stores `value` in `cell` if nobody has stored since `seen`.
+fn store_unless_moved(cell: &ParamCell, seen: SeenValue, value: f64) {
+    // A cell of a bank has two words, what was set and what is heard, so `store_if_unchanged`
+    // refuses it. Looking first and then storing loses a value set between the two: here, and only
+    // here, a knob can be written over.
+    if cell.store_if_unchanged(seen, value).is_err() && cell.seen() == seen {
+        cell.store(value, Ordering::Release);
+    }
 }
 
 struct KeptNode<Id> {
@@ -324,6 +355,7 @@ impl<Id: NodeId, F: SessionSample> PatchPlan<Id, F> {
             values: Vec::new(),
             running_params: BTreeSet::new(),
             seen_values: BTreeMap::new(),
+            writes: Vec::new(),
         }
     }
 
@@ -338,17 +370,47 @@ impl<Id: NodeId, F: SessionSample> PatchPlan<Id, F> {
         }
     }
 
-    /// Sets the saved values of the patch on `nodes`. Leaves out the parameters that
-    /// `is_allowed` refuses.
-    fn set_values(
-        &self,
-        nodes: &BTreeMap<Id, GraphNode>,
-        is_allowed: impl Fn(&NamedParam) -> bool,
-    ) {
+    /// Sets the saved values of the patch on the new nodes, to be prepared with. A parameter that
+    /// runs is left out, and one that shares its value with one that runs.
+    fn set_new_values(&self, writes: &mut Vec<NotedWrite>) {
         for (id, values) in self.values.iter().flat_map(Values::iter) {
-            let params = nodes.get(id).into_iter().flat_map(|node| &node.params);
-            for (param, _) in params.filter(|(param, _)| is_allowed(param)) {
-                values.apply_to(param);
+            let params = self.new_nodes.get(id).into_iter();
+            let params = params.flat_map(|node| &node.params);
+            for (param, _) in params.filter(|(param, _)| !is_running(&self.running_params, param)) {
+                write_noted(writes, param.cell(), || values.apply_to(param));
+            }
+        }
+    }
+
+    /// Puts back what planning wrote, where nobody has written since: a refused patch moves
+    /// nothing, also not a parameter of the app's that a builder gave to a node.
+    pub(crate) fn take_back_writes(&self) {
+        for write in self.writes.iter().rev() {
+            store_unless_moved(&write.cell, write.written, write.before);
+        }
+    }
+
+    /// Makes each kept parameter of `new_node` follow the one of `old_node`, so that nothing set
+    /// on either is lost, also by a handle from before the patch.
+    ///
+    /// One that cannot, being in a bank or followed or following already, gets a copy of what the
+    /// old one has now. The patch's value for it stays instead if the old one has not moved.
+    fn share_values(&self, id: &Id, old_node: &GraphNode, new_node: &GraphNode) {
+        for (old_param, new_param) in kept_params(old_node, new_node, &self.running_params) {
+            if new_param.cell().share_with(old_param.cell()).is_ok() {
+                continue;
+            }
+            let has_patch_value = self
+                .values
+                .iter()
+                .flat_map(Values::iter)
+                .any(|(other, values)| other == id && values.find_number(new_param).is_some());
+            let old_label = label_value(old_param.cell());
+            let is_unmoved = self.seen_values.get(&old_label) == Some(&old_param.cell().seen());
+            if !(has_patch_value && is_unmoved) {
+                new_param
+                    .cell()
+                    .store(load_value(old_param), Ordering::Release);
             }
         }
     }
@@ -370,12 +432,7 @@ impl<Id: NodeId, F: SessionSample> PatchPlan<Id, F> {
             }
         }
         for (cell, seen, number) in last_values.into_values() {
-            // A cell of a bank has two words, what was set and what is heard, so
-            // `store_if_unchanged` refuses it. Looking first and then storing loses a value set
-            // between the two: here, and only here, a knob can be written over.
-            if cell.store_if_unchanged(seen, number).is_err() && cell.seen() == seen {
-                cell.store(number, Ordering::Release);
-            }
+            store_unless_moved(cell, seen, number);
         }
     }
 }
@@ -567,16 +624,16 @@ impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
                 .map(with_first_value)
                 .collect();
             if let Some(old) = old {
-                copy_values(old, node, &plan.running_params);
+                copy_values(old, node, &plan.running_params, &mut plan.writes);
             }
             plan.nodes_to_add.push((id.clone(), built.add));
             plan.when_accepted.extend(built.when_accepted);
         }
         // A new node is prepared with its values. A running one, and a parameter shared with it, gets
         // them once the graph is sent.
-        plan.set_values(&plan.new_nodes, |param| {
-            !is_running(&plan.running_params, param)
-        });
+        let mut writes = std::mem::take(&mut plan.writes);
+        plan.set_new_values(&mut writes);
+        plan.writes = writes;
         for wire in &patch.wires {
             self.check_controls_type(plan, &wire.from.id, wire.from.controls)?;
             let to = match &wire.to.0 {
@@ -653,7 +710,7 @@ impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
         // Only now, so that a refused patch shares nothing.
         for (id, new_node) in &plan.new_nodes {
             if let Some(old_node) = self.nodes.get(id) {
-                share_values(old_node, new_node, &plan.running_params);
+                plan.share_values(id, old_node, new_node);
             }
         }
         let removed: BTreeMap<_, _> = self
@@ -1020,21 +1077,17 @@ fn kept_params<'a>(
 }
 
 /// Gives each kept parameter of `new_node` the value it has now, to be prepared with.
-fn copy_values(old_node: &GraphNode, new_node: &GraphNode, running_params: &BTreeSet<PortLabel>) {
+fn copy_values(
+    old_node: &GraphNode,
+    new_node: &GraphNode,
+    running_params: &BTreeSet<PortLabel>,
+    writes: &mut Vec<NotedWrite>,
+) {
     for (old_param, new_param) in kept_params(old_node, new_node, running_params) {
-        new_param
-            .cell()
-            .store(load_value(old_param), Ordering::Relaxed);
-    }
-}
-
-/// Makes each kept parameter of `new_node` follow the one of `old_node`, so that nothing set on
-/// either is lost, also by a handle from before the patch.
-fn share_values(old_node: &GraphNode, new_node: &GraphNode, running_params: &BTreeSet<PortLabel>) {
-    for (old_param, new_param) in kept_params(old_node, new_node, running_params) {
-        // Refused for one that others follow, that follows another of its own or that is in a
-        // bank. It keeps the copy that it was prepared with.
-        let _ = new_param.cell().share_with(old_param.cell());
+        write_noted(writes, new_param.cell(), || {
+            let value = load_value(old_param);
+            new_param.cell().store(value, Ordering::Relaxed);
+        });
     }
 }
 

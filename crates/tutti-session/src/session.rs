@@ -81,21 +81,28 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     ///   parameter whose first value follows from the settings, and changes with them, takes the
     ///   new one, and shares nothing. A parameter in a bank of a node's own, or one that others
     ///   follow already, cannot share: it gets a copy of the value, and what is set on the old
-    ///   handle from then on does not reach it.
+    ///   handle after the patch does not reach it.
     /// - A [`clip`](crate::clip()) with other settings: the running node is kept and changes,
     ///   unless its documentation says otherwise.
     /// - One that is not in the patch any more: the node is removed.
     ///
-    /// The change of such a clip can be heard up to one block before the rest of the patch.
+    /// Such a clip changes right after the new graph is sent, so its change can come up to one
+    /// block after the rest of the patch: a wire that is new in the patch can carry the clip as it
+    /// was for that long.
     ///
     /// [`Values`] in the patch set the parameters when this returns, as
     /// [`controls`](Self::controls) would. A node that is new in the patch has them from its first
     /// sound on. A parameter that runs already, of a node that is kept or built again, is set right
     /// after the new graph is sent, so for up to one block it can be heard with the new value
-    /// before the rest of the change, or with the old one after it. One that is set while the
-    /// patch runs, by the user or by a function of the patch that builds a node, keeps that value.
-    /// The one exception is a parameter in a bank of a node's own: set in the very moment in which
-    /// the patch stores its value, it is written over. Those that do not fit are in
+    /// before the rest of the change, or with the old one after it.
+    ///
+    /// A value that the user, or a function of the patch that builds a node, sets while the patch
+    /// runs stays, and the patch's value for it is dropped. The patch notices that by looking
+    /// whether the value is still what it was when it began its work, after any patch that another
+    /// thread was making. So two things are written over all the same: a value set while this call
+    /// still waits for such a patch, and one that ends as it began, such as the same number again,
+    /// or 9 and then 2 again. For a parameter in a bank of a node's own, a value set in the very
+    /// moment in which the patch stores its own is written over too. Those that do not fit are in
     /// [`Patched::skipped`].
     ///
     /// A builder can give a node a [`Param`](tutti_param::Param) of the app's own. If the node is
@@ -179,9 +186,11 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
         let mut plan = PatchPlan::new();
         let mut nodes = self.0.nodes.lock();
         // Everything that runs code of the app comes before the first change.
-        nodes.plan(&mut patch, &mut plan, &self.0.node_context)?;
+        let planned = nodes.plan(&mut patch, &mut plan, &self.0.node_context);
+        planned.inspect_err(|_| plan.take_back_writes())?;
         let mut graph_state = self.0.graph_state.lock();
-        let node_changes = nodes.apply(&mut graph_state.graph, &mut plan, &self.0.transport)?;
+        let applied_to_graph = nodes.apply(&mut graph_state.graph, &mut plan, &self.0.transport);
+        let node_changes = applied_to_graph.inspect_err(|_| plan.take_back_writes())?;
         let is_closed = graph_state.is_closed;
         let mut controls = self.0.controls.lock();
         let old_controls = controls.replace(node_changes.removed.keys(), node_changes.added);
