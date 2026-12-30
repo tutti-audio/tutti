@@ -291,7 +291,7 @@ pub use offline::Offline;
 pub use patch::{IntoPatch, NoControls, Patch, Source, Speakers, Target, Uncompared, node, wire};
 pub use recording::{RecordError, Recording};
 pub use sample::SessionSample;
-pub use session::{Session, UnknownNode};
+pub use session::{ReadyError, Session, UnknownNode};
 pub use sound::{LoadError, StreamError};
 pub use task::Task;
 pub use transport::TransportControls;

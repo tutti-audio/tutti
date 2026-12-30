@@ -74,14 +74,14 @@ impl SessionTransport {
     /// Returns the timing of what devices send, or `None` if the session plays on no device.
     pub(crate) fn input_timing(&self) -> Option<InputTiming> {
         let state = self.state.lock();
-        state.output_clock.as_ref().map(OutputClock::input_timing)
+        state.clock.card().map(OutputClock::input_timing)
     }
 
     /// Returns the timing of what is sent to a device, or `None` if the session plays on no
     /// device.
     pub(crate) fn output_timing(&self) -> Option<OutputTiming> {
         let state = self.state.lock();
-        state.output_clock.as_ref().map(OutputClock::output_timing)
+        state.clock.card().map(OutputClock::output_timing)
     }
 
     /// Returns how far a node may be ahead of what is heard.

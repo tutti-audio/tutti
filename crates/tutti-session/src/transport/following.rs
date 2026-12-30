@@ -133,7 +133,7 @@ impl SessionTransport {
             drop(control);
             return None;
         }
-        state.update_from_clock();
+        state.mark_if_no_card();
         let (taken, due_to_old_device) = state.take_over(config);
         let old_control = mem::replace(&mut state.following.control, control);
         state.following.has_ended = false;
@@ -173,7 +173,7 @@ impl SessionTransport {
         if state.following.follow_count != id {
             return;
         }
-        state.update_from_clock();
+        state.mark_if_no_card();
         state.with_follower(Instant::now(), |follower, machine, position| {
             follower.end(machine, position);
         });
@@ -211,7 +211,7 @@ impl SessionTransport {
                 _ => None,
             };
             if let Some(at) = step_at {
-                state.update_from_clock();
+                state.mark_if_no_card();
                 state.step_follower(at);
             }
             state.has_outgoing()
@@ -230,7 +230,7 @@ impl SessionTransport {
         let send_order = self.midi.device_send_order.lock();
         let mut state = self.state.lock();
         if state.following.follower.is_some() {
-            state.update_from_clock();
+            state.mark_if_no_card();
             state.step_follower(now);
         }
         // No connection is used or dropped under the lock.
@@ -324,7 +324,7 @@ impl TransportState {
     ///
     /// Nothing is heard while no sound card says so, and the follower then takes no step.
     fn heard(&self, at: Instant) -> Option<Heard> {
-        let status = self.output_clock.as_ref().and_then(OutputClock::status);
+        let status = self.clock.card().and_then(OutputClock::status);
         let frame = status.and_then(|status| status.frame_at(at))?;
         let at = self.following.clock.to_instant(at);
         Some(Heard { frame, at })
@@ -338,7 +338,7 @@ impl TransportState {
         change: impl FnOnce(&mut Machine, &RenderPosition) -> R,
     ) -> R {
         let heard = self.heard(at);
-        let next_block = self.earliest_frame;
+        let next_block = self.clock.next();
         self.transport.update(next_block, |machine, from| {
             let latency = from.saturating_samples_since(next_block);
             let position = RenderPosition::new(next_block, latency).with_heard(heard);
@@ -422,7 +422,7 @@ impl TransportState {
     /// transport. Returns `None` if the device decides it.
     pub(super) fn queue(&mut self, command: Command) -> Result<Option<CommandId>, CommandError> {
         if self.following.follower.is_none() {
-            let earliest_frame = self.earliest_frame;
+            let earliest_frame = self.clock.next();
             return self.transport.command(command, earliest_frame).map(Some);
         }
         let route = self.with_follower(Instant::now(), |follower, machine, position| {

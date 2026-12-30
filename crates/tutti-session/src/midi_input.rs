@@ -64,6 +64,11 @@ const CAPACITY: usize = 128;
 ///
 /// An [offline](crate::SessionBuilder::offline) session listens to no device.
 ///
+/// When the latency of the graph falls by some frames, as when a patch takes out a node that
+/// has latency, what is pressed or released in that many frames after it lands on one frame,
+/// and is counted as late. A key that is pressed and released inside them may not sound, a
+/// longer note can be shortened by up to that much, and the notes of a chord stay together.
+///
 /// # Examples
 ///
 /// Playing a synthesizer with all keyboards that are plugged in:

@@ -196,8 +196,9 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
             self.session_state.transport().release_sent_notes();
         }
         self.had_device = has_device;
+        // Also between two devices: what the last one played is heard, and the rest waits.
+        self.session_state.complete_heard();
         if has_device {
-            self.session_state.complete_heard();
             if let Some(since) = self.waiting_since {
                 // An app may wait for a change before it shows what the user has to click on. But a
                 // page also waits for a moment when it opens a device, and after the click.
@@ -207,13 +208,12 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
             }
         } else if matches!(state, ConnectionState::Lost(_)) {
             self.session_state.complete_as_not_heard(|_| true);
-            // After that, or what nobody heard would be reported as applied. Commands go on to
-            // take effect, which makes room for more.
-            self.session_state.complete_heard();
         }
         if !has_device {
             self.session_state.transport().end_commands_without_device();
         }
+        self.session_state
+            .finish_ready_waits(matches!(state, ConnectionState::Lost(_)));
         self.session_state.free_unused();
         let event_sender = &self.session_state.output.event_sender;
         let next_input_poll = self
@@ -231,7 +231,7 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
         if self.session_state.worker.poll() {
             return Some(now);
         }
-        let next_poll = next_poll.min(now + self.poll_delay());
+        let next_poll = next_poll.min(now + self.poll_delay(now));
         let next_follow = self.poll_follower(now);
         Some(next_follow.map_or(next_poll, |next| next.min(next_poll)))
     }
@@ -240,13 +240,16 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
     /// time when to send again.
     fn send_midi_outputs(&self, now: Instant, next_poll: Instant) -> Instant {
         #[cfg(feature = "midi")]
-        if self
-            .session_state
-            .transport()
-            .midi_outputs()
-            .send_for_nodes_without_thread()
         {
-            return next_poll.min(now + MIDI_SEND_INTERVAL);
+            // Whether a block can still be rendered, in which a node that was taken out runs.
+            let can_render =
+                self.connection.device().is_some() && !self.connection.is_waiting_for_user();
+            let transport = self.session_state.transport();
+            let outputs = transport.midi_outputs();
+            let is_retiring = outputs.finish_retired(can_render);
+            if outputs.send_for_nodes_without_thread() || is_retiring {
+                return next_poll.min(now + MIDI_SEND_INTERVAL);
+            }
         }
         #[cfg(not(feature = "midi"))]
         let _ = now;
@@ -285,22 +288,15 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
         // Who reads the event reads a state that is no older.
         let output = &self.session_state.output;
         output.set_state(Some(self.connection.state()));
-        let unheard = match &event {
-            ConnectionEvent::Lost { unheard_frames, .. } => Some(unheard_frames.start),
-            _ => None,
-        };
         let is_ended = matches!(event, ConnectionEvent::Ended { .. });
         output.event_sender.send(&Event::Output(event));
-        if let Some(heard) = unheard {
-            self.session_state.complete_before_loss(heard);
-        }
         if is_ended {
             self.session_state.close();
         }
     }
 
     /// Returns how long the changes and the transport have nothing to do.
-    fn poll_delay(&self) -> Duration {
+    fn poll_delay(&self, now: Instant) -> Duration {
         // Nothing changes before the user has clicked on the page.
         if self.connection.device().is_none() || self.connection.is_waiting_for_user() {
             return IDLE_INTERVAL;
@@ -308,7 +304,7 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
         if self.session_state.is_changing() {
             return CHANGE_INTERVAL;
         }
-        let time_to_change = self.session_state.transport().time_to_next_change();
+        let time_to_change = self.session_state.transport().time_to_next_change(now);
         time_to_change.map_or(IDLE_INTERVAL, |time| {
             time.clamp(CHANGE_INTERVAL, IDLE_INTERVAL)
         })

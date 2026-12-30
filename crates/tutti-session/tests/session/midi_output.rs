@@ -4,7 +4,7 @@ use crate::TestSample;
 use crate::support::session_builder;
 use std::fmt;
 use std::sync::Arc;
-use std::sync::mpsc::TrySendError;
+use std::sync::mpsc::{Receiver, Sender, TrySendError, channel};
 use std::time::{Duration, Instant};
 
 use tutti_nodes_midi::{ClockOut, ClockOutReadings};
@@ -800,4 +800,88 @@ fn reopening_a_synthesizer_opens_its_port_again() {
     studio.play(press(60));
     studio.render(3);
     assert_eq!(synthesizer.wait_for(1), packets(&[press(60)]));
+}
+
+/// Where a [`Gate`] waits for the test: it says that it is in a block, and waits to go on.
+type Armed = Arc<Mutex<Option<(Sender<()>, Receiver<()>)>>>;
+
+/// Puts out a key in the block that it is armed for, once the test says to go on.
+struct Gate(Armed);
+
+struct GateProcessor {
+    armed: Armed,
+    output: EventOutput,
+}
+
+impl Node<TestSample> for Gate {
+    fn prepare(
+        &mut self,
+        _: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<TestSample>>), PrepareError> {
+        let mut declaration = Declaration::new();
+        let output = declaration.event_output(FixedRate::new(2).unwrap());
+        let armed = Arc::clone(&self.0);
+        Ok((declaration, Box::new(GateProcessor { armed, output })))
+    }
+}
+
+impl Processor<TestSample> for GateProcessor {
+    fn process(&mut self, io: &mut Io<'_, '_, TestSample>) {
+        // The test locks it only while no block is rendered.
+        let armed = self.armed.try_lock().and_then(|mut armed| armed.take());
+        if let Some((inside, go_on)) = armed {
+            inside.send(()).unwrap();
+            go_on.recv_timeout(Duration::from_secs(10)).unwrap();
+            let mut output = io.event_output(self.output);
+            output.push_at(Samples::ZERO, press(60).into()).unwrap();
+        }
+    }
+}
+
+#[test]
+fn what_a_removed_output_gets_in_the_block_that_runs_is_sent() {
+    const GATE: Key<NoControls, TestId> = Key::new(TestId::Other(23));
+    let synthesizer = Synthesizer::default();
+    let ports = synthesizer.open();
+    let mut studio = Studio::new(&synthesizer, &ports);
+    let armed = Armed::default();
+    let gate = node(GATE, Uncompared(Arc::clone(&armed)), |armed| {
+        (Gate(Arc::clone(&armed.0)), NoControls)
+    });
+    let synth = midi_output(SYNTH, &ports, Synthesizer::config());
+    let patch = (gate, synth, wire(GATE, SYNTH));
+    studio.session.patch(patch).unwrap();
+    studio.render(3);
+    let (inside, is_inside) = channel();
+    let (go_on, goes_on) = channel();
+    *armed.lock() = Some((inside, goes_on));
+    let speakers = studio.speakers.clone();
+    let block = std::thread::spawn(move || speakers.render(BUFFER));
+    is_inside.recv_timeout(Duration::from_secs(10)).unwrap();
+    // The block runs the old graph while the patch takes the output out.
+    studio.session.patch(Patch::new()).unwrap();
+    studio.driver.poll(studio.now).unwrap();
+    go_on.send(()).unwrap();
+    block.join().unwrap().unwrap();
+    studio.render(3);
+    let received = synthesizer.wait_for(2);
+    assert_eq!(received[0], packets(&[press(60)])[0]);
+    assert_ends_note(received[1], 60);
+    wait_until(|| !synthesizer.is_open());
+}
+
+#[test]
+fn a_removed_output_is_closed_when_nothing_renders() {
+    let synthesizer = Synthesizer::default();
+    let ports = synthesizer.open();
+    let mut studio = Studio::new(&synthesizer, &ports);
+    studio.play(press(60));
+    studio.render(3);
+    synthesizer.wait_for(1);
+    studio.speakers.unplug();
+    studio.driver.poll(studio.now).unwrap();
+    studio.session.patch(Patch::new()).unwrap();
+    studio.now += Duration::from_millis(500);
+    studio.driver.poll(studio.now).unwrap();
+    wait_until(|| !synthesizer.is_open());
 }

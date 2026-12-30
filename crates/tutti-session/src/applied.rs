@@ -76,7 +76,8 @@ impl Applied {
     ///
     /// See the [type's example](Self#examples). In async code, use `applied.await` instead.
     ///
-    /// If no sound card plays, it returns too, with [`ChangeResult::NotHeard`].
+    /// If there is no sound card to open, it returns too, with [`ChangeResult::NotHeard`]. While
+    /// one card is changed for another, it waits.
     ///
     /// Do not call it on the thread that polls the [`Driver`](crate::Driver) or renders
     /// [`Offline`](crate::Offline): that one ends the change, and would wait for ever.
@@ -229,8 +230,8 @@ pub enum ChangeResult {
     /// part of the newer patch, unless that one takes them out or sets others. To know when they
     /// are heard, wait for the newer one.
     Replaced,
-    /// No sound card plays, or it was lost before this was heard, or a web page has waited half a
-    /// second for the user to click. The change is made all the same, and is heard when there is
+    /// There is no sound card to open, or the one that played was closed before this was heard, or
+    /// a web page has waited half a second for the user to click. The change is made all the same, and is heard when there is
     /// sound, unless a newer one takes its place.
     NotHeard,
     /// The transport follows another device, which decides this. A seek does nothing. A play does
