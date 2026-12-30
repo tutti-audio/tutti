@@ -186,7 +186,7 @@ impl EventRecording {
     ///
     /// # Panics
     ///
-    /// As [`wait_next`](Self::wait_next).
+    /// As [`wait_next`](Self::wait_next). With a `timeout` of zero it never blocks.
     pub fn wait_next_timeout(
         &mut self,
         timeout: Duration,
@@ -305,9 +305,10 @@ impl fmt::Debug for EventRecording {
 /// The clip of a recording once it has ended, from
 /// [`EventRecording::into_midi_clip`](EventRecording::into_midi_clip).
 ///
-/// It is a [`Future`], and [`wait`](Self::wait) blocks a thread on it. It cannot fail: a session
-/// that ends first ends the recording, and the clip has what was recorded by then. Dropping it
-/// stops the recording.
+/// It is a [`Future`], and [`wait`](Self::wait) blocks a thread on it; [`try_wait`](Self::try_wait)
+/// does not block. It cannot fail: a session that ends first ends the recording, and the clip has
+/// what was recorded by then. Once the recording has ended, each of them gives the clip, as often
+/// as asked. Dropping it stops the recording.
 ///
 /// # Examples
 ///
@@ -323,7 +324,7 @@ impl fmt::Debug for EventRecording {
 pub struct MidiClipTask(EventRecording);
 
 impl MidiClipTask {
-    /// Returns whether the recording has ended.
+    /// Returns whether the recording has ended. [`try_wait`](Self::try_wait) gives the clip.
     #[must_use]
     pub fn is_finished(&self) -> bool {
         self.0.active.0.lock().has_ended()
@@ -366,6 +367,113 @@ impl MidiClipTask {
     pub fn wait(self) -> (ClipTimeline, MidiClipConfig) {
         self.0.active.0.wait(EventRecordingState::poll_end);
         self.0.to_midi_clip()
+    }
+
+    /// Returns the clip, if the recording has ended. It never blocks.
+    ///
+    /// Each call makes the clip anew, so take it once and stop asking.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_session::tutti_graph::Samples;
+    /// use tutti_session::tutti_timeline::tutti_units::Beat;
+    /// use tutti_session::tutti_timeline::At;
+    /// use tutti_session::{Key, NotesControls, Session, notes};
+    ///
+    /// const KEYS: Key<NotesControls> = Key::new(1);
+    ///
+    /// let (session, mut offline) = Session::builder().offline()?;
+    /// session.patch(notes(KEYS))?;
+    /// let mut task = session.record_events(KEYS, Beat::ZERO..Beat::new(1.0))?.into_midi_clip();
+    /// assert!(task.try_wait().is_none());
+    /// session.transport().play(At::NextBlock)?;
+    /// offline.render(Samples::new(48_000), |_| {});
+    /// assert!(task.try_wait().is_some());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn try_wait(&mut self) -> Option<(ClipTimeline, MidiClipConfig)> {
+        self.is_finished().then(|| self.0.to_midi_clip())
+    }
+
+    /// Waits for the recording to end, for no longer than `timeout`, and returns its clip.
+    /// Returns `None` if it has not ended in time: the recording goes on.
+    ///
+    /// # Panics
+    ///
+    /// If it has to block where [`wait`](Self::wait) panics. With a `timeout` of zero it never
+    /// blocks.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use tutti_session::tutti_graph::Samples;
+    /// use tutti_session::tutti_timeline::tutti_units::Beat;
+    /// use tutti_session::tutti_timeline::At;
+    /// use tutti_session::{Key, NotesControls, Session, notes};
+    ///
+    /// const KEYS: Key<NotesControls> = Key::new(1);
+    ///
+    /// let (session, mut offline) = Session::builder().offline()?;
+    /// session.patch(notes(KEYS))?;
+    /// let mut task = session.record_events(KEYS, Beat::ZERO..Beat::new(1.0))?.into_midi_clip();
+    /// let soon = Duration::from_millis(1);
+    /// assert!(task.wait_timeout(soon).is_none());
+    /// session.transport().play(At::NextBlock)?;
+    /// offline.render(Samples::new(48_000), |_| {});
+    /// assert!(task.wait_timeout(soon).is_some());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn wait_timeout(&mut self, timeout: Duration) -> Option<(ClipTimeline, MidiClipConfig)> {
+        let ended = self
+            .0
+            .active
+            .0
+            .wait_timeout(timeout, EventRecordingState::poll_end);
+        ended.map(|()| self.0.to_midi_clip())
+    }
+
+    /// Waits for the recording to end, until `deadline` at most, and returns its clip. Returns
+    /// `None` if it has not ended by then.
+    ///
+    /// A `deadline` that has passed gives the clip of a recording that has ended, and never blocks.
+    ///
+    /// # Panics
+    ///
+    /// As [`wait_timeout`](Self::wait_timeout).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use tutti_session::web_time::Instant;
+    /// use tutti_session::tutti_graph::Samples;
+    /// use tutti_session::tutti_timeline::tutti_units::Beat;
+    /// use tutti_session::tutti_timeline::At;
+    /// use tutti_session::{Key, NotesControls, Session, notes};
+    ///
+    /// const KEYS: Key<NotesControls> = Key::new(1);
+    ///
+    /// let (session, mut offline) = Session::builder().offline()?;
+    /// session.patch(notes(KEYS))?;
+    /// let mut task = session.record_events(KEYS, Beat::ZERO..Beat::new(1.0))?.into_midi_clip();
+    /// session.transport().play(At::NextBlock)?;
+    /// offline.render(Samples::new(48_000), |_| {});
+    /// let deadline = Instant::now() + Duration::from_secs(1);
+    /// assert!(task.wait_deadline(deadline).is_some());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn wait_deadline(&mut self, deadline: Instant) -> Option<(ClipTimeline, MidiClipConfig)> {
+        let ended = self
+            .0
+            .active
+            .0
+            .wait_until(Some(deadline), EventRecordingState::poll_end);
+        ended.map(|()| self.0.to_midi_clip())
     }
 }
 

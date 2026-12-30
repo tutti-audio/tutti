@@ -5,37 +5,45 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Weak};
 use std::task::{Context, Poll};
+use std::time::Duration;
 
+use tutti_audio_device::web_time::Instant;
 use tutti_rt_metrics::{Gauge, GaugeWriter, gauge};
 
 use crate::completion::Completion;
+use crate::waiting::{TryWaitError, WaitTimeoutError};
 
 /// Work that the session does beside the sound, such as [loading](crate::Session::load) a file. It
 /// ends with a `T`, or with an `E` that says why not.
 ///
 /// The work has begun when the app gets the task. The task is a future: await it, or call
-/// [`wait`](Self::wait). Dropping it stops the work.
+/// [`wait`](Self::wait), [`wait_timeout`](Self::wait_timeout) or, without blocking,
+/// [`try_wait`](Self::try_wait). The result is given once. Dropping the task stops the work.
 ///
 /// # Examples
 ///
 /// A user interface that draws frames shows how far a file is:
 ///
 /// ```
-/// use tutti_session::{ClipSound, LoadError, Task};
+/// use tutti_session::{ClipSound, LoadError, Task, TryWaitError};
 ///
 /// struct Loading {
-///     task: Option<Task<ClipSound, LoadError>>,
+///     task: Task<ClipSound, LoadError>,
 /// }
 ///
 /// impl Loading {
-///     /// Draws a frame, and returns the sound when it is there.
+///     /// Draws a frame, and returns the sound in the one in which it has come.
 ///     fn show(&mut self, draw_bar: impl FnOnce(f32)) -> Option<Result<ClipSound, LoadError>> {
-///         let task = self.task.take_if(|task| task.is_finished());
-///         if let Some(task) = &self.task {
-///             draw_bar(task.progress());
+///         match self.task.try_wait() {
+///             Ok(sound) => Some(Ok(sound)),
+///             Err(TryWaitError::Failed(error)) => Some(Err(error)),
+///             Err(TryWaitError::Pending) => {
+///                 draw_bar(self.task.progress());
+///                 None
+///             }
+///             // An earlier frame returned it.
+///             Err(TryWaitError::Taken) => None,
 ///         }
-///         // It does not block, because the task is finished.
-///         task.map(Task::wait)
 ///     }
 /// }
 /// ```
@@ -63,7 +71,8 @@ impl<T, E> Task<T, E> {
         (reporter, task)
     }
 
-    /// Returns whether the work has ended, so that [`wait`](Self::wait) returns at once.
+    /// Returns whether the work has ended. It takes nothing, and stays `true` once the result is
+    /// given. [`try_wait`](Self::try_wait) gives the result.
     #[must_use]
     pub fn is_finished(&self) -> bool {
         self.completion.is_complete()
@@ -87,10 +96,119 @@ impl<T, E> Task<T, E> {
     ///
     /// If the work has not ended, and this is called in a web page, which cannot wait. Use the
     /// future there. Or if this is called in the function that
-    /// [finds the devices](crate::SessionBuilder::output_devices). Or if the result has been taken
-    /// already, by a poll of the future.
+    /// [finds the devices](crate::SessionBuilder::output_devices). Or if the result was given
+    /// before, by a `try_wait`, a wait with a limit or a poll of the future; polling it then
+    /// panics too.
     pub fn wait(self) -> Result<T, E> {
         self.completion.wait()
+    }
+
+    /// Returns the result of the work, if it has ended. It never blocks.
+    ///
+    /// # Errors
+    ///
+    /// - [`Pending`](TryWaitError::Pending): the work has not ended.
+    /// - [`Failed`](TryWaitError::Failed): why the work failed.
+    /// - [`Taken`](TryWaitError::Taken): the result was given before.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_session::Session;
+    /// use tutti_session::tutti_buffers::AudioBuf;
+    /// use tutti_session::tutti_graph::SampleRate;
+    /// use tutti_session::tutti_nodes_stream::MemorySource;
+    ///
+    /// let (session, _offline) = Session::builder().offline::<u32>()?;
+    /// let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0_f32; 480]);
+    /// let mut task = session.load(MemorySource::new(audio));
+    /// let sound = loop {
+    ///     match task.try_wait() {
+    ///         Ok(sound) => break sound,
+    ///         // A real program draws a frame here.
+    ///         Err(tutti_session::TryWaitError::Pending) => std::thread::yield_now(),
+    ///         Err(error) => return Err(error.into()),
+    ///     }
+    /// };
+    /// assert_eq!(sound.frames().get(), 480);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn try_wait(&mut self) -> Result<T, TryWaitError<E>> {
+        self.completion.try_wait()
+    }
+
+    /// Blocks until the work has ended, for no longer than `timeout`, and returns its result.
+    ///
+    /// # Errors
+    ///
+    /// - [`Timeout`](WaitTimeoutError::Timeout): the work has not ended in time. It goes on: wait
+    ///   again, or await the task.
+    /// - [`Failed`](WaitTimeoutError::Failed): why the work failed.
+    /// - [`Taken`](WaitTimeoutError::Taken): the result was given before.
+    ///
+    /// # Panics
+    ///
+    /// If it has to block in a web page or in the function that
+    /// [finds the devices](crate::SessionBuilder::output_devices). With a `timeout` of zero it
+    /// never blocks.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use tutti_session::Session;
+    /// use tutti_session::tutti_buffers::AudioBuf;
+    /// use tutti_session::tutti_graph::SampleRate;
+    /// use tutti_session::tutti_nodes_stream::MemorySource;
+    ///
+    /// let (session, _offline) = Session::builder().offline::<u32>()?;
+    /// let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0_f32; 480]);
+    /// let mut task = session.load(MemorySource::new(audio));
+    /// let sound = task.wait_timeout(Duration::from_secs(20))?;
+    /// assert_eq!(sound.frames().get(), 480);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn wait_timeout(&mut self, timeout: Duration) -> Result<T, WaitTimeoutError<E>> {
+        // A time that no clock can show is as good as no limit.
+        self.completion
+            .wait_until(Instant::now().checked_add(timeout))
+    }
+
+    /// Blocks until the work has ended, until `deadline` at most, and returns its result.
+    ///
+    /// A `deadline` that has passed gives a result that is there, and never blocks.
+    ///
+    /// # Errors
+    ///
+    /// As [`wait_timeout`](Self::wait_timeout).
+    ///
+    /// # Panics
+    ///
+    /// As [`wait_timeout`](Self::wait_timeout).
+    ///
+    /// # Examples
+    ///
+    /// One deadline for two loads:
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use tutti_session::web_time::Instant;
+    /// use tutti_session::Session;
+    /// use tutti_session::tutti_buffers::AudioBuf;
+    /// use tutti_session::tutti_graph::SampleRate;
+    /// use tutti_session::tutti_nodes_stream::MemorySource;
+    ///
+    /// let (session, _offline) = Session::builder().offline::<u32>()?;
+    /// let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0_f32; 480]);
+    /// let mut first = session.load(MemorySource::new(audio.clone()));
+    /// let mut second = session.load(MemorySource::new(audio));
+    /// let deadline = Instant::now() + Duration::from_secs(20);
+    /// first.wait_deadline(deadline)?;
+    /// second.wait_deadline(deadline)?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn wait_deadline(&mut self, deadline: Instant) -> Result<T, WaitTimeoutError<E>> {
+        self.completion.wait_until(Some(deadline))
     }
 }
 

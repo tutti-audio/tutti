@@ -273,6 +273,43 @@ fn a_session_that_ends_ends_the_recording_with_what_there_is() {
 }
 
 #[test]
+fn the_clip_is_given_by_each_wait_as_often_as_asked() {
+    let (session, mut offline) = playing(0);
+    let recording = session.record_events(NOTES, ..Beat::new(1.0)).unwrap();
+    let mut task = recording.into_midi_clip();
+    send(&session, press(60));
+    render(&mut offline, BEAT / 2);
+    assert!(task.try_wait().is_none());
+    assert!(task.wait_timeout(Duration::ZERO).is_none());
+    assert!(task.wait_timeout(Duration::from_millis(5)).is_none());
+    assert!(task.wait_deadline(Instant::now()).is_none());
+    render(&mut offline, BEAT);
+    let clips = [
+        task.try_wait(),
+        task.try_wait(),
+        task.wait_timeout(Duration::ZERO),
+        task.wait_deadline(Instant::now()),
+        Some(task.wait()),
+    ];
+    for clip in clips {
+        let (clip, _) = clip.unwrap();
+        assert_eq!(clip.packets().len(), 2);
+    }
+}
+
+#[test]
+fn a_recording_ends_while_its_clip_is_waited_for() {
+    let (session, mut offline) = playing(0);
+    let recording = session.record_events(NOTES, ..Beat::new(1.0)).unwrap();
+    let mut task = recording.into_midi_clip();
+    let waiting = thread::spawn(move || task.wait_timeout(Duration::MAX));
+    // So that the wait has most likely begun. What is asserted holds either way.
+    thread::sleep(Duration::from_millis(20));
+    render(&mut offline, 2 * BEAT);
+    assert!(waiting.join().unwrap().is_some());
+}
+
+#[test]
 fn a_task_is_woken_when_the_recording_ends() {
     let (session, mut offline) = playing(0);
     let beats = Beat::new(0.5)..Beat::new(1.0);

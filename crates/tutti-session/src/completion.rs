@@ -3,7 +3,10 @@
 use std::cell::Cell;
 use std::task::{Context, Poll};
 
+use tutti_audio_device::web_time::Instant;
+
 use crate::waitable::Waitable;
+use crate::waiting::{TryWaitError, WaitTimeoutError};
 
 /// Whether this runs in a web page, which has one thread.
 pub(crate) const IS_WEB_PAGE: bool = cfg!(all(
@@ -95,15 +98,42 @@ impl<T> Completion<T> {
     }
 }
 
-/// Takes the value if it is there.
-fn take_value<T>(state: &mut CompletionState<T>) -> Poll<T> {
+impl<T, E> Completion<Result<T, E>> {
+    /// Takes the result if it is there. It never blocks.
+    pub(crate) fn try_wait(&self) -> Result<T, TryWaitError<E>> {
+        match take_if_there(&mut self.0.lock()) {
+            Poll::Pending => Err(TryWaitError::Pending),
+            Poll::Ready(None) => Err(TryWaitError::Taken),
+            Poll::Ready(Some(result)) => result.map_err(TryWaitError::Failed),
+        }
+    }
+
+    /// Blocks until the result is there, until `deadline` at most, and takes it.
+    ///
+    /// # Panics
+    ///
+    /// If it has to block where a thread cannot.
+    pub(crate) fn wait_until(&self, deadline: Option<Instant>) -> Result<T, WaitTimeoutError<E>> {
+        match self.0.wait_until(deadline, take_if_there) {
+            None => Err(WaitTimeoutError::Timeout),
+            Some(None) => Err(WaitTimeoutError::Taken),
+            Some(Some(result)) => result.map_err(WaitTimeoutError::Failed),
+        }
+    }
+}
+
+/// Takes the value if it is there, and finds `None` if it was taken before.
+fn take_if_there<T>(state: &mut CompletionState<T>) -> Poll<Option<T>> {
     if matches!(state, CompletionState::Waiting) {
         return Poll::Pending;
     }
     match std::mem::replace(state, CompletionState::Taken) {
-        CompletionState::Completed(value) => Poll::Ready(value),
-        CompletionState::Waiting | CompletionState::Taken => {
-            panic!("the future was polled after it finished")
-        }
+        CompletionState::Completed(value) => Poll::Ready(Some(value)),
+        CompletionState::Waiting | CompletionState::Taken => Poll::Ready(None),
     }
+}
+
+/// As [`take_if_there`], for who may not ask for a value twice.
+fn take_value<T>(state: &mut CompletionState<T>) -> Poll<T> {
+    take_if_there(state).map(|value| value.expect("the result was given before"))
 }

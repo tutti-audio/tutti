@@ -204,7 +204,7 @@ pub use tutti_session::{
     MidiClipLosses, midi_clip,
 };
 #[doc(inline)]
-pub use tutti_session::{EventRecording, MidiClipTask};
+pub use tutti_session::{EventRecording, MidiClipTask, TryWaitError, WaitTimeoutError};
 #[cfg(feature = "export")]
 #[doc(inline)]
 pub use tutti_session::{ExportConfig, ExportTail};

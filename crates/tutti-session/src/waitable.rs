@@ -99,17 +99,40 @@ impl<T> Waitable<T> {
     pub(crate) fn wait_timeout<R>(
         &self,
         timeout: Duration,
+        take_ready: impl FnMut(&mut T) -> Poll<R>,
+    ) -> Option<R> {
+        // A time that no clock can show is as good as no limit.
+        self.wait_until(Instant::now().checked_add(timeout), take_ready)
+    }
+
+    /// Blocks until `take_ready` finds something in the value, until `deadline` at most, or for
+    /// as long as it takes without one. It neither blocks nor panics once `deadline` has passed.
+    ///
+    /// # Panics
+    ///
+    /// As [`wait`](Self::wait).
+    pub(crate) fn wait_until<R>(
+        &self,
+        deadline: Option<Instant>,
         mut take_ready: impl FnMut(&mut T) -> Poll<R>,
     ) -> Option<R> {
-        let start = Instant::now();
         let mut value = self.lock();
         loop {
             if let Poll::Ready(ready) = take_ready(&mut value) {
                 return Some(ready);
             }
-            let left = timeout.checked_sub(start.elapsed())?;
+            let left = match deadline {
+                Some(deadline) => {
+                    let left = deadline.checked_duration_since(Instant::now());
+                    Some(left.filter(|left| !left.is_zero())?)
+                }
+                None => None,
+            };
             assert_can_block();
-            value = self.changed.wait_timeout(value, left).0;
+            value = match left {
+                Some(left) => self.changed.wait_timeout(value, left).0,
+                None => self.changed.wait(value),
+            };
         }
     }
 
