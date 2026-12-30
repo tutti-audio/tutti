@@ -73,7 +73,8 @@ pub(crate) type BeatBounds = (Bound<Beat>, Bound<Beat>);
 /// It ends at the end beat, or earlier when the song stops or goes on somewhere else: at a seek,
 /// or at the end of a loop. Before the song has reached the start beat, a stop or a seek ends
 /// nothing: the recording waits. [`every_lap`](Self::every_lap) records on around the loop. It also
-/// ends with the session, with what was recorded by then. Dropping it stops the recording.
+/// ends with the session, with what was recorded by then: keys and pedals still down are let go
+/// where it had got to. Dropping it stops the recording.
 ///
 /// On a sound card it is about 10 ms behind what is heard, which is the time a message can take to
 /// arrive.
@@ -103,9 +104,10 @@ impl EventRecording {
     /// A key that stays down over the end of the loop is let go there, and struck again where the
     /// next time round begins. But one struck less than 50 ms before the end is taken for the
     /// downbeat of the next time round, played early: the clip and the takes have it only there,
-    /// on the first beat. [`try_next`](Self::try_next) gives it where it was struck too, with no
-    /// Note Off for that one, so an app that draws the messages as they come ends it at the end
-    /// of the loop.
+    /// on the first beat. [`try_next`](Self::try_next) gives it where it was struck too, since it
+    /// may have done so before the song wrapped, with its Note Off at the end of the loop, so no
+    /// key stays down in what an app draws from it. Where the recording ends there, there is no
+    /// next time round, and such a note stays where it was struck, short.
     ///
     /// # Examples
     ///
@@ -839,6 +841,8 @@ impl FollowedRecording for ActiveEventRecording {
         state.take_tapped();
         let followed_to = state.followed_to;
         state.recorder.advance(followed_to);
+        // Lets go what is still down, in what `try_next` gives as in the clip.
+        state.recorder.finish();
         state.is_closed = true;
         drop(state);
         self.wake_if_ready();

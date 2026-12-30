@@ -264,8 +264,13 @@ fn a_session_that_ends_ends_the_recording_with_what_there_is() {
     let (clip, _) = second.wait();
     assert_beats(&struck(&messages(&clip)), &[1.0]);
     assert!(recording.wait_next().is_some());
-    // The key is let go where the recording ended.
-    assert_eq!(read(&mut recording), Vec::new());
+    // The key, still down, is let go where the recording ended.
+    let let_go = read(&mut recording);
+    assert_beats(
+        &let_go.iter().map(|&(beat, _)| beat).collect::<Vec<_>>(),
+        &[2.0],
+    );
+    assert_eq!(struck(&let_go), Vec::<f64>::new(), "it is a Note Off");
     assert_eq!(recording.wait_next(), None);
     assert!(recording.is_finished());
     let (clip_after, _) = recording.to_midi_clip();
