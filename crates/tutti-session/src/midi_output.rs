@@ -433,6 +433,19 @@ impl MidiOutputs {
         is_port_open
     }
 
+    /// Lets all notes go and closes the ports, which nothing is sent to after this.
+    pub(crate) fn close_all(&self) {
+        let mut closed = Vec::new();
+        for sender in self.all.senders() {
+            let mut sender = sender.lock();
+            sender.send_waiting();
+            sender.release();
+            closed.extend(sender.disconnect());
+        }
+        // Without a lock: the drop of a connection ends its notes and waits for its function.
+        drop(closed);
+    }
+
     /// Lets all notes go, because nothing is rendered that could end them.
     pub(crate) fn release_all(&self) {
         for sender in self.all.senders() {

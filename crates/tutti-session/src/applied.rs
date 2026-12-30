@@ -229,6 +229,11 @@ pub enum ChangeResult {
     /// is made, and is not lost: the nodes it added and the [`Values`](crate::Values) it set are
     /// part of the newer patch, unless that one takes them out or sets others. To know when they
     /// are heard, wait for the newer one.
+    ///
+    /// So does a patch that is not heard yet when a newer one removes a node, builds one again or
+    /// delays a wire longer, also where that has nothing to do with it: sound that is on its way
+    /// may then come out later, or never. A patch that only sets values, or adds nodes that make no
+    /// path later than the others, leaves the earlier one to be heard.
     Replaced,
     /// There is no sound card to open, or the one that played was closed before this was heard, or
     /// a web page has waited half a second for the user to click. The change is made all the same, and is heard when there is

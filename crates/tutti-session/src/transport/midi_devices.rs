@@ -1,7 +1,7 @@
 //! What the MIDI nodes and the followed device ask of the transport.
 
 use std::any::Any;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 use std::thread::Thread;
 
 use tutti_audio_device::{InputTiming, OutputClock, OutputTiming};
@@ -12,12 +12,14 @@ use tutti_rt_lock::Mutex;
 use super::SessionTransport;
 use crate::events::{Event, EventSender};
 use crate::key::NodeId;
+use crate::midi_connection::{CloseConnection, NodeConnections};
 use crate::midi_output::MidiOutputs;
 
 /// What the transport of a session holds for MIDI devices.
 #[derive(Default)]
 pub(super) struct SessionMidi {
     pub(super) outputs: MidiOutputs,
+    pub(super) node_connections: NodeConnections,
     /// Held while messages for a followed device are sent, so that they go in their order. It is
     /// taken before the transport's lock.
     pub(super) device_send_order: Mutex<()>,
@@ -32,6 +34,11 @@ pub(super) struct SessionMidi {
 }
 
 impl SessionTransport {
+    /// Keeps the connection of a node, to close it when the driver is over.
+    pub(crate) fn add_node_connection(&self, connection: Weak<dyn CloseConnection>) {
+        self.midi.node_connections.add(connection);
+    }
+
     /// Gives the MIDI devices what tells the app of them. It is called once, as the session is
     /// made.
     pub(crate) fn set_event_sender<Id: NodeId>(&self, events: &Arc<EventSender<Event<Id>>>) {

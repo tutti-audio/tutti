@@ -38,6 +38,8 @@ pub(super) struct SessionMidi {
 pub(super) struct MidiOutputs(());
 
 impl MidiOutputs {
+    pub(super) fn close_all(&self) {}
+
     pub(super) fn release_all(&self) {}
 
     pub(super) fn finish_retired(&self, _: bool) -> bool {

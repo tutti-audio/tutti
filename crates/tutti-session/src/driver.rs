@@ -31,6 +31,8 @@ const IDLE_INTERVAL: Duration = Duration::from_millis(50);
 /// Between two sends to MIDI devices where no thread sends, as in a web page.
 #[cfg(feature = "midi")]
 const MIDI_SEND_INTERVAL: Duration = Duration::from_millis(10);
+/// How long until the next look at whether the nodes are ready, while one waits for that.
+const READY_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Keeps a session running: it opens the sound card, goes on with another device when one is
 /// lost, tells the app what was heard and frees what is no longer used.
@@ -67,6 +69,12 @@ const MIDI_SEND_INTERVAL: Duration = Duration::from_millis(10);
 ///
 /// `F` is the type of the session's samples.
 pub struct Driver<Id, F: SessionSample = f32> {
+    /// `None` once [`poll`](Driver::poll) has said that it is over.
+    running: Option<Box<RunningDriver<Id, F>>>,
+}
+
+/// What a driver holds until it is over: dropping it closes all of that.
+struct RunningDriver<Id, F: SessionSample> {
     // The connection holds the renderer and goes before `session_state`, which holds the graph: the graph
     // waits for its threads when it is dropped, and they end when the renderer is gone.
     connection: OutputConnection<F>,
@@ -100,7 +108,7 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
         session_state
             .transport()
             .set_output_clock(connection.clock());
-        Self {
+        let running = RunningDriver {
             connection,
             inputs: InputConnections::new(input_devices, max_block),
             config,
@@ -109,6 +117,9 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
             must_serve_node_work,
             _sent_notes: SentNotesGuard(session_state.shared_transport()),
             session_state,
+        };
+        Self {
+            running: Some(Box::new(running)),
         }
     }
 
@@ -123,12 +134,13 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
     /// [`SessionBuilder::start`](crate::SessionBuilder::start) runs it there.
     pub fn run(mut self) {
         assert_not_in_page("start the session with `SessionBuilder::start`");
-        self.session_state
-            .output
-            .set_driver_thread(thread::current());
-        self.session_state
-            .transport()
-            .set_driver_thread(thread::current());
+        if let Some(running) = &self.running {
+            let session_state = &running.session_state;
+            session_state.output.set_driver_thread(thread::current());
+            session_state
+                .transport()
+                .set_driver_thread(thread::current());
+        }
         while let Some(next_poll) = self.poll(Instant::now()) {
             // A patch wakes the thread before that.
             thread::park_timeout(next_poll.saturating_duration_since(Instant::now()));
@@ -137,6 +149,9 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
 
     /// Does what there is to do at `now`, and returns when to call it again. Returns `None` when it
     /// is over: the last [`Session`](crate::Session) is dropped, or the sound can never come back.
+    /// By then all that the driver held is let go, also while the app keeps it: the sound device
+    /// and the input devices are closed, the notes on MIDI devices have ended, the ports of all
+    /// MIDI nodes are closed, and the session is closed.
     ///
     /// `now` must be the present, as `Instant::now()` gives it. With a time ahead of it, a device
     /// that the transport follows seems to have stopped sending.
@@ -166,6 +181,16 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn poll(&mut self, now: Instant) -> Option<Instant> {
+        let next_poll = self.running.as_mut()?.poll(now);
+        if next_poll.is_none() {
+            self.running = None;
+        }
+        next_poll
+    }
+}
+
+impl<Id: NodeId, F: SessionSample> RunningDriver<Id, F> {
+    fn poll(&mut self, now: Instant) -> Option<Instant> {
         if self.all_sessions_dropped() {
             return None;
         }
@@ -213,7 +238,7 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
         if !has_device {
             self.session_state.transport().end_commands_without_device();
         }
-        self.session_state.finish_ready_waits(now, gives_up);
+        self.session_state.finish_ready_waits(gives_up);
         self.session_state.free_unused();
         let event_sender = &self.session_state.output.event_sender;
         let next_input_poll = self
@@ -308,19 +333,17 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
         let delay = time_to_change.map_or(IDLE_INTERVAL, |time| {
             time.clamp(CHANGE_INTERVAL, IDLE_INTERVAL)
         });
-        // A wait for readiness can take long, or last as long as the session. So the longer the
-        // youngest one has waited, the longer until the next look: it is answered late by less
-        // than it has waited by then, and by IDLE_INTERVAL at most. The graph's change notifier
-        // would say when to ask again, but it takes a thread that runs its tick and wakes this
-        // one, which a web page has not.
-        match self.session_state.youngest_ready_wait(now) {
-            Some(waited) => delay.min(waited.clamp(CHANGE_INTERVAL, IDLE_INTERVAL)),
-            None => delay,
+        // Nothing says when a node gets ready. The graph's change notifier would, but it takes a
+        // thread that runs its tick and wakes this one, which a web page has not.
+        if self.session_state.has_ready_waiters() {
+            delay.min(READY_INTERVAL)
+        } else {
+            delay
         }
     }
 }
 
-impl<Id, F: SessionSample> Drop for Driver<Id, F> {
+impl<Id, F: SessionSample> Drop for RunningDriver<Id, F> {
     fn drop(&mut self) {
         // Why it ended stays to be read.
         let state = self.session_state.output.state();
@@ -338,8 +361,12 @@ impl<Id, F: SessionSample> Drop for Driver<Id, F> {
 
 impl<Id, F: SessionSample> fmt::Debug for Driver<Id, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let output = self
+            .running
+            .as_ref()
+            .map(|running| &running.session_state.output);
         f.debug_struct("Driver")
-            .field("output", &self.session_state.output)
+            .field("output", &output)
             .finish_non_exhaustive()
     }
 }

@@ -371,7 +371,7 @@ pub(crate) struct SentNotesGuard(pub(crate) Arc<SessionTransport>);
 
 impl Drop for SentNotesGuard {
     fn drop(&mut self) {
-        self.0.close_midi_outputs();
+        self.0.close_midi_ports();
     }
 }
 
@@ -424,7 +424,9 @@ struct Reached {
     change: PendingChange,
     /// The `end` of the graph alone, for a patch that sent one.
     graph_end: Option<Frame>,
-    /// A later graph comes out before this one would.
+    /// A command changes the song, which a later graph does not undo.
+    is_patch: bool,
+    /// A later graph comes out before this one would, or interrupts its sound.
     is_replaced: bool,
 }
 
@@ -494,6 +496,7 @@ impl TransportState {
                     end: frame + Samples::new(1),
                     change,
                     graph_end: None,
+                    is_patch: false,
                     is_replaced: false,
                 }),
                 CommandResult::Cancelled => finished.push((change, ChangeResult::Replaced)),
@@ -716,10 +719,12 @@ impl SessionTransport {
         self.midi.outputs.release_all();
     }
 
-    /// Ends the notes on MIDI devices for the last time, because the driver is gone.
-    fn close_midi_outputs(&self) {
+    /// Ends the notes on MIDI devices and closes all ports, because the driver is gone.
+    fn close_midi_ports(&self) {
         self.midi.outputs.finish_retired(false);
-        self.midi.outputs.release_all();
+        self.midi.outputs.close_all();
+        #[cfg(feature = "midi")]
+        self.midi.node_connections.close_all();
     }
 
     pub(crate) fn command(&self, command: Command) -> Result<Applied, CommandError> {
@@ -828,20 +833,25 @@ impl SessionTransport {
 
     /// Completes `change`, a patch that the renderer has taken, when the sound before `end` is
     /// heard. `graph_end` is that of its graph alone, if it sent one: a patch whose graph would
-    /// come out later than that ends with this one, as it is never heard by itself.
+    /// come out later than that ends with this one, as it is never heard by itself. So does every
+    /// patch that is not heard by `interrupts_from`, the first frame of a graph that interrupts
+    /// sound that is on its way.
     pub(crate) fn complete_when_heard(
         &self,
         end: Frame,
         graph_end: Option<Frame>,
+        interrupts_from: Option<Frame>,
         change: PendingChange,
     ) {
         let mut state = self.state.lock();
         for reached in &mut state.reached_changes {
-            if reached
+            let is_overtaken = reached
                 .graph_end
                 .zip(graph_end)
-                .is_some_and(|(earlier, later)| later < earlier)
-            {
+                .is_some_and(|(earlier, later)| later < earlier);
+            let is_interrupted =
+                reached.is_patch && interrupts_from.is_some_and(|from| from < reached.end);
+            if is_overtaken || is_interrupted {
                 reached.end = reached.end.min(end);
                 reached.is_replaced = true;
             }
@@ -850,6 +860,7 @@ impl SessionTransport {
             end,
             change,
             graph_end,
+            is_patch: true,
             is_replaced: false,
         });
     }

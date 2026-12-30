@@ -7,9 +7,7 @@ use std::future::Future;
 use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::channel;
 use std::task::{Context, Poll, Wake, Waker};
-use std::thread;
 use std::time::Duration;
 
 use futures_lite::{Stream, StreamExt};
@@ -2711,6 +2709,107 @@ fn ends_of(
     ends.map(|end| end.expect("it ended"))
 }
 
+/// What a patch does that is made before the one before it is heard.
+#[derive(Clone, Copy, Debug)]
+enum SecondPatch {
+    SetsValues,
+    AddsNodes,
+    BuildsADelayAgain,
+    AddsALaterPath,
+    RemovesANode,
+}
+
+/// A level behind a delay of 4800 frames, and one more node that nothing reads, unless `second`
+/// takes it out.
+fn delayed_song(value: f64, second: Option<SecondPatch>) -> Patch<TestId, TestSample> {
+    let latency = match second {
+        Some(SecondPatch::BuildsADelayAgain) => 9_600,
+        _ => 4_800,
+    };
+    let mut song = (
+        level_node(1, value),
+        delay_node(latency),
+        wire(level(1), DELAY),
+        wire(DELAY, Speakers),
+    )
+        .into_patch();
+    if !matches!(second, Some(SecondPatch::RemovesANode)) {
+        song = (song, level_node(2, 0.0)).into_patch();
+    }
+    if matches!(second, Some(SecondPatch::AddsNodes)) {
+        song = (song, level_node(3, 0.0), wire(level(3), Speakers)).into_patch();
+    }
+    if matches!(second, Some(SecondPatch::AddsALaterPath)) {
+        const LATER: Key<NoControls, TestId> = Key::new(TestId::Other(8));
+        let later = node(LATER, 9_600, |latency| (Delay(*latency), NoControls));
+        song = (song, level_node(3, 0.0), later).into_patch();
+        song = (song, wire(level(3), LATER), wire(LATER, Speakers)).into_patch();
+    }
+    song
+}
+
+/// A graph that removes or builds a node again, or delays a wire longer, loses or holds back what
+/// is on its way: a patch that is not heard by then is not heard as it was made.
+#[test]
+fn a_patch_ends_as_replaced_when_a_later_one_interrupts_its_sound() {
+    use SecondPatch::*;
+    for second_patch in [
+        SetsValues,
+        AddsNodes,
+        BuildsADelayAgain,
+        AddsALaterPath,
+        RemovesANode,
+    ] {
+        for is_heard_first in [false, true] {
+            let speakers = device("speakers").with_channels(ChannelMap::MONO);
+            let mut test = TestSession::new(&[&speakers]);
+            test.start();
+            test.session().patch(delayed_song(0.0, None)).unwrap();
+            play_on(&mut test, &speakers, 80);
+            let first = test.session().patch(delayed_song(0.5, None)).unwrap();
+            play_on(&mut test, &speakers, if is_heard_first { 40 } else { 2 });
+            let second = delayed_song(0.5, Some(second_patch));
+            let second = test.session().patch(second).unwrap();
+            let [(_, first), (_, second)] =
+                ends_of(&mut test, &speakers, first.applied, second.applied);
+            let is_kept = matches!(second_patch, SetsValues | AddsNodes) || is_heard_first;
+            let expected = if is_kept {
+                ChangeResult::Applied
+            } else {
+                ChangeResult::Replaced
+            };
+            assert_eq!(
+                (first, second),
+                (expected, ChangeResult::Applied),
+                "{second_patch:?}, heard first {is_heard_first}"
+            );
+        }
+    }
+}
+
+/// The same without a sound card.
+#[test]
+fn an_offline_patch_ends_as_replaced_when_a_later_one_interrupts_its_sound() {
+    use SecondPatch::*;
+    for second_patch in [SetsValues, BuildsADelayAgain] {
+        let (session, mut offline) = crate::support::session();
+        session.patch(delayed_song(0.0, None)).unwrap();
+        offline.render(Samples::new(9_600), |_| {});
+        let first = session.patch(delayed_song(0.5, None)).unwrap().applied;
+        offline.render(Samples::new(64), |_| {});
+        assert!(!first.is_finished());
+        let second = delayed_song(0.5, Some(second_patch));
+        let second = session.patch(second).unwrap().applied;
+        offline.render(Samples::new(19_200), |_| {});
+        let expected = match second_patch {
+            SetsValues => ChangeResult::Applied,
+            _ => ChangeResult::Replaced,
+        };
+        assert_eq!(finished_result(first).unwrap(), expected);
+        assert_eq!(finished_result(second).unwrap(), ChangeResult::Applied);
+    }
+}
+
 /// The graph of the second comes out before the first one's would.
 #[test]
 fn a_patch_that_takes_latency_out_ends_the_one_it_overtakes() {
@@ -2748,24 +2847,15 @@ fn a_patch_that_has_come_out_is_applied_when_a_later_one_takes_latency_out() {
     );
 }
 
-/// What a test has done at the next look at a node.
-type AtLook = Box<dyn FnOnce() + Send>;
-
-/// A node that is ready once its flag says so. A look at it reads the flag, and then calls what
-/// `looks` holds.
+/// A node that is ready once its flag says so.
 #[derive(Clone, Default)]
 struct Waiting {
     is_ready: Arc<AtomicBool>,
-    looks: Arc<Mutex<Option<AtLook>>>,
 }
 
 impl Readiness for Waiting {
     fn is_ready(&self) -> bool {
-        let is_ready = self.is_ready.load(Ordering::SeqCst);
-        if let Some(look) = self.looks.lock().take() {
-            look();
-        }
-        is_ready
+        self.is_ready.load(Ordering::SeqCst)
     }
 }
 
@@ -2828,64 +2918,21 @@ fn a_wait_for_readiness_ends_where_a_page_waits_for_a_click() {
     assert_eq!(ready.wait(), Ok(()));
 }
 
-/// The driver asks the graph, and another thread moves on and asks before the driver is done: it
-/// does not get the answer that was for before.
-///
-/// A driver that lets the graph go before it has taken the waits fails this only by chance, and
-/// every time with a sleep between the two.
 #[test]
-fn a_wait_that_begins_while_the_driver_looks_gets_no_older_answer() {
+fn one_who_waits_until_ready_is_looked_for_every_ten_milliseconds() {
     let speakers = device("speakers");
     let (mut test, waiting) = session_that_waits(&speakers);
+    let idle = Duration::from_millis(50);
+    assert_eq!(test.poll(), Some(idle));
+    let mut ready = test.session().ready();
+    for _ in 0..20 {
+        assert_eq!(test.poll(), Some(Duration::from_millis(10)));
+        test.now += Duration::from_millis(10);
+        speakers.render(480);
+    }
+    assert!(is_pending(&mut ready));
     waiting.is_ready.store(true, Ordering::SeqCst);
-    let first = test.session().ready();
-    let (looking, is_looking) = channel();
-    let (asking, is_asking) = channel();
-    *waiting.looks.lock() = Some(Box::new(move || {
-        looking.send(()).expect("the other thread waits");
-        is_asking.recv().expect("the other thread is there");
-        // Long enough for the other thread to reach the lock of `ready`.
-        thread::sleep(Duration::from_millis(20));
-    }));
-    let session = test.session.take().expect("there is one");
-    let (session, mut second) = thread::scope(|scope| {
-        let other = scope.spawn(move || {
-            is_looking.recv().expect("the driver looks");
-            waiting.is_ready.store(false, Ordering::SeqCst);
-            asking.send(()).expect("the driver waits");
-            let second = session.ready();
-            (session, second)
-        });
-        test.driver.poll(test.now);
-        other.join().expect("it does not panic")
-    });
-    test.session = Some(session);
-    assert!(first.is_finished());
-    assert_eq!(first.wait(), Ok(()));
-    test.run(SECOND);
-    assert!(is_pending(&mut second));
-}
-
-#[test]
-fn a_long_wait_for_readiness_is_looked_at_ever_less_often() {
-    let speakers = device("speakers");
-    let (mut test, _waiting) = session_that_waits(&speakers);
-    let mut waits = Vec::new();
-    let mut delays = || {
-        let delays: Vec<_> = std::iter::from_fn(|| {
-            let delay = test.poll().expect("the session is there");
-            test.now += delay;
-            speakers.render((delay.as_secs_f64() * 48_000.0) as usize);
-            Some(delay.as_millis())
-        })
-        .take(8)
-        .collect();
-        // Each new wait is looked at soon again.
-        waits.push(test.session().ready());
-        delays
-    };
-    assert_eq!(delays(), [50; 8]);
-    let expected = [2, 2, 4, 8, 16, 32, 50, 50];
-    assert_eq!(delays(), expected);
-    assert_eq!(delays(), expected);
+    test.poll();
+    assert!(ready.is_finished());
+    assert_eq!(test.poll(), Some(idle));
 }

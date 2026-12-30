@@ -6,7 +6,6 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
 use std::time::Duration;
 
-use tutti_audio_device::web_time::Instant;
 use tutti_audio_device::{ConnectionConfig, ConnectionState, ListedDevice};
 use tutti_buffers::SignalSpec;
 use tutti_graph::Samples;
@@ -60,6 +59,9 @@ use tutti_timeline::BeatRangeTracker;
 /// what lies behind that node. A command changes the song after the graph's latency
 /// (`output_latency`), so that every node has it on the same beat. So a `stop` followed by a knob
 /// is heard knob first.
+///
+/// An app that has to know when a patch or a command is heard waits for the [`Applied`] that it
+/// returns.
 ///
 /// Dropping the last handle returns at once, and does not wait for a file. The session closes at
 /// the next poll of its [`Driver`](crate::Driver). A read that hangs keeps its thread and its
@@ -260,12 +262,13 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     /// or is going, starts with, such as what a streamed clip reads from its file. A node is ready
     /// when waiting longer would change nothing for it.
     ///
-    /// Nodes get ready as blocks are rendered. So the task ends with
-    /// [`ReadyError::NotRendered`] once there is no sound card to open. It ends so too where a web
-    /// page has waited half a second for the user to click, as a change ends as
-    /// [`NotHeard`](crate::ChangeResult::NotHeard): ask for the click, then call `ready` again. An
-    /// [offline](crate::SessionBuilder::offline) session renders only when asked to, so there the
-    /// task is finished at once: `Ok` if all nodes are ready, and `NotRendered` if not.
+    /// Nodes get ready as blocks are rendered. So where none is rendered, a wait for a node that
+    /// is not ready ends with [`ReadyError::NotRendered`]: once there is no sound card to open, and
+    /// where a web page has waited half a second for the user to click, as a change ends as
+    /// [`NotHeard`](crate::ChangeResult::NotHeard). In the page, ask for the click, then call
+    /// `ready` again. An [offline](crate::SessionBuilder::offline) session renders only when asked
+    /// to, so there the task is finished at once: `Ok` if all nodes are ready, and `NotRendered` if
+    /// not.
     ///
     /// While a sound card is opened or switched, the task waits.
     ///
@@ -286,7 +289,7 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     /// ```
     pub fn ready(&self) -> Task<(), ReadyError> {
         let (reporter, task) = Task::new(|| ReadyError::Closed);
-        let graph_state = self.0.graph_state.lock();
+        let mut graph_state = self.0.graph_state.lock();
         // A closed session drops the reporter, which says so.
         if graph_state.is_closed {
             return task;
@@ -295,9 +298,8 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
             let is_ready = graph_state.graph.is_ready();
             reporter.finish(is_ready.then_some(()).ok_or(ReadyError::NotRendered));
         } else {
-            self.0.ready_waiters.lock().push(ReadyWaiter {
+            graph_state.ready_waiters.push(ReadyWaiter {
                 reporter,
-                waiting_since: None,
                 click_wait: ClickWait::default(),
             });
             self.0.output.wake_driver();
@@ -1034,15 +1036,11 @@ pub(crate) struct SessionState<Id, F: SessionSample> {
     pub(crate) worker: Worker,
     pub(crate) output: SessionOutput<Id>,
     work_queue: WorkQueue,
-    /// Who waits until the nodes are ready.
-    ready_waiters: Mutex<Vec<ReadyWaiter>>,
 }
 
 /// One that waits until the nodes are ready.
 struct ReadyWaiter {
     reporter: TaskReporter<(), ReadyError>,
-    /// When the driver first looked for it.
-    waiting_since: Option<Instant>,
     click_wait: ClickWait,
 }
 
@@ -1076,6 +1074,9 @@ struct GraphState<F: SessionSample> {
     sent_changes: Vec<(Generation, Sent, PendingChange)>,
     /// The newest graph that was sent.
     newest_sent: Option<Generation>,
+    /// Who waits until the nodes of the graph are ready. Under the graph's lock, so that one who
+    /// asks after a later move of the song cannot get the answer for before it.
+    ready_waiters: Vec<ReadyWaiter>,
     is_closed: bool,
 }
 
@@ -1089,6 +1090,9 @@ struct Sent {
     /// The first frame of a block that begins after the change was whole, for a change that sent
     /// no graph or changed something behind its send.
     first_block_after: Option<Frame>,
+    /// Whether the graph of the change interrupts sound that is on its way, so that an earlier
+    /// patch that is not heard yet by then never is as it was made.
+    interrupts_sound: bool,
 }
 
 impl<Id: NodeId, F: SessionSample> SessionState<Id, F> {
@@ -1137,6 +1141,7 @@ impl<Id: NodeId, F: SessionSample> SessionState<Id, F> {
             graph,
             sent_changes: Vec::new(),
             newest_sent: None,
+            ready_waiters: Vec::new(),
             is_closed: false,
         };
         // The empty graph is sent at once: the renderer renders nothing before it has one.
@@ -1150,7 +1155,6 @@ impl<Id: NodeId, F: SessionSample> SessionState<Id, F> {
             worker: Worker::new(),
             output,
             work_queue,
-            ready_waiters: Mutex::new(Vec::new()),
         }
     }
 }
@@ -1259,46 +1263,29 @@ impl<Id, F: SessionSample> SessionState<Id, F> {
         !self.graph_state.lock().sent_changes.is_empty()
     }
 
-    /// Returns for how long the wait for readiness that began last has waited, if one is there.
-    pub(crate) fn youngest_ready_wait(&self, now: Instant) -> Option<Duration> {
-        let waiters = self.ready_waiters.lock();
-        let waited = waiters.iter().map(|waiter| {
-            let since = waiter.waiting_since.unwrap_or(now);
-            now.saturating_duration_since(since)
-        });
-        waited.min()
+    /// Returns whether one waits until the nodes are ready.
+    pub(crate) fn has_ready_waiters(&self) -> bool {
+        !self.graph_state.lock().ready_waiters.is_empty()
     }
 
     /// Ends the waits for readiness that can end: all nodes are ready, or `gives_up` says that no
     /// block is rendered to get them ready.
-    pub(crate) fn finish_ready_waits(
-        &self,
-        now: Instant,
-        mut gives_up: impl FnMut(&mut ClickWait) -> bool,
-    ) {
-        let mut waiters = self.ready_waiters.lock();
+    pub(crate) fn finish_ready_waits(&self, mut gives_up: impl FnMut(&mut ClickWait) -> bool) {
+        let mut graph_state = self.graph_state.lock();
+        let waiters = &mut graph_state.ready_waiters;
         waiters.retain(|waiter| !waiter.reporter.is_task_dropped());
         if waiters.is_empty() {
             return;
         }
-        drop(waiters);
-        // Held until they are taken: one that waits from after a later move of the song must not
-        // get the answer for before it. `ready` locks the two in this order too.
-        let graph_state = self.graph_state.lock();
-        let is_ready = graph_state.graph.is_ready();
-        let mut waiters = self.ready_waiters.lock();
-        let (result, finished) = if is_ready {
-            (Ok(()), std::mem::take(&mut *waiters))
+        let (result, finished) = if graph_state.graph.is_ready() {
+            (Ok(()), std::mem::take(&mut graph_state.ready_waiters))
         } else {
-            let finished = waiters.extract_if(.., |waiter| {
-                waiter.waiting_since.get_or_insert(now);
-                gives_up(&mut waiter.click_wait)
-            });
+            let waiters = &mut graph_state.ready_waiters;
+            let finished = waiters.extract_if(.., |waiter| gives_up(&mut waiter.click_wait));
             (Err(ReadyError::NotRendered), finished.collect())
         };
-        drop(waiters);
         drop(graph_state);
-        // Without the locks: a task that ends wakes code of the app, which may call the session.
+        // Without the lock: a task that ends wakes code of the app, which may call the session.
         for waiter in finished {
             waiter.reporter.finish(result.clone());
         }
@@ -1355,10 +1342,11 @@ impl<Id, F: SessionSample> SessionState<Id, F> {
         let mut graph_state = self.graph_state.lock();
         graph_state.is_closed = true;
         let changes = std::mem::take(&mut graph_state.sent_changes);
+        // Each says as it is dropped that the session is closed.
+        let waiters = std::mem::take(&mut graph_state.ready_waiters);
         drop(graph_state);
         drop(changes);
-        // Each says as it is dropped that the session is closed.
-        drop(std::mem::take(&mut *self.ready_waiters.lock()));
+        drop(waiters);
         self.transport.close();
         self.worker.close();
         self.work_queue.close();
@@ -1379,7 +1367,8 @@ impl<F: SessionSample> GraphState<F> {
             let behind = sent.latency + Samples::new(1);
             let graph_end = sent.has_graph.then_some(since + behind);
             let whole = sent.first_block_after.map_or(since, |from| since.max(from));
-            transport.complete_when_heard(whole + behind, graph_end, change);
+            let interrupts_from = sent.interrupts_sound.then_some(since);
+            transport.complete_when_heard(whole + behind, graph_end, interrupts_from, change);
         }
     }
 
@@ -1434,6 +1423,9 @@ impl<F: SessionSample> GraphState<F> {
             latency,
             has_graph,
             first_block_after: (is_changed_after || !has_graph).then_some(next_frame),
+            // What the session sends by itself adds and removes taps, which no sound goes
+            // through, so it ends nobody's change.
+            interrupts_sound: change.is_some() && commit.interrupts_sound,
         };
         // Its place is that of the change whose graph this one replaced before the renderer took
         // it. A commit that changes nothing sends nothing, and keeps the generation on its way.
@@ -1445,8 +1437,16 @@ impl<F: SessionSample> GraphState<F> {
         match (earlier, change) {
             (Some(earlier), Some(change)) => {
                 // Where nothing is sent, the graph of the earlier one is still on its way.
+                // The graph's answer for a graph that replaces one is against what runs. Where
+                // nothing is sent, it has none, and the earlier one's stays.
+                let interrupts_sound = if has_graph {
+                    sent.interrupts_sound
+                } else {
+                    earlier.1.interrupts_sound
+                };
                 let sent = Sent {
                     has_graph: has_graph || earlier.1.has_graph,
+                    interrupts_sound,
                     ..sent
                 };
                 let new = (commit.generation, sent, change);

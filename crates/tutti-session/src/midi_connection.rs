@@ -4,7 +4,7 @@
 //! patch with another config on the same ports keeps the node, and hands the config over.
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use tutti_graph::RenderMode;
 use tutti_midi_connection::tutti_midi_os::{Error, Port};
@@ -134,7 +134,10 @@ impl<Id: NodeId, C: MidiDevice> MidiSettings<Id, C> {
             return PlannedNode::New(built);
         };
         let opened_for = connection.clone();
-        *self.closer.lock() = Some(Arc::new(NodeCloser { connection, last }));
+        let closer = Arc::new(NodeCloser { connection, last });
+        let weak = Arc::downgrade(&closer);
+        context.transport.add_node_connection(weak);
+        *self.closer.lock() = Some(closer);
         let (id, events) = (self.id.clone(), context.transport.event_sender::<Id>());
         PlannedNode::New(built.when_accepted(move || {
             // Held until the connection is there, so that who reads an event finds it.
@@ -201,6 +204,39 @@ pub(crate) fn clone_unless_data(event: &InputEvent) -> Option<InputEvent> {
 }
 
 pub(crate) type LastStep<C> = Box<dyn FnOnce() -> Option<Arc<C>> + Send + Sync>;
+
+/// The connection of a node, which holds its ports open for as long as the node is there.
+pub(crate) trait CloseConnection: Send + Sync {
+    /// Lets the connection go. The node has none from then on.
+    fn close_connection(&self);
+}
+
+impl<C: MidiDevice> CloseConnection for NodeCloser<C> {
+    fn close_connection(&self) {
+        // The drop is without the lock of the connection.
+        drop(self.connection.remove());
+    }
+}
+
+/// The connections of the nodes, each for as long as something holds it.
+#[derive(Default)]
+pub(crate) struct NodeConnections(Mutex<Vec<Weak<dyn CloseConnection>>>);
+
+impl NodeConnections {
+    pub(crate) fn add(&self, connection: Weak<dyn CloseConnection>) {
+        let mut connections = self.0.lock();
+        connections.retain(|connection| connection.strong_count() > 0);
+        connections.push(connection);
+    }
+
+    pub(crate) fn close_all(&self) {
+        let connections = self.0.lock().clone();
+        // Without the lock: the drop of a connection ends its notes and waits for its function.
+        for connection in connections.iter().filter_map(Weak::upgrade) {
+            connection.close_connection();
+        }
+    }
+}
 
 struct NodeCloser<C: MidiDevice> {
     connection: NodeConnection<C>,

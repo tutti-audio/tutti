@@ -646,3 +646,26 @@ fn a_recording_counts_the_messages_a_keyboard_lost_and_ends_its_notes() {
     assert!(recording.losses().lost > 0);
     assert_eq!(keys(&mut recording), [(true, 60), (false, 60)]);
 }
+
+/// The app may keep the session and a driver that is over, so nothing waits for their drop.
+#[test]
+fn a_driver_that_is_over_holds_no_input_port() {
+    let keyboard = Keyboard::default();
+    let ports = keyboard.open();
+    let mut studio = Studio::new();
+    studio.patch(&ports, MidiInputConfig::default());
+    studio.render(2);
+    let Studio {
+        session,
+        mut driver,
+        speakers,
+        now,
+        ..
+    } = studio;
+    // The sound ends for good, which takes the five seconds that the callbacks are waited for.
+    speakers.keep_callbacks();
+    speakers.unplug();
+    assert_eq!(driver.poll(now), None);
+    wait_until(|| keyboard.inputs().is_empty());
+    drop(session);
+}

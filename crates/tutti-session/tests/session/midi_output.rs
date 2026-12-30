@@ -885,3 +885,36 @@ fn a_removed_output_is_closed_when_nothing_renders() {
     studio.driver.poll(studio.now).unwrap();
     wait_until(|| !synthesizer.is_open());
 }
+
+/// The app may keep a driver that is over, so nothing waits for its drop.
+#[test]
+fn a_driver_that_is_over_holds_no_note_and_no_port() {
+    for is_session_kept in [false, true] {
+        let synthesizer = Synthesizer::default();
+        let ports = synthesizer.open();
+        let mut studio = Studio::new(&synthesizer, &ports);
+        studio.play(press(60));
+        studio.render(2);
+        synthesizer.wait_for(1);
+        let Studio {
+            session,
+            mut driver,
+            speakers,
+            now,
+        } = studio;
+        let session = is_session_kept.then_some(session);
+        if is_session_kept {
+            // The sound ends for good, which takes the five seconds that the callbacks are
+            // waited for.
+            speakers.keep_callbacks();
+            speakers.unplug();
+        }
+        assert_eq!(driver.poll(now), None);
+        wait_until(|| !synthesizer.is_open());
+        assert_ends_note(synthesizer.wait_for(2)[1], 60);
+        assert_eq!(speakers.opened_output_config(), None);
+        // Asked again, it says so again.
+        assert_eq!(driver.poll(now), None);
+        drop(session);
+    }
+}
