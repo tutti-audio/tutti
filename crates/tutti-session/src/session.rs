@@ -95,15 +95,16 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     ///
     /// [`Values`] in the patch set parameters when this returns. Those that do not fit are in
     /// [`Patched::skipped`]. A value that the user or the app sets on a running parameter while the
-    /// patch runs stays.
+    /// patch runs stays, unless the patch puts a new parameter in its place.
     ///
-    /// What is left:
+    /// The exceptions:
     ///
-    /// - A parameter in a bank of a node's own, one that others follow or that follows another
-    ///   ([`Param::share_with`](tutti_param::Param::share_with)), and a `Param` that a node already
-    ///   had, cannot be shared. The new node gets a copy of the old value, and the old handle does
-    ///   not set it after the patch; one set at the very moment of the patch can be lost. For a
-    ///   `Param` that a node had, its own value counts instead.
+    /// - A parameter in a bank of a node's own, and one that others follow or that follows another
+    ///   ([`Param::share_with`](tutti_param::Param::share_with)), cannot be shared. The new node gets
+    ///   a copy of the old value, and the old handle does not set it after the patch. What is set
+    ///   there at the very moment of the patch can be lost.
+    /// - A `Param` that a node had already is neither shared nor copied: its own value counts. The
+    ///   old handle of a node sets it only if it is that `Param`.
     /// - Where several nodes that are built again are given one `Param`, the value and the old
     ///   handle are those of the node whose id comes first, of those that would keep it.
     /// - Where values of the patch are for one `Param` under two ids, the id that comes first of
@@ -111,9 +112,10 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     /// - A node built as another kind of controls keeps nothing.
     ///
     /// A value set while this call still waits for a patch of another thread, or one that ends as
-    /// it began (2, then 9, then 2), counts as not set. On the parameter of a new node, the patch's
-    /// value wins over one that a function of the patch sets. A refused patch moves nothing. If a
-    /// function of the patch panics, a `Param` of the app's keeps what your functions wrote to it.
+    /// it began (2, then 9, then 2), counts as not set. On a parameter that no node had before, the
+    /// patch's value wins over one that a function of the patch sets. A refused patch moves nothing.
+    /// If a function of the patch panics, a `Param` of the app's keeps what your functions wrote to
+    /// it.
     ///
     /// A node that is new in the patch has the patch's values from its first sound on. A parameter
     /// that runs already, or shares with one that does, is set right after the new graph is sent: for
