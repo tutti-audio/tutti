@@ -870,7 +870,7 @@ impl<Id: NodeId, F: SessionSample> SessionState<Id, F> {
         work_queue: WorkQueue,
     ) -> Self {
         let config = *graph.config();
-        let transport = Arc::new(SessionTransport::new(&config));
+        let transport = Arc::new(SessionTransport::new(&config, graph.running_reader()));
         transport.set_event_sender(&output.event_sender);
         let node_context = NodeContext {
             config,
