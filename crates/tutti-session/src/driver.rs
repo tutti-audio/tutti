@@ -10,6 +10,7 @@ use tutti_audio_device::{
 use tutti_graph::Renderer;
 use tutti_rt_lock::Mutex;
 
+use crate::applied::ClickWait;
 use crate::completion::assert_not_in_page;
 use crate::events::Event;
 use crate::input::{InputConnections, InputDevices};
@@ -30,8 +31,6 @@ const IDLE_INTERVAL: Duration = Duration::from_millis(50);
 /// Between two sends to MIDI devices where no thread sends, as in a web page.
 #[cfg(feature = "midi")]
 const MIDI_SEND_INTERVAL: Duration = Duration::from_millis(10);
-/// How long a change waits for the user to click on a web page.
-const WAITING_CHANGE_LIMIT: Duration = Duration::from_millis(500);
 
 /// Keeps a session running: it opens the sound card, goes on with another device when one is
 /// lost, tells the app what was heard and frees what is no longer used.
@@ -198,22 +197,23 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
         self.had_device = has_device;
         // Also between two devices: what the last one played is heard, and the rest waits.
         self.session_state.complete_heard();
-        if has_device {
-            if let Some(since) = self.waiting_since {
-                // An app may wait for a change before it shows what the user has to click on. But a
-                // page also waits for a moment when it opens a device, and after the click.
-                self.session_state.complete_as_not_heard(|change| {
-                    change.has_waited(since, now, WAITING_CHANGE_LIMIT)
-                });
-            }
-        } else if matches!(state, ConnectionState::Lost(_)) {
-            self.session_state.complete_as_not_heard(|_| true);
-        }
+        // Whether one that waits for a block to be rendered waits no longer: none will be for now.
+        // A change and a wait for readiness end by this alike.
+        let is_lost = matches!(state, ConnectionState::Lost(_));
+        let page_waiting_since = self.waiting_since;
+        let gives_up = |click_wait: &mut ClickWait| match (has_device, page_waiting_since) {
+            // An app may wait before it shows what the user has to click on. But a page also waits
+            // for a moment when it opens a device, and after the click.
+            (true, Some(since)) => click_wait.is_over(since, now),
+            (true, None) => false,
+            (false, _) => is_lost,
+        };
+        self.session_state
+            .complete_as_not_heard(|change| gives_up(&mut change.click_wait));
         if !has_device {
             self.session_state.transport().end_commands_without_device();
         }
-        self.session_state
-            .finish_ready_waits(matches!(state, ConnectionState::Lost(_)));
+        self.session_state.finish_ready_waits(now, gives_up);
         self.session_state.free_unused();
         let event_sender = &self.session_state.output.event_sender;
         let next_input_poll = self
@@ -305,9 +305,18 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
             return CHANGE_INTERVAL;
         }
         let time_to_change = self.session_state.transport().time_to_next_change(now);
-        time_to_change.map_or(IDLE_INTERVAL, |time| {
+        let delay = time_to_change.map_or(IDLE_INTERVAL, |time| {
             time.clamp(CHANGE_INTERVAL, IDLE_INTERVAL)
-        })
+        });
+        // A wait for readiness can take long, or last as long as the session. So the longer the
+        // youngest one has waited, the longer until the next look: it is answered late by less
+        // than it has waited by then, and by IDLE_INTERVAL at most. The graph's change notifier
+        // would say when to ask again, but it takes a thread that runs its tick and wakes this
+        // one, which a web page has not.
+        match self.session_state.youngest_ready_wait(now) {
+            Some(waited) => delay.min(waited.clamp(CHANGE_INTERVAL, IDLE_INTERVAL)),
+            None => delay,
+        }
     }
 }
 

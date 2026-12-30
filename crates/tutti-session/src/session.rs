@@ -6,6 +6,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::Arc;
 use std::time::Duration;
 
+use tutti_audio_device::web_time::Instant;
 use tutti_audio_device::{ConnectionConfig, ConnectionState, ListedDevice};
 use tutti_buffers::SignalSpec;
 use tutti_graph::Samples;
@@ -20,7 +21,7 @@ use tutti_rt_panic::catch;
 use tutti_stream::AudioSource;
 use tutti_timeline::tutti_units::Beat;
 
-use crate::applied::{Applied, ApplyError, ChangeResult, Patched, PendingChange};
+use crate::applied::{Applied, ApplyError, ChangeResult, ClickWait, Patched, PendingChange};
 use crate::builder::SessionBuilder;
 #[cfg(feature = "cpal")]
 use crate::builder::StartError;
@@ -260,7 +261,9 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     /// when waiting longer would change nothing for it.
     ///
     /// Nodes get ready as blocks are rendered. So the task ends with
-    /// [`ReadyError::NotRendered`] once there is no sound card to open. An
+    /// [`ReadyError::NotRendered`] once there is no sound card to open. It ends so too where a web
+    /// page has waited half a second for the user to click, as a change ends as
+    /// [`NotHeard`](crate::ChangeResult::NotHeard): ask for the click, then call `ready` again. An
     /// [offline](crate::SessionBuilder::offline) session renders only when asked to, so there the
     /// task is finished at once: `Ok` if all nodes are ready, and `NotRendered` if not.
     ///
@@ -292,7 +295,11 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
             let is_ready = graph_state.graph.is_ready();
             reporter.finish(is_ready.then_some(()).ok_or(ReadyError::NotRendered));
         } else {
-            self.0.ready_waiters.lock().push(reporter);
+            self.0.ready_waiters.lock().push(ReadyWaiter {
+                reporter,
+                waiting_since: None,
+                click_wait: ClickWait::default(),
+            });
             self.0.output.wake_driver();
         }
         task
@@ -1028,15 +1035,24 @@ pub(crate) struct SessionState<Id, F: SessionSample> {
     pub(crate) output: SessionOutput<Id>,
     work_queue: WorkQueue,
     /// Who waits until the nodes are ready.
-    ready_waiters: Mutex<Vec<TaskReporter<(), ReadyError>>>,
+    ready_waiters: Mutex<Vec<ReadyWaiter>>,
+}
+
+/// One that waits until the nodes are ready.
+struct ReadyWaiter {
+    reporter: TaskReporter<(), ReadyError>,
+    /// When the driver first looked for it.
+    waiting_since: Option<Instant>,
+    click_wait: ClickWait,
 }
 
 /// Why [`Session::ready`] gave no readiness.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ReadyError {
-    /// No block is rendered, so no node gets ready: there is no sound card to open, or the
-    /// session is [offline](crate::SessionBuilder::offline) and not all nodes are ready yet.
+    /// No block is rendered, so no node gets ready: there is no sound card to open, a web page
+    /// waits for the user to click, or the session is
+    /// [offline](crate::SessionBuilder::offline) and not all nodes are ready yet.
     NotRendered,
     /// The session is closed.
     Closed,
@@ -1240,29 +1256,51 @@ impl<Id, F: SessionSample> SessionState<Id, F> {
 
     /// Returns whether a change is on its way to the audio thread.
     pub(crate) fn is_changing(&self) -> bool {
-        let graph_state = self.graph_state.lock();
-        !graph_state.sent_changes.is_empty() || !self.ready_waiters.lock().is_empty()
+        !self.graph_state.lock().sent_changes.is_empty()
     }
 
-    /// Ends the waits for readiness that can end: all nodes are ready, or no block is rendered.
-    pub(crate) fn finish_ready_waits(&self, is_without_device: bool) {
+    /// Returns for how long the wait for readiness that began last has waited, if one is there.
+    pub(crate) fn youngest_ready_wait(&self, now: Instant) -> Option<Duration> {
+        let waiters = self.ready_waiters.lock();
+        let waited = waiters.iter().map(|waiter| {
+            let since = waiter.waiting_since.unwrap_or(now);
+            now.saturating_duration_since(since)
+        });
+        waited.min()
+    }
+
+    /// Ends the waits for readiness that can end: all nodes are ready, or `gives_up` says that no
+    /// block is rendered to get them ready.
+    pub(crate) fn finish_ready_waits(
+        &self,
+        now: Instant,
+        mut gives_up: impl FnMut(&mut ClickWait) -> bool,
+    ) {
         let mut waiters = self.ready_waiters.lock();
-        waiters.retain(|waiter| !waiter.is_task_dropped());
+        waiters.retain(|waiter| !waiter.reporter.is_task_dropped());
         if waiters.is_empty() {
             return;
         }
         drop(waiters);
-        let result = if self.graph_state.lock().graph.is_ready() {
-            Ok(())
-        } else if is_without_device {
-            Err(ReadyError::NotRendered)
+        // Held until they are taken: one that waits from after a later move of the song must not
+        // get the answer for before it. `ready` locks the two in this order too.
+        let graph_state = self.graph_state.lock();
+        let is_ready = graph_state.graph.is_ready();
+        let mut waiters = self.ready_waiters.lock();
+        let (result, finished) = if is_ready {
+            (Ok(()), std::mem::take(&mut *waiters))
         } else {
-            return;
+            let finished = waiters.extract_if(.., |waiter| {
+                waiter.waiting_since.get_or_insert(now);
+                gives_up(&mut waiter.click_wait)
+            });
+            (Err(ReadyError::NotRendered), finished.collect())
         };
-        // Without the lock: a task that ends wakes code of the app, which may call the session.
-        let waiters = std::mem::take(&mut *self.ready_waiters.lock());
-        for waiter in waiters {
-            waiter.finish(result.clone());
+        drop(waiters);
+        drop(graph_state);
+        // Without the locks: a task that ends wakes code of the app, which may call the session.
+        for waiter in finished {
+            waiter.reporter.finish(result.clone());
         }
     }
 

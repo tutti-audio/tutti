@@ -60,7 +60,7 @@ impl Applied {
         let completion = Arc::new(Completion::new());
         let change = PendingChange {
             completion: Arc::clone(&completion),
-            waiting_since: None,
+            click_wait: ClickWait::default(),
         };
         (change, Self(completion))
     }
@@ -253,6 +253,25 @@ pub enum ApplyError {
     Commit(#[source] CommitError),
 }
 
+/// How long what waits for a block to be rendered, a change or a wait for readiness, waits for
+/// the user to click on a web page.
+const CLICK_LIMIT: Duration = Duration::from_millis(500);
+
+/// Since when the driver has seen one that waits for the user to click on the page.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ClickWait(Option<Instant>);
+
+impl ClickWait {
+    /// Returns whether it has waited for [`CLICK_LIMIT`], in a page that waits since
+    /// `page_waiting_since`.
+    pub(crate) fn is_over(&mut self, page_waiting_since: Instant, now: Instant) -> bool {
+        // The page may have waited before, and played in between.
+        let earlier = self.0.filter(|at| *at >= page_waiting_since);
+        let since = *self.0.insert(earlier.unwrap_or(now));
+        now.saturating_duration_since(since) >= CLICK_LIMIT
+    }
+}
+
 /// A change that is not finished yet: what the session has of an [`Applied`].
 ///
 /// A clone is the same change, and the first one that finishes counts. If one is dropped before,
@@ -260,27 +279,12 @@ pub enum ApplyError {
 #[derive(Clone)]
 pub(crate) struct PendingChange {
     completion: Arc<Completion<AppliedResult>>,
-    /// When the driver first saw that it waits for the user to click on the page.
-    waiting_since: Option<Instant>,
+    pub(crate) click_wait: ClickWait,
 }
 
 impl PendingChange {
     pub(crate) fn finish(self, result: AppliedResult) {
         self.completion.complete(result);
-    }
-
-    /// Returns whether it has waited for the user for as long as `limit`, in a page that waits
-    /// since `page_waiting_since`.
-    pub(crate) fn has_waited(
-        &mut self,
-        page_waiting_since: Instant,
-        now: Instant,
-        limit: Duration,
-    ) -> bool {
-        // The page may have waited before, and played in between.
-        let earlier = self.waiting_since.filter(|at| *at >= page_waiting_since);
-        let since = *self.waiting_since.insert(earlier.unwrap_or(now));
-        now.saturating_duration_since(since) >= limit
     }
 }
 

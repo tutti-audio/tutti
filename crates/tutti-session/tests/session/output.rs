@@ -7,14 +7,19 @@ use std::future::Future;
 use std::pin::{Pin, pin};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::channel;
 use std::task::{Context, Poll, Wake, Waker};
+use std::thread;
 use std::time::Duration;
 
 use futures_lite::{Stream, StreamExt};
 use tutti_buffers::{ChannelCount, SoundSystem, Speaker, SpeakerArrangement};
 use tutti_rt_lock::Mutex;
 use tutti_session::tutti_audio_device::{DeviceErrorKind, TestDevice};
-use tutti_session::tutti_graph::{ChannelMap, Frame, SampleRate, Samples, Seconds};
+use tutti_session::tutti_graph::{
+    ChannelMap, Declaration, Frame, Node, PrepareContext, PrepareError, Processor, Readiness,
+    SampleRate, Samples, Seconds,
+};
 use tutti_session::tutti_timeline::tutti_music::{MeterChange, MeterMap, TimeSignature};
 use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_session::tutti_timeline::{
@@ -23,14 +28,16 @@ use tutti_session::tutti_timeline::{
 use tutti_session::web_time::Instant;
 use tutti_session::{
     Applied, ApplyError, ChangeResult, ClipConfig, ClipControls, ClipSound, ConnectionConfig,
-    ConnectionError, DeviceId, Driver, Events, IntoPatch, Key, NodeValues, Patch, SavedValue,
-    Session, SessionBuilder, Speakers, TransportControls, TryWaitError, Values, WaitTimeoutError,
-    clip, node, wire,
+    ConnectionError, DeviceId, Driver, Events, IntoPatch, Key, NoControls, NodeValues, Patch,
+    ReadyError, SavedValue, Session, SessionBuilder, Speakers, Task, TransportControls,
+    TryWaitError, Uncompared, Values, WaitTimeoutError, clip, node, wire,
 };
 use tutti_session::{ConnectionEvent, ConnectionState};
 use tutti_units::{Bpm, Gain, Losses};
 
-use crate::support::{DELAY, Level, TestId, delay_node, level, level_node, numbers, numbers_node};
+use crate::support::{
+    DELAY, Delay, Level, TestId, delay_node, level, level_node, numbers, numbers_node,
+};
 
 /// An event of these sessions.
 type Event = tutti_session::Event<TestId>;
@@ -2739,4 +2746,146 @@ fn a_patch_that_has_come_out_is_applied_when_a_later_one_takes_latency_out() {
         (first, second),
         (ChangeResult::Applied, ChangeResult::Applied)
     );
+}
+
+/// What a test has done at the next look at a node.
+type AtLook = Box<dyn FnOnce() + Send>;
+
+/// A node that is ready once its flag says so. A look at it reads the flag, and then calls what
+/// `looks` holds.
+#[derive(Clone, Default)]
+struct Waiting {
+    is_ready: Arc<AtomicBool>,
+    looks: Arc<Mutex<Option<AtLook>>>,
+}
+
+impl Readiness for Waiting {
+    fn is_ready(&self) -> bool {
+        let is_ready = self.is_ready.load(Ordering::SeqCst);
+        if let Some(look) = self.looks.lock().take() {
+            look();
+        }
+        is_ready
+    }
+}
+
+struct WaitingNode(Waiting);
+
+impl Node<TestSample> for WaitingNode {
+    fn prepare(
+        &mut self,
+        context: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<TestSample>>), PrepareError> {
+        Delay(0).prepare(context)
+    }
+
+    fn readiness(&self) -> Option<Box<dyn Readiness>> {
+        Some(Box::new(self.0.clone()))
+    }
+}
+
+/// Returns a session on `speakers` that plays one node, which is ready when `Waiting` says so.
+fn session_that_waits(speakers: &TestDevice) -> (TestSession, Waiting) {
+    let waiting = Waiting::default();
+    let mut test = TestSession::new(&[speakers]);
+    test.start();
+    speakers.render(480);
+    const WAITING: Key<NoControls, TestId> = Key::new(TestId::Other(9));
+    let patch = node(WAITING, Uncompared(waiting.clone()), |waiting| {
+        (WaitingNode(waiting.0.clone()), NoControls)
+    });
+    test.session().patch(patch).unwrap();
+    test.run(SECOND);
+    (test, waiting)
+}
+
+fn is_pending(ready: &mut Task<(), ReadyError>) -> bool {
+    matches!(ready.try_wait(), Err(TryWaitError::Pending))
+}
+
+#[test]
+fn a_wait_for_readiness_ends_where_a_page_waits_for_a_click() {
+    let speakers = device("speakers");
+    let (mut test, waiting) = session_that_waits(&speakers);
+    speakers.set_waiting_for_user(true);
+    test.session().reopen_output();
+    test.run(Duration::from_millis(100));
+    let mut ready = test.session().ready();
+    test.run(Duration::from_millis(300));
+    assert!(is_pending(&mut ready), "a page also waits for a moment");
+    test.run(SECOND);
+    assert!(ready.is_finished(), "it waits for no click for ever");
+    assert_eq!(ready.wait(), Err(ReadyError::NotRendered));
+
+    // Asked again after the click, it waits for the node.
+    speakers.set_waiting_for_user(false);
+    let mut ready = test.session().ready();
+    test.run(SECOND);
+    assert!(is_pending(&mut ready));
+    waiting.is_ready.store(true, Ordering::SeqCst);
+    test.run(SECOND);
+    assert!(ready.is_finished());
+    assert_eq!(ready.wait(), Ok(()));
+}
+
+/// The driver asks the graph, and another thread moves on and asks before the driver is done: it
+/// does not get the answer that was for before.
+///
+/// A driver that lets the graph go before it has taken the waits fails this only by chance, and
+/// every time with a sleep between the two.
+#[test]
+fn a_wait_that_begins_while_the_driver_looks_gets_no_older_answer() {
+    let speakers = device("speakers");
+    let (mut test, waiting) = session_that_waits(&speakers);
+    waiting.is_ready.store(true, Ordering::SeqCst);
+    let first = test.session().ready();
+    let (looking, is_looking) = channel();
+    let (asking, is_asking) = channel();
+    *waiting.looks.lock() = Some(Box::new(move || {
+        looking.send(()).expect("the other thread waits");
+        is_asking.recv().expect("the other thread is there");
+        // Long enough for the other thread to reach the lock of `ready`.
+        thread::sleep(Duration::from_millis(20));
+    }));
+    let session = test.session.take().expect("there is one");
+    let (session, mut second) = thread::scope(|scope| {
+        let other = scope.spawn(move || {
+            is_looking.recv().expect("the driver looks");
+            waiting.is_ready.store(false, Ordering::SeqCst);
+            asking.send(()).expect("the driver waits");
+            let second = session.ready();
+            (session, second)
+        });
+        test.driver.poll(test.now);
+        other.join().expect("it does not panic")
+    });
+    test.session = Some(session);
+    assert!(first.is_finished());
+    assert_eq!(first.wait(), Ok(()));
+    test.run(SECOND);
+    assert!(is_pending(&mut second));
+}
+
+#[test]
+fn a_long_wait_for_readiness_is_looked_at_ever_less_often() {
+    let speakers = device("speakers");
+    let (mut test, _waiting) = session_that_waits(&speakers);
+    let mut waits = Vec::new();
+    let mut delays = || {
+        let delays: Vec<_> = std::iter::from_fn(|| {
+            let delay = test.poll().expect("the session is there");
+            test.now += delay;
+            speakers.render((delay.as_secs_f64() * 48_000.0) as usize);
+            Some(delay.as_millis())
+        })
+        .take(8)
+        .collect();
+        // Each new wait is looked at soon again.
+        waits.push(test.session().ready());
+        delays
+    };
+    assert_eq!(delays(), [50; 8]);
+    let expected = [2, 2, 4, 8, 16, 32, 50, 50];
+    assert_eq!(delays(), expected);
+    assert_eq!(delays(), expected);
 }
