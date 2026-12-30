@@ -171,3 +171,8 @@ name = "virtual_port"
 path = "tests/virtual_port.rs"
 harness = false
 required-features = ["midi", "cpal"]
+
+# Prints counts that depend on the machine, so it asserts nothing and `cargo test` leaves it out.
+[[bench]]
+name = "orders"
+harness = false

@@ -240,6 +240,8 @@ mod notes;
 mod offline;
 mod output;
 mod patch;
+#[cfg(test)]
+mod patch_order_tests;
 mod recording;
 mod sample;
 mod session;

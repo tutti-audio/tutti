@@ -17,6 +17,8 @@ const MAX_NODE_WORK_TIME: Duration = Duration::from_secs(1);
 /// [`SessionBuilder::offline`](crate::SessionBuilder::offline).
 ///
 /// When it is dropped, the session is closed. `F` is the type of the session's samples.
+///
+/// A render on another thread waits while a [`patch`](crate::Session::patch) builds its graph.
 pub struct Offline<Id, F: SessionSample = f32> {
     // Before `session_state`, which holds the graph: the graph waits for its threads when it is dropped,
     // and they end when the renderer is gone.

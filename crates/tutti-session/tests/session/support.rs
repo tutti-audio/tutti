@@ -63,6 +63,13 @@ impl Level {
         };
         (Self(controls.clone()), controls)
     }
+
+    /// A level whose `level` is a parameter of the caller's.
+    pub(crate) fn with_level(level: Param<Gain>) -> (Self, LevelControls) {
+        let trim = Param::new(Gain::new(0.0));
+        let controls = LevelControls { level, trim };
+        (Self(controls.clone()), controls)
+    }
 }
 
 struct LevelProcessor {

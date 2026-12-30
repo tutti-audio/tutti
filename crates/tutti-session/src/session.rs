@@ -75,19 +75,54 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     ///
     /// - A new one: the node is built.
     /// - One with the same settings as before: the running node is kept.
-    /// - One with other settings: the node is built again, and its parameters keep the values they
-    ///   have now. A parameter whose first value follows from the settings, and changes with them,
-    ///   takes the new one.
+    /// - One with other settings: the node is built again. Which of its parameters keep their values
+    ///   is said below.
     /// - A [`clip`](crate::clip()) with other settings: the running node is kept and changes,
     ///   unless its documentation says otherwise.
     /// - One that is not in the patch any more: the node is removed.
     ///
-    /// The change of such a clip can be heard a moment before the rest of the patch.
+    /// Such a clip changes right after the new graph is sent, so its change can come up to one
+    /// block after the rest of the patch: a wire that is new in the patch can carry the clip as it
+    /// was for that long.
     ///
-    /// [`Values`] in the patch set the parameters when this returns, as
-    /// [`controls`](Self::controls) would. So a node that is kept can be heard with them a moment
-    /// before the rest of the change, and a new node is never heard without them. Those that do not
-    /// fit are in [`Patched::skipped`].
+    /// # Values and handles
+    ///
+    /// A parameter of a node that is built again, with the same first value as last time, is the
+    /// same parameter: it keeps its value, and handles from before the patch still set it. One with
+    /// another first value is a new parameter: it starts at that value, and handles from before do
+    /// not set it ([`controls`](Self::controls) gives the new ones). That is so whether the settings
+    /// changed the first value or a [`Param`](tutti_param::Param) of the app's own did.
+    ///
+    /// [`Values`] in the patch set parameters when this returns. Those that do not fit are in
+    /// [`Patched::skipped`]. A value that the user or the app sets on a running parameter while the
+    /// patch runs stays, unless the patch puts a new parameter in its place.
+    ///
+    /// The exceptions:
+    ///
+    /// - A parameter in a bank of a node's own, and one that others follow or that follows another
+    ///   ([`Param::share_with`](tutti_param::Param::share_with)), cannot be shared. The new node gets
+    ///   a copy of the old value, and the old handle does not set it after the patch. What is set
+    ///   there at the very moment of the patch can be lost.
+    /// - A `Param` that a node had already is neither shared nor copied: its own value counts. The
+    ///   old handle of a node sets it only if it is that `Param`.
+    /// - Where several nodes that are built again are given one `Param`, the value and the old
+    ///   handle are those of the node whose id comes first, of those that would keep it.
+    /// - Where values of the patch are for one `Param` under two ids, the id that comes first of
+    ///   those that have one counts.
+    /// - A node built as another kind of controls keeps nothing.
+    ///
+    /// A value set while this call still waits for a patch of another thread, or one that ends as
+    /// it began (2, then 9, then 2), counts as not set. On a parameter that no node had before, the
+    /// patch's value wins over one that a function of the patch sets. A refused patch moves nothing.
+    /// If a function of the patch panics, a `Param` of the app's keeps what your functions wrote to
+    /// it.
+    ///
+    /// A node that is new in the patch has the patch's values from its first sound on. A parameter
+    /// that runs already, or shares with one that does, is set right after the new graph is sent: for
+    /// up to one block it can be heard with the new value before the rest of the change, or with the
+    /// old one after it.
+    ///
+    /// # Threads
     ///
     /// The call builds the new graph on the calling thread, and does not wait for the audio thread.
     /// [`Patched::applied`] tells when the change is heard, and can be ignored. A patch waits for
@@ -164,19 +199,24 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
         let mut plan = PatchPlan::new();
         let mut nodes = self.0.nodes.lock();
         // Everything that runs code of the app comes before the first change.
-        nodes.plan(&mut patch, &mut plan, &self.0.node_context)?;
+        let planned = nodes.plan(&mut patch, &mut plan, &self.0.node_context);
+        planned.inspect_err(|_| plan.take_back_writes())?;
         let mut graph_state = self.0.graph_state.lock();
-        let node_changes = nodes.apply(&mut graph_state.graph, &mut plan, &self.0.transport)?;
+        let applied_to_graph = nodes.apply(&mut graph_state.graph, &mut plan, &self.0.transport);
+        let node_changes = applied_to_graph.inspect_err(|_| plan.take_back_writes())?;
         let is_closed = graph_state.is_closed;
+        // Before the controls are replaced: a handle that the app holds shows the new node from then
+        // on, and what is set there must stay.
+        nodes.share_values(&plan, &node_changes.removed);
         let mut controls = self.0.controls.lock();
         let old_controls = controls.replace(node_changes.removed.keys(), node_changes.added);
-        // The app can have set a value since the new nodes were built. From here on its handles have the
-        // new controls, and the renderer gets no new node before `graph_state` is unlocked.
-        nodes.set_and_keep_values(&plan, &node_changes.removed);
         drop(controls);
         // Sent before the patch returns, so that a command given after it is for frames that the
-        // new graph renders.
-        let ended_change = graph_state.send(Some(change), &self.0.transport);
+        // new graph renders. The values of the patch and the changes of its kept nodes follow the
+        // send, so that they are not heard through the old wires while the graph is built.
+        let ended_change = graph_state.send(Some(change), &self.0.transport, || {
+            nodes.after_send(&mut plan);
+        });
         drop(graph_state);
         let skipped = nodes.skipped_values(&plan);
         drop(nodes);
@@ -364,7 +404,7 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
         nodes.add_recording(graph, source, tap, Arc::clone(&recording))?;
         // Before the graph is sent, so that the recording is told the beats of its first block.
         self.0.transport.add_recording(recording.clone());
-        graph_state.send(None, &self.0.transport);
+        graph_state.send(None, &self.0.transport, || {});
         drop(graph_state);
         drop(nodes);
         self.0.output.wake_driver();
@@ -459,7 +499,7 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
         // Before the graph is sent, so that the recording is told the beats of its first block.
         self.0.transport.add_recording(recording.clone());
         if is_tapped {
-            graph_state.send(None, &self.0.transport);
+            graph_state.send(None, &self.0.transport, || {});
         }
         drop(graph_state);
         drop(nodes);
@@ -991,7 +1031,7 @@ impl<Id: NodeId, F: SessionSample> SessionState<Id, F> {
             is_closed: false,
         };
         // The empty graph is sent at once: the renderer renders nothing before it has one.
-        graph_state.send(None, &transport);
+        graph_state.send(None, &transport, || {});
         Self {
             node_context,
             nodes: Mutex::new(nodes),
@@ -1169,7 +1209,7 @@ impl<Id, F: SessionSample> SessionState<Id, F> {
         if let Some(mut nodes) = self.nodes.try_lock() {
             let mut graph_state = self.graph_state.lock();
             if nodes.remove_finished_recordings(&mut graph_state.graph) {
-                graph_state.send(None, &self.transport);
+                graph_state.send(None, &self.transport, || {});
             }
         }
         self.graph_state.lock().graph.reclaim();
@@ -1201,12 +1241,17 @@ impl<F: SessionSample> GraphState<F> {
     /// Sends the graph to the renderer, with `change` waiting for it, or nobody. Returns the
     /// change that ended with that, to finish once no lock is held. It returns `None` if there is
     /// no `change`.
+    ///
+    /// It calls `after_send` right after the send, also where nothing could be sent, and before
+    /// what the send displaced is dropped, which runs code of the app.
     fn send(
         &mut self,
         change: Option<PendingChange>,
         transport: &SessionTransport,
+        after_send: impl FnOnce(),
     ) -> Option<(PendingChange, Result<ChangeResult, ApplyError>)> {
         if self.is_closed {
+            after_send();
             return change.map(|change| (change, Err(ApplyError::Closed)));
         }
         // Built before the transport is locked, which holds it up for the send alone: the build
@@ -1225,6 +1270,7 @@ impl<F: SessionSample> GraphState<F> {
                 Err(_) => break Err(ApplyError::Closed),
             }
         };
+        after_send();
         // What the send displaced, with the transport unlocked.
         self.graph.reclaim();
         let commit = match sent {
