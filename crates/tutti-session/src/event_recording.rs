@@ -42,6 +42,7 @@ pub(crate) type BeatBounds = (Bound<Beat>, Bound<Beat>);
 /// It gives each message with its beat, in order, while the song plays. The beat of a key that is
 /// pressed is the one that [`position`](crate::TransportControls::position) shows at that moment:
 /// what was heard as it was played. The same messages make a clip, for [`midi_clip`] or a file.
+/// The clip differs in one case, [a key struck just before a loop starts again](Self::every_lap).
 ///
 /// A recording begins with what the node holds then: the keys that are down are struck on its
 /// first beat, and the controllers, pedals, pitch bend and program are set there. A key still
@@ -70,7 +71,8 @@ pub(crate) type BeatBounds = (Bound<Beat>, Bound<Beat>);
 /// # When it ends
 ///
 /// It ends at the end beat, or earlier when the song stops or goes on somewhere else: at a seek,
-/// or at the end of a loop. [`every_lap`](Self::every_lap) records on around the loop. It also
+/// or at the end of a loop. Before the song has reached the start beat, a stop or a seek ends
+/// nothing: the recording waits. [`every_lap`](Self::every_lap) records on around the loop. It also
 /// ends with the session, with what was recorded by then. Dropping it stops the recording.
 ///
 /// On a sound card it is about 10 ms behind what is heard, which is the time a message can take to
@@ -97,6 +99,13 @@ impl EventRecording {
     /// [`to_midi_clip`](Self::to_midi_clip) has them over one another. Call it right after
     /// [`record_events`](crate::Session::record_events): called later, it makes a recording that
     /// has not ended yet go on round the loop, and leaves one that has ended as it is.
+    ///
+    /// A key that stays down over the end of the loop is let go there, and struck again where the
+    /// next time round begins. But one struck less than 50 ms before the end is taken for the
+    /// downbeat of the next time round, played early: the clip and the takes have it only there,
+    /// on the first beat. [`try_next`](Self::try_next) gives it where it was struck too, with no
+    /// Note Off for that one, so an app that draws the messages as they come ends it at the end
+    /// of the loop.
     ///
     /// # Examples
     ///

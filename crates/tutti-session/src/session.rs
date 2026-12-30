@@ -275,7 +275,8 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     /// A recording is of the song as the app has commanded it when the call is made. A stop or a
     /// seek for now, with [`At::NextBlock`](crate::tutti_timeline::At::NextBlock), that was given
     /// before never ends it, also while it still waits. One for later, such as at a beat, does not
-    /// hold the recording back, and ends it when it comes, as any stop or seek does. It
+    /// hold the recording back, and ends it when it comes, as any stop or seek does once the song
+    /// has reached the start beat. Before that, none ends it: the recording waits. It
     /// begins with what is rendered next, or where the last stop or seek for now that still waits
     /// takes effect.
     ///
@@ -383,9 +384,10 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     /// A recording is of the song as the app has commanded it when the call is made. A stop or a
     /// seek for now, with [`At::NextBlock`](crate::tutti_timeline::At::NextBlock), that was given
     /// before never ends it, also while it still waits. One for later, such as at a beat, does not
-    /// hold the recording back, and ends it when it comes, as any stop or seek does. It
+    /// hold the recording back, and ends it when it comes, as any stop or seek does once the song
+    /// has reached the start beat. Before that, none ends it: the recording waits. It
     /// begins with what is heard then, or where the last stop or seek for now that still waits
-    /// takes effect. A change of tempo does not move where it begins.
+    /// takes effect; with a start beat, when the song next reaches it. A change of tempo does not move where it begins.
     ///
     /// [`EventRecording`] says what is recorded, and when it ends. To hear the take, add
     /// [`midi_clip`](crate::midi_clip()) with it to your patch, wired to the instrument, and keep

@@ -72,7 +72,8 @@ const DELAY_TIMEOUT: Seconds = Seconds::new(1.0);
 /// # When it ends
 ///
 /// It ends at the end beat, or earlier when the song stops there or goes on somewhere else: at a
-/// seek or at the end of a loop. It also ends with the session. Dropping it stops the recording.
+/// seek or at the end of a loop. Before the song has reached the start beat, a stop or a seek ends
+/// nothing: the recording waits. It also ends with the session. Dropping it stops the recording.
 ///
 /// Read it until there is no more block, or drop it. Until then the session goes on to copy the
 /// sound of the node.
