@@ -194,11 +194,14 @@ impl EventRecording {
         state.peek().is_none() && state.has_ended()
     }
 
-    /// Returns how many messages were lost, and so are not in the recording.
+    /// Returns how many messages were lost or came late.
     ///
-    /// These are the messages that a device lost on the way, those that the node put out faster
-    /// than the session took them, and those past the
+    /// Those that are [lost](Losses::lost) are not in the recording: the ones that a device lost
+    /// on the way, those that the node put out faster than the session took them, and those past
+    /// the
     /// [most that a recording keeps](tutti_nodes_midi::tutti_midi_effects::ClipRecorder::CAPACITY).
+    /// One that is [late](Losses::late) reached the session after the recording had gone past its
+    /// frame: it is taken as played later than it was.
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.active.losses()
