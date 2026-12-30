@@ -732,6 +732,22 @@ fn it_ends_with_the_session() {
     assert!(late.wait_next().is_none());
 }
 
+#[test]
+fn a_timeout_tells_apart_no_block_and_no_more() {
+    let (session, mut offline) = beat_session();
+    let mut recording = session.record(BEATS, beat(0.0)..).unwrap();
+    let soon = Duration::from_millis(1);
+    let none = recording.wait_next_timeout(soon);
+    assert_eq!(none.unwrap_err(), RecvTimeoutError::Timeout);
+    session.transport().play(At::NextBlock).unwrap();
+    render(&mut offline, 3_000);
+    assert!(recording.wait_next_timeout(Duration::MAX).is_ok());
+    drop(offline);
+    read_all(&mut recording);
+    let end = recording.wait_next_timeout(soon);
+    assert_eq!(end.unwrap_err(), RecvTimeoutError::Disconnected);
+}
+
 struct WakeFlag(AtomicBool);
 
 impl Wake for WakeFlag {

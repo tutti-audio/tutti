@@ -7,15 +7,18 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use tutti_graph::port::{AudioSink, AudioSource, EventSink, EventSource, PortLabel};
-use tutti_graph::{ChannelMap, Declaration, EditError, Graph, NodeKey, Port, PrepareError, Wire};
+use tutti_graph::{
+    ChannelMap, Declaration, EditError, Graph, NodeKey, Port, PrepareError, SampleRate, Wire,
+};
 use tutti_graph_controls::control_label;
 use tutti_nodes_clip::ClipError;
 use tutti_nodes_feedback::DelayTooLong;
-use tutti_nodes_midi::tutti_midi_effects::MidiClipError;
-use tutti_nodes_tap::AudioTap;
+use tutti_nodes_midi::tutti_midi_effects::{InputId, MidiClipError};
+use tutti_nodes_tap::{AudioTap, EventTap};
 use tutti_param::{NamedParam, ParamCell};
 
 use crate::controls::AnyControls;
+use crate::event_recording::{ActiveEventRecording, BeatBounds, EventCapture, new_tap};
 use crate::input::{InputControls, find_input_controls};
 use crate::key::NodeId;
 use crate::node_key::{find_node_key, second_part_key};
@@ -23,9 +26,10 @@ use crate::patch::{
     AddToGraph, AnySettings, ChangeNode, NodeContext, NodeToAdd, Patch, PatchNode, PlanError,
     PlannedNode, PortChoice, RunningNode, Source, TargetKind,
 };
-use crate::recording::{ActiveRecording, RecordError};
+use crate::recording::{ActiveRecording, FollowedRecording, RecordError};
 use crate::sample::SessionSample;
 use crate::speakers::{FIRST_NODE_KEY, SpeakerInputs};
+use crate::transport::SessionTransport;
 use crate::values::{SetValueError, Values};
 
 /// Why a patch was refused. What sounded before goes on unchanged.
@@ -362,6 +366,7 @@ pub(crate) struct Nodes<Id, F: SessionSample> {
     wires: BTreeSet<Wire>,
     speaker_inputs: SpeakerInputs,
     recorded_outputs: Vec<RecordedOutput<Id, F>>,
+    recorded_events: Vec<RecordedEvents<Id>>,
     /// The id of each number that a node of the last patch has.
     keys: BTreeMap<NodeKey, Id>,
     /// The number of the next tap.
@@ -376,6 +381,14 @@ struct RecordedOutput<Id, F: SessionSample> {
     recording: Arc<ActiveRecording<F>>,
 }
 
+/// A recording of the events of a node.
+struct RecordedEvents<Id> {
+    source: Source<Id>,
+    /// The input of the tap, for a node that does not tell what it is played.
+    tap_input: Option<Port<EventSink>>,
+    recording: Arc<ActiveEventRecording>,
+}
+
 impl<Id, F: SessionSample> Nodes<Id, F> {
     pub(crate) const fn new(speaker_inputs: SpeakerInputs) -> Self {
         Self {
@@ -383,6 +396,7 @@ impl<Id, F: SessionSample> Nodes<Id, F> {
             wires: BTreeSet::new(),
             speaker_inputs,
             recorded_outputs: Vec::new(),
+            recorded_events: Vec::new(),
             keys: BTreeMap::new(),
             next_tap_key: FIRST_NODE_KEY,
         }
@@ -402,7 +416,22 @@ impl<Id, F: SessionSample> Nodes<Id, F> {
             let removed = graph.remove(output.tap_input.node);
             removed.expect("the tap is in the graph");
         }
-        !finished.is_empty()
+        let is_finished = |events: &mut RecordedEvents<Id>| events.recording.is_finished();
+        let finished_events = self.recorded_events.extract_if(.., is_finished);
+        let taps: Vec<_> = finished_events
+            .filter_map(|events| events.tap_input)
+            .collect();
+        for &tap_input in &taps {
+            let is_tap_wire =
+                |wire: &Wire| matches!(wire, Wire::Event { to, .. } if *to == tap_input);
+            for wire in self.wires.extract_if(.., is_tap_wire) {
+                let disconnected = graph.disconnect(wire);
+                disconnected.expect("both ends are in the graph");
+            }
+            let removed = graph.remove(tap_input.node);
+            removed.expect("the tap is in the graph");
+        }
+        !finished.is_empty() || !taps.is_empty()
     }
 }
 
@@ -536,6 +565,7 @@ impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
         &mut self,
         graph: &mut Graph<F>,
         plan: &mut PatchPlan<Id, F>,
+        transport: &SessionTransport,
     ) -> Result<NodeChanges<Id>, PatchError<Id>> {
         // A node that is built again has the number of the old one, so the old ones go first. The
         // graph takes back all of it if any part is refused.
@@ -546,12 +576,33 @@ impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
             .filter(|id| is_removed(id))
             .cloned()
             .collect();
+        // A tap whose node goes gets another, so that the keys of the old node and of a new one are
+        // told apart.
+        let mut new_taps = Vec::new();
+        for (place, events) in self.recorded_events.iter().enumerate() {
+            if let Some(old) = events.tap_input
+                && removed_ids.contains(&events.source.id)
+            {
+                let tap_key = NodeKey::new(self.next_tap_key);
+                self.next_tap_key += 1;
+                let (tap, reader) = new_tap::<F>();
+                new_taps.push((place, old, tap_key, Some(tap), reader));
+            }
+        }
+        let mut tap_inputs = BTreeMap::new();
         let wires = graph.transaction(|graph| {
             for id in &removed_ids {
                 remove_node(graph, &self.nodes[id]);
             }
+            for (place, old, tap_key, tap, _) in &mut new_taps {
+                if let Some(tap) = tap.take() {
+                    tap_inputs.insert(*place, add_event_tap(graph, *tap_key, tap));
+                }
+                let removed = graph.remove(old.node);
+                removed.expect("the tap is in the graph");
+            }
             add_nodes(graph, plan)?;
-            let wires = self.resolve_wires(plan)?;
+            let wires = self.resolve_wires(plan, &tap_inputs)?;
             // The wires of a removed node went with it.
             let is_there = |wire: &&Wire| graph.topology().contains_wire(**wire);
             let old_wires = self.wires.iter().filter(is_there).copied().collect();
@@ -584,6 +635,20 @@ impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
         self.nodes.append(&mut plan.new_nodes);
         for output in &self.recorded_outputs {
             output.recording.set_input(self.find_input(&output.source));
+        }
+        for (place, _, _, _, reader) in new_taps {
+            let events = &mut self.recorded_events[place];
+            events.tap_input = tap_inputs.get(&place).copied();
+            events
+                .recording
+                .replace_tap(reader, transport.new_input_id());
+        }
+        for events in &self.recorded_events {
+            if events.tap_input.is_none() {
+                events
+                    .recording
+                    .capture_from(self.find_capture(&events.source));
+            }
         }
         Ok(NodeChanges { removed, added })
     }
@@ -651,6 +716,79 @@ impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
         Ok(())
     }
 
+    /// Returns what recordings of the node at `source` are told by, if it is played from outside
+    /// the graph.
+    fn find_capture(&self, source: &Source<Id>) -> Option<Arc<EventCapture>> {
+        let node = self.nodes.get(&source.id)?;
+        if node.controls_type() != source.controls {
+            return None;
+        }
+        let controls: &dyn Any = &*node.controls;
+        let capture = crate::notes::find_capture(controls);
+        #[cfg(feature = "midi")]
+        let capture = capture.or_else(|| crate::midi_input::find_capture(controls));
+        capture
+    }
+
+    fn find_event_port(&self, source: &Source<Id>) -> Result<Port<EventSource>, RecordError<Id>> {
+        let id = &source.id;
+        let node = self.nodes.get(id);
+        let node = node.ok_or_else(|| RecordError::UnknownNode(id.clone()))?;
+        if node.controls_type() != source.controls {
+            return Err(RecordError::WrongControls(id.clone()));
+        }
+        let index = match source.port {
+            PortChoice::First => 0,
+            PortChoice::Event(index) => index,
+            PortChoice::Audio(_) => return Err(RecordError::Sound(id.clone())),
+        };
+        find_event_output(id, index, node).map_err(|_| {
+            let is_sound =
+                source.port == PortChoice::First && find_audio_output(id, 0, node).is_ok();
+            if is_sound {
+                RecordError::Sound(id.clone())
+            } else {
+                RecordError::MissingEventOutput {
+                    id: id.clone(),
+                    index,
+                }
+            }
+        })
+    }
+
+    /// Starts a recording of the events at `source`. Returns it, and whether `graph` got a tap
+    /// for it.
+    pub(crate) fn add_event_recording(
+        &mut self,
+        graph: &mut Graph<F>,
+        source: Source<Id>,
+        beats: BeatBounds,
+        sample_rate: SampleRate,
+        input: InputId,
+    ) -> Result<(Arc<ActiveEventRecording>, bool), RecordError<Id>> {
+        let port = self.find_event_port(&source)?;
+        let (recording, tap_input) = if let Some(capture) = self.find_capture(&source) {
+            (capture.record(beats, sample_rate), None)
+        } else {
+            let (recording, tap) = ActiveEventRecording::tapped::<F>(beats, sample_rate, input);
+            let tap_key = NodeKey::new(self.next_tap_key);
+            self.next_tap_key += 1;
+            let tap_input = add_event_tap(graph, tap_key, tap);
+            let wire = Wire::event(port, tap_input);
+            let connected = graph.connect(wire);
+            connected.expect("an event output takes another wire");
+            self.wires.insert(wire);
+            (Arc::new(recording), Some(tap_input))
+        };
+        let is_tapped = tap_input.is_some();
+        self.recorded_events.push(RecordedEvents {
+            source,
+            tap_input,
+            recording: Arc::clone(&recording),
+        });
+        Ok((recording, is_tapped))
+    }
+
     /// Sets the values that `plan` has, and copies the others of the nodes that were built again
     /// once more.
     pub(crate) fn set_and_keep_values(
@@ -716,6 +854,7 @@ impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
     fn resolve_wires(
         &self,
         plan: &PatchPlan<Id, F>,
+        new_tap_inputs: &BTreeMap<usize, Port<EventSink>>,
     ) -> Result<BTreeMap<Wire, WireEnds<Id>>, PatchError<Id>> {
         let mut wires = BTreeMap::new();
         for PlannedWire { from, to } in &plan.wires {
@@ -753,8 +892,41 @@ impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
                 wires.insert(Wire::audio(port, output.tap_input), ends);
             }
         }
+        for (place, events) in self.recorded_events.iter().enumerate() {
+            let source = &events.source;
+            let tap_input = new_tap_inputs.get(&place).copied().or(events.tap_input);
+            let Some(tap_input) = tap_input else {
+                continue;
+            };
+            if !plan.ids.contains(&source.id) {
+                continue;
+            }
+            let index = match source.port {
+                PortChoice::First => 0,
+                PortChoice::Event(index) => index,
+                PortChoice::Audio(_) => continue,
+            };
+            let node = self.find_node(plan, &source.id);
+            if let Ok(port) = find_event_output(&source.id, index, node) {
+                let ends = (wires.len(), source.id.clone(), None);
+                wires.insert(Wire::event(port, tap_input), ends);
+            }
+        }
         Ok(wires)
     }
+}
+
+/// Adds `tap` to `graph`, and returns its input.
+fn add_event_tap<F: SessionSample>(
+    graph: &mut Graph<F>,
+    tap_key: NodeKey,
+    tap: EventTap<F>,
+) -> Port<EventSink> {
+    let added = graph.add(tap_key, tap).map_err(|error| error.to_string());
+    let declaration = added.expect("the key is new, and a new tap can be prepared");
+    let inputs = declaration.event_inputs().iter().next();
+    let (input, _) = inputs.expect("one input");
+    Port::new(tap_key, EventSink::from(input))
 }
 
 /// Adds the new nodes of `plan` to `graph`.

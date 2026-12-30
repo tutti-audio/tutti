@@ -7,14 +7,16 @@ mod without_midi;
 
 use std::collections::BTreeMap;
 use std::fmt;
-#[cfg(feature = "export")]
 use std::ops::Range;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use tutti_audio_device::OutputClock;
+use tutti_audio_device::web_time::Instant;
 use tutti_graph::{RenderConfig, Samples};
 use tutti_graph_transport::{TransportPublisher, TransportSource};
+use tutti_nodes_midi::tutti_midi_effects::InputId;
 use tutti_rt_lock::Mutex;
 use tutti_timeline::tutti_music::MeterMap;
 use tutti_timeline::tutti_tempo::TempoMap;
@@ -353,6 +355,9 @@ pub(crate) struct SessionTransport {
     midi: SessionMidi,
     state: Mutex<TransportState>,
     source: TransportSource,
+    /// The number of the next input of the recordings of this session. None is used twice, so what
+    /// ends the keys of one never touches those of another.
+    next_input: AtomicU32,
 }
 
 /// Ends the notes on MIDI devices when it is dropped.
@@ -377,6 +382,12 @@ struct TransportState {
     waiting_without_device: Vec<CommandId>,
     /// The latest frame on which one of those took effect.
     applied_without_device: Option<Frame>,
+    /// The stops and seeks for now, with [`At::NextBlock`], that the app gave and that still
+    /// wait, in the order given. One that was cancelled stays until the next is added. One for
+    /// later is part of the song as commanded, and is not here.
+    waiting_moves: Vec<CommandId>,
+    /// The latest frame on which one of those took effect.
+    moved_on: Frame,
     waiting_commands: BTreeMap<CommandId, PendingChange>,
     /// The changes that took effect, each until the sound before its frame is heard. That sound has
     /// the change at its end.
@@ -384,7 +395,7 @@ struct TransportState {
     /// Tells what the device has rendered and what is heard by now, if the session plays on one.
     /// The driver knows it only from time to time.
     output_clock: Option<OutputClock>,
-    recordings: Vec<Arc<dyn FollowedRecording>>,
+    recordings: Vec<Recorded>,
     /// The recordings know the beats of the frames before this one.
     followed: Frame,
     is_closed: bool,
@@ -397,10 +408,11 @@ impl TransportState {
     fn follow(&mut self, end: Frame) {
         let frames = self.followed..end;
         self.followed = end.max(self.followed);
-        self.recordings.retain(|recording| !recording.is_finished());
-        for recording in &self.recordings {
-            recording.follow(self.transport.transport(), frames.clone());
-            recording.follow_input(self.output_clock.as_ref());
+        self.recordings
+            .retain(|recorded| !recorded.recording.is_finished());
+        for recorded in &mut self.recordings {
+            recorded.follow(&self.transport, frames.clone());
+            recorded.recording.catch_up(self.output_clock.as_ref());
         }
     }
 
@@ -417,6 +429,11 @@ impl TransportState {
         let mut finished = Vec::new();
         let ended: Vec<_> = self.transport.finished().to_vec();
         for command in ended {
+            if self.waiting_moves.contains(&command.id)
+                && let CommandResult::Applied { frame } = command.result
+            {
+                self.moved_on = self.moved_on.max(frame);
+            }
             let mut without_device = self.waiting_without_device.iter();
             if let Some(index) = without_device.position(|id| *id == command.id) {
                 self.waiting_without_device.remove(index);
@@ -467,19 +484,75 @@ impl TransportState {
         self.waiting_without_device.push(id);
     }
 
+    /// Adds `id`, a stop or a seek for now, to those that wait.
+    fn remember_move(&mut self, id: CommandId) {
+        let machine = self.transport.machine();
+        self.waiting_moves.retain(|id| machine.is_waiting(*id));
+        self.waiting_moves.push(id);
+    }
+
     /// Returns the position that is heard, but not one before the commands for the next block that
     /// were given without a device. So what was given then shows at once, and still does when a
     /// device comes and until what is heard has caught up.
     fn shown_position(&self) -> Position {
+        let frame = self.shown_frame(self.heard);
+        let position = self.transport.position_at(frame);
+        // It is older than the past that is kept only if nothing has been rendered for long.
+        position.unwrap_or_else(|| self.transport.transport().position_at(frame))
+    }
+
+    /// Returns the frame whose position is shown while frame `heard` is heard.
+    fn shown_frame(&self, heard: Frame) -> Frame {
         // Commands for the next block take effect in the order given, so the last one that still
         // waits has the latest frame. A patch may move it, so it is asked for every time.
         let mut waiting = self.waiting_without_device.iter().rev();
         let waiting = waiting.find_map(|id| self.transport.command_frame(*id));
         let given = waiting.max(self.applied_without_device);
-        let frame = given.map_or(self.heard, |given| self.heard.max(given));
-        let position = self.transport.position_at(frame);
-        // It is older than the past that is kept only if nothing has been rendered for long.
-        position.unwrap_or_else(|| self.transport.transport().position_at(frame))
+        given.map_or(heard, |given| heard.max(given))
+    }
+}
+
+/// A recording that the transport tells what plays.
+struct Recorded {
+    recording: Arc<dyn FollowedRecording>,
+    /// The stops and seeks for now that still waited when it was made. It begins where they have
+    /// taken effect.
+    waiting_moves: Vec<CommandId>,
+}
+
+impl Recorded {
+    fn follow(&mut self, transport: &TransportPublisher, frames: Range<Frame>) {
+        if let Some(frames) = self.after_moves(transport, frames) {
+            self.recording.follow(transport.transport(), frames);
+        }
+    }
+
+    /// Follows `frames`, which are followed already: each part with the song that played it, so
+    /// that a change of tempo moves nothing.
+    fn follow_past(&mut self, transport: &TransportPublisher, frames: Range<Frame>) {
+        if let Some(frames) = self.after_moves(transport, frames) {
+            for (frames, song) in transport.machine().spans(frames) {
+                self.recording.follow(song, frames);
+            }
+        }
+    }
+
+    /// Returns what of `frames` comes after the moves that it waits for, or `None` if none of it
+    /// does.
+    fn after_moves(
+        &mut self,
+        transport: &TransportPublisher,
+        mut frames: Range<Frame>,
+    ) -> Option<Range<Frame>> {
+        let machine = transport.machine();
+        // Those that are gone took effect in frames that are followed by now.
+        self.waiting_moves.retain(|id| machine.is_waiting(*id));
+        for id in &self.waiting_moves {
+            // It has no frame yet.
+            let frame = transport.command_frame(*id)?;
+            frames.start = frames.start.max(frame);
+        }
+        (frames.start < frames.end).then_some(frames)
     }
 }
 
@@ -496,6 +569,7 @@ impl SessionTransport {
         Self {
             midi: SessionMidi::default(),
             source: transport.source(),
+            next_input: AtomicU32::new(0),
             state: Mutex::new(TransportState {
                 transport,
                 rendered: Frame::ZERO,
@@ -503,6 +577,8 @@ impl SessionTransport {
                 earliest_frame: Frame::ZERO,
                 waiting_without_device: Vec::new(),
                 applied_without_device: None,
+                waiting_moves: Vec::new(),
+                moved_on: Frame::ZERO,
                 waiting_commands: BTreeMap::new(),
                 reached_changes: Vec::new(),
                 output_clock: None,
@@ -512,6 +588,11 @@ impl SessionTransport {
                 following: DeviceFollowing::new(config.mode()),
             }),
         }
+    }
+
+    /// Returns an input for the recordings that no other has or had.
+    pub(crate) fn new_input_id(&self) -> InputId {
+        InputId(self.next_input.fetch_add(1, Ordering::Relaxed))
     }
 
     /// Returns what a clip follows.
@@ -569,6 +650,17 @@ impl SessionTransport {
         read(state.transport.transport().at(from))
     }
 
+    /// Returns the frame of the position that
+    /// [`position`](crate::TransportControls::position) showed at `at`, a moment just past.
+    pub(crate) fn frame_shown_at(&self, at: Instant) -> Frame {
+        let mut state = self.state.lock();
+        state.update_from_clock();
+        let clock = state.output_clock.as_ref();
+        let then = clock.and_then(|clock| clock.frame_at(at));
+        let heard = then.map_or(state.heard, |frame| frame.min(state.rendered));
+        state.shown_frame(heard)
+    }
+
     /// Returns the first frame of the graph's outputs that an event sent now can still reach.
     pub(crate) fn next_open_frame(&self) -> Frame {
         self.state.lock().next_open_frame()
@@ -595,6 +687,7 @@ impl SessionTransport {
         }
         state.update_from_clock();
         let is_next_block = matches!(command.at(), At::NextBlock);
+        let is_move = matches!(command, Command::Stop { .. } | Command::Seek { .. });
         let id = state.queue(command)?;
         let clock = state.output_clock.as_ref();
         // A command that is left to a followed device has no number: what was shown stays.
@@ -603,6 +696,12 @@ impl SessionTransport {
             && let Some(id) = id
         {
             state.remember_without_device(id);
+        }
+        if is_move
+            && is_next_block
+            && let Some(id) = id
+        {
+            state.remember_move(id);
         }
         let left = match id {
             Some(id) => {
@@ -709,7 +808,8 @@ impl SessionTransport {
     fn advance(&self, rendered: Frame, earliest_frame: Frame) {
         let mut state = self.state.lock();
         let finished = state.advance(rendered, earliest_frame);
-        let recordings = state.recordings.clone();
+        let recordings = state.recordings.iter();
+        let recordings: Vec<_> = recordings.map(|r| Arc::clone(&r.recording)).collect();
         drop(state);
         for recording in recordings {
             recording.wake_if_ready();
@@ -772,8 +872,8 @@ impl SessionTransport {
         );
         drop(state);
         drop(closed);
-        for recording in recordings {
-            recording.close();
+        for recorded in recordings {
+            recorded.recording.close();
         }
     }
 
@@ -787,7 +887,17 @@ impl SessionTransport {
             state.update_from_clock();
             let rendered = state.rendered;
             state.follow(rendered);
-            state.recordings.push(recording);
+            let is_heard_first = recording.begins_with_what_is_heard();
+            let mut recorded = Recorded {
+                recording,
+                waiting_moves: state.waiting_moves.clone(),
+            };
+            if is_heard_first {
+                // Nothing from before a stop or a seek that took effect: it was given before this.
+                let from = state.heard.max(state.moved_on);
+                recorded.follow_past(&state.transport, from..state.followed);
+            }
+            state.recordings.push(recorded);
         }
     }
 }

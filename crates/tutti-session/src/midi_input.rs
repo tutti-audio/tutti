@@ -12,11 +12,13 @@ use tutti_midi_connection::{
     ConnectionState as MidiState, InputConfig, InputConnection, InputEvent, Ports,
 };
 use tutti_nodes_inlet::{EventInlet, EventInletWriter};
+use tutti_nodes_midi::tutti_midi_effects::InputId;
 use tutti_param::{Controls, ParamList};
 use tutti_rt_lock::Mutex;
 use tutti_timeline::tutti_units::Losses;
 use tutti_ump::Ump;
 
+use crate::event_recording::EventCapture;
 use crate::key::{Key, NodeId};
 use crate::midi_connection::{MidiSettings, NodeConnection, Opening, TellEvent, clone_unless_data};
 use crate::patch::{BuiltNode, NodeContext, Patch, PlanError, PlannedNode, RunningNode};
@@ -190,7 +192,9 @@ fn plan_node<Id: NodeId, F: SessionSample>(
 ) -> Result<PlannedNode<F>, PlanError> {
     let make = |connection: NodeConnection<InputConnection>, is_offline: bool| {
         let (inlet, writers) = EventInlet::with_writers(WRITERS, CAPACITY);
+        let capture = Arc::new(EventCapture::new(&[]));
         let receiver = Arc::new(Mutex::new(MessageReceiver {
+            capture: Arc::clone(&capture),
             writers,
             transport: Arc::clone(&context.transport),
             timing: context.transport.input_timing(),
@@ -200,6 +204,7 @@ fn plan_node<Id: NodeId, F: SessionSample>(
         let controls = MidiInputControls {
             connection: connection.clone(),
             receiver: Arc::clone(&receiver),
+            capture,
         };
         let (ports, config) = (settings.ports.clone(), settings.config.clone());
         let opening = (!is_offline).then(|| Opening {
@@ -227,6 +232,7 @@ fn plan_node<Id: NodeId, F: SessionSample>(
 pub struct MidiInputControls {
     connection: NodeConnection<InputConnection>,
     receiver: Arc<Mutex<MessageReceiver>>,
+    capture: Arc<EventCapture>,
 }
 
 impl MidiInputControls {
@@ -292,6 +298,12 @@ impl MidiInputControls {
     }
 }
 
+/// Returns what recordings of a node are told by, if `controls` are those of [`midi_input`].
+pub(crate) fn find_capture(controls: &dyn std::any::Any) -> Option<Arc<EventCapture>> {
+    let controls = controls.downcast_ref::<MidiInputControls>()?;
+    Some(Arc::clone(&controls.capture))
+}
+
 impl AsRef<NodeConnection<InputConnection>> for MidiInputControls {
     fn as_ref(&self) -> &NodeConnection<InputConnection> {
         &self.connection
@@ -318,8 +330,10 @@ struct MessageReceiver {
     transport: Arc<SessionTransport>,
     /// Says when to play a message, unless the session plays on no device.
     timing: Option<InputTiming>,
-    /// Which writer each open port has.
-    ports: Vec<(PortId, usize)>,
+    /// Each open port, the writer that it writes with and its input of a recording.
+    ports: Vec<(PortId, usize, InputId)>,
+    /// What recordings are told by.
+    capture: Arc<EventCapture>,
     lost: Losses,
 }
 
@@ -328,19 +342,33 @@ impl MessageReceiver {
         match event {
             InputEvent::Opened(port) => {
                 let writer = self.find_free_writer();
-                self.ports.push((port.id, writer));
+                let input = self.transport.new_input_id();
+                self.ports.push((port.id, writer, input));
+                self.capture.open(input);
             }
             InputEvent::Received {
                 port, packet, at, ..
-            } => self.play(port, packet, at),
+            } => {
+                if let Some(input) = self.find_recorded_input(port) {
+                    self.capture.receive(input, packet, &self.transport, at);
+                }
+                self.play(port, packet, at);
+            }
             // The end of a note can have been among them.
             InputEvent::PacketsLost { port, losses, .. } => {
                 self.lost += losses;
+                self.capture.add_losses(losses);
+                if let Some(input) = self.find_recorded_input(port) {
+                    self.capture.release_all(input, &self.transport);
+                }
                 self.end_notes(port);
             }
             InputEvent::Closed { port, .. } => {
                 self.end_notes(port.id);
-                self.ports.retain(|(id, _)| *id != port.id);
+                if let Some(input) = self.find_recorded_input(port.id) {
+                    self.capture.close(input, &self.transport);
+                }
+                self.ports.retain(|(id, ..)| *id != port.id);
             }
             _ => {}
         }
@@ -350,7 +378,7 @@ impl MessageReceiver {
     fn find_free_writer(&self) -> usize {
         let count_ports = |writer: &usize| {
             let ports = self.ports.iter();
-            ports.filter(|(_, taken)| taken == writer).count()
+            ports.filter(|(_, taken, _)| taken == writer).count()
         };
         (0..self.writers.len())
             .min_by_key(count_ports)
@@ -378,8 +406,13 @@ impl MessageReceiver {
     }
 
     fn find_writer(&mut self, port: PortId) -> Option<&mut EventInletWriter> {
-        let (_, writer) = *self.ports.iter().find(|(id, _)| *id == port)?;
+        let (_, writer, _) = *self.ports.iter().find(|(id, ..)| *id == port)?;
         self.writers.get_mut(writer)
+    }
+
+    fn find_recorded_input(&self, port: PortId) -> Option<InputId> {
+        let (.., input) = *self.ports.iter().find(|(id, ..)| *id == port)?;
+        Some(input)
     }
 
     /// Lets go the notes and pedals of the port, and of those that share its writer.

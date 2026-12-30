@@ -23,6 +23,7 @@ use crate::builder::SessionBuilder;
 #[cfg(feature = "cpal")]
 use crate::builder::StartError;
 use crate::controls::{ControlsMap, NodeControls};
+use crate::event_recording::EventRecording;
 use crate::events::{Event, Events};
 use crate::input::{InputControls, find_input_controls};
 #[cfg(any(feature = "soundfont", feature = "sfz"))]
@@ -165,7 +166,7 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
         // Everything that runs code of the app comes before the first change.
         nodes.plan(&mut patch, &mut plan, &self.0.node_context)?;
         let mut graph_state = self.0.graph_state.lock();
-        let node_changes = nodes.apply(&mut graph_state.graph, &mut plan)?;
+        let node_changes = nodes.apply(&mut graph_state.graph, &mut plan, &self.0.transport)?;
         let is_closed = graph_state.is_closed;
         let mut controls = self.0.controls.lock();
         let old_controls = controls.replace(node_changes.removed.keys(), node_changes.added);
@@ -271,12 +272,23 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     /// Record first, and play then. If the song reaches the start sooner than the session can
     /// connect the recording, [the start is lost](Recording#lost-sound).
     ///
+    /// A recording is of the song as the app has commanded it when the call is made. A stop or a
+    /// seek for now, with [`At::NextBlock`](crate::tutti_timeline::At::NextBlock), that was given
+    /// before never ends it, also while it still waits. One for later, such as at a beat, does not
+    /// hold the recording back, and ends it when it comes, as any stop or seek does once the song
+    /// has reached the start beat. Before that, none ends it: the recording waits. It
+    /// begins with what is rendered next, or where the last stop or seek for now that still waits
+    /// takes effect.
+    ///
     /// The recording goes on across a patch, also with a node that is built again. It is silent
     /// while the node is not there or has other channels.
     ///
     /// The sound is what the node puts out, at the moment when it reaches the speakers. An
     /// [`input`](crate::input) comes later than what is heard, and its
     /// [recording](Recording#recording-an-input) is moved back for that.
+    /// An instrument that is played live comes later too, by what the device and the instrument
+    /// take, and stays late: its sound lies behind the notes that
+    /// [`record_events`](Self::record_events) gives of the same playing.
     ///
     /// It must not be called from the function that builds a [`node`](crate::node): it would wait
     /// for the patch for ever.
@@ -284,15 +296,16 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     /// The call builds the whole graph on the calling thread, at the cost that
     /// [`patch`](Self::patch) has, under its *Cost*.
     ///
-    /// The `Drop` of a node or a processor must not call [`patch`](Self::patch) or `record`: it
-    /// can run while one of them is being made, or while what the renderer no longer uses is freed,
-    /// and would then wait for ever. That happens on the driver's thread, on the thread that calls
-    /// [`Offline::render`](crate::Offline::render), and on the one that runs an
-    /// export.
+    /// The `Drop` of a node or a processor must not call [`patch`](Self::patch), `record` or
+    /// [`record_events`](Self::record_events): it can run while one of them is being made, or while
+    /// what the renderer no longer uses is freed, and would then wait for ever. That happens on the
+    /// driver's thread, on the thread that calls [`Offline::render`](crate::Offline::render), and
+    /// on the one that runs an export.
     ///
     /// # Errors
     ///
-    /// [`RecordError`] says which node or output is not there, or that the range is empty.
+    /// [`RecordError`] says which node or output is not there, that the output is for events,
+    /// that the key is for other controls, or that the range is empty.
     ///
     /// # Examples
     ///
@@ -356,6 +369,102 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
         drop(nodes);
         self.0.output.wake_driver();
         Ok(Recording::new(recording, spec))
+    }
+
+    /// Records the notes of a node from one beat to another.
+    ///
+    /// Such as what is played on a keyboard. With the notes come the controllers, the pedals,
+    /// the pitch bend and the other messages, and the recording makes a clip of them.
+    ///
+    /// The beats are those of [`record`](Self::record), and a recording of the sound and one of the
+    /// notes of the same beats lie on one another in the song. But what is played live on an
+    /// instrument and recorded as sound is as late as the device and the instrument make it, and
+    /// its notes are not.
+    ///
+    /// A recording is of the song as the app has commanded it when the call is made. A stop or a
+    /// seek for now, with [`At::NextBlock`](crate::tutti_timeline::At::NextBlock), that was given
+    /// before never ends it, also while it still waits. One for later, such as at a beat, does not
+    /// hold the recording back, and ends it when it comes, as any stop or seek does once the song
+    /// has reached the start beat. Before that, none ends it: the recording waits. It
+    /// begins with what is heard then, or where the last stop or seek for now that still waits
+    /// takes effect; with a start beat, when the song next reaches it. A change of tempo does not move where it begins.
+    ///
+    /// [`EventRecording`] says what is recorded, and when it ends. To hear the take, add
+    /// [`midi_clip`](crate::midi_clip()) with it to your patch, wired to the instrument, and keep
+    /// the rest of the patch. It plays on the beats it was recorded on, so if the song is past
+    /// them, stop or seek back first.
+    ///
+    /// It must not be called from the function that builds a [`node`](crate::node): it would wait
+    /// for the patch for ever. Nor from the `Drop` of a node or a processor, as
+    /// [`record`](Self::record) says.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`RecordError`] if there is no such node or event output, the output is for sound,
+    /// the key is for other controls, or `beats` is empty.
+    ///
+    /// # Examples
+    ///
+    /// Two notes that the app sends while it renders:
+    ///
+    /// ```
+    /// use tutti_session::tutti_graph::Samples;
+    /// use tutti_session::tutti_timeline::At;
+    /// use tutti_session::tutti_timeline::tutti_units::Beat;
+    /// use tutti_session::tutti_ump::Message;
+    /// use tutti_session::tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
+    /// use tutti_session::tutti_ump::midi2::{ChannelVoice, Velocity};
+    /// use tutti_session::{Key, NotesControls, Session, notes};
+    ///
+    /// const KEYS: Key<NotesControls, &str> = Key::new("keys");
+    ///
+    /// let (session, mut offline) = Session::builder().offline()?;
+    /// session.patch(notes(KEYS))?;
+    /// let mut recording = session.record_events(KEYS, Beat::ZERO..Beat::new(2.0))?;
+    /// session.transport().play(At::NextBlock)?;
+    ///
+    /// let keys = session.controls(KEYS)?;
+    /// let note = NoteNumber::new(60).ok_or("no such note")?;
+    /// for message in [
+    ///     ChannelVoice::note_on(note, Velocity::MAX),
+    ///     ChannelVoice::note_off(note, Velocity::MAX),
+    /// ] {
+    ///     keys.now().send(Message::midi2(MidiChannel::MIN, message))?;
+    ///     // Half a beat at 120 beats per minute and 48 kHz.
+    ///     offline.render(Samples::new(12_000), |_| {});
+    /// }
+    /// offline.render(Samples::new(48_000), |_| {});
+    ///
+    /// let beats: Vec<f64> = std::iter::from_fn(|| recording.try_next())
+    ///     .map(|(beat, _)| beat.get())
+    ///     .collect();
+    /// assert_eq!(beats, [0.0, 0.5]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn record_events(
+        &self,
+        from: impl Into<Source<Id>>,
+        beats: impl RangeBounds<Beat>,
+    ) -> Result<EventRecording, RecordError<Id>> {
+        let source = from.into();
+        let beats = (beats.start_bound().cloned(), beats.end_bound().cloned());
+        BeatRangeTracker::new(beats).ok_or(RecordError::EmptyRange)?;
+        let mut nodes = self.0.nodes.lock();
+        let mut graph_state = self.0.graph_state.lock();
+        let sample_rate = graph_state.graph.config().sample_rate();
+        let graph = &mut graph_state.graph;
+        let input = self.0.transport.new_input_id();
+        let (recording, is_tapped) =
+            nodes.add_event_recording(graph, source, beats, sample_rate, input)?;
+        // Before the graph is sent, so that the recording is told the beats of its first block.
+        self.0.transport.add_recording(recording.clone());
+        if is_tapped {
+            graph_state.send(None, &self.0.transport);
+        }
+        drop(graph_state);
+        drop(nodes);
+        self.0.output.wake_driver();
+        Ok(EventRecording::new(recording))
     }
 }
 

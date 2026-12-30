@@ -23,13 +23,13 @@ use crate::transport::{BEAT, BEATS, beats};
 
 type Event = tutti_session::Event<TestId>;
 
-const MICROPHONE: Key<InputControls, TestId> = Key::new(TestId::Level(90));
+pub(crate) const MICROPHONE: Key<InputControls, TestId> = Key::new(TestId::Level(90));
 /// The frames of a device's buffer in these tests: 10 ms.
 const BUFFER: usize = 480;
 
 /// A room, in which the microphone hears what the speakers play.
-struct Room {
-    session: Session<TestId, TestSample>,
+pub(crate) struct Room {
+    pub(crate) session: Session<TestId, TestSample>,
     driver: Driver<TestId, TestSample>,
     events: Events<Event>,
     speakers: TestDevice,
@@ -45,7 +45,7 @@ impl Room {
     }
 
     /// `output` and `input` are the latencies in milliseconds.
-    fn with_latency(microphones: &[&TestDevice], output: u64, input: u64) -> Self {
+    pub(crate) fn with_latency(microphones: &[&TestDevice], output: u64, input: u64) -> Self {
         let speakers = TestDevice::new("speakers").with_latency(Duration::from_millis(output));
         let plugged_in = speakers.clone();
         let microphones: Vec<_> = microphones.iter().copied().cloned().collect();
@@ -68,7 +68,7 @@ impl Room {
     }
 
     /// Adds an input that is not wired, beside a node that puts out the beat to the speakers.
-    fn patch(&self, config: ConnectionConfig) {
+    pub(crate) fn patch(&self, config: ConnectionConfig) {
         let source = self.session.transport().source();
         let patch = (
             beats(source),
@@ -85,7 +85,7 @@ impl Room {
     }
 
     /// Lets so many buffers pass, which all microphones record.
-    fn run(&mut self, buffers: usize) {
+    pub(crate) fn run(&mut self, buffers: usize) {
         for _ in 0..buffers {
             self.poll();
             self.now += Duration::from_millis(10);
@@ -131,7 +131,7 @@ impl Room {
     }
 }
 
-fn microphone(name: &str) -> TestDevice {
+pub(crate) fn microphone(name: &str) -> TestDevice {
     TestDevice::new(name).with_channels(ChannelMap::MONO)
 }
 

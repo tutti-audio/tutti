@@ -4,12 +4,15 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::mpsc::TrySendError;
 
+use tutti_audio_device::web_time::Instant;
 use tutti_nodes_inlet::{EventInlet, EventInletWriter};
+use tutti_nodes_midi::tutti_midi_effects::InputId;
 use tutti_param::{Controls, ParamList};
 use tutti_rt_lock::Mutex;
 use tutti_timeline::tutti_units::Losses;
 use tutti_ump::Ump;
 
+use crate::event_recording::EventCapture;
 use crate::key::{Key, NodeId};
 use crate::patch::{BuiltNode, NodeContext, Patch, PlannedNode, RunningNode};
 use crate::sample::SessionSample;
@@ -70,9 +73,12 @@ const CAPACITY: usize = 256;
 pub fn notes<Id: NodeId, F: SessionSample>(key: Key<NotesControls, Id>) -> Patch<Id, F> {
     let plan = |(): &(), _: Option<RunningNode<'_>>, context: &NodeContext| {
         let (inlet, writer) = EventInlet::new(CAPACITY);
+        let input = context.transport.new_input_id();
         let controls = NotesControls {
             writer: Arc::new(Mutex::new(writer)),
             transport: Arc::clone(&context.transport),
+            input,
+            capture: Arc::new(EventCapture::new(&[input])),
         };
         Ok(PlannedNode::New(BuiltNode::new(inlet, controls)))
     };
@@ -84,6 +90,9 @@ pub fn notes<Id: NodeId, F: SessionSample>(key: Key<NotesControls, Id>) -> Patch
 pub struct NotesControls {
     writer: Arc<Mutex<EventInletWriter>>,
     transport: Arc<SessionTransport>,
+    capture: Arc<EventCapture>,
+    /// The input of the recordings that the app is.
+    input: InputId,
 }
 
 impl NotesControls {
@@ -120,7 +129,12 @@ impl NotesControls {
         writer.push(frame, message).map_err(|error| match error {
             TrySendError::Full((_, message)) => TrySendError::Full(message),
             TrySendError::Disconnected((_, message)) => TrySendError::Disconnected(message),
-        })
+        })?;
+        // Still under the lock, so that a recording has the messages in the order of the node.
+        let at = Instant::now();
+        self.capture
+            .receive(self.input, message, &self.transport, at);
+        Ok(())
     }
 
     /// Returns how many messages were played late, or not at all because too many came in one block
@@ -135,6 +149,12 @@ impl NotesControls {
     pub fn losses(&self) -> Losses {
         self.writer.lock().losses()
     }
+}
+
+/// Returns what recordings of a node are told by, if `controls` are those of [`notes`].
+pub(crate) fn find_capture(controls: &dyn std::any::Any) -> Option<Arc<EventCapture>> {
+    let controls = controls.downcast_ref::<NotesControls>()?;
+    Some(Arc::clone(&controls.capture))
 }
 
 impl Controls for NotesControls {

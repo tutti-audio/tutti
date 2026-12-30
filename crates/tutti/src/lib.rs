@@ -203,6 +203,8 @@ pub use tutti_session::{
     ClipTimeline, ClipTimelineError, MidiClipConfig, MidiClipControls, MidiClipError,
     MidiClipLosses, midi_clip,
 };
+#[doc(inline)]
+pub use tutti_session::{EventRecording, MidiClipTask};
 #[cfg(feature = "export")]
 #[doc(inline)]
 pub use tutti_session::{ExportConfig, ExportTail};

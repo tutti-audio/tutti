@@ -124,6 +124,8 @@
 //! * [`Session::transport`] plays, stops, loops and seeks.
 //! * [`input`] is a node that plays what a microphone records.
 //! * [`Session::record`] gives the sound of a node between two beats, for a file.
+//! * [`Session::record_events`] gives the notes that are played on a node between two beats, on
+//!   the beats on which they were played, and makes a [clip](midi_clip()) of them.
 //!
 //! To know what happens:
 //!
@@ -150,8 +152,9 @@
 //!   call [`start`](SessionBuilder::start) in the function that handles the click. A session that
 //!   was started before waits for one, and [`ConnectionState::WaitingForUser`] says so. Then it
 //!   starts by itself in Chrome. Other browsers may want a session that is started in the click.
-//! * A page cannot block, so [`Applied::wait`], [`Events::wait_next`] and [`Recording::wait_next`]
-//!   panic there. Use the futures and streams.
+//! * A page cannot block, so [`Applied::wait`], [`Events::wait_next`], [`Recording::wait_next`],
+//!   [`EventRecording::wait_next`], the `wait_next_timeout` beside each `wait_next` and
+//!   [`MidiClipTask::wait`] panic there. Use the futures and streams.
 //! * Browsers slow the timers of a page that is not seen. A patch is heard all the same, as
 //!   [`Session::patch`] sends it itself, but what waits for a timer is late, by a second or more:
 //!   that an [`Applied`] finishes, the events, and the work of nodes, such as loading a sound. What
@@ -212,6 +215,7 @@ mod clip;
 mod completion;
 mod controls;
 mod driver;
+mod event_recording;
 mod events;
 #[cfg(feature = "export")]
 mod export;
@@ -263,6 +267,7 @@ pub use builder::StartError;
 pub use clip::clip;
 pub use controls::{CurrentControls, NodeControls};
 pub use driver::Driver;
+pub use event_recording::{EventRecording, MidiClipTask};
 pub use events::{Event, Events};
 #[cfg(feature = "export")]
 pub use export::{ExportConfig, ExportError};
