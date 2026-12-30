@@ -379,3 +379,41 @@ fn a_patch_value_stays_in_a_parameter_that_cannot_share_unless_the_old_one_moved
         }
     }
 }
+
+/// Builds `level(1)` and `level(2)`, moves the second to 6, and builds both again with one
+/// parameter of the app's, which another follows if `is_followed`. Returns its value.
+fn two_rebuilt_on_one_param(is_followed: bool, values: Option<u32>) -> f64 {
+    let (session, _offline) = session();
+    session.patch((built(1, 'a'), built(2, 'a'))).unwrap();
+    handle(&session, 2).store(Gain::new(6.0));
+    let apps = Param::new(Gain::new(2.0));
+    let follower = Param::new(Gain::new(2.0));
+    if is_followed {
+        follower.share_with(&apps).unwrap();
+    }
+    let patch = (built_with(1, 'b', &apps), built_with(2, 'b', &apps));
+    match values {
+        Some(id) => session.patch((patch, saved_level(id, 9.0))),
+        None => session.patch(patch),
+    }
+    .unwrap();
+    apps.load().get()
+}
+
+#[test]
+fn two_rebuilt_nodes_on_one_parameter_play_the_first_ones_value() {
+    for is_followed in [false, true] {
+        let value = two_rebuilt_on_one_param(is_followed, None);
+        assert_eq!(value, 2.0, "followed: {is_followed}");
+    }
+}
+
+#[test]
+fn a_patch_value_for_either_of_two_rebuilt_nodes_on_one_parameter_stays() {
+    for is_followed in [false, true] {
+        for id in [1, 2] {
+            let value = two_rebuilt_on_one_param(is_followed, Some(id));
+            assert_eq!(value, 9.0, "followed: {is_followed}, the value for {id}");
+        }
+    }
+}

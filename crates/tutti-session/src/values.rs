@@ -15,7 +15,7 @@ mod serde_impls;
 /// A parameter that runs already is set once the patch is accepted and its new graph is sent, so
 /// that a refused patch moves nothing, and not if it has been set meanwhile: what the user turns
 /// while a patch runs stays. [`Session::patch`](crate::Session::patch) says when they are heard,
-/// and the one case in which that does not hold.
+/// and where this does not hold.
 ///
 /// Leave them out of a patch that should not move what the user has set in the meantime. A
 /// parameter without a saved value is not changed, and a value without a node or parameter that it
@@ -343,13 +343,6 @@ impl NodeValues {
     pub(crate) fn find_number(&self, param: &NamedParam) -> Option<f64> {
         let value = self.get(param.name())?;
         to_number(param, value)
-    }
-
-    /// Sets `param` if its value is here and fits.
-    pub(crate) fn apply_to(&self, param: &NamedParam) {
-        if let Some(number) = self.find_number(param) {
-            param.cell().store(number, Ordering::Release);
-        }
     }
 }
 

@@ -75,13 +75,8 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     ///
     /// - A new one: the node is built.
     /// - One with the same settings as before: the running node is kept.
-    /// - One with other settings: the node is built again, and its parameters keep the values they
-    ///   have now. A parameter of the new node shares its value with the one of the old node, so a
-    ///   handle taken before the patch still sets it, and nothing set meanwhile is lost. A
-    ///   parameter whose first value follows from the settings, and changes with them, takes the
-    ///   new one, and shares nothing. A parameter in a bank of a node's own, or one that others
-    ///   follow already, cannot share: it gets a copy of the value, and what is set on the old
-    ///   handle after the patch does not reach it.
+    /// - One with other settings: the node is built again. Its parameters keep their values, as
+    ///   below.
     /// - A [`clip`](crate::clip()) with other settings: the running node is kept and changes,
     ///   unless its documentation says otherwise.
     /// - One that is not in the patch any more: the node is removed.
@@ -90,26 +85,35 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     /// block after the rest of the patch: a wire that is new in the patch can carry the clip as it
     /// was for that long.
     ///
-    /// [`Values`] in the patch set the parameters when this returns, as
-    /// [`controls`](Self::controls) would. A node that is new in the patch has them from its first
-    /// sound on. A parameter that runs already, of a node that is kept or built again, is set right
-    /// after the new graph is sent, so for up to one block it can be heard with the new value
-    /// before the rest of the change, or with the old one after it.
+    /// # Values and handles
     ///
-    /// A value that the user, or a function of the patch that builds a node, sets while the patch
-    /// runs stays, and the patch's value for it is dropped. The patch notices that by looking
-    /// whether the value is still what it was when it began its work, after any patch that another
-    /// thread was making. So two things are written over all the same: a value set while this call
-    /// still waits for such a patch, and one that ends as it began, such as the same number again,
-    /// or 9 and then 2 again. For a parameter in a bank of a node's own, a value set in the very
-    /// moment in which the patch stores its own is written over too. Those that do not fit are in
+    /// A parameter keeps its value when its node is built again, and handles from before the patch
+    /// still set it. [`Values`] in the patch set parameters when this returns, but not one that is
+    /// set while the patch runs: what the user turns meanwhile stays. Those that do not fit are in
     /// [`Patched::skipped`].
     ///
-    /// A builder can give a node a [`Param`](tutti_param::Param) of the app's own. If the node is
-    /// built again and the parameter would keep its value, the app's parameter follows the old
-    /// node's: both handles set what the node plays, and so does whatever shares the app's. A value
-    /// that the app's parameter had, or was given while the patch ran, is gone. Where two new
-    /// nodes are given one such parameter, both play the value of the one whose id comes first.
+    /// Where this does not hold:
+    ///
+    /// - A parameter whose first value follows from the settings takes the new one, if they changed
+    ///   it.
+    /// - A parameter in a bank of a node's own, one that other parameters follow, and one that
+    ///   follows another cannot be shared. It gets a copy of the value, and the old handle does not
+    ///   set it after the patch.
+    /// - A [`Param`](tutti_param::Param) of the app's own, given to a node that is built again,
+    ///   takes the value of the node, and what it had before is gone. Where two such nodes are
+    ///   given one, that is the value of the node whose id comes first.
+    /// - The patch begins to run when one that another thread is making has ended. A value set
+    ///   before that, or set back to what it was (2, then 9, then 2), counts as not set.
+    /// - What a function of the patch that builds one node sets on the parameter of a new node
+    ///   gives way to the patch's value.
+    /// - A refused patch moves nothing. If a function of the patch panics, the session goes on as
+    ///   before, but a `Param` of the app's that was given to a node keeps what was written to it.
+    ///
+    /// A new node has the patch's values from its first sound on. A parameter that runs already, or shares
+    /// with one that does, is set right after the new graph is sent: for up to one block it can be
+    /// heard with the new value before the rest of the change, or with the old one after it.
+    ///
+    /// # Threads
     ///
     /// The call builds the new graph on the calling thread, and does not wait for the audio thread.
     /// [`Patched::applied`] tells when the change is heard, and can be ignored. A patch waits for
@@ -194,6 +198,8 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
         let is_closed = graph_state.is_closed;
         let mut controls = self.0.controls.lock();
         let old_controls = controls.replace(node_changes.removed.keys(), node_changes.added);
+        // With the controls still locked: nobody has a handle to a new node yet.
+        nodes.share_values(&plan, &node_changes.removed);
         drop(controls);
         // Sent before the patch returns, so that a command given after it is for frames that the
         // new graph renders. The values of the patch and the changes of its kept nodes follow the
