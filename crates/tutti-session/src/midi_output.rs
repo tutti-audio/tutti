@@ -12,7 +12,7 @@ use tutti_midi_connection::web_time::Instant;
 use tutti_midi_connection::{
     ConnectionState as MidiState, OutputConfig, OutputConnection, OutputEvent, Ports,
 };
-use tutti_nodes_tap::{EventTap, EventTapReader, Pull};
+use tutti_nodes_tap::{EventTap, EventTapReader, Pull, TapItem};
 use tutti_param::{Controls, ParamList};
 use tutti_rt_lock::Mutex;
 use tutti_rt_notify::{Listener, Notifiers, Tick};
@@ -413,7 +413,11 @@ struct MessageSender {
 
 impl MessageSender {
     fn send_waiting(&mut self) {
-        while let Pull::Ready(event) = self.reader.pull() {
+        while let Pull::Ready(item) = self.reader.pull() {
+            // The losses are counted from the reader, not from the queue's word of them.
+            let TapItem::Event(event) = item else {
+                continue;
+            };
             // Without a sound card nothing is heard, and nothing has to be on its beat.
             let timing = self.timing.as_mut();
             let heard = timing.and_then(|timing| timing.instant(event.frame));

@@ -10,7 +10,7 @@ use crate::support::play_once;
 use tutti_session::tutti_buffers::AudioBuf;
 use tutti_session::tutti_graph::{SampleRate, Samples};
 use tutti_session::tutti_nodes_clip::{ClipError, ClipInterpolation};
-use tutti_session::tutti_nodes_stream::MemorySource;
+use tutti_session::tutti_stream::MemorySource;
 use tutti_session::tutti_timeline::{At, SecondsPerBeat, Segment, TimeMap};
 use tutti_session::{
     ClipConfig, ClipControls, ClipLosses, ClipPitch, ClipSound, IntoPatch, Key, Offline,

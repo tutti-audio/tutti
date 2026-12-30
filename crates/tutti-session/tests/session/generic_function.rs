@@ -8,7 +8,7 @@ use tutti_nodes_gain::{Gain, GainControls};
 use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
 use tutti_session::tutti_buffers::{AudioBuf, ChannelMap};
 use tutti_session::tutti_graph::{SampleRate, Samples};
-use tutti_session::tutti_nodes_stream::MemorySource;
+use tutti_session::tutti_stream::MemorySource;
 use tutti_session::tutti_timeline::At;
 use tutti_session::{
     ClipConfig, ClipControls, ClipSound, FeedbackConfig, IntoPatch, Key, NoControls, NotesControls,

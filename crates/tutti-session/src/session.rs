@@ -13,9 +13,9 @@ use tutti_graph::{
 };
 use tutti_nodes_clip::tutti_graph_node::WorkError;
 use tutti_nodes_clip::{ClipControls, ClipSound};
-use tutti_nodes_stream::ClipSource;
 use tutti_rt_lock::Mutex;
 use tutti_rt_panic::catch;
+use tutti_stream::AudioSource;
 use tutti_timeline::tutti_units::Beat;
 
 use crate::applied::{Applied, ApplyError, ChangeResult, Patched, PendingChange};
@@ -472,7 +472,7 @@ impl<Id, F: SessionSample> Session<Id, F> {
     /// Reads all of `source` into memory, on a thread of the session, and converts it to the sample
     /// rate of the session.
     ///
-    /// The sources for files are in [`tutti_nodes_stream`]: `WavSource`, `AiffSource`,
+    /// The sources for files are in [`tutti_stream`]: `WavSource`, `AiffSource`,
     /// `FlacSource`, `Mp3Source` and `VorbisSource`, each with the [feature](crate#crate-features)
     /// of its format. A type of your own can be one too.
     ///
@@ -497,7 +497,7 @@ impl<Id, F: SessionSample> Session<Id, F> {
     /// # #[cfg(feature = "wav")] {
     /// use std::fs::File;
     /// use tutti_session::Session;
-    /// use tutti_session::tutti_nodes_stream::WavSource;
+    /// use tutti_session::tutti_stream::WavSource;
     ///
     /// # let (session, _offline) = Session::builder().offline::<u32>()?;
     /// let drums = session.load(WavSource::new(File::open("drums.wav")?)?).wait()?;
@@ -510,7 +510,7 @@ impl<Id, F: SessionSample> Session<Id, F> {
     /// `f64` session reads files of 32-bit floats; an `f32` session refuses a WAV or AIFF file of
     /// 64-bit floats when it is opened.
     ///
-    /// [`MemorySource`]: tutti_nodes_stream::MemorySource
+    /// [`MemorySource`]: tutti_stream::MemorySource
     /// [`AudioBuf::map`]: tutti_buffers::AudioBuf::map
     ///
     /// Any source that is read by position works. This one is in memory already, at another rate:
@@ -519,7 +519,7 @@ impl<Id, F: SessionSample> Session<Id, F> {
     /// use tutti_session::Session;
     /// use tutti_session::tutti_buffers::AudioBuf;
     /// use tutti_session::tutti_graph::{SampleRate, Samples};
-    /// use tutti_session::tutti_nodes_stream::MemorySource;
+    /// use tutti_session::tutti_stream::MemorySource;
     ///
     /// # futures_lite::future::block_on(async {
     /// let (session, _offline) = Session::builder().offline::<u32>()?;
@@ -532,7 +532,7 @@ impl<Id, F: SessionSample> Session<Id, F> {
     /// ```
     pub fn load<S>(&self, source: S) -> Task<ClipSound<F>, LoadError>
     where
-        S: ClipSource<F, Error: Send + Sync> + Send + 'static,
+        S: AudioSource<F, Error: Send + Sync> + Send + 'static,
     {
         let (reporter, task) = Task::new(|| LoadError::Closed);
         let sample_rate = self.0.sample_rate();
@@ -581,7 +581,7 @@ impl<Id, F: SessionSample> Session<Id, F> {
     /// # #[cfg(feature = "flac")] {
     /// use std::fs::File;
     /// use std::io;
-    /// use tutti_session::tutti_nodes_stream::FlacSource;
+    /// use tutti_session::tutti_stream::FlacSource;
     /// use tutti_session::tutti_timeline::tutti_units::Beat;
     /// use tutti_session::{ClipConfig, ClipControls, Key, Session, Speakers, clip, wire};
     ///
@@ -602,7 +602,7 @@ impl<Id, F: SessionSample> Session<Id, F> {
         open: impl Fn() -> Result<S, E> + Send + Sync + 'static,
     ) -> Task<ClipSound<F>, StreamError>
     where
-        S: ClipSource<F, Error: Send + Sync> + Send + 'static,
+        S: AudioSource<F, Error: Send + Sync> + Send + 'static,
         E: Into<Box<dyn Error + Send + Sync>> + 'static,
     {
         let (reporter, task) = Task::new(|| StreamError::Closed);

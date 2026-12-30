@@ -16,7 +16,7 @@ use tutti_nodes_gain::{Gain, GainControls};
 use tutti_session::tutti_buffers::{AudioBuf, ChannelMap, InterleavedMut, SignalSpec};
 use tutti_session::tutti_export::{self, ExportOptions, WavOptions, WavSampleFormat};
 use tutti_session::tutti_graph::{Frame, SampleRate, Samples, Seconds};
-use tutti_session::tutti_nodes_stream::{ClipSource, MemorySource, WavSource};
+use tutti_session::tutti_stream::{AudioSource, MemorySource, WavSource};
 use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_session::tutti_timeline::{At, LoopRegion, SecondsPerBeat, Segment, StopMode, TimeMap};
 use tutti_session::{
@@ -613,7 +613,7 @@ struct FailsLater {
     has_failed: Arc<AtomicBool>,
 }
 
-impl ClipSource<TestSample> for FailsLater {
+impl AudioSource<TestSample> for FailsLater {
     type Error = io::Error;
 
     fn spec(&self) -> SignalSpec {

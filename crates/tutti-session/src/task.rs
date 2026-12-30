@@ -117,7 +117,7 @@ impl<T, E> Task<T, E> {
     /// use tutti_session::Session;
     /// use tutti_session::tutti_buffers::AudioBuf;
     /// use tutti_session::tutti_graph::SampleRate;
-    /// use tutti_session::tutti_nodes_stream::MemorySource;
+    /// use tutti_session::tutti_stream::MemorySource;
     ///
     /// let (session, _offline) = Session::builder().offline::<u32>()?;
     /// let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0_f32; 480]);
@@ -159,7 +159,7 @@ impl<T, E> Task<T, E> {
     /// use tutti_session::Session;
     /// use tutti_session::tutti_buffers::AudioBuf;
     /// use tutti_session::tutti_graph::SampleRate;
-    /// use tutti_session::tutti_nodes_stream::MemorySource;
+    /// use tutti_session::tutti_stream::MemorySource;
     ///
     /// let (session, _offline) = Session::builder().offline::<u32>()?;
     /// let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0_f32; 480]);
@@ -196,7 +196,7 @@ impl<T, E> Task<T, E> {
     /// use tutti_session::Session;
     /// use tutti_session::tutti_buffers::AudioBuf;
     /// use tutti_session::tutti_graph::SampleRate;
-    /// use tutti_session::tutti_nodes_stream::MemorySource;
+    /// use tutti_session::tutti_stream::MemorySource;
     ///
     /// let (session, _offline) = Session::builder().offline::<u32>()?;
     /// let audio = AudioBuf::from_mono(SampleRate::HZ_48000, &[0.0_f32; 480]);

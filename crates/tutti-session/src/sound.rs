@@ -8,8 +8,8 @@ use tutti_buffers::{AudioBuf, Origin, SignalSpec};
 use tutti_graph::SampleRate;
 use tutti_nodes_clip::ClipSound;
 use tutti_nodes_clip::tutti_graph_node::WorkError;
-use tutti_nodes_stream::{Cause, ClipSource, Conversion, ConversionError, ConversionFailure};
 use tutti_rt_panic::catch;
+use tutti_stream::{AudioSource, Cause, Conversion, ConversionError, ConversionFailure};
 
 use crate::sample::SessionSample;
 use crate::task::TaskReporter;
@@ -75,7 +75,7 @@ pub(crate) fn stream_job<F: SessionSample, S, E>(
     is_closed: impl Fn() -> bool + Send + 'static,
 ) -> Job
 where
-    S: ClipSource<F, Error: Send + Sync> + Send + 'static,
+    S: AudioSource<F, Error: Send + Sync> + Send + 'static,
     E: Into<Box<dyn Error + Send + Sync>> + 'static,
 {
     let mut open = Some(open);
@@ -102,7 +102,7 @@ fn open_streamed_sound<F: SessionSample, S, E>(
     sample_rate: SampleRate,
 ) -> Result<ClipSound<F>, StreamError>
 where
-    S: ClipSource<F, Error: Send + Sync> + Send + 'static,
+    S: AudioSource<F, Error: Send + Sync> + Send + 'static,
     E: Into<Box<dyn Error + Send + Sync>> + 'static,
 {
     let sound =
@@ -123,7 +123,7 @@ pub(crate) fn load_job<F: SessionSample, S>(
     mut reporter: TaskReporter<ClipSound<F>, LoadError>,
 ) -> Job
 where
-    S: ClipSource<F, Error: Send + Sync> + Send + 'static,
+    S: AudioSource<F, Error: Send + Sync> + Send + 'static,
 {
     let mut loading = Loading::New(source, sample_rate);
     Box::new(move || {
@@ -165,7 +165,7 @@ enum Step<F: SessionSample> {
     Done(ClipSound<F>),
 }
 
-impl<F: SessionSample, S: ClipSource<F, Error: Send + Sync>> Loading<S, F> {
+impl<F: SessionSample, S: AudioSource<F, Error: Send + Sync>> Loading<S, F> {
     /// Reads a part of the source.
     fn step(&mut self) -> Result<Step<F>, LoadError> {
         let mut conversion = match std::mem::replace(self, Self::Ended) {
@@ -192,7 +192,7 @@ impl<F: SessionSample, S: ClipSource<F, Error: Send + Sync>> Loading<S, F> {
 }
 
 /// Returns the conversion of `source` into the empty `audio`, with room for all of it.
-fn convert<F: SessionSample, S: ClipSource<F>>(
+fn convert<F: SessionSample, S: AudioSource<F>>(
     source: S,
     audio: AudioBuf<F>,
 ) -> Result<Conversion<F, S, AudioBuf<F>>, LoadError> {
