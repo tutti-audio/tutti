@@ -10,7 +10,7 @@ use crate::support::play_once;
 use tutti_session::tutti_buffers::AudioBuf;
 use tutti_session::tutti_graph::{SampleRate, Samples};
 use tutti_session::tutti_nodes_clip::{ClipError, ClipInterpolation};
-use tutti_session::tutti_nodes_stream::MemorySource;
+use tutti_session::tutti_stream::MemorySource;
 use tutti_session::tutti_timeline::{At, SecondsPerBeat, Segment, TimeMap};
 use tutti_session::{
     ClipConfig, ClipControls, ClipLosses, ClipPitch, ClipSound, IntoPatch, Key, Offline,
@@ -67,7 +67,7 @@ fn render(offline: &mut Offline<u32, TestSample>, frames: usize) -> Vec<f32> {
     left
 }
 
-/// Waits until the clip is ready, and plays the song.
+/// Waits until a clip that keeps its pitch is ready, and plays the song.
 fn play(session: &Session<u32, TestSample>, offline: &mut Offline<u32, TestSample>) {
     let clip = session.controls(CLIP).unwrap();
     assert!(!clip.now().is_ready());
@@ -98,7 +98,14 @@ fn a_kept_pitch_is_the_same_at_any_speed() {
         .map(|pitch| {
             let (session, mut offline) = session_builder().offline().unwrap();
             session.patch(song(&sound, at_speed(speed, pitch))).unwrap();
-            play(&session, &mut offline);
+            match pitch {
+                ClipPitch::Kept(_) => play(&session, &mut offline),
+                _ => {
+                    // It has nothing to prepare, so it is ready before any block.
+                    assert!(session.controls(CLIP).unwrap().now().is_ready());
+                    session.transport().play(At::NextBlock).unwrap();
+                }
+            }
             let heard = render(&mut offline, BEAT);
             let losses = session.controls(CLIP).unwrap().now().losses();
             assert_eq!(losses, ClipLosses::default());

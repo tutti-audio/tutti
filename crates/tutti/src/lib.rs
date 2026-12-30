@@ -163,7 +163,7 @@ pub use tutti_session::tutti_nodes_midi::tutti_midi_file as midi_file;
 /// Sound files, and other sources of recorded sound, for [`Session::load`] and
 /// [`Session::stream`].
 #[doc(inline)]
-pub use tutti_session::tutti_nodes_stream as files;
+pub use tutti_session::tutti_stream as files;
 /// The values of following another device, such as [`Following`](sync::Following), for
 /// [`FollowedDevice::status`].
 #[cfg(feature = "midi")]

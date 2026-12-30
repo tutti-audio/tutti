@@ -13,7 +13,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
-use tutti_nodes_stream::{ClipSource, MemorySource};
 use tutti_rt_lock::Mutex;
 use tutti_session::tutti_audio_device::TestDevice;
 use tutti_session::tutti_buffers::{AudioBuf, BufferError, InterleavedMut, SignalSpec};
@@ -26,6 +25,7 @@ use tutti_session::{
     Events, Key, NoControls, NodeControls, Offline, Patch, PatchError, Session, Speakers,
     StreamCapacity, StreamError, Uncompared, VocoderSettings, WorkError, clip, node, wire,
 };
+use tutti_stream::{AudioSource, MemorySource};
 use tutti_units::{Amplitude, Beat, Gain, Hz};
 
 use crate::support::{Delay, Salted};
@@ -188,7 +188,7 @@ impl Drop for TestSource {
     }
 }
 
-impl ClipSource<TestSample> for TestSource {
+impl AudioSource<TestSample> for TestSource {
     type Error = DiskError;
 
     fn spec(&self) -> SignalSpec {
@@ -1231,7 +1231,7 @@ impl Drop for LateSource {
     }
 }
 
-impl ClipSource<TestSample> for LateSource {
+impl AudioSource<TestSample> for LateSource {
     type Error = DiskError;
 
     fn spec(&self) -> SignalSpec {
@@ -1317,7 +1317,7 @@ struct EndsOnceState {
     was_retrying: AtomicBool,
 }
 
-impl ClipSource<TestSample> for EndsOnce {
+impl AudioSource<TestSample> for EndsOnce {
     type Error = DiskError;
 
     fn spec(&self) -> SignalSpec {
@@ -1408,7 +1408,7 @@ struct FailsWhenReleased {
     is_released: Arc<AtomicBool>,
 }
 
-impl ClipSource<TestSample> for FailsWhenReleased {
+impl AudioSource<TestSample> for FailsWhenReleased {
     type Error = DiskError;
 
     fn spec(&self) -> SignalSpec {

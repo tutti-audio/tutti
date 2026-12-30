@@ -16,7 +16,7 @@ use tutti_graph::{Frame, SampleRate, Samples};
 use tutti_nodes_midi::tutti_midi_effects::{
     ClipRecorder, ClipTimeline, InputId, InputState, MidiClipConfig,
 };
-use tutti_nodes_tap::{EventTap, EventTapReader, Pull, TapEvent};
+use tutti_nodes_tap::{EventTap, EventTapReader, Pull, TapEvent, TapItem};
 use tutti_rt_lock::Mutex;
 use tutti_timeline::Transport;
 use tutti_timeline::tutti_units::{Beat, Losses, Seconds};
@@ -864,10 +864,12 @@ impl EventRecordingState {
         retired.retain_mut(|tap| {
             loop {
                 match tap.reader.pull() {
-                    Pull::Ready(TapEvent { frame, event }) => {
+                    Pull::Ready(TapItem::Event(TapEvent { frame, event })) => {
                         tap.from = tap.from.max(frame);
                         self.recorder.receive(tap.input, frame, event);
                     }
+                    // The losses are counted below, from the reader.
+                    Pull::Ready(TapItem::Lost { .. }) => {}
                     // The graph is done with it: what its node holds down is let go.
                     Pull::Ended => break,
                     _ => return true,
@@ -877,7 +879,11 @@ impl EventRecordingState {
             self.losses += tap.reader.losses();
             false
         });
-        while let Pull::Ready(TapEvent { frame, event }) = reader.pull() {
+        while let Pull::Ready(item) = reader.pull() {
+            // The losses are counted below, from the reader.
+            let TapItem::Event(TapEvent { frame, event }) = item else {
+                continue;
+            };
             self.last_frame = self.last_frame.max(frame);
             self.recorder.receive(*input, frame, event);
         }

@@ -6,7 +6,7 @@ use std::io::Cursor;
 use crate::support::{TestId, level, level_node, session};
 use tutti_session::tutti_buffers::AudioBuf;
 use tutti_session::tutti_graph::{SampleRate, Samples};
-use tutti_session::tutti_nodes_stream::MemorySource;
+use tutti_session::tutti_stream::MemorySource;
 use tutti_session::tutti_timeline::At;
 use tutti_session::{ClipConfig, ClipControls, Key, Offline, Speakers, clip, wire};
 use tutti_units::Beat;
@@ -54,7 +54,7 @@ fn a_loaded_sound_is_not_rounded() {
 fn a_file_of_64_bit_floats_is_not_rounded() {
     use tutti_session::ExportConfig;
     use tutti_session::tutti_export::{ExportOptions, WavOptions, WavSampleFormat};
-    use tutti_session::tutti_nodes_stream::WavSource;
+    use tutti_session::tutti_stream::WavSource;
 
     let (session, offline) = session();
     session

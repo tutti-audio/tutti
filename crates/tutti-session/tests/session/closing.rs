@@ -12,7 +12,7 @@ use tutti_rt_lock::{Condvar, Mutex};
 use tutti_session::tutti_audio_device::SilentDevice;
 use tutti_session::tutti_buffers::{AudioBuf, BufferError, InterleavedMut, SignalSpec};
 use tutti_session::tutti_graph::{Frame, SampleRate, Samples};
-use tutti_session::tutti_nodes_stream::{ClipSource, MemorySource};
+use tutti_session::tutti_stream::{AudioSource, MemorySource};
 use tutti_session::web_time::Instant;
 use tutti_session::{ClipConfig, ClipControls, Driver, Key, Session, Speakers, clip, wire};
 use tutti_units::Beat;
@@ -95,7 +95,7 @@ struct GatedSource {
     gate: Arc<Gate>,
 }
 
-impl ClipSource<TestSample> for GatedSource {
+impl AudioSource<TestSample> for GatedSource {
     type Error = BufferError;
 
     fn spec(&self) -> SignalSpec {

@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use futures_core::Stream;
 use tutti_session::tutti_buffers::AudioBuf;
 use tutti_session::tutti_graph::{SampleRate, Samples};
-use tutti_session::tutti_nodes_stream::MemorySource;
+use tutti_session::tutti_stream::MemorySource;
 use tutti_session::tutti_timeline::At;
 use tutti_session::tutti_timeline::tutti_units::Beat;
 use tutti_session::{

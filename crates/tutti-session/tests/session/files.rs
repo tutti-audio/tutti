@@ -10,9 +10,7 @@ use tutti_session::tutti_export::{
     WavSampleFormat,
 };
 use tutti_session::tutti_graph::{SampleRate, Samples};
-use tutti_session::tutti_nodes_stream::{
-    AiffSource, ClipSource, Mp3Source, VorbisSource, WavSource,
-};
+use tutti_session::tutti_stream::{AiffSource, AudioSource, Mp3Source, VorbisSource, WavSource};
 use tutti_session::tutti_timeline::At;
 use tutti_session::{
     ClipConfig, ClipControls, ClipSound, ExportConfig, Key, Offline, Session, Speakers, clip, wire,
@@ -54,7 +52,7 @@ fn file(options: ExportOptions) -> Vec<u8> {
 /// Loads and streams the file that `open` reads, and compares what is heard with the tone.
 fn assert_is_read<S>(bytes: Vec<u8>, open: fn(Cursor<Vec<u8>>) -> io::Result<S>, tolerance: f32)
 where
-    S: ClipSource<TestSample, Error: Send + Sync> + Send + 'static,
+    S: AudioSource<TestSample, Error: Send + Sync> + Send + 'static,
 {
     let (session, _offline) = session();
     let source = open(Cursor::new(bytes.clone())).unwrap();

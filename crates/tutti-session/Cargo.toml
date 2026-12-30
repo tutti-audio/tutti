@@ -45,7 +45,7 @@ serde = [
     "tutti-nodes-sfz?/serde",
     "tutti-nodes-soundfont?/serde",
     "tutti-nodes-spatial/serde",
-    "tutti-nodes-stream/serde",
+    "tutti-stream/serde",
     "tutti-param/serde",
     "tutti-sync-midi?/serde",
     "tutti-timeline/serde",
@@ -57,11 +57,11 @@ soundfont = ["dep:tutti-nodes-soundfont"]
 sfz = ["dep:tutti-nodes-sfz"]
 # Reading sound files of these formats, for clips and for the recordings of SFZ instruments.
 # `vorbis` reads the compressed SoundFonts (SF3) too.
-wav = ["tutti-nodes-stream/wav", "tutti-nodes-sfz?/decode-wav"]
-aiff = ["tutti-nodes-stream/aiff", "tutti-nodes-sfz?/decode-aiff"]
-flac = ["tutti-nodes-stream/flac", "tutti-nodes-sfz?/decode-flac"]
-mp3 = ["tutti-nodes-stream/mp3", "tutti-nodes-sfz?/decode-mp3"]
-vorbis = ["tutti-nodes-stream/vorbis", "tutti-nodes-sfz?/decode-vorbis", "tutti-nodes-soundfont?/sf3"]
+wav = ["tutti-stream/wav", "tutti-nodes-sfz?/decode-wav"]
+aiff = ["tutti-stream/aiff", "tutti-nodes-sfz?/decode-aiff"]
+flac = ["tutti-stream/flac", "tutti-nodes-sfz?/decode-flac"]
+mp3 = ["tutti-stream/mp3", "tutti-nodes-sfz?/decode-mp3"]
+vorbis = ["tutti-stream/vorbis", "tutti-nodes-sfz?/decode-vorbis", "tutti-nodes-soundfont?/sf3"]
 # Playing in a web page, with `cpal`.
 wasm-bindgen = ["tutti-cpal?/wasm-bindgen", "dep:js-sys", "dep:wasm-bindgen-futures"]
 
@@ -96,8 +96,8 @@ tutti-nodes-soundfont = { workspace = true, optional = true }
 tutti-nodes-inlet = { workspace = true }
 # `Fold`, which converts between the channels of the speakers, of mono and of a device.
 tutti-nodes-spatial = { workspace = true }
-# `ClipSource`, sound that is read from a file, and its conversion to another sample rate.
-tutti-nodes-stream = { workspace = true }
+# `AudioSource`, sound that is read from a file, and its conversion to another sample rate.
+tutti-stream = { workspace = true }
 # `AudioTap`, which copies the sound of a node for a recording.
 tutti-nodes-tap = { workspace = true }
 # Locks that catch a wait on the audio thread.

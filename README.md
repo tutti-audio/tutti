@@ -98,6 +98,7 @@ Most apps need only the first of these. The others can each be used without the 
 | Looking for | Use |
 |---|---|
 | Reading and writing WAV, AIFF, FLAC, MP3 and Ogg Vorbis files | [tutti-audio-formats](https://github.com/tutti-audio/tutti-audio-formats) |
+| Reading a sound file while it plays, and converting its sample rate | [tutti-stream](https://github.com/tutti-audio/tutti-stream) |
 | Exporting a song to a file: sample rate, loudness, fades and tags | [tutti-export](https://github.com/tutti-audio/tutti-export) |
 
 ### MIDI

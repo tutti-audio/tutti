@@ -202,7 +202,7 @@
 //! * `pipewire`, `pulseaudio`: on Linux, a session plays through PipeWire or PulseAudio where it
 //!   runs, and through ALSA elsewhere. With both features, PipeWire comes first. They turn on
 //!   `cpal`. PipeWire needs its headers and libclang to build.
-//! * `wav`, `aiff`, `flac`, `mp3`, `vorbis`: the sources in [`tutti_nodes_stream`] that read these
+//! * `wav`, `aiff`, `flac`, `mp3`, `vorbis`: the sources in [`tutti_stream`] that read these
 //!   files, for [`Session::load`].
 //! * `wasm-bindgen`: playing in a web page, together with `cpal`.
 //!
@@ -334,8 +334,8 @@ pub use tutti_nodes_midi::tutti_midi_effects::{
 pub use tutti_nodes_sfz;
 #[cfg(feature = "soundfont")]
 pub use tutti_nodes_soundfont;
-pub use tutti_nodes_stream;
 pub use tutti_param;
+pub use tutti_stream;
 #[cfg(feature = "midi")]
 pub use tutti_sync_midi::{self, tutti_sync};
 #[cfg(feature = "midi")]

@@ -15,11 +15,11 @@ use std::time::Duration;
 
 use crate::support::loaded;
 use futures_lite::future::block_on;
-use tutti_nodes_stream::{ClipSource, MemorySource};
 use tutti_session::tutti_buffers::{AudioBuf, ChannelMap, InterleavedMut, SignalSpec};
 use tutti_session::tutti_graph::{Frame, SampleRate, Samples};
 use tutti_session::web_time::Instant;
 use tutti_session::{ClipSound, LoadError, Offline, Session, Task, TryWaitError, WaitTimeoutError};
+use tutti_stream::{AudioSource, MemorySource};
 
 /// Longer than anything here takes, even on a busy machine.
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -83,7 +83,7 @@ impl Drop for TestSource {
 #[error("the disk is gone")]
 struct DiskError;
 
-impl ClipSource<TestSample> for TestSource {
+impl AudioSource<TestSample> for TestSource {
     type Error = DiskError;
 
     fn spec(&self) -> SignalSpec {
@@ -414,8 +414,8 @@ impl Drop for PanicsInDrop {
     }
 }
 
-impl ClipSource<TestSample> for PanicsInDrop {
-    type Error = <MemorySource<TestSample> as ClipSource<TestSample>>::Error;
+impl AudioSource<TestSample> for PanicsInDrop {
+    type Error = <MemorySource<TestSample> as AudioSource<TestSample>>::Error;
 
     fn spec(&self) -> SignalSpec {
         self.0.spec()
