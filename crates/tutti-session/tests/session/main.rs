@@ -38,6 +38,7 @@ mod notes;
 mod output;
 mod patch;
 mod pitch;
+mod rebuild;
 mod recording;
 mod refused;
 #[cfg(feature = "serde")]

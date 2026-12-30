@@ -59,6 +59,8 @@ mod patch;
 mod pitch;
 #[path = "session/precision.rs"]
 mod precision;
+#[path = "session/rebuild.rs"]
+mod rebuild;
 #[path = "session/recording.rs"]
 mod recording;
 #[path = "session/refused.rs"]

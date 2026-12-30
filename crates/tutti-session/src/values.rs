@@ -12,8 +12,10 @@ mod serde_impls;
 ///
 /// [`Session::values`](crate::Session::values) reads them. As a part of a patch they are set
 /// together with it, to open a project or to undo: a new node has them from its first sound on.
-/// Only a parameter that a running node has too is set after the new node is prepared, so that a
-/// refused patch moves nothing.
+/// A parameter that runs already is set once the patch is accepted and its new graph is sent, so
+/// that a refused patch moves nothing, and not if it has been set meanwhile: what the user turns
+/// while a patch runs stays. [`Session::patch`](crate::Session::patch) says when they are heard,
+/// and the one case in which that does not hold.
 ///
 /// Leave them out of a patch that should not move what the user has set in the meantime. A
 /// parameter without a saved value is not changed, and a value without a node or parameter that it
@@ -337,10 +339,15 @@ impl NodeValues {
         Self(params.iter().filter_map(to_saved).collect())
     }
 
+    /// Returns the number to store in `param`, if its value is here and fits.
+    pub(crate) fn find_number(&self, param: &NamedParam) -> Option<f64> {
+        let value = self.get(param.name())?;
+        to_number(param, value)
+    }
+
     /// Sets `param` if its value is here and fits.
     pub(crate) fn apply_to(&self, param: &NamedParam) {
-        let value = self.get(param.name());
-        if let Some(number) = value.and_then(|value| to_number(param, value)) {
+        if let Some(number) = self.find_number(param) {
             param.cell().store(number, Ordering::Release);
         }
     }
