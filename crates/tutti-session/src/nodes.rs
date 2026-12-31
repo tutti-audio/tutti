@@ -902,11 +902,14 @@ impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
     }
 
     /// Does what is left of an accepted patch once its graph is sent: changes the nodes that are
-    /// kept, and stores the values of the patch in the parameters that ran before it.
+    /// kept, and stores the values of the patch in the parameters that ran before it. Returns
+    /// whether there was either.
     ///
     /// Before the send, both would be heard through the old wires for as long as the graph takes
     /// to build.
-    pub(crate) fn after_send(&mut self, plan: &mut PatchPlan<Id, F>) {
+    pub(crate) fn after_send(&mut self, plan: &mut PatchPlan<Id, F>) -> bool {
+        let has_values = plan.values.iter().flat_map(Values::iter).next().is_some();
+        let is_changed = has_values || !plan.kept_nodes.is_empty();
         for kept in plan.kept_nodes.drain(..) {
             let is_taken = (kept.change)();
             let node = self.nodes.get_mut(&kept.id);
@@ -920,6 +923,7 @@ impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
             plan.old_settings.push(unused);
         }
         plan.store_values(&self.nodes);
+        is_changed
     }
 
     /// Returns why values of the applied `plan` could not be set.

@@ -22,8 +22,9 @@ use tutti_session::tutti_nodes_clip::SampleLayout;
 use tutti_session::tutti_timeline::{At, LoopRegion, StopMode};
 use tutti_session::{
     ClipConfig, ClipControls, ClipLosses, ClipPitch, ClipSound, ClipSourceError, Driver, Event,
-    Events, Key, NoControls, NodeControls, Offline, Patch, PatchError, Session, Speakers,
-    StreamCapacity, StreamError, Uncompared, VocoderSettings, WorkError, clip, node, wire,
+    Events, Key, NoControls, NodeControls, Offline, Patch, PatchError, ReadyError, Session,
+    Speakers, StreamCapacity, StreamError, TryWaitError, Uncompared, VocoderSettings, WorkError,
+    clip, node, wire,
 };
 use tutti_stream::{AudioSource, MemorySource};
 use tutti_units::{Amplitude, Beat, Gain, Hz};
@@ -1480,4 +1481,63 @@ fn a_failure_of_a_node_that_a_patch_replaces_meanwhile_is_not_told() {
         }
         thread::sleep(Duration::from_millis(1));
     }
+}
+
+#[test]
+fn a_wait_for_readiness_ends_once_the_clip_has_read() {
+    let mut playing = Playing::new(&TestFile::new());
+    playing.wait_until_ready();
+    let transport = playing.session.transport().clone();
+    transport.seek(Beat::new(4.0), At::NextBlock).unwrap();
+    let mut ready = playing.session.ready();
+    playing.driver.poll(Instant::now());
+    // Nothing has been rendered since the seek.
+    assert!(matches!(ready.try_wait(), Err(TryWaitError::Pending)));
+    wait_until(|| {
+        playing.render();
+        !matches!(ready.try_wait(), Err(TryWaitError::Pending))
+    });
+    assert!(playing.clip.now().is_ready());
+}
+
+#[test]
+fn a_wait_for_readiness_ends_where_nothing_is_rendered() {
+    let mut playing = Playing::new(&TestFile::new());
+    playing.wait_until_ready();
+    let transport = playing.session.transport().clone();
+    playing.device.unplug();
+    for _ in 0..4 {
+        playing.driver.poll(Instant::now() + Duration::from_secs(1));
+    }
+    transport.seek(Beat::new(8.0), At::NextBlock).unwrap();
+    let ready = playing.session.ready();
+    playing.driver.poll(Instant::now() + Duration::from_secs(2));
+    assert!(ready.is_finished());
+    assert_eq!(ready.wait(), Err(ReadyError::NotRendered));
+}
+
+#[test]
+fn offline_readiness_is_answered_at_once() {
+    let (session, mut offline) = offline_session();
+    let file = TestFile::new();
+    let sound = file.stream(&session);
+    session
+        .patch(song(&sound, ClipConfig::new(Beat::ZERO)))
+        .unwrap();
+    let not_yet = session.ready();
+    assert!(not_yet.is_finished());
+    assert_eq!(not_yet.wait(), Err(ReadyError::NotRendered));
+    wait_until(|| {
+        render(&mut offline, 64);
+        session.ready().wait().is_ok()
+    });
+}
+
+#[test]
+fn a_closed_session_says_so_to_a_wait_for_readiness() {
+    let (session, offline) = offline_session();
+    drop(offline);
+    let ready = session.ready();
+    assert!(ready.is_finished());
+    assert_eq!(ready.wait(), Err(ReadyError::Closed));
 }

@@ -10,6 +10,7 @@ use tutti_audio_device::{
 use tutti_graph::Renderer;
 use tutti_rt_lock::Mutex;
 
+use crate::applied::ClickWait;
 use crate::completion::assert_not_in_page;
 use crate::events::Event;
 use crate::input::{InputConnections, InputDevices};
@@ -30,8 +31,8 @@ const IDLE_INTERVAL: Duration = Duration::from_millis(50);
 /// Between two sends to MIDI devices where no thread sends, as in a web page.
 #[cfg(feature = "midi")]
 const MIDI_SEND_INTERVAL: Duration = Duration::from_millis(10);
-/// How long a change waits for the user to click on a web page.
-const WAITING_CHANGE_LIMIT: Duration = Duration::from_millis(500);
+/// How long until the next look at whether the nodes are ready, while one waits for that.
+const READY_INTERVAL: Duration = Duration::from_millis(10);
 
 /// Keeps a session running: it opens the sound card, goes on with another device when one is
 /// lost, tells the app what was heard and frees what is no longer used.
@@ -68,6 +69,12 @@ const WAITING_CHANGE_LIMIT: Duration = Duration::from_millis(500);
 ///
 /// `F` is the type of the session's samples.
 pub struct Driver<Id, F: SessionSample = f32> {
+    /// `None` once [`poll`](Driver::poll) has said that it is over.
+    running: Option<Box<RunningDriver<Id, F>>>,
+}
+
+/// What a driver holds until it is over: dropping it closes all of that.
+struct RunningDriver<Id, F: SessionSample> {
     // The connection holds the renderer and goes before `session_state`, which holds the graph: the graph
     // waits for its threads when it is dropped, and they end when the renderer is gone.
     connection: OutputConnection<F>,
@@ -101,7 +108,7 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
         session_state
             .transport()
             .set_output_clock(connection.clock());
-        Self {
+        let running = RunningDriver {
             connection,
             inputs: InputConnections::new(input_devices, max_block),
             config,
@@ -110,6 +117,9 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
             must_serve_node_work,
             _sent_notes: SentNotesGuard(session_state.shared_transport()),
             session_state,
+        };
+        Self {
+            running: Some(Box::new(running)),
         }
     }
 
@@ -124,12 +134,13 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
     /// [`SessionBuilder::start`](crate::SessionBuilder::start) runs it there.
     pub fn run(mut self) {
         assert_not_in_page("start the session with `SessionBuilder::start`");
-        self.session_state
-            .output
-            .set_driver_thread(thread::current());
-        self.session_state
-            .transport()
-            .set_driver_thread(thread::current());
+        if let Some(running) = &self.running {
+            let session_state = &running.session_state;
+            session_state.output.set_driver_thread(thread::current());
+            session_state
+                .transport()
+                .set_driver_thread(thread::current());
+        }
         while let Some(next_poll) = self.poll(Instant::now()) {
             // A patch wakes the thread before that.
             thread::park_timeout(next_poll.saturating_duration_since(Instant::now()));
@@ -138,6 +149,9 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
 
     /// Does what there is to do at `now`, and returns when to call it again. Returns `None` when it
     /// is over: the last [`Session`](crate::Session) is dropped, or the sound can never come back.
+    /// By then all that the driver held is let go, also while the app keeps it: the sound device
+    /// and the input devices are closed, the notes on MIDI devices have ended, the ports of all
+    /// MIDI nodes are closed, and the session is closed.
     ///
     /// `now` must be the present, as `Instant::now()` gives it. With a time ahead of it, a device
     /// that the transport follows seems to have stopped sending.
@@ -167,6 +181,16 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn poll(&mut self, now: Instant) -> Option<Instant> {
+        let next_poll = self.running.as_mut()?.poll(now);
+        if next_poll.is_none() {
+            self.running = None;
+        }
+        next_poll
+    }
+}
+
+impl<Id: NodeId, F: SessionSample> RunningDriver<Id, F> {
+    fn poll(&mut self, now: Instant) -> Option<Instant> {
         if self.all_sessions_dropped() {
             return None;
         }
@@ -196,24 +220,25 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
             self.session_state.transport().release_sent_notes();
         }
         self.had_device = has_device;
-        if has_device {
-            self.session_state.complete_heard();
-            if let Some(since) = self.waiting_since {
-                // An app may wait for a change before it shows what the user has to click on. But a
-                // page also waits for a moment when it opens a device, and after the click.
-                self.session_state.complete_as_not_heard(|change| {
-                    change.has_waited(since, now, WAITING_CHANGE_LIMIT)
-                });
-            }
-        } else if matches!(state, ConnectionState::Lost(_)) {
-            self.session_state.complete_as_not_heard(|_| true);
-            // After that, or what nobody heard would be reported as applied. Commands go on to
-            // take effect, which makes room for more.
-            self.session_state.complete_heard();
-        }
+        // Also between two devices: what the last one played is heard, and the rest waits.
+        self.session_state.complete_heard();
+        // Whether one that waits for a block to be rendered waits no longer: none will be for now.
+        // A change and a wait for readiness end by this alike.
+        let is_lost = matches!(state, ConnectionState::Lost(_));
+        let page_waiting_since = self.waiting_since;
+        let gives_up = |click_wait: &mut ClickWait| match (has_device, page_waiting_since) {
+            // An app may wait before it shows what the user has to click on. But a page also waits
+            // for a moment when it opens a device, and after the click.
+            (true, Some(since)) => click_wait.is_over(since, now),
+            (true, None) => false,
+            (false, _) => is_lost,
+        };
+        self.session_state
+            .complete_as_not_heard(|change| gives_up(&mut change.click_wait));
         if !has_device {
             self.session_state.transport().end_commands_without_device();
         }
+        self.session_state.finish_ready_waits(gives_up);
         self.session_state.free_unused();
         let event_sender = &self.session_state.output.event_sender;
         let next_input_poll = self
@@ -231,7 +256,7 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
         if self.session_state.worker.poll() {
             return Some(now);
         }
-        let next_poll = next_poll.min(now + self.poll_delay());
+        let next_poll = next_poll.min(now + self.poll_delay(now));
         let next_follow = self.poll_follower(now);
         Some(next_follow.map_or(next_poll, |next| next.min(next_poll)))
     }
@@ -240,13 +265,16 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
     /// time when to send again.
     fn send_midi_outputs(&self, now: Instant, next_poll: Instant) -> Instant {
         #[cfg(feature = "midi")]
-        if self
-            .session_state
-            .transport()
-            .midi_outputs()
-            .send_for_nodes_without_thread()
         {
-            return next_poll.min(now + MIDI_SEND_INTERVAL);
+            // Whether a block can still be rendered, in which a node that was taken out runs.
+            let can_render =
+                self.connection.device().is_some() && !self.connection.is_waiting_for_user();
+            let transport = self.session_state.transport();
+            let outputs = transport.midi_outputs();
+            let is_retiring = outputs.finish_retired(can_render);
+            if outputs.send_for_nodes_without_thread() || is_retiring {
+                return next_poll.min(now + MIDI_SEND_INTERVAL);
+            }
         }
         #[cfg(not(feature = "midi"))]
         let _ = now;
@@ -285,22 +313,15 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
         // Who reads the event reads a state that is no older.
         let output = &self.session_state.output;
         output.set_state(Some(self.connection.state()));
-        let unheard = match &event {
-            ConnectionEvent::Lost { unheard_frames, .. } => Some(unheard_frames.start),
-            _ => None,
-        };
         let is_ended = matches!(event, ConnectionEvent::Ended { .. });
         output.event_sender.send(&Event::Output(event));
-        if let Some(heard) = unheard {
-            self.session_state.complete_before_loss(heard);
-        }
         if is_ended {
             self.session_state.close();
         }
     }
 
     /// Returns how long the changes and the transport have nothing to do.
-    fn poll_delay(&self) -> Duration {
+    fn poll_delay(&self, now: Instant) -> Duration {
         // Nothing changes before the user has clicked on the page.
         if self.connection.device().is_none() || self.connection.is_waiting_for_user() {
             return IDLE_INTERVAL;
@@ -308,14 +329,21 @@ impl<Id: NodeId, F: SessionSample> Driver<Id, F> {
         if self.session_state.is_changing() {
             return CHANGE_INTERVAL;
         }
-        let time_to_change = self.session_state.transport().time_to_next_change();
-        time_to_change.map_or(IDLE_INTERVAL, |time| {
+        let time_to_change = self.session_state.transport().time_to_next_change(now);
+        let delay = time_to_change.map_or(IDLE_INTERVAL, |time| {
             time.clamp(CHANGE_INTERVAL, IDLE_INTERVAL)
-        })
+        });
+        // Nothing says when a node gets ready. The graph's change notifier would, but it takes a
+        // thread that runs its tick and wakes this one, which a web page has not.
+        if self.session_state.has_ready_waiters() {
+            delay.min(READY_INTERVAL)
+        } else {
+            delay
+        }
     }
 }
 
-impl<Id, F: SessionSample> Drop for Driver<Id, F> {
+impl<Id, F: SessionSample> Drop for RunningDriver<Id, F> {
     fn drop(&mut self) {
         // Why it ended stays to be read.
         let state = self.session_state.output.state();
@@ -333,8 +361,12 @@ impl<Id, F: SessionSample> Drop for Driver<Id, F> {
 
 impl<Id, F: SessionSample> fmt::Debug for Driver<Id, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let output = self
+            .running
+            .as_ref()
+            .map(|running| &running.session_state.output);
         f.debug_struct("Driver")
-            .field("output", &self.session_state.output)
+            .field("output", &output)
             .finish_non_exhaustive()
     }
 }

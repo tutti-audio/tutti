@@ -60,7 +60,7 @@ impl Applied {
         let completion = Arc::new(Completion::new());
         let change = PendingChange {
             completion: Arc::clone(&completion),
-            waiting_since: None,
+            click_wait: ClickWait::default(),
         };
         (change, Self(completion))
     }
@@ -76,7 +76,8 @@ impl Applied {
     ///
     /// See the [type's example](Self#examples). In async code, use `applied.await` instead.
     ///
-    /// If no sound card plays, it returns too, with [`ChangeResult::NotHeard`].
+    /// If there is no sound card to open, it returns too, with [`ChangeResult::NotHeard`]. While
+    /// one card is changed for another, it waits.
     ///
     /// Do not call it on the thread that polls the [`Driver`](crate::Driver) or renders
     /// [`Offline`](crate::Offline): that one ends the change, and would wait for ever.
@@ -228,9 +229,15 @@ pub enum ChangeResult {
     /// is made, and is not lost: the nodes it added and the [`Values`](crate::Values) it set are
     /// part of the newer patch, unless that one takes them out or sets others. To know when they
     /// are heard, wait for the newer one.
+    ///
+    /// So does a patch that is not heard yet when a newer one removes a node or a wire, builds a
+    /// node again, or delays a wire longer or shorter, also where that has nothing to do with it:
+    /// sound that is on its way may then come out at another time, or never. A patch that only sets
+    /// values, or adds nodes that make no path later than the others, leaves the earlier one to be
+    /// heard.
     Replaced,
-    /// No sound card plays, or it was lost before this was heard, or a web page has waited half a
-    /// second for the user to click. The change is made all the same, and is heard when there is
+    /// There is no sound card to open, or the one that played was closed before this was heard, or
+    /// a web page has waited half a second for the user to click. The change is made all the same, and is heard when there is
     /// sound, unless a newer one takes its place.
     NotHeard,
     /// The transport follows another device, which decides this. A seek does nothing. A play does
@@ -252,6 +259,25 @@ pub enum ApplyError {
     Commit(#[source] CommitError),
 }
 
+/// How long what waits for a block to be rendered, a change or a wait for readiness, waits for
+/// the user to click on a web page.
+const CLICK_LIMIT: Duration = Duration::from_millis(500);
+
+/// Since when the driver has seen one that waits for the user to click on the page.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ClickWait(Option<Instant>);
+
+impl ClickWait {
+    /// Returns whether it has waited for [`CLICK_LIMIT`], in a page that waits since
+    /// `page_waiting_since`.
+    pub(crate) fn is_over(&mut self, page_waiting_since: Instant, now: Instant) -> bool {
+        // The page may have waited before, and played in between.
+        let earlier = self.0.filter(|at| *at >= page_waiting_since);
+        let since = *self.0.insert(earlier.unwrap_or(now));
+        now.saturating_duration_since(since) >= CLICK_LIMIT
+    }
+}
+
 /// A change that is not finished yet: what the session has of an [`Applied`].
 ///
 /// A clone is the same change, and the first one that finishes counts. If one is dropped before,
@@ -259,27 +285,12 @@ pub enum ApplyError {
 #[derive(Clone)]
 pub(crate) struct PendingChange {
     completion: Arc<Completion<AppliedResult>>,
-    /// When the driver first saw that it waits for the user to click on the page.
-    waiting_since: Option<Instant>,
+    pub(crate) click_wait: ClickWait,
 }
 
 impl PendingChange {
     pub(crate) fn finish(self, result: AppliedResult) {
         self.completion.complete(result);
-    }
-
-    /// Returns whether it has waited for the user for as long as `limit`, in a page that waits
-    /// since `page_waiting_since`.
-    pub(crate) fn has_waited(
-        &mut self,
-        page_waiting_since: Instant,
-        now: Instant,
-        limit: Duration,
-    ) -> bool {
-        // The page may have waited before, and played in between.
-        let earlier = self.waiting_since.filter(|at| *at >= page_waiting_since);
-        let since = *self.waiting_since.insert(earlier.unwrap_or(now));
-        now.saturating_duration_since(since) >= limit
     }
 }
 

@@ -935,34 +935,41 @@ impl Processor<TestSample> for LateKeyProcessor {
 }
 
 /// A node can be in the middle of a block when a patch takes it away. What it puts out then is let
-/// go too.
+/// go too, also if the graph has dropped the node before the driver takes what it put out.
 #[test]
 fn a_key_that_a_node_strikes_as_it_is_taken_away_is_let_go() {
     const LATE: Key<NoControls, TestId> = Key::new(TestId::Other(31));
-    let test = Arc::new(Barrier::new(2));
-    let late = LateKey {
-        key: 61,
-        test: Arc::clone(&test),
-    };
-    let late = node(LATE, late, |late| (late.clone(), NoControls));
-    let mut card = Card::new();
-    card.session.patch(late).unwrap();
-    card.session.transport().play(At::NextBlock).unwrap();
-    let mut recording = card.session.record_events(LATE, ..).unwrap();
-    card.run(5);
-    let speakers = card.speakers.clone();
-    let renders = thread::spawn(move || {
-        for _ in 0..40 {
-            speakers.render(480).unwrap();
+    for is_patched_again in [false, true] {
+        let test = Arc::new(Barrier::new(2));
+        let late = LateKey {
+            key: 61,
+            test: Arc::clone(&test),
+        };
+        let late = node(LATE, late, |late| (late.clone(), NoControls));
+        let mut card = Card::new();
+        card.session.patch(late).unwrap();
+        card.session.transport().play(At::NextBlock).unwrap();
+        let mut recording = card.session.record_events(LATE, ..).unwrap();
+        card.run(5);
+        let speakers = card.speakers.clone();
+        let renders = thread::spawn(move || {
+            for _ in 0..40 {
+                speakers.render(480).unwrap();
+            }
+        });
+        test.wait();
+        card.session.patch(counter(COUNTER)).unwrap();
+        test.wait();
+        renders.join().unwrap();
+        if is_patched_again {
+            // Drops the old node.
+            card.session.patch(instrument(0)).unwrap();
         }
-    });
-    test.wait();
-    card.session.patch(counter(COUNTER)).unwrap();
-    test.wait();
-    renders.join().unwrap();
-    card.run(20);
-    let changes = key_changes(&read(&mut recording));
-    assert_eq!(changes, [(true, 61), (false, 61)]);
+        card.run(20);
+        let changes = key_changes(&read(&mut recording));
+        let expected = [(true, 61), (false, 61)];
+        assert_eq!(changes, expected, "patched again: {is_patched_again}");
+    }
 }
 
 /// A change of tempo that was given just before a recording of events, and is not heard yet, does

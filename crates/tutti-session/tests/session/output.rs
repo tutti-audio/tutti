@@ -14,7 +14,10 @@ use futures_lite::{Stream, StreamExt};
 use tutti_buffers::{ChannelCount, SoundSystem, Speaker, SpeakerArrangement};
 use tutti_rt_lock::Mutex;
 use tutti_session::tutti_audio_device::{DeviceErrorKind, TestDevice};
-use tutti_session::tutti_graph::{ChannelMap, Frame, SampleRate, Samples, Seconds};
+use tutti_session::tutti_graph::{
+    ChannelMap, Declaration, Frame, Node, PrepareContext, PrepareError, Processor, Readiness,
+    SampleRate, Samples, Seconds,
+};
 use tutti_session::tutti_timeline::tutti_music::{MeterChange, MeterMap, TimeSignature};
 use tutti_session::tutti_timeline::tutti_tempo::TempoMap;
 use tutti_session::tutti_timeline::{
@@ -23,13 +26,16 @@ use tutti_session::tutti_timeline::{
 use tutti_session::web_time::Instant;
 use tutti_session::{
     Applied, ApplyError, ChangeResult, ClipConfig, ClipControls, ClipSound, ConnectionConfig,
-    ConnectionError, DeviceId, Driver, Events, IntoPatch, Key, Patch, Session, SessionBuilder,
-    Speakers, TransportControls, TryWaitError, WaitTimeoutError, clip, node, wire,
+    ConnectionError, DeviceId, Driver, Events, IntoPatch, Key, NoControls, NodeValues, Patch,
+    ReadyError, SavedValue, Session, SessionBuilder, Speakers, Task, TransportControls,
+    TryWaitError, Uncompared, Values, WaitTimeoutError, clip, node, wire,
 };
 use tutti_session::{ConnectionEvent, ConnectionState};
 use tutti_units::{Bpm, Gain, Losses};
 
-use crate::support::{DELAY, Level, TestId, delay_node, level, level_node, numbers, numbers_node};
+use crate::support::{
+    DELAY, Delay, Level, TestId, delay_node, level, level_node, numbers, numbers_node,
+};
 
 /// An event of these sessions.
 type Event = tutti_session::Event<TestId>;
@@ -340,9 +346,12 @@ fn a_change_is_finished_when_it_is_heard() {
     assert_eq!(last_frame(&speakers), [2.0; 2]);
     speakers.advance(SECOND / 2);
     let next = test.poll().unwrap();
-    // Not all the time, and not only when it is idle.
-    let next = next.as_millis();
-    assert!((5..20).contains(&next), "it looks again in {next} ms");
+    // A third of a second before the frame is heard it waits as long as it does when idle, and
+    // then until it is heard.
+    assert_eq!(next, Duration::from_millis(50));
+    speakers.advance(Duration::from_millis(350));
+    let next = test.poll().unwrap().as_millis();
+    assert!((2..45).contains(&next), "it looks again in {next} ms");
     assert!(!patched.is_finished() && !playing.is_finished());
     assert_eq!(transport.position().state, PlayState::Stopped);
 
@@ -2491,4 +2500,439 @@ fn commands_go_on_after_a_patch_without_a_device() {
     let transport = test.session().transport();
     transport.seek(Beat::new(5.0), At::NextBlock).unwrap();
     assert_eq!(transport.position().beat, Beat::new(5.0));
+}
+
+/// A second of the delayed tone, stopped, on a device that hears a frame `device_latency` after
+/// it is rendered.
+fn settled_tone(device_latency: Duration) -> (TestSession, TestDevice) {
+    let speakers = device("speakers")
+        .with_channels(ChannelMap::MONO)
+        .with_latency(device_latency);
+    let mut test = TestSession::new(&[&speakers]);
+    test.start();
+    test.session().patch(delayed_tone(0)).unwrap();
+    play_on(&mut test, &speakers, 80);
+    (test, speakers)
+}
+
+/// Renders `blocks` blocks of 512 frames, with a poll after each.
+fn play_on(test: &mut TestSession, speakers: &TestDevice, blocks: usize) {
+    for _ in 0..blocks {
+        speakers.render(512);
+        test.poll();
+    }
+}
+
+/// Unplugs the only device, and polls until it is lost.
+fn unplug_and_poll(test: &mut TestSession, speakers: &TestDevice) {
+    test.set_devices(&[]);
+    speakers.unplug();
+    for _ in 0..4 {
+        test.now += Duration::from_millis(500);
+        test.poll();
+    }
+}
+
+#[test]
+fn a_change_heard_but_not_polled_before_the_card_is_lost_is_applied() {
+    let (mut test, speakers) = settled_tone(Duration::from_millis(100));
+    let applied = test.session().transport().play(At::NextBlock).unwrap();
+    // A fifth of a second more than the card's latency, and nobody polls.
+    for _ in 0..40 {
+        speakers.render(512);
+    }
+    unplug_and_poll(&mut test, &speakers);
+    assert_eq!(finished_result(applied).unwrap(), ChangeResult::Applied);
+}
+
+#[test]
+fn a_pause_that_the_lost_card_never_played_is_not_applied_and_shows() {
+    let (mut test, speakers) = settled_tone(SECOND);
+    let transport = test.session().transport().clone();
+    transport.play(At::NextBlock).unwrap();
+    play_on(&mut test, &speakers, 200);
+    let pause = transport.stop(StopMode::Pause, At::NextBlock).unwrap();
+    play_on(&mut test, &speakers, 1);
+    unplug_and_poll(&mut test, &speakers);
+    assert_eq!(finished_result(pause).unwrap(), ChangeResult::NotHeard);
+    assert_eq!(transport.position().state, PlayState::Stopped);
+}
+
+#[test]
+fn a_card_that_hangs_as_it_is_changed_says_what_it_played() {
+    let (mut test, speakers) = settled_tone(Duration::from_millis(100));
+    let transport = test.session().transport().clone();
+    let play = transport.play(At::NextBlock).unwrap();
+    play_on(&mut test, &speakers, 80);
+    let pause = transport.stop(StopMode::Pause, At::NextBlock).unwrap();
+    speakers.render(512);
+    let other = device("other").with_channels(ChannelMap::MONO);
+    test.set_devices(&[&other]);
+    // The old card asks for no more sound while it should fade out.
+    for _ in 0..10 {
+        test.now += Duration::from_millis(400);
+        test.poll();
+    }
+    assert_eq!(finished_result(play).unwrap(), ChangeResult::Applied);
+    assert_eq!(finished_result(pause).unwrap(), ChangeResult::NotHeard);
+}
+
+#[test]
+fn with_no_card_ever_nothing_is_applied() {
+    let mut test = TestSession::new(&[]);
+    test.start();
+    let patched = test.play(2.0);
+    let transport = test.session().transport().clone();
+    let at_beat = transport
+        .stop(StopMode::Pause, At::Beat(Beat::new(8.0)))
+        .unwrap();
+    let next = transport.play(At::NextBlock).unwrap();
+    for _ in 0..4 {
+        test.now += Duration::from_millis(500);
+        test.poll();
+    }
+    for applied in [patched, at_beat, next] {
+        assert_eq!(finished_result(applied).unwrap(), ChangeResult::NotHeard);
+    }
+}
+
+#[test]
+fn while_a_card_is_opened_commands_wait_and_show() {
+    let speakers = device("speakers");
+    let mut test = TestSession::new(&[&speakers]);
+    assert_eq!(
+        test.session().output_state(),
+        Some(ConnectionState::Opening)
+    );
+    let patched = test.play(2.0);
+    let transport = test.session().transport().clone();
+    let at_beat = transport
+        .seek(Beat::new(7.0), At::Beat(Beat::new(1.0)))
+        .unwrap();
+    let seek = transport.seek(Beat::new(5.0), At::NextBlock).unwrap();
+    // The one for the next block shows, the one for a beat does not.
+    assert_eq!(transport.position().beat, Beat::new(5.0));
+    assert!(!patched.is_finished() && !seek.is_finished() && !at_beat.is_finished());
+    test.start();
+    play_on(&mut test, &speakers, 10);
+    assert_eq!(finished_result(patched).unwrap(), ChangeResult::Applied);
+    assert_eq!(finished_result(seek).unwrap(), ChangeResult::Applied);
+    assert!(!at_beat.is_finished(), "the song is stopped");
+    assert_eq!(transport.position().beat, Beat::new(5.0));
+}
+
+/// Renders until `applied` has ended, as `Applied`, and returns how many frames that took and
+/// whether a frame of `value` came out before.
+#[track_caller]
+fn render_until_applied(
+    test: &mut TestSession,
+    speakers: &TestDevice,
+    applied: Applied,
+    value: f32,
+) -> (usize, bool) {
+    let (mut frames, mut is_heard) = (0, false);
+    loop {
+        test.poll();
+        if applied.is_finished() {
+            assert_eq!(applied.wait().unwrap(), ChangeResult::Applied);
+            return (frames, is_heard);
+        }
+        is_heard |= speakers.render(64).unwrap().contains(&value);
+        frames += 64;
+        assert!(frames < 100_000, "it never ends");
+    }
+}
+
+/// The delayed tone at a level of 2 on a device without latency, with all of it finished.
+fn level_behind(latency: usize) -> (TestSession, TestDevice) {
+    let speakers = device("speakers").with_channels(ChannelMap::MONO);
+    let mut test = TestSession::new(&[&speakers]);
+    test.start();
+    test.session().patch(delayed_level(latency, 2.0)).unwrap();
+    play_on(&mut test, &speakers, 200);
+    (test, speakers)
+}
+
+fn delayed_level(latency: usize, value: f64) -> impl IntoPatch<TestId, TestSample> {
+    (
+        level_node(1, value),
+        delay_node(latency),
+        wire(level(1), DELAY),
+        wire(DELAY, Speakers),
+    )
+}
+
+#[test]
+fn a_patch_that_only_sets_values_is_applied_once_they_are_heard() {
+    for latency in [0, 4_800] {
+        let (mut test, speakers) = level_behind(latency);
+        let value = ("level".to_owned(), SavedValue::Number(5.0));
+        let values: NodeValues = [value].into_iter().collect();
+        let values: Values<TestId> = [(*level(1).id(), values)].into_iter().collect();
+        let patch = (delayed_level(latency, 2.0), values);
+        let applied = test.session().patch(patch).unwrap().applied;
+        let (_, is_heard) = render_until_applied(&mut test, &speakers, applied, 5.0);
+        assert!(is_heard, "latency {latency}");
+    }
+}
+
+#[test]
+fn a_patch_that_changes_nothing_is_applied_after_a_block_and_the_latency() {
+    for latency in [0, 4_800] {
+        let (mut test, speakers) = level_behind(latency);
+        let patch = delayed_level(latency, 2.0);
+        let applied = test.session().patch(patch).unwrap().applied;
+        let (frames, _) = render_until_applied(&mut test, &speakers, applied, 5.0);
+        assert!(frames > latency, "latency {latency}: after {frames} frames");
+    }
+}
+
+/// Returns after how many blocks of 512 frames each of the two ended, and how.
+fn ends_of(
+    test: &mut TestSession,
+    speakers: &TestDevice,
+    first: Applied,
+    second: Applied,
+) -> [(usize, ChangeResult); 2] {
+    let mut ends = [None, None];
+    let mut changes = [Some(first), Some(second)];
+    for block in 0..400 {
+        for (change, end) in changes.iter_mut().zip(&mut ends) {
+            if change.as_ref().is_some_and(Applied::is_finished) {
+                let result = change.take().unwrap().wait().unwrap();
+                *end = Some((block, result));
+            }
+        }
+        speakers.render(512);
+        test.poll();
+    }
+    ends.map(|end| end.expect("it ended"))
+}
+
+/// What a patch does that is made before the one before it is heard.
+#[derive(Clone, Copy, Debug)]
+enum SecondPatch {
+    SetsValues,
+    AddsNodes,
+    BuildsADelayAgain,
+    AddsALaterPath,
+    RemovesANode,
+}
+
+/// A level behind a delay of 4800 frames, and one more node that nothing reads, unless `second`
+/// takes it out.
+fn delayed_song(value: f64, second: Option<SecondPatch>) -> Patch<TestId, TestSample> {
+    let latency = match second {
+        Some(SecondPatch::BuildsADelayAgain) => 9_600,
+        _ => 4_800,
+    };
+    let mut song = (
+        level_node(1, value),
+        delay_node(latency),
+        wire(level(1), DELAY),
+        wire(DELAY, Speakers),
+    )
+        .into_patch();
+    if !matches!(second, Some(SecondPatch::RemovesANode)) {
+        song = (song, level_node(2, 0.0)).into_patch();
+    }
+    if matches!(second, Some(SecondPatch::AddsNodes)) {
+        song = (song, level_node(3, 0.0), wire(level(3), Speakers)).into_patch();
+    }
+    if matches!(second, Some(SecondPatch::AddsALaterPath)) {
+        const LATER: Key<NoControls, TestId> = Key::new(TestId::Other(8));
+        let later = node(LATER, 9_600, |latency| (Delay(*latency), NoControls));
+        song = (song, level_node(3, 0.0), later).into_patch();
+        song = (song, wire(level(3), LATER), wire(LATER, Speakers)).into_patch();
+    }
+    song
+}
+
+/// A graph that removes or builds a node again, or delays a wire longer, loses or holds back what
+/// is on its way: a patch that is not heard by then is not heard as it was made.
+#[test]
+fn a_patch_ends_as_replaced_when_a_later_one_interrupts_its_sound() {
+    use SecondPatch::*;
+    for second_patch in [
+        SetsValues,
+        AddsNodes,
+        BuildsADelayAgain,
+        AddsALaterPath,
+        RemovesANode,
+    ] {
+        for is_heard_first in [false, true] {
+            let speakers = device("speakers").with_channels(ChannelMap::MONO);
+            let mut test = TestSession::new(&[&speakers]);
+            test.start();
+            test.session().patch(delayed_song(0.0, None)).unwrap();
+            play_on(&mut test, &speakers, 80);
+            let first = test.session().patch(delayed_song(0.5, None)).unwrap();
+            play_on(&mut test, &speakers, if is_heard_first { 40 } else { 2 });
+            let second = delayed_song(0.5, Some(second_patch));
+            let second = test.session().patch(second).unwrap();
+            let [(_, first), (_, second)] =
+                ends_of(&mut test, &speakers, first.applied, second.applied);
+            let is_kept = matches!(second_patch, SetsValues | AddsNodes) || is_heard_first;
+            let expected = if is_kept {
+                ChangeResult::Applied
+            } else {
+                ChangeResult::Replaced
+            };
+            assert_eq!(
+                (first, second),
+                (expected, ChangeResult::Applied),
+                "{second_patch:?}, heard first {is_heard_first}"
+            );
+        }
+    }
+}
+
+/// The same without a sound card.
+#[test]
+fn an_offline_patch_ends_as_replaced_when_a_later_one_interrupts_its_sound() {
+    use SecondPatch::*;
+    for second_patch in [SetsValues, BuildsADelayAgain] {
+        let (session, mut offline) = crate::support::session();
+        session.patch(delayed_song(0.0, None)).unwrap();
+        offline.render(Samples::new(9_600), |_| {});
+        let first = session.patch(delayed_song(0.5, None)).unwrap().applied;
+        offline.render(Samples::new(64), |_| {});
+        assert!(!first.is_finished());
+        let second = delayed_song(0.5, Some(second_patch));
+        let second = session.patch(second).unwrap().applied;
+        offline.render(Samples::new(19_200), |_| {});
+        let expected = match second_patch {
+            SetsValues => ChangeResult::Applied,
+            _ => ChangeResult::Replaced,
+        };
+        assert_eq!(finished_result(first).unwrap(), expected);
+        assert_eq!(finished_result(second).unwrap(), ChangeResult::Applied);
+    }
+}
+
+/// The graph of the second comes out before the first one's would.
+#[test]
+fn a_patch_that_takes_latency_out_ends_the_one_it_overtakes() {
+    for polls_between in [true, false] {
+        let (mut test, speakers) = settled_tone(Duration::ZERO);
+        let first = test.session().patch(delayed_tone(48_000)).unwrap().applied;
+        play_on(&mut test, &speakers, 1);
+        speakers.render(512);
+        if polls_between {
+            test.poll();
+        }
+        let second = test.session().patch(delayed_tone(0)).unwrap().applied;
+        let [(first_block, first), (second_block, second)] =
+            ends_of(&mut test, &speakers, first, second);
+        assert_eq!(first, ChangeResult::Replaced, "polls {polls_between}");
+        assert_eq!(second, ChangeResult::Applied);
+        assert!(first_block <= second_block, "{first_block} {second_block}");
+        assert!(first_block < 10, "it does not wait for its own latency");
+    }
+}
+
+#[test]
+fn a_patch_that_has_come_out_is_applied_when_a_later_one_takes_latency_out() {
+    let (mut test, speakers) = settled_tone(Duration::ZERO);
+    let first = test.session().patch(delayed_tone(4_800)).unwrap().applied;
+    // Its graph has come out, and nobody has polled.
+    for _ in 0..40 {
+        speakers.render(512);
+    }
+    let second = test.session().patch(delayed_tone(0)).unwrap().applied;
+    let [(_, first), (_, second)] = ends_of(&mut test, &speakers, first, second);
+    assert_eq!(
+        (first, second),
+        (ChangeResult::Applied, ChangeResult::Applied)
+    );
+}
+
+/// A node that is ready once its flag says so.
+#[derive(Clone, Default)]
+struct Waiting {
+    is_ready: Arc<AtomicBool>,
+}
+
+impl Readiness for Waiting {
+    fn is_ready(&self) -> bool {
+        self.is_ready.load(Ordering::SeqCst)
+    }
+}
+
+struct WaitingNode(Waiting);
+
+impl Node<TestSample> for WaitingNode {
+    fn prepare(
+        &mut self,
+        context: &mut PrepareContext<'_>,
+    ) -> Result<(Declaration, Box<dyn Processor<TestSample>>), PrepareError> {
+        Delay(0).prepare(context)
+    }
+
+    fn readiness(&self) -> Option<Box<dyn Readiness>> {
+        Some(Box::new(self.0.clone()))
+    }
+}
+
+/// Returns a session on `speakers` that plays one node, which is ready when `Waiting` says so.
+fn session_that_waits(speakers: &TestDevice) -> (TestSession, Waiting) {
+    let waiting = Waiting::default();
+    let mut test = TestSession::new(&[speakers]);
+    test.start();
+    speakers.render(480);
+    const WAITING: Key<NoControls, TestId> = Key::new(TestId::Other(9));
+    let patch = node(WAITING, Uncompared(waiting.clone()), |waiting| {
+        (WaitingNode(waiting.0.clone()), NoControls)
+    });
+    test.session().patch(patch).unwrap();
+    test.run(SECOND);
+    (test, waiting)
+}
+
+fn is_pending(ready: &mut Task<(), ReadyError>) -> bool {
+    matches!(ready.try_wait(), Err(TryWaitError::Pending))
+}
+
+#[test]
+fn a_wait_for_readiness_ends_where_a_page_waits_for_a_click() {
+    let speakers = device("speakers");
+    let (mut test, waiting) = session_that_waits(&speakers);
+    speakers.set_waiting_for_user(true);
+    test.session().reopen_output();
+    test.run(Duration::from_millis(100));
+    let mut ready = test.session().ready();
+    test.run(Duration::from_millis(300));
+    assert!(is_pending(&mut ready), "a page also waits for a moment");
+    test.run(SECOND);
+    assert!(ready.is_finished(), "it waits for no click for ever");
+    assert_eq!(ready.wait(), Err(ReadyError::NotRendered));
+
+    // Asked again after the click, it waits for the node.
+    speakers.set_waiting_for_user(false);
+    let mut ready = test.session().ready();
+    test.run(SECOND);
+    assert!(is_pending(&mut ready));
+    waiting.is_ready.store(true, Ordering::SeqCst);
+    test.run(SECOND);
+    assert!(ready.is_finished());
+    assert_eq!(ready.wait(), Ok(()));
+}
+
+#[test]
+fn one_who_waits_until_ready_is_looked_for_every_ten_milliseconds() {
+    let speakers = device("speakers");
+    let (mut test, waiting) = session_that_waits(&speakers);
+    let idle = Duration::from_millis(50);
+    assert_eq!(test.poll(), Some(idle));
+    let mut ready = test.session().ready();
+    for _ in 0..20 {
+        assert_eq!(test.poll(), Some(Duration::from_millis(10)));
+        test.now += Duration::from_millis(10);
+        speakers.render(480);
+    }
+    assert!(is_pending(&mut ready));
+    waiting.is_ready.store(true, Ordering::SeqCst);
+    test.poll();
+    assert!(ready.is_finished());
+    assert_eq!(test.poll(), Some(idle));
 }

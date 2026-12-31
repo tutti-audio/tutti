@@ -132,7 +132,7 @@ fn plan_node<Id: NodeId, F: SessionSample>(
             connection: None,
             timing: context.transport.output_timing(),
             lost: Losses::default(),
-            known_reader_losses: Losses::default(),
+            is_ended: false,
         }));
         let controls = MidiOutputControls {
             connection: connection.clone(),
@@ -143,6 +143,7 @@ fn plan_node<Id: NodeId, F: SessionSample>(
         let (ports, config) = (settings.ports.clone(), settings.config.clone());
         let transport = Arc::clone(&context.transport);
         let last_sender = Arc::clone(&sender);
+        let closing = Arc::clone(&context.transport);
         let opening = Opening {
             // The connection ends by itself what was down when its device comes back.
             open: Box::new(move |tell: TellEvent<OutputEvent>| {
@@ -164,8 +165,12 @@ fn plan_node<Id: NodeId, F: SessionSample>(
             }),
             // Sends what has arrived.
             last: Some(Box::new(move || {
-                // Dropping them ends the thread.
-                let _notifiers = notifiers;
+                // The renderer may still run the node, in the graph that it is about to leave, so
+                // the connection is kept until the tap has ended.
+                if !closing.is_closed() {
+                    closing.midi_outputs().retire(last_sender, notifiers);
+                    return None;
+                }
                 let mut sender = last_sender.lock();
                 sender.send_waiting();
                 sender.disconnect()
@@ -347,6 +352,14 @@ pub(crate) struct MidiOutputs {
     all: SenderList,
     /// Those that have no thread, so that the driver sends for them.
     sent_by_driver: SenderList,
+    /// Those of nodes that were taken out, until their taps have ended.
+    retired: Mutex<Vec<RetiredSender>>,
+}
+
+struct RetiredSender {
+    sender: Arc<Mutex<MessageSender>>,
+    /// Dropping them ends the thread that sends.
+    _notifiers: Notifiers,
 }
 
 #[derive(Default)]
@@ -369,6 +382,37 @@ impl MidiOutputs {
         self.all.add(sender);
     }
 
+    fn retire(&self, sender: Arc<Mutex<MessageSender>>, notifiers: Notifiers) {
+        self.retired.lock().push(RetiredSender {
+            sender,
+            _notifiers: notifiers,
+        });
+    }
+
+    /// Sends for the nodes that were taken out, and closes those whose taps have ended, or all of
+    /// them if no block can be rendered. Returns whether one is left.
+    pub(crate) fn finish_retired(&self, can_render: bool) -> bool {
+        let mut closed = Vec::new();
+        let mut retired = self.retired.lock();
+        retired.retain(|retired| {
+            // Its thread may hold it while a port is slow: the next poll asks again.
+            let Some(mut sender) = retired.sender.try_lock() else {
+                return true;
+            };
+            sender.send_waiting();
+            let is_over = sender.is_ended || !can_render;
+            if is_over {
+                closed.extend(sender.disconnect());
+            }
+            !is_over
+        });
+        let is_left = !retired.is_empty();
+        drop(retired);
+        // Without a lock: the drop of a connection ends its notes and waits for its function.
+        drop(closed);
+        is_left
+    }
+
     fn add_sent_by_driver(&self, sender: &Arc<Mutex<MessageSender>>) {
         self.sent_by_driver.add(sender);
     }
@@ -389,6 +433,19 @@ impl MidiOutputs {
         is_port_open
     }
 
+    /// Lets all notes go and closes the ports, which nothing is sent to after this.
+    pub(crate) fn close_all(&self) {
+        let mut closed = Vec::new();
+        for sender in self.all.senders() {
+            let mut sender = sender.lock();
+            sender.send_waiting();
+            sender.release();
+            closed.extend(sender.disconnect());
+        }
+        // Without a lock: the drop of a connection ends its notes and waits for its function.
+        drop(closed);
+    }
+
     /// Lets all notes go, because nothing is rendered that could end them.
     pub(crate) fn release_all(&self) {
         for sender in self.all.senders() {
@@ -407,15 +464,24 @@ struct MessageSender {
     /// Says when to send a message, unless the session plays on no device.
     timing: Option<OutputTiming>,
     lost: Losses,
-    /// The losses of `reader` after which all notes were let go.
-    known_reader_losses: Losses,
+    /// Whether the tap is gone and all that it saw is sent.
+    is_ended: bool,
 }
 
 impl MessageSender {
     fn send_waiting(&mut self) {
-        while let Pull::Ready(item) = self.reader.pull() {
-            // The losses are counted from the reader, not from the queue's word of them.
+        loop {
+            let item = match self.reader.pull() {
+                Pull::Ready(item) => item,
+                Pull::Ended => {
+                    self.is_ended = true;
+                    break;
+                }
+                Pull::Starved => break,
+            };
             let TapItem::Event(event) = item else {
+                // The end of a note may be among the lost ones.
+                self.release();
                 continue;
             };
             // Without a sound card nothing is heard, and nothing has to be on its beat.
@@ -439,12 +505,6 @@ impl MessageSender {
                 // and it counts the message as lost if it ends nothing.
                 connection.give_up(&[event.event]);
             }
-        }
-        let reader_losses = self.reader.losses();
-        if reader_losses != self.known_reader_losses {
-            // The end of a note may be among them.
-            self.known_reader_losses = reader_losses;
-            self.release();
         }
     }
 

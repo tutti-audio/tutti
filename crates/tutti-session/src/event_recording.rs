@@ -578,6 +578,7 @@ impl EventCapture {
         let source = MessageSource::Node {
             capture: Some(Arc::clone(self)),
             losses_before: state.losses,
+            newest_message: Frame::ZERO,
         };
         let recording = ActiveEventRecording::new(beats, &state.input_state, sample_rate, source);
         let recording = Arc::new(recording);
@@ -613,8 +614,6 @@ pub(crate) fn new_tap<F: SessionSample>() -> (EventTap<F>, EventTapReader) {
 struct RetiredTap {
     reader: EventTapReader,
     input: InputId,
-    /// Its keys are let go no earlier than this.
-    from: Frame,
 }
 
 /// What the [`EventRecording`] of the app and the session share.
@@ -627,8 +626,6 @@ struct EventRecordingState {
     source: MessageSource,
     /// The recorder knows the beats of the frames before this one.
     followed_to: Frame,
-    /// The latest frame of a message that was given to the recorder.
-    last_frame: Frame,
     /// Losses of sources that the recording has left.
     losses: Losses,
     sample_rate: SampleRate,
@@ -645,11 +642,13 @@ enum MessageSource {
         /// `None` while the patch has no such node.
         capture: Option<Arc<EventCapture>>,
         losses_before: Losses,
+        /// The latest frame of a message that the node was played, which may be ahead of what is
+        /// followed: what it holds down is let go no earlier.
+        newest_message: Frame,
     },
     /// A tap behind an event output.
     Tap {
         reader: EventTapReader,
-        losses_seen: Losses,
         /// Whether the node was replaced, so that what it held is let go.
         /// The input of the recorder that stands for the node of the tap.
         input: InputId,
@@ -671,7 +670,6 @@ impl ActiveEventRecording {
             next_message: None,
             source,
             followed_to: Frame::ZERO,
-            last_frame: Frame::ZERO,
             losses: Losses::ZERO,
             sample_rate,
             is_closed: false,
@@ -689,7 +687,6 @@ impl ActiveEventRecording {
         let (tap, reader) = new_tap();
         let source = MessageSource::Tap {
             reader,
-            losses_seen: Losses::ZERO,
             input,
             retired: Vec::new(),
         };
@@ -699,14 +696,14 @@ impl ActiveEventRecording {
 
     fn receive(&self, input: InputId, at: Frame, message: Ump) {
         let mut state = self.0.lock();
-        state.last_frame = state.last_frame.max(at);
+        state.note_message(at);
         state.recorder.receive(input, at, message);
     }
 
     #[cfg(feature = "midi")]
     fn release_all(&self, input: InputId, at: Frame) {
         let mut state = self.0.lock();
-        state.last_frame = state.last_frame.max(at);
+        state.note_message(at);
         state.recorder.release_all(input, at);
     }
 
@@ -716,22 +713,20 @@ impl ActiveEventRecording {
         let mut state = self.0.lock();
         state.take_tapped();
         let state = &mut *state;
-        let from = state.followed_to.max(state.last_frame);
         if let MessageSource::Tap {
             reader,
-            losses_seen,
             input,
             retired,
         } = &mut state.source
         {
-            *losses_seen = Losses::ZERO;
+            let end = reader.end_frame().unwrap_or(Frame::ZERO);
+            let from = state.followed_to.max(end);
             // What the old node holds is let go now. Until the graph drops it, it can still send,
             // so it is let go once more then.
             state.recorder.release_all(*input, from);
             retired.push(RetiredTap {
                 reader: std::mem::replace(reader, new_reader),
                 input: std::mem::replace(input, id),
-                from,
             });
         }
     }
@@ -755,8 +750,12 @@ impl ActiveEventRecording {
             .map(|old| (old.remove_recording(self), old.losses()));
         let losses_before = node.as_ref().map_or(Losses::ZERO, |node| node.losses());
         let mut state = self.0.lock();
+        let newest_message = match state.source {
+            MessageSource::Node { newest_message, .. } => newest_message,
+            MessageSource::Tap { .. } => Frame::ZERO,
+        };
         if let Some((inputs, losses)) = released {
-            let frame = state.followed_to.max(state.last_frame);
+            let frame = state.followed_to.max(newest_message);
             for input in inputs {
                 state.recorder.release_all(input, frame);
             }
@@ -767,6 +766,7 @@ impl ActiveEventRecording {
         state.source = MessageSource::Node {
             capture: node.clone(),
             losses_before,
+            newest_message,
         };
         drop(state);
         if let Some(node) = node {
@@ -781,6 +781,7 @@ impl ActiveEventRecording {
             MessageSource::Node {
                 capture,
                 losses_before,
+                ..
             } => (capture.clone(), *losses_before),
             MessageSource::Tap {
                 reader, retired, ..
@@ -854,47 +855,48 @@ impl FollowedRecording for ActiveEventRecording {
 }
 
 impl EventRecordingState {
+    /// Keeps the frame of a message of a node, which what it holds is let go no earlier than.
+    fn note_message(&mut self, at: Frame) {
+        if let MessageSource::Node { newest_message, .. } = &mut self.source {
+            *newest_message = (*newest_message).max(at);
+        }
+    }
+
     /// Gives the recorder what the taps have.
     fn take_tapped(&mut self) {
         let MessageSource::Tap {
             reader,
-            losses_seen,
             input,
             retired,
         } = &mut self.source
         else {
             return;
         };
+        let recorder = &mut self.recorder;
+        let mut take = |input, item| match item {
+            TapItem::Event(TapEvent { frame, event }) => recorder.receive(input, frame, event),
+            // The end of a note can be among the lost ones.
+            TapItem::Lost { from } => recorder.release_all(input, from),
+        };
+        // The inputs whose taps the graph is done with, each with where its node stopped.
+        let mut ended = Vec::new();
         retired.retain_mut(|tap| {
             loop {
                 match tap.reader.pull() {
-                    Pull::Ready(TapItem::Event(TapEvent { frame, event })) => {
-                        tap.from = tap.from.max(frame);
-                        self.recorder.receive(tap.input, frame, event);
-                    }
-                    // The losses are counted below, from the reader.
-                    Pull::Ready(TapItem::Lost { .. }) => {}
-                    // The graph is done with it: what its node holds down is let go.
+                    Pull::Ready(item) => take(tap.input, item),
                     Pull::Ended => break,
                     _ => return true,
                 }
             }
-            self.recorder.release_all(tap.input, tap.from);
+            ended.push((tap.input, tap.reader.end_frame().unwrap_or(Frame::ZERO)));
             self.losses += tap.reader.losses();
             false
         });
         while let Pull::Ready(item) = reader.pull() {
-            // The losses are counted below, from the reader.
-            let TapItem::Event(TapEvent { frame, event }) = item else {
-                continue;
-            };
-            self.last_frame = self.last_frame.max(frame);
-            self.recorder.receive(*input, frame, event);
+            take(*input, item);
         }
-        // The end of a note can have been among the lost ones.
-        let losses = reader.losses();
-        if std::mem::replace(losses_seen, losses) != losses {
-            self.recorder.release_all(*input, self.last_frame);
+        for (input, end) in ended {
+            recorder.release_all(input, end);
         }
     }
 

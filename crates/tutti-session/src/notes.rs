@@ -103,6 +103,11 @@ impl NotesControls {
     /// Messages wait while the session renders nothing, such as without a sound card, and are
     /// played together when it goes on.
     ///
+    /// When the latency of the graph falls by some frames, as when a patch takes out a node that
+    /// has latency, what is pressed or released in that many frames after it lands on one frame,
+    /// and is counted as late. A key that is pressed and released inside them may not sound, a
+    /// longer note can be shortened by up to that much, and the notes of a chord stay together.
+    ///
     /// # Errors
     ///
     /// The message comes back in the error.

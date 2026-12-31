@@ -38,7 +38,13 @@ pub(super) struct SessionMidi {
 pub(super) struct MidiOutputs(());
 
 impl MidiOutputs {
+    pub(super) fn close_all(&self) {}
+
     pub(super) fn release_all(&self) {}
+
+    pub(super) fn finish_retired(&self, _: bool) -> bool {
+        false
+    }
 }
 
 impl SessionTransport {
@@ -60,7 +66,7 @@ impl TransportState {
 
     /// All of `command` is for the transport.
     pub(super) fn queue(&mut self, command: Command) -> Result<Option<CommandId>, CommandError> {
-        let earliest_frame = self.earliest_frame;
+        let earliest_frame = self.clock.next();
         self.transport.command(command, earliest_frame).map(Some)
     }
 }
