@@ -6,8 +6,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use tutti_dsp_interpolation::Offset;
-use tutti_graph_controls::{Control, Ports};
+use tutti_graph_controls::{Control, LinearLaw, Ports};
 use tutti_param::{Controls, Param};
 use tutti_session::tutti_buffers::{AudioBuf, Sample as _};
 use tutti_session::tutti_graph::{
@@ -85,7 +84,7 @@ impl Node<TestSample> for Level {
     ) -> Result<(Declaration, Box<dyn Processor<TestSample>>), PrepareError> {
         let mut ports = Ports::new();
         let range = Gain::new(-1_000.0)..=Gain::new(1_000.0);
-        let level = Control::declare(&mut ports, self.0.level.clone(), Offset::Linear, range);
+        let level = Control::declare(&mut ports, self.0.level.clone(), LinearLaw, range);
         let out = ports.audio_output(SPEAKERS);
         let trim = self.0.trim.clone();
         Ok(ports.finish(LevelProcessor { level, trim, out }))
