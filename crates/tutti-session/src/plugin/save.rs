@@ -89,6 +89,18 @@ impl SavePluginError {
     }
 
     /// Returns what is known of the plugin, and gives up the error.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_session::{SavePluginError, SavedPlugin};
+    ///
+    /// /// Keeps what is known, where an older file is worth less.
+    /// fn keep(error: SavePluginError) -> SavedPlugin {
+    ///     eprintln!("saved without the plugin's own state: {}", error.error());
+    ///     error.into_saved()
+    /// }
+    /// ```
     #[must_use]
     pub fn into_saved(self) -> SavedPlugin {
         *self.saved

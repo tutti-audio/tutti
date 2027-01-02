@@ -66,6 +66,20 @@ pub struct Plugins {
 
 impl Plugins {
     /// Creates a value that loads each plugin in a process that runs `program`.
+    ///
+    /// # Examples
+    ///
+    /// With the app itself as that program:
+    ///
+    /// ```no_run
+    /// use tutti_session::{ChildProgram, Plugins};
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let program = ChildProgram::init()?;
+    /// let plugins = Plugins::new(&program);
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
     pub fn new(program: impl Into<ServerProgram>) -> Self {
         Self {
@@ -77,6 +91,15 @@ impl Plugins {
 
     /// Sets the name and version that plugins are told the app has. By default, those of this
     /// library.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_session::{Host, Plugins, ServerProgram};
+    ///
+    /// let plugins = Plugins::new(ServerProgram::at("/opt/synth/plugin-server"))
+    ///     .with_host(Host::new("Synth", "2.1"));
+    /// ```
     #[must_use]
     pub fn with_host(mut self, host: Host) -> Self {
         self.host = host;
@@ -87,6 +110,21 @@ impl Plugins {
     ///
     /// By default its process has 30 s to start, the plugin 300 s to load and every other call
     /// 30 s.
+    ///
+    /// # Examples
+    ///
+    /// A plugin that reads a large sample library as it loads:
+    ///
+    /// ```
+    /// use std::time::Duration;
+    ///
+    /// use tutti_session::tutti_plugin_client::Timeouts;
+    /// use tutti_session::{Plugins, ServerProgram};
+    ///
+    /// let timeouts = Timeouts::new().with_load(Duration::from_secs(900));
+    /// let plugins = Plugins::new(ServerProgram::at("/opt/synth/plugin-server"))
+    ///     .with_timeouts(timeouts);
+    /// ```
     #[must_use]
     pub fn with_timeouts(mut self, timeouts: Timeouts) -> Self {
         self.timeouts = timeouts;
@@ -113,6 +151,14 @@ pub struct ServerProgram(PathBuf);
 
 impl ServerProgram {
     /// Creates a value for the program in the file at `path`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_session::ServerProgram;
+    ///
+    /// let program = ServerProgram::at("/opt/synth/plugin-server");
+    /// ```
     #[must_use]
     pub fn at(path: impl Into<PathBuf>) -> Self {
         Self(path.into())
@@ -345,6 +391,34 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     ///   fails or hangs while it loads.
     ///
     /// # Examples
+    ///
+    /// A plugin that a scan of the computer found. The scan says of each file what came of it, so
+    /// one that is not found says why:
+    ///
+    /// ```no_run
+    /// use tutti_session::tutti_plugin::scan::{Database, Scanner};
+    /// use tutti_session::{ChildProgram, Plugins, Session};
+    ///
+    /// fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ///     let program = ChildProgram::init()?;
+    ///     let (session, _offline) = Session::builder()
+    ///         .plugins(Plugins::new(&program))
+    ///         .offline::<u32>()?;
+    ///
+    ///     let mut database = Database::new();
+    ///     let scanner = Scanner::new(program, "/home/me/.cache/my-app/scan")?
+    ///         .with_standard_folders();
+    ///     for step in scanner.scan(&mut database) {
+    ///         println!("{step:?}");
+    ///     }
+    ///     let found = database.plugins().find(|found| found.plugin.name == "Synth");
+    ///     let synth = session.load_plugin(found.ok_or("no such plugin")?).wait()?;
+    /// #   drop(synth);
+    ///     Ok(())
+    /// }
+    /// ```
+    ///
+    /// The file of a plugin:
     ///
     /// ```no_run
     /// use tutti_session::{ChildProgram, Plugins, Session};

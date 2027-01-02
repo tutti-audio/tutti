@@ -157,6 +157,14 @@ name = "play"
 required-features = ["cpal"]
 
 [[example]]
+name = "plugin_save"
+required-features = ["cpal", "plugin", "serde"]
+
+[[example]]
+name = "plugin_open"
+required-features = ["cpal", "plugin", "serde"]
+
+[[example]]
 name = "midi_file"
 required-features = ["cpal", "soundfont"]
 

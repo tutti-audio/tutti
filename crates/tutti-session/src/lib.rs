@@ -114,6 +114,9 @@
 //!   another device, with the feature `midi`.
 //! * `MidiPorts::publish` makes a port that other programs see, which the two MIDI nodes use as any
 //!   port, with the feature `midi`: see `midi_input`.
+//! * `plugin()` is a node that plays a CLAP, VST 3 or Audio Unit plugin, with the feature `plugin`.
+//!   `Session::load_plugin` loads one in a process of its own, and a `Plugin` saves it and opens
+//!   its window.
 //! * [`Uncompared`] is for a setting that cannot be compared.
 //!
 //! To change and save it:
