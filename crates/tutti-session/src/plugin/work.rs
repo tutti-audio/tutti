@@ -85,8 +85,6 @@ pub(super) struct PluginWork<Id, F: SessionSample> {
     /// The saves that the slot has not answered.
     saves: Vec<PendingSave<F>>,
     readies: Vec<(Plugin<F>, TaskReporter<(), Error>)>,
-    /// Why there is no plugin in the slot, or why its node could not be made again.
-    failure: Option<Error>,
     /// What is to be told, with the key that the plugin is patched under.
     untold: Vec<PluginEvent>,
 }
@@ -140,7 +138,6 @@ impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
             requests,
             saves: Vec::new(),
             readies: Vec::new(),
-            failure: None,
             untold: Vec::new(),
         }
     }
@@ -162,6 +159,7 @@ impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
             reporter.finish(Err(busy));
             return;
         }
+        plugin.record.state.lock().is_loading = true;
         self.loading = Some(PluginLoad {
             record: plugin.record,
             end: LoadEnd::Reload(reporter),
@@ -187,6 +185,7 @@ impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
             return;
         };
         if loading.is_given_up() {
+            loading.record.state.lock().is_loading = false;
             return;
         }
         let Poll::Ready(loaded) = loading.go_on(&self.options, cx) else {
@@ -194,13 +193,14 @@ impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
             return;
         };
         let PluginLoad { record, end, .. } = loading;
+        {
+            let mut state = record.state.lock();
+            state.is_loading = false;
+            state.failure = loaded.as_ref().err().cloned();
+        }
         match &loaded {
-            Ok(()) => {
-                self.failure = None;
-                self.untold.push(PluginEvent::Loaded);
-            }
+            Ok(()) => self.untold.push(PluginEvent::Loaded),
             Err(error) => {
-                self.failure = Some(error.clone());
                 // A task says it itself.
                 if matches!(end, LoadEnd::Saved) {
                     self.untold.push(PluginEvent::Failed(error.clone()));
@@ -228,30 +228,35 @@ impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
             (said, state.slot.node_epoch())
         };
         for event in said {
-            self.note(event);
+            self.note(record, event);
         }
         if self.looked_at != Some(epoch)
             && let Some(session) = self.session.upgrade()
         {
-            self.looked_at = Some(epoch);
             // A node that cannot be made stays as it was, silent, for the next patch.
-            if let Err(error) = session.remake_plugin_node(record) {
-                let message = "the plugin's node could not be made again";
-                self.failure = Some(Error::new(ErrorKind::Refused, message));
-                self.untold.push(PluginEvent::NotRemade(Arc::new(error)));
+            match session.remake_plugin_node(record, false) {
+                // Left for later: an export makes the nodes of its plugins itself.
+                Ok(false) => {}
+                Ok(true) => self.looked_at = Some(epoch),
+                Err(error) => {
+                    self.looked_at = Some(epoch);
+                    let message = "the plugin's node could not be made again";
+                    record.state.lock().failure = Some(Error::new(ErrorKind::Refused, message));
+                    self.untold.push(PluginEvent::NotRemade(Arc::new(error)));
+                }
             }
         }
     }
 
     /// Keeps what the app is to be told of what the slot says.
-    fn note(&mut self, event: SlotEvent) {
+    fn note(&mut self, record: &PluginRecord<F>, event: SlotEvent) {
         let told = match event {
             SlotEvent::Ended(error) => {
-                self.failure = Some(error.clone());
+                record.state.lock().failure = Some(error.clone());
                 PluginEvent::Ended(error)
             }
             SlotEvent::Failed(error) => {
-                self.failure = Some(error.clone());
+                record.state.lock().failure = Some(error.clone());
                 PluginEvent::Failed(error)
             }
             SlotEvent::Refused(setting, error) => PluginEvent::Refused(setting, error),
@@ -290,17 +295,23 @@ impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
         if self.readies.is_empty() || self.loading.is_some() {
             return;
         }
-        let (is_moving, is_empty, epoch) = {
+        let (is_moving, is_empty, epoch, failure) = {
             let state = record.state.lock();
             let slot = &state.slot;
-            (slot.is_moving(), slot.is_empty(), slot.node_epoch())
+            let failure = state.failure.clone();
+            (
+                slot.is_moving(),
+                slot.is_empty(),
+                slot.node_epoch(),
+                failure,
+            )
         };
         let is_made = self.session.strong_count() == 0 || self.looked_at == Some(epoch);
         if is_moving || !is_made {
             return;
         }
-        let result = match &self.failure {
-            Some(error) => Err(error.clone()),
+        let result = match failure {
+            Some(error) => Err(error),
             None if is_empty => Err(Error::new(ErrorKind::Gone, "ready: no plugin is loaded")),
             None => Ok(()),
         };

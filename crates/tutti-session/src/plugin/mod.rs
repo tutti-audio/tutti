@@ -1,6 +1,8 @@
 //! Audio plugins, each in a process of its own.
 
 mod event;
+#[cfg(feature = "export")]
+mod export;
 mod node;
 mod record;
 mod save;
@@ -22,6 +24,8 @@ use crate::session::Session;
 use crate::task::{Task, TaskReporter};
 
 pub use event::PluginEvent;
+#[cfg(feature = "export")]
+pub(crate) use node::played_plugin;
 pub use node::plugin;
 pub(crate) use node::{PluginNodeSettings, find_plugin, remake_node};
 pub(crate) use record::PluginRecord;

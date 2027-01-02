@@ -143,11 +143,18 @@ fn find_block_limit(config: &RenderConfig) -> Duration {
     Duration::from_secs_f64(frames / config.sample_rate().get())
 }
 
-/// Returns the plugin that the node of `settings` plays, as its address, if it is one of a plugin.
-pub(crate) fn find_plugin<F: SessionSample>(settings: &dyn AnySettings) -> Option<*const ()> {
+/// Returns the plugin that the node of `settings` plays, if it is one of a plugin.
+pub(crate) fn played_plugin<F: SessionSample>(
+    settings: &dyn AnySettings,
+) -> Option<&Arc<PluginRecord<F>>> {
     let settings: &dyn Any = settings;
     let settings = settings.downcast_ref::<PluginNodeSettings<F>>()?;
-    Some(Arc::as_ptr(&settings.record).cast())
+    Some(&settings.record)
+}
+
+/// Returns the plugin that the node of `settings` plays, as its address, if it is one of a plugin.
+pub(crate) fn find_plugin<F: SessionSample>(settings: &dyn AnySettings) -> Option<*const ()> {
+    played_plugin::<F>(settings).map(|record| Arc::as_ptr(record).cast())
 }
 
 /// A node to put in the place of one that no longer fits its plugin.

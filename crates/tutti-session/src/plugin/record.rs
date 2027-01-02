@@ -2,9 +2,13 @@
 
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, OnceLock, Weak};
+#[cfg(feature = "export")]
+use std::task::Poll;
 
 use tutti_graph::RenderConfig;
 use tutti_graph::RenderMode;
+#[cfg(feature = "export")]
+use tutti_plugin::ErrorKind;
 use tutti_plugin::{Error, PluginSource};
 use tutti_plugin_client::{Plugin as ClientPlugin, Reports, Server};
 use tutti_plugin_slot::PluginSlot;
@@ -46,6 +50,14 @@ pub(super) struct PluginSlotState<F: SessionSample> {
     pub(super) slot: PluginSlot<(ClientPlugin, Reports), F>,
     /// The server of the instance that is in the slot, or on its way into it.
     pub(super) server: Option<Server>,
+    /// Whether the plugin's work has a load under way.
+    pub(super) is_loading: bool,
+    /// Whether an export has started the restart that was kept for later. A session is gone after
+    /// its one export.
+    #[cfg(feature = "export")]
+    pub(super) has_restarted_for_export: bool,
+    /// Why there is no plugin in the slot, or why its node could not be made again.
+    pub(super) failure: Option<Error>,
 }
 
 impl<F: SessionSample> PluginRecord<F> {
@@ -90,10 +102,44 @@ impl<F: SessionSample> PluginRecord<F> {
         Arc::new(Self {
             session,
             source,
-            state: Mutex::new(PluginSlotState { slot, server: None }),
+            state: Mutex::new(PluginSlotState {
+                slot,
+                server: None,
+                is_loading: false,
+                failure: None,
+                #[cfg(feature = "export")]
+                has_restarted_for_export: false,
+            }),
             signal: Arc::default(),
             requests: OnceLock::new(),
             threads,
+        })
+    }
+
+    #[cfg(feature = "export")]
+    /// Returns whether no load and no move of the plugin runs, and if so why it does not play,
+    /// if it does not.
+    ///
+    /// Once nothing runs, the first call starts the restart that the slot keeps for later, which
+    /// would else fall anywhere in the file.
+    pub(super) fn poll_for_export(&self) -> Poll<Result<(), Error>> {
+        let mut state = self.state.lock();
+        if state.is_loading || state.slot.is_moving() {
+            return Poll::Pending;
+        }
+        if !state.has_restarted_for_export && state.failure.is_none() {
+            state.has_restarted_for_export = true;
+            // It wakes the plugin's work if it says anything, also where it returns `false`.
+            if state.slot.start_kept_restart() {
+                return Poll::Pending;
+            }
+        }
+        Poll::Ready(match &state.failure {
+            Some(error) => Err(error.clone()),
+            None if state.slot.is_empty() => {
+                Err(Error::new(ErrorKind::Gone, "no plugin is loaded"))
+            }
+            None => Ok(()),
         })
     }
 
@@ -118,6 +164,7 @@ impl<F: SessionSample> PluginRecord<F> {
             return;
         };
         let signal = Arc::clone(&self.signal);
+        self.state.lock().is_loading = true;
         let (sender, requests) = mpsc::channel();
         // The one work of the record.
         drop(self.requests.set(sender));

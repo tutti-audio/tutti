@@ -15,7 +15,15 @@ mod cases {
     use std::thread;
     use std::time::{Duration, Instant};
 
+    #[cfg(feature = "export")]
+    use std::io::Cursor;
     use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
+    #[cfg(feature = "export")]
+    use tutti_session::tutti_buffers::AudioBuf;
+    #[cfg(feature = "export")]
+    use tutti_session::tutti_export::{ExportOptions, WavOptions, WavSampleFormat};
+    #[cfg(feature = "export")]
+    use tutti_session::tutti_graph::SampleRate;
     use tutti_session::tutti_graph::Samples;
     use tutti_session::tutti_plugin_client::Timeouts;
     use tutti_session::tutti_plugin_slot::Epoch;
@@ -26,6 +34,8 @@ mod cases {
         PluginErrorKind, PluginEvent, PluginSource, Plugins, SavedPlugin, ServerProgram, Session,
         Speakers, WaitTimeoutError, node, plugin, wire,
     };
+    #[cfg(feature = "export")]
+    use tutti_session::{ClipConfig, ClipControls, ClipSound, ExportConfig, ExportError, clip};
     use tutti_shared_plugin::transcript::{self, Saved};
     use tutti_units::{Amplitude, Hz, Normalized};
 
@@ -35,6 +45,8 @@ mod cases {
     const TONE: Key<OscillatorControls> = Key::new(3);
     const SYNTH: Key<PluginControls> = Key::new(1);
     const OTHER: Key<PluginControls> = Key::new(2);
+    #[cfg(feature = "export")]
+    const COUNT: Key<ClipControls> = Key::new(4);
 
     const DEADLINE: Duration = Duration::from_secs(60);
 
@@ -731,10 +743,214 @@ mod cases {
         assert!(session.controls(SYNTH).is_err());
     }
 
+    #[cfg(feature = "export")]
+    /// A tenth of a second of the song in samples of 32 bits, and what the export said.
+    fn export(offline: Offline<u32>) -> Result<Vec<f32>, ExportError<u32>> {
+        let options = ExportOptions::new(WavOptions::new(WavSampleFormat::F32));
+        let config = ExportConfig::new(options, Beat::ZERO..Beat::new(0.2));
+        let mut exporting = offline.export(config, Cursor::new(Vec::new()));
+        let (file, _) = match exporting.wait_timeout(DEADLINE) {
+            Ok(written) => written,
+            Err(WaitTimeoutError::Failed(error)) => return Err(error),
+            Err(error) => panic!("the export does not end: {error}"),
+        };
+        let bytes = file.into_inner();
+        let data = bytes.windows(4).position(|name| name == b"data");
+        let samples = bytes[data.expect("a WAV file") + 8..]
+            .as_chunks::<4>()
+            .0
+            .iter();
+        let samples = samples.map(|&four| f32::from_le_bytes(four));
+        Ok(samples.collect())
+    }
+
+    #[cfg(feature = "export")]
+    fn exports_a_plugin_that_is_loading(test: &TestPlugin) {
+        let project = save_with_gain(test, 0.5);
+        let (session, offline) = test.session();
+        let synth = session.load_saved_plugin(&project);
+        session.patch(sound(&synth)).expect("it patches");
+        let samples = export(offline).expect("it exports");
+        assert!(samples[0] > 0.0, "the plugin is there from the first frame");
+    }
+
+    #[cfg(feature = "export")]
+    fn refuses_to_export_a_plugin_that_is_missing(test: &TestPlugin) {
+        let mut project = save_with_gain(test, 0.5);
+        project.source = PluginSource::new(test.file.with_file_name("missing.clap"));
+        let (session, offline) = test.session();
+        let synth = session.load_saved_plugin(&project);
+        session.patch(sound(&synth)).expect("it patches");
+        let refused = export(offline);
+        assert!(
+            matches!(refused, Err(ExportError::Node { id: Some(1), .. })),
+            "{refused:?}"
+        );
+    }
+
+    #[cfg(feature = "export")]
+    #[cfg(target_os = "linux")]
+    fn refuses_to_export_a_plugin_that_ended(test: &TestPlugin) {
+        let (session, offline) = test.session();
+        let mut events = session.events();
+        let synth = test.load(&session);
+        session.patch(sound(&synth)).expect("it patches");
+        for id in list_running_children() {
+            let killed = std::process::Command::new("kill")
+                .args(["-KILL", &id])
+                .status()
+                .expect("kill runs");
+            assert!(killed.success());
+        }
+        next_plugin_event(&mut events, |event| matches!(event, PluginEvent::Ended(_)));
+        let refused = export(offline);
+        assert!(
+            matches!(refused, Err(ExportError::Node { id: Some(1), .. })),
+            "{refused:?}"
+        );
+    }
+
+    #[cfg(feature = "export")]
+    /// A plugin whose latency `Tone` changes, which it asks to be restarted for.
+    fn save_with_latency_knob(test: &TestPlugin) -> SavedPlugin {
+        const SCRIPT: usize = 4;
+        const LATENCY_KNOB: f64 = 124.0 / 255.0;
+        let mut saved = save_with_gain(test, 0.5);
+        let state = saved.slot.state.as_mut().expect("a state");
+        let mut had = transcript::parse(&state.component).expect("the test plugin's state");
+        had.values[SCRIPT] = LATENCY_KNOB;
+        state.component = transcript::encode(&Saved {
+            values: had.values,
+            ..Saved::default()
+        });
+        let mut params = saved.slot.params.iter_mut();
+        let script = params.find(|param| param.name == "Script");
+        script.expect("the script is saved").value =
+            Normalized::new(LATENCY_KNOB).expect("in range");
+        saved
+    }
+
+    /// A knob turned right before an export restarts the plugin before the song, not within it,
+    /// also where the restart is one that the slot keeps for later: the file is as that of a knob
+    /// turned long before. The plugin puts out 1 on the left and 2 on the right beside a clip
+    /// that counts the frames, which says whether the song is where it belongs with the new
+    /// latency, and whether the plugin ever stopped.
+    #[cfg(feature = "export")]
+    fn restarts_a_plugin_before_the_song_of_an_export(test: &TestPlugin) {
+        const FRAMES: usize = 24_000;
+        let ramp = |frame: usize| (frame + 1) as f32 / 65_536.0;
+        let project = save_with_latency_knob(test);
+        for turned in ["long before", "just before", "back just after a restart"] {
+            let (session, mut offline) = test.session();
+            let synth = session.load_saved_plugin(&project);
+            ready(&synth).expect("it loads");
+            let values: Vec<f32> = (0..FRAMES).map(ramp).collect();
+            let counted = ClipSound::from(AudioBuf::from_mono(SampleRate::HZ_48000, &values));
+            let counting = clip(COUNT, counted, ClipConfig::new(Beat::ZERO));
+            let patch = (sound(&synth), counting, wire(COUNT, Speakers));
+            session.patch(patch).expect("it patches");
+            let tone = synth.parameter_named("Tone").expect("it has a tone");
+            let turn = |value: f64| {
+                let controls = session.controls(SYNTH).expect("the plugin is patched");
+                let knob = controls.now().params.param(tone).expect("a knob");
+                let before = knob.load();
+                knob.store(Normalized::new(value).expect("in range"));
+                before.get()
+            };
+            let loaded = made_for(&session, SYNTH);
+            let was = turn(1.0);
+            let mut last = loaded;
+            if turned != "just before" {
+                let since = Instant::now();
+                while made_for(&session, SYNTH) == loaded {
+                    assert!(since.elapsed() < DEADLINE, "the plugin does not restart");
+                    offline.render(Samples::new(512), |_| {});
+                    thread::sleep(Duration::from_millis(1));
+                }
+                ready(&synth).expect("it plays");
+            }
+            if turned == "back just after a restart" {
+                // Less than a second after it: the restart this asks for is kept.
+                last = made_for(&session, SYNTH);
+                turn(was);
+            }
+            let samples = export(offline).expect("it exports");
+            assert_ne!(made_for(&session, SYNTH), last, "no restart: {turned}");
+            let frames = samples.as_chunks::<2>().0;
+            let wrong = frames.iter().enumerate().find(|(frame, [left, right])| {
+                let beside = |of: f32, by: f32| (of - by - ramp(*frame)).abs() > 1e-5;
+                beside(*left, 1.0) || beside(*right, 2.0)
+            });
+            let wrong = wrong.map(|(frame, &[left, right])| (frame, ramp(frame), left, right));
+            assert_eq!(wrong, None, "turned {turned}");
+        }
+    }
+
+    #[cfg(feature = "export")]
+    fn restarts_a_plugin_before_an_export_begins(test: &TestPlugin) {
+        let project = save_with_latency_knob(test);
+        let (session, mut offline) = test.session();
+        let synth = session.load_saved_plugin(&project);
+        ready(&synth).expect("it loads");
+        session.patch(sound(&synth)).expect("it patches");
+        let tone = synth.parameter_named("Tone").expect("it has a tone");
+        let turn = |value: f64| {
+            let controls = session.controls(SYNTH).expect("the plugin is patched");
+            let knob = controls.now().params.param(tone).expect("a knob");
+            knob.store(Normalized::new(value).expect("in range"));
+        };
+        let first = made_for(&session, SYNTH);
+        let as_loaded = {
+            let controls = session.controls(SYNTH).expect("the plugin is patched");
+            let knob = controls.now().params.param(tone).expect("a knob");
+            knob.load().get()
+        };
+        turn(1.0);
+        wait_until("it restarts at once", || {
+            render(&mut offline);
+            made_for(&session, SYNTH) != first
+        });
+        let restarted = made_for(&session, SYNTH);
+        // Within a second of that restart, so the slot keeps the next one.
+        turn(as_loaded);
+        render(&mut offline);
+        // The plugin asks from its process, which takes a moment to arrive.
+        thread::sleep(Duration::from_millis(200));
+        export(offline).expect("it exports");
+        assert_ne!(made_for(&session, SYNTH), restarted, "restarted first");
+        // The work saw the change while the export made the nodes, and does not wait for another.
+        ready(&synth).expect("it is ready after the export");
+    }
+
     type Case = (&'static str, fn(&TestPlugin));
 
     pub(crate) const CASES: &[Case] = &[
         ("loads_a_plugin", loads_a_plugin),
+        #[cfg(feature = "export")]
+        (
+            "exports_a_plugin_that_is_loading",
+            exports_a_plugin_that_is_loading,
+        ),
+        #[cfg(feature = "export")]
+        (
+            "refuses_to_export_a_plugin_that_is_missing",
+            refuses_to_export_a_plugin_that_is_missing,
+        ),
+        #[cfg(all(feature = "export", target_os = "linux"))]
+        (
+            "refuses_to_export_a_plugin_that_ended",
+            refuses_to_export_a_plugin_that_ended,
+        ),
+        #[cfg(feature = "export")]
+        (
+            "restarts_a_plugin_before_the_song_of_an_export",
+            restarts_a_plugin_before_the_song_of_an_export,
+        ),
+        #[cfg(feature = "export")]
+        (
+            "restarts_a_plugin_before_an_export_begins",
+            restarts_a_plugin_before_an_export_begins,
+        ),
         ("plays_a_plugin_in_a_patch", plays_a_plugin_in_a_patch),
         (
             "refuses_one_plugin_under_two_keys",

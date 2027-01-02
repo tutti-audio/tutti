@@ -28,6 +28,8 @@ use crate::patch::{
     AddToGraph, AnySettings, ChangeNode, NodeContext, NodeToAdd, Patch, PatchNode, PlanError,
     PlannedNode, PortChoice, RunningNode, Source, TargetKind,
 };
+#[cfg(all(feature = "plugin", feature = "export", not(target_family = "wasm")))]
+use crate::plugin::PluginRecord;
 use crate::recording::{ActiveRecording, FollowedRecording, RecordError};
 use crate::sample::SessionSample;
 use crate::speakers::{FIRST_NODE_KEY, SpeakerInputs};
@@ -476,6 +478,9 @@ pub(crate) struct Nodes<Id, F: SessionSample> {
     keys: BTreeMap<NodeKey, Id>,
     /// The number of the next tap.
     next_tap_key: u64,
+    /// Whether an export runs, which makes the nodes of plugins itself.
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    pub(crate) is_exporting: bool,
 }
 
 /// An output of a node with a tap at it, which belongs to no patch.
@@ -497,6 +502,8 @@ struct RecordedEvents<Id> {
 impl<Id, F: SessionSample> Nodes<Id, F> {
     pub(crate) const fn new(speaker_inputs: SpeakerInputs) -> Self {
         Self {
+            #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+            is_exporting: false,
             nodes: BTreeMap::new(),
             wires: BTreeSet::new(),
             planned_wires: Vec::new(),
@@ -771,8 +778,8 @@ impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
     /// One that cannot, being in a bank or followed or following already, gets a copy of what the
     /// old one has now. A value of the patch for it stays instead if the old one has not moved.
     ///
-    /// Nodes that shared a value and are built again with the same first values share it still, also
-    /// those with parameters of their own.
+    /// Nodes that shared a value and are built again with the same first values share it still,
+    /// also those with parameters of their own.
     ///
     /// Call it once the patch is accepted, and before the controls are replaced: what is set on a
     /// handle to a new node must not be thrown away by the sharing. For a parameter that gets a
@@ -1102,6 +1109,17 @@ fn check_one_node_of_each_plugin<Id: NodeId, F: SessionSample>(
         plugins.push((plugin, &node.id));
     }
     Ok(())
+}
+
+#[cfg(all(feature = "plugin", feature = "export", not(target_family = "wasm")))]
+impl<Id, F: SessionSample> Nodes<Id, F> {
+    /// Returns the plugins that the nodes play, each with the key of its node.
+    pub(crate) fn played_plugins(&self) -> impl Iterator<Item = (&Id, &Arc<PluginRecord<F>>)> {
+        self.nodes.iter().filter_map(|(id, node)| {
+            let record = crate::plugin::played_plugin(&*node.settings)?;
+            Some((id, record))
+        })
+    }
 }
 
 /// What a node that was made again replaced, and the plan it was done with.

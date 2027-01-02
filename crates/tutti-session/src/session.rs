@@ -86,8 +86,8 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     ///
     /// - A new one: the node is built.
     /// - One with the same settings as before: the running node is kept.
-    /// - One with other settings: the node is built again. Which of its parameters keep their values
-    ///   is said below.
+    /// - One with other settings: the node is built again. Which of its parameters keep their
+    ///   values is said below.
     /// - A [`clip`](crate::clip()) with other settings: the running node is kept and changes,
     ///   unless its documentation says otherwise.
     /// - One that is not in the patch any more: the node is removed.
@@ -101,8 +101,8 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     /// A parameter of a node that is built again, with the same first value as last time, is the
     /// same parameter: it keeps its value, and handles from before the patch still set it. One with
     /// another first value is a new parameter: it starts at that value, and handles from before do
-    /// not set it ([`controls`](Self::controls) gives the new ones). That is so whether the settings
-    /// changed the first value or a [`Param`](tutti_param::Param) of the app's own did.
+    /// not set it ([`controls`](Self::controls) gives the new ones). That is so whether the
+    /// settings changed the first value or a [`Param`](tutti_param::Param) of the app's own did.
     ///
     /// [`Values`] in the patch set parameters when this returns. Those that do not fit are in
     /// [`Patched::skipped`]. A value that the user or the app sets on a running parameter while the
@@ -111,9 +111,9 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     /// The exceptions:
     ///
     /// - A parameter in a bank of a node's own, and one that others follow or that follows another
-    ///   ([`Param::share_with`](tutti_param::Param::share_with)), cannot be shared. The new node gets
-    ///   a copy of the old value, and the old handle does not set it after the patch. What is set
-    ///   there at the very moment of the patch can be lost.
+    ///   ([`Param::share_with`](tutti_param::Param::share_with)), cannot be shared. The new node
+    ///   gets a copy of the old value, and the old handle does not set it after the patch. What is
+    ///   set there at the very moment of the patch can be lost.
     /// - A `Param` that a node had already is neither shared nor copied: its own value counts. The
     ///   old handle of a node sets it only if it is that `Param`.
     /// - Where several nodes that are built again are given one `Param`, the value and the old
@@ -124,14 +124,14 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     ///
     /// A value set while this call still waits for a patch of another thread, or one that ends as
     /// it began (2, then 9, then 2), counts as not set. On a parameter that no node had before, the
-    /// patch's value wins over one that a function of the patch sets. A refused patch moves nothing.
-    /// If a function of the patch panics, a `Param` of the app's keeps what your functions wrote to
-    /// it.
+    /// patch's value wins over one that a function of the patch sets. A refused patch moves
+    /// nothing. If a function of the patch panics, a `Param` of the app's keeps what your functions
+    /// wrote to it.
     ///
     /// A node that is new in the patch has the patch's values from its first sound on. A parameter
-    /// that runs already, or shares with one that does, is set right after the new graph is sent: for
-    /// up to one block it can be heard with the new value before the rest of the change, or with the
-    /// old one after it.
+    /// that runs already, or shares with one that does, is set right after the new graph is sent:
+    /// for up to one block it can be heard with the new value before the rest of the change, or
+    /// with the old one after it.
     ///
     /// # Threads
     ///
@@ -438,9 +438,10 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     /// seek for now, with [`At::NextBlock`](crate::tutti_timeline::At::NextBlock), that was given
     /// before never ends it, also while it still waits. One for later, such as at a beat, does not
     /// hold the recording back, and ends it when it comes, as any stop or seek does once the song
-    /// has reached the start beat. Before that, none ends it: the recording waits. It
-    /// begins with what is heard then, or where the last stop or seek for now that still waits
-    /// takes effect; with a start beat, when the song next reaches it. A change of tempo does not move where it begins.
+    /// has reached the start beat. Before that, none ends it: the recording waits. It begins with
+    /// what is heard then, or where the last stop or seek for now that still waits takes effect;
+    /// with a start beat, when the song next reaches it. A change of tempo does not move where it
+    /// begins.
     ///
     /// [`EventRecording`] says what is recorded, and when it ends. To hear the take, add
     /// [`midi_clip`](crate::midi_clip()) with it to your patch, wired to the instrument, and keep
@@ -972,6 +973,10 @@ impl<Id, F: SessionSample> fmt::Debug for Session<Id, F> {
 #[error("the session has no node {0:?}")]
 pub struct UnknownNode<Id: fmt::Debug>(pub Id);
 
+/// The plugins that the patched nodes play, each with the key of its node.
+#[cfg(all(feature = "plugin", feature = "export", not(target_family = "wasm")))]
+pub(crate) type PatchedPlugins<Id, F> = Vec<(Id, Arc<PluginRecord<F>>)>;
+
 /// What a session is made of. Its handles use it, and so does the driver or the renderer of it.
 ///
 /// Where several locks are held, they are taken in the order of the fields.
@@ -1179,18 +1184,22 @@ impl<Id, F: SessionSample> SessionState<Id, F> {
     pub(crate) fn remake_plugin_node(
         &self,
         record: &Arc<PluginRecord<F>>,
-    ) -> Result<(), PatchError<Id>>
+        is_for_export: bool,
+    ) -> Result<bool, PatchError<Id>>
     where
         Id: NodeId,
     {
         let mut nodes = self.nodes.lock();
         if self.graph_state.lock().is_closed {
-            return Ok(());
+            return Ok(true);
+        }
+        if nodes.is_exporting && !is_for_export {
+            return Ok(false);
         }
         let Some((id, _, controls)) =
             nodes.find_node_by_settings(|settings: &PluginNodeSettings<F>| settings.is_of(record))
         else {
-            return Ok(());
+            return Ok(true);
         };
         let id = id.clone();
         let made = remake_node(record, controls, &self.node_context);
@@ -1199,7 +1208,7 @@ impl<Id, F: SessionSample> SessionState<Id, F> {
             error,
         })?;
         let Some((settings, built)) = made else {
-            return Ok(());
+            return Ok(true);
         };
         let when_accepted = built.when_accepted;
         let built = BuiltNode {
@@ -1222,7 +1231,21 @@ impl<Id, F: SessionSample> SessionState<Id, F> {
             start();
         }
         self.output.wake_driver();
-        Ok(())
+        Ok(true)
+    }
+
+    #[cfg(feature = "export")]
+    /// Has the nodes of plugins left to the export from now on, and returns the patched plugins.
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    pub(crate) fn start_export(&self) -> PatchedPlugins<Id, F>
+    where
+        Id: NodeId,
+    {
+        let mut nodes = self.nodes.lock();
+        nodes.is_exporting = true;
+        let plugins = nodes.played_plugins();
+        let plugins = plugins.map(|(id, record)| (id.clone(), Arc::clone(record)));
+        plugins.collect()
     }
 
     /// Returns the key that the last patch has the plugin of `record` under.
