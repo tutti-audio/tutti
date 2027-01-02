@@ -56,7 +56,8 @@ impl<F: SessionSample> PartialEq for PluginNodeSettings<F> {
 /// The node is silent while the plugin has none to play, and an effect passes its input on, late
 /// by the plugin's latency. When the plugin changes its ports, latency or parameters, the session
 /// makes the node again by itself, with the same wires. [`Session::controls`] then gives the new
-/// knobs, and the ones that were taken before do nothing.
+/// knobs, and the ones that were taken before do nothing. A plugin that restarts itself ends the
+/// notes it has down.
 ///
 /// One plugin plays under one key: load it twice to have two.
 ///

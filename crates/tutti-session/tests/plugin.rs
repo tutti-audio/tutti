@@ -39,6 +39,9 @@ mod cases {
     use tutti_session::tutti_plugin_slot::Epoch;
     use tutti_session::tutti_timeline::At;
     use tutti_session::tutti_timeline::tutti_units::Beat;
+    use tutti_session::tutti_ump::Message;
+    use tutti_session::tutti_ump::midi1::{MidiChannel, channel_voice::NoteNumber};
+    use tutti_session::tutti_ump::midi2::{ChannelVoice, Velocity};
     use tutti_session::{
         ChildProgram, Event, Events, IntoPatch, Key, Offline, PatchError, Plugin, PluginControls,
         PluginErrorKind, PluginEvent, PluginSource, Plugins, SavedPlugin, Session, Speakers,
@@ -47,6 +50,7 @@ mod cases {
     #[cfg(feature = "export")]
     use tutti_session::{ClipConfig, ClipControls, ClipSound, ExportConfig, ExportError, clip};
     use tutti_session::{EditorSize, PluginNotice, Task, TryWaitError};
+    use tutti_session::{NotesControls, notes};
     use tutti_shared_plugin::transcript::{self, Saved};
 
     use super::app_window::{AppWindow, Handle};
@@ -58,6 +62,7 @@ mod cases {
     const TONE: Key<OscillatorControls> = Key::new(3);
     const SYNTH: Key<PluginControls> = Key::new(1);
     const OTHER: Key<PluginControls> = Key::new(2);
+    const KEYS: Key<NotesControls> = Key::new(5);
     #[cfg(feature = "export")]
     const COUNT: Key<ClipControls> = Key::new(4);
 
@@ -1091,7 +1096,90 @@ mod cases {
         assert_eq!(closed, 1, "it says that the window closed");
     }
 
+    /// A project whose plugin puts out the number of the key that is down, and whose `Tone`,
+    /// once turned, changes its latency.
+    fn save_notes(test: &TestPlugin) -> SavedPlugin {
+        const PUTS_OUT_THE_KEY: u32 = 3;
+        let mut saved = save_with_latency_knob(test);
+        let state = saved.slot.state.as_mut().expect("a state");
+        let had = transcript::parse(&state.component).expect("the test plugin's state");
+        state.component = transcript::encode(&Saved {
+            word: PUTS_OUT_THE_KEY,
+            values: had.values,
+            ..Saved::default()
+        });
+        saved
+    }
+
+    /// A plugin that restarts itself ends the note it has down, once: it does not come back, the
+    /// note off that follows does nothing, the next note sounds, and the recording goes on over
+    /// the restart with no frame lost.
+    fn ends_a_note_once_where_the_plugin_restarts_itself(test: &TestPlugin) {
+        let project = save_notes(test);
+        let (session, mut offline) = test.session();
+        let synth = session.load_saved_plugin(&project);
+        ready(&synth).expect("it loads");
+        let patch = (sound(&synth), notes(KEYS), wire(KEYS, SYNTH));
+        session.patch(patch).expect("it patches");
+        let mut recording = session
+            .record(SYNTH, Beat::ZERO..Beat::new(4.0))
+            .expect("it records");
+        session.transport().play(At::NextBlock).expect("it plays");
+        let keys = session.controls(KEYS).expect("the notes are patched");
+        let send = |on: bool, key: u8| {
+            let key = NoteNumber::new(key).expect("a key");
+            let message = match on {
+                true => ChannelVoice::note_on(key, Velocity::MAX),
+                false => ChannelVoice::note_off(key, Velocity::MAX),
+            };
+            let message = Message::midi2(MidiChannel::MIN, message);
+            keys.now().send(message).expect("the note is sent");
+        };
+        let run = |offline: &mut Offline<u32>| offline.render(Samples::new(2_048), |_| {});
+        run(&mut offline);
+        send(true, 60);
+        run(&mut offline);
+        let first = made_for(&session, SYNTH);
+        let tone = synth.parameter_named("Tone").expect("it has a tone");
+        let controls = session.controls(SYNTH).expect("the plugin is patched");
+        let knob = controls.now().params.param(tone).expect("a knob");
+        knob.store(Normalized::new(1.0).expect("in range"));
+        let since = Instant::now();
+        while made_for(&session, SYNTH) == first {
+            assert!(since.elapsed() < DEADLINE, "the plugin does not restart");
+            // Little enough that the restart is over within the recording.
+            offline.render(Samples::new(256), |_| {});
+            thread::sleep(Duration::from_millis(20));
+        }
+        ready(&synth).expect("it plays");
+        run(&mut offline);
+        send(false, 60);
+        run(&mut offline);
+        send(true, 62);
+        run(&mut offline);
+        send(false, 62);
+        offline.render(Samples::new(100_000), |_| {});
+
+        let mut left = Vec::new();
+        while let Some(block) = recording.wait_next() {
+            let samples = block.as_interleaved().samples();
+            left.extend(samples.iter().step_by(2).copied());
+        }
+        assert_eq!(left.len(), 96_000, "the recording lost nothing");
+        // What was heard for long enough to be a level, and not a step of a fade.
+        let held = left
+            .chunk_by(|one, next| one == next)
+            .filter(|run| run.len() >= 512);
+        let mut levels: Vec<f32> = held.map(|run| run[0]).collect();
+        levels.dedup();
+        assert_eq!(levels, [0.0, 60.0, 0.0, 62.0, 0.0]);
+    }
+
     pub(crate) const CASES: &[Case] = &[
+        (
+            "ends_a_note_once_where_the_plugin_restarts_itself",
+            ends_a_note_once_where_the_plugin_restarts_itself,
+        ),
         (
             "asks_for_windows_of_a_plugin_that_is_there",
             asks_for_windows_of_a_plugin_that_is_there,
