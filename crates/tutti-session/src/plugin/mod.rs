@@ -276,9 +276,9 @@ impl<F: SessionSample> Plugin<F> {
     /// itself since it was last saved is gone, and its window closes.
     ///
     /// The task ends when the plugin can play. Dropping the task stops the load, unless the new
-    /// plugin plays by then, and closing the session stops it too. With a window of the app's
-    /// that has the plugin's inside, which a reload closes, [`wait`](Task::wait) panics on the
-    /// thread that opened the plugin's: await the task there.
+    /// plugin plays by then, and closing the session stops it too. A reload closes a window that
+    /// is inside one of the app's, so on a thread that has called [`open_in`](Self::open_in),
+    /// [`wait`](Task::wait) panics.
     ///
     /// # Errors
     ///
@@ -295,14 +295,7 @@ impl<F: SessionSample> Plugin<F> {
     /// # }
     /// ```
     pub fn reload(&self) -> Task<(), Error> {
-        // A window of the app's with the plugin's inside is closed by a reload, which needs its
-        // thread for that.
-        let window = self.open_window_thread();
-        let task = self.request("reload", Request::Reload);
-        match window {
-            Some(window) => task.not_to_be_waited_for_on(window),
-            None => task,
-        }
+        self.request("reload", Request::Reload).guard_window_wait()
     }
 
     /// Bypasses the plugin, or plays it again. A bypassed effect passes its input on, and a

@@ -9,7 +9,7 @@ use std::time::Duration;
 use tutti_graph::tutti_graph_node::{BackgroundWork, Due, WorkContext, WorkError};
 use tutti_plugin::{Error, ErrorKind};
 use tutti_plugin_client::load;
-use tutti_plugin_slot::tutti_plugin_types::{Notice, TryWaitError};
+use tutti_plugin_slot::tutti_plugin_types::TryWaitError;
 use tutti_plugin_slot::{Call, Epoch, SlotEvent};
 use tutti_rt_notify::Notifier;
 use tutti_timeline::tutti_units::Seconds;
@@ -289,7 +289,7 @@ impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
             (said, state.slot.node_epoch())
         };
         for event in said {
-            self.note(record, event);
+            self.note(event);
         }
         if self.checked_epoch != Some(epoch)
             && let Some(session) = self.session.upgrade()
@@ -310,17 +310,12 @@ impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
     }
 
     /// Keeps what the app is to be told of what the slot says.
-    fn note(&mut self, record: &PluginRecord<F>, event: SlotEvent) {
+    fn note(&mut self, event: SlotEvent) {
         let told = match event {
             SlotEvent::Ended(error) => PluginEvent::Ended(error),
             SlotEvent::Failed(error) => PluginEvent::Failed(error),
             SlotEvent::Refused(setting, error) => PluginEvent::Refused(setting, error),
-            SlotEvent::Notice(notice) => {
-                if matches!(notice, Notice::EditorClosed) {
-                    record.state.lock().window = None;
-                }
-                PluginEvent::Notice(notice)
-            }
+            SlotEvent::Notice(notice) => PluginEvent::Notice(notice),
             SlotEvent::ValuesRead => PluginEvent::ValuesRead,
             SlotEvent::Lost(losses) => PluginEvent::Lost(losses),
             // The rest is the session's to act on, which the node epoch says.

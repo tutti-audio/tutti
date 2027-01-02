@@ -11,8 +11,6 @@ use tutti_audio_device::web_time::Instant;
 use tutti_rt_metrics::{Gauge, GaugeWriter, gauge};
 
 use crate::completion::Completion;
-#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
-use std::thread::ThreadId;
 
 use crate::waiting::{TryWaitError, WaitTimeoutError};
 
@@ -20,12 +18,19 @@ use crate::waiting::{TryWaitError, WaitTimeoutError};
 thread_local! {
     static IS_PLUGIN_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static IS_BUILDING_NODE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static HAS_WINDOWS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Says that this is the thread that does the work of the plugins.
 #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
 pub(crate) fn mark_plugin_thread() {
     IS_PLUGIN_THREAD.set(true);
+}
+
+/// Says that this thread runs windows of the app's, which it stays.
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+pub(crate) fn mark_window_thread() {
+    HAS_WINDOWS.set(true);
 }
 
 /// Runs `build`, the build of a node of a patch, which no plugin's task is to be waited for in.
@@ -51,8 +56,8 @@ pub(crate) fn while_building<R>(build: impl FnOnce() -> R) -> R {
 #[derive(Clone, Copy, Default)]
 struct WaitHazard {
     is_of_plugin: bool,
-    /// The thread that a window of the app's, with a plugin's inside, was opened on.
-    window: Option<ThreadId>,
+    /// A task of a plugin's window or of its reload, which may need a thread that runs windows.
+    is_of_window: bool,
 }
 
 /// Work that the session does beside the sound, such as [loading](crate::Session::load) a file. It
@@ -126,10 +131,10 @@ impl<T, E> Task<T, E> {
         self
     }
 
-    /// Has [`wait`](Self::wait) panic on `thread`, which runs a window that the work needs.
+    /// Has [`wait`](Self::wait) panic on a thread that runs windows of the app's.
     #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
-    pub(crate) fn not_to_be_waited_for_on(mut self, thread: ThreadId) -> Self {
-        self.hazard.window = Some(thread);
+    pub(crate) fn guard_window_wait(mut self) -> Self {
+        self.hazard.is_of_window = true;
         self
     }
 
@@ -158,20 +163,20 @@ impl<T, E> Task<T, E> {
     ///
     /// If the work has not ended, and this is called in a web page, which cannot wait. Use the
     /// future there. Or if this is called in the function that
-    /// [finds the devices](crate::SessionBuilder::output_devices). Or if this task needs the thread
-    /// that calls this to go on, as some tasks of a plugin's window do, which their methods say:
-    /// those panic there also once they have ended. Or if the work of a plugin has not ended and
-    /// this is called where that work could not go on: on the thread of the plugins, as in a waker
-    /// that runs there, or in the function that builds a [`node`](crate::node()). Or if the result
-    /// was given before, by a `try_wait`, a wait with a limit or a poll of the future; polling it
-    /// then panics too.
+    /// [finds the devices](crate::SessionBuilder::output_devices). Or if this is a task of a
+    /// plugin's window or of its reload, on a thread that has called `Plugin::open_in`, which says
+    /// why: such a task panics there also once it has ended. Or if the work of a plugin has not
+    /// ended and this is called where that work could not go on: on the thread of the plugins, as
+    /// in a waker that runs there, or in the function that builds a [`node`](crate::node()). Or if
+    /// the result was given before, by a `try_wait`, a wait with a limit or a poll of the future;
+    /// polling it then panics too.
     pub fn wait(self) -> Result<T, E> {
         #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
         {
             assert!(
-                self.hazard.window != Some(std::thread::current().id()),
-                "waiting here, on the thread that runs the window, can hang: await the task, or \
-                 ask it with `try_wait`"
+                !(self.hazard.is_of_window && HAS_WINDOWS.get()),
+                "waiting here, on a thread that has called `open_in` and so runs windows, can \
+                 hang: await the task, or look at it from the event loop with `try_wait`"
             );
             if self.hazard.is_of_plugin && !self.completion.is_complete() {
                 assert!(

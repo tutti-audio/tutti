@@ -14,6 +14,7 @@ mod cases {
     use std::future::Future;
     use std::path::{Path, PathBuf};
     use std::pin::Pin;
+    use std::ptr::NonNull;
     use std::sync::{Arc, mpsc};
     use std::task::{Context, Wake, Waker};
     use std::thread;
@@ -34,7 +35,7 @@ mod cases {
     #[cfg(target_os = "linux")]
     use tutti_session::tutti_plugin_client::Timeouts;
     use tutti_session::tutti_plugin_client::raw_window_handle::{
-        RawWindowHandle, XlibWindowHandle,
+        RawWindowHandle, WaylandWindowHandle, XlibWindowHandle,
     };
     use tutti_session::tutti_plugin_slot::Epoch;
     use tutti_session::tutti_plugin_slot::tutti_plugin_types::Activation;
@@ -91,9 +92,15 @@ mod cases {
                 .expect("run `cargo build -p tutti-session-test-plugin` first");
             let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("session-plugin");
             std::fs::create_dir_all(&folder).expect("a folder for the plugin");
-            let file = folder.join("test.clap");
+            // Of its own for each run: another one may still have its file loaded.
+            let file = folder.join(format!("test-{}.clap", std::process::id()));
             std::fs::copy(library, &file).expect("the plugin is copied");
             Self { program, file }
+        }
+
+        /// Takes the plugin's file away, where the system lets it go.
+        pub(crate) fn remove_file(&self) {
+            let _ = std::fs::remove_file(&self.file);
         }
 
         fn session(&self) -> (Session, Offline<u32>) {
@@ -1344,7 +1351,7 @@ mod cases {
     /// Ends the process unless the call `what` is next to say that its `wait` panicked: one that
     /// does not panic hangs, with locks held that a trial that failed would wait for.
     #[cfg(target_os = "linux")]
-    fn is_to_be_refused(said: &mpsc::Receiver<(&'static str, bool)>, what: &'static str) {
+    fn assert_refused(said: &mpsc::Receiver<(&'static str, bool)>, what: &'static str) {
         let next = said.recv_timeout(DEADLINE);
         if next != Ok((what, true)) {
             eprintln!("the `wait` of `{what}` is to panic, and did not: {next:?}");
@@ -1382,16 +1389,16 @@ mod cases {
             });
             patching.patch(building).expect("it patches");
         });
-        is_to_be_refused(&said, "load_plugin in a node");
+        assert_refused(&said, "load_plugin in a node");
 
         let (sent, said) = mpsc::channel();
         let wait = tutti_rt_lock::Mutex::new(is_refused_a_wait(&test.file, &test.file));
         let waiting = synth.clone();
-        let (go, is_continued) = mpsc::channel();
-        let is_continued = tutti_rt_lock::Mutex::new(is_continued);
+        let (go, continued) = mpsc::channel();
+        let continued = tutti_rt_lock::Mutex::new(continued);
         let waits = Waits(move || {
             // Not before the processes all run again, which a stop below would else undo.
-            let _ = is_continued.lock().recv_timeout(DEADLINE);
+            let _ = continued.lock().recv_timeout(DEADLINE);
             let say = |call, waits: &dyn Fn()| {
                 let waits = std::panic::AssertUnwindSafe(waits);
                 let _ = sent.send((call, std::panic::catch_unwind(waits).is_err()));
@@ -1426,7 +1433,7 @@ mod cases {
             "close_window",
             "reload",
         ] {
-            is_to_be_refused(&said, call);
+            assert_refused(&said, call);
         }
     }
 
@@ -1480,20 +1487,33 @@ mod cases {
         }
     }
 
-    /// Whether a `wait` on this thread panics, and on another returns.
-    fn is_not_to_be_waited_for_here<T: Send + 'static>(
-        task: impl Fn() -> Task<T, tutti_session::PluginError>,
-    ) -> bool {
-        let here = task();
-        let panics = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            drop(here.wait());
-        }));
-        let there = task();
-        thread::spawn(move || drop(there.wait()))
-            .join()
-            .expect("another thread waits");
-        panics.is_err()
+    fn is_refused<T>(task: Task<T, tutti_session::PluginError>) -> bool {
+        let waits = std::panic::AssertUnwindSafe(|| drop(task.wait()));
+        std::panic::catch_unwind(waits).is_err()
     }
+
+    /// Which `wait`s panic on this thread: those of `open_window`, `resize_window`,
+    /// `close_window` and `reload`, in that order, and then of an `open_in` that fails.
+    fn refused_waits(synth: &Plugin) -> [bool; 5] {
+        let size = EditorSize::new(400, 300);
+        [
+            is_refused(synth.open_window("Synth")),
+            is_refused(synth.resize_window(size)),
+            is_refused(synth.close_window()),
+            is_refused(synth.reload()),
+            is_refused(synth.open_in(&Handle(None), 1.0)),
+        ]
+    }
+
+    /// [`refused_waits`] on a thread that has called nothing yet.
+    fn refused_waits_elsewhere(synth: &Plugin) -> [bool; 5] {
+        let synth = synth.clone();
+        let there = thread::spawn(move || refused_waits(&synth));
+        there.join().expect("another thread waits")
+    }
+
+    /// The one that [`refused_waits`] gives where only its own `open_in` is refused.
+    const ONLY_OPEN_IN: [bool; 5] = [false, false, false, false, true];
 
     /// What windows are asked for where none can be opened: of a plugin that is loading and of one
     /// that is there, and with a window of the app that is not there yet.
@@ -1513,24 +1533,30 @@ mod cases {
             .expect_err("it is loading");
         assert_eq!(error.kind(), PluginErrorKind::Busy, "{error}");
         ready(&synth).expect("it is ready");
-        assert_eq!(synth.can_open_in(&of_x11), cfg!(target_os = "linux"));
+        assert!(synth.can_open_in(&of_x11), "a window of X11, on any system");
+        let of_wayland = Handle(Some(RawWindowHandle::Wayland(WaylandWindowHandle::new(
+            NonNull::dangling(),
+        ))));
+        assert!(!synth.can_open_in(&of_wayland), "one of Wayland");
         assert!(!synth.can_open_in(&not_there), "no window");
 
-        let size = EditorSize::new(400, 300);
-        // With no window inside one of the app's, there is no thread that a wait would stop.
-        let resized = synth.resize_window(size).wait();
+        // No thread has called `open_in` yet, but for the call in `refused_waits` itself.
+        assert_eq!(refused_waits_elsewhere(&synth), ONLY_OPEN_IN);
+        ready(&synth).expect("it is ready");
+        let resized = synth.resize_window(EditorSize::new(400, 300)).wait();
         assert!(resized.is_err(), "none is open to resize");
         synth.close_window().wait().expect("none is open");
-        assert!(
-            is_not_to_be_waited_for_here(|| synth.open_in(&not_there, 1.0)),
-            "open_in"
-        );
+
         let error = pumped_without_a_window(synth.open_in(&not_there, 1.0));
         assert!(error.is_err(), "no window to open into");
-        // One that did not open has no thread to keep from waiting.
-        let resized = synth.resize_window(size).wait();
-        assert!(resized.is_err(), "none is open to resize");
-        synth.close_window().wait().expect("none is open");
+        // One that has ended is refused too: whether it has by then is a race.
+        let ended = synth.open_in(&not_there, 1.0);
+        wait_until("the open ends", || ended.is_finished());
+        assert!(is_refused(ended), "an ended one");
+        // After one that failed, as another thread still may wait.
+        assert_eq!(refused_waits(&synth), [true; 5]);
+        ready(&synth).expect("it is ready");
+        assert_eq!(refused_waits_elsewhere(&synth), ONLY_OPEN_IN);
     }
 
     fn pumped_without_a_window<T>(
@@ -1603,21 +1629,15 @@ mod cases {
         pumped(&window, synth.close_window()).expect("it closes");
         assert_eq!(window.inside(), None, "the window is closed");
 
+        // With the plugin's window inside, and after its close.
         pumped(&window, synth.open_in(&window.handle(), 1.0)).expect("it opens again");
-        let here = synth.resize_window(asked);
-        let waits = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(here.wait())));
-        assert!(
-            waits.is_err(),
-            "resize_window: the window needs this thread"
-        );
-        let here = synth.close_window();
-        let waits = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(here.wait())));
-        assert!(waits.is_err(), "close_window: the window needs this thread");
+        assert_eq!(refused_waits(&synth), [true; 5]);
+        pumped(&window, synth.ready()).expect("it is ready");
+        pumped(&window, synth.close_window()).expect("it closes");
+        assert_eq!(refused_waits(&synth), [true; 5]);
+        pumped(&window, synth.ready()).expect("it is ready");
         pumped(&window, synth.close_window()).expect("it closes");
         pumped(&window, synth.open_in(&window.handle(), 1.0)).expect("and opens");
-        let here = synth.reload();
-        let waits = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(here.wait())));
-        assert!(waits.is_err(), "the window needs this thread");
         while events.try_next().is_some() {}
         pumped(&window, synth.reload()).expect("it loads again");
         assert_eq!(window.inside(), None, "a reload closes the window");
@@ -1910,12 +1930,14 @@ fn main() {
         {
             continue;
         }
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| case(&test)));
+        // A thread for each, as one that has called `open_in` is refused some waits from then on.
+        let result = std::thread::scope(|scope| scope.spawn(|| case(&test)).join());
         println!("{name}: {}", if result.is_ok() { "ok" } else { "FAILED" });
         if result.is_err() {
             failed.push(name);
         }
     }
+    test.remove_file();
     assert!(failed.is_empty(), "failed: {failed:?}");
 }
 

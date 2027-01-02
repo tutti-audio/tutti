@@ -3,7 +3,6 @@
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, OnceLock, Weak};
 use std::task::Poll;
-use std::thread::ThreadId;
 
 use tutti_graph::RenderConfig;
 use tutti_graph::RenderMode;
@@ -51,8 +50,6 @@ pub(super) struct PluginSlotState<F: SessionSample> {
     /// The plugin's node epoch for which the session's node could not be made again, while the
     /// node that did not fit it is patched.
     pub(super) epoch_not_remade: Option<Epoch>,
-    /// The thread that last asked to have the plugin's window opened inside one of the app's.
-    pub(super) window: Option<ThreadId>,
     /// Whether an export has started the restart that was kept for later. A session is gone after
     /// its one export.
     #[cfg(feature = "export")]
@@ -126,7 +123,6 @@ impl<F: SessionSample> PluginRecord<F> {
                 slot,
                 has_load_to_start: false,
                 epoch_not_remade: None,
-                window: None,
                 #[cfg(feature = "export")]
                 has_restarted_for_export: false,
             }),

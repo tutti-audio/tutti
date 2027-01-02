@@ -2,9 +2,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::task::{Context, Poll};
-use std::thread::ThreadId;
 
 use tutti_plugin::{Error, ErrorKind};
 use tutti_plugin_client::raw_window_handle::HasWindowHandle;
@@ -12,7 +10,7 @@ use tutti_plugin_client::{Editor, Reply};
 use tutti_plugin_slot::tutti_plugin_types::EditorSize;
 
 use crate::sample::SessionSample;
-use crate::task::{Task, TaskReporter};
+use crate::task::{self, Task, TaskReporter};
 
 use super::Plugin;
 use super::work::Request;
@@ -60,11 +58,16 @@ impl<F: SessionSample> Plugin<F> {
     ///
     /// # Waiting
     ///
+    /// A thread that has called `open_in` is from then on a thread with the app's windows,
+    /// whatever became of the call: on it [`wait`](Task::wait) panics for the tasks of `open_in`,
+    /// [`open_window`](Self::open_window), [`resize_window`](Self::resize_window),
+    /// [`close_window`](Self::close_window) and [`reload`](Self::reload).
+    ///
     /// On Windows the plugin's window sends messages to the thread that runs `window`, and waits
-    /// for them. That thread must not block until the task ends: await the task there, or ask it
-    /// with [`try_wait`](Task::try_wait). [`wait`](Task::wait) panics on the thread that made this
-    /// call. An async runtime's `block_on` on that thread hangs just so, which nothing can see.
-    /// Nor does `wait` panic on the thread that runs `window`, where that is another one.
+    /// for them, so that thread must not block: await the task there, or look at it from the
+    /// event loop with [`try_wait`](Task::try_wait). An async runtime's `block_on` there hangs
+    /// just so, which nothing can see. Nor does `wait` panic on the thread that runs `window`,
+    /// where that is another one than calls `open_in`.
     ///
     /// # Errors
     ///
@@ -104,31 +107,9 @@ impl<F: SessionSample> Plugin<F> {
     /// # }
     /// ```
     pub fn open_in(&self, window: &impl HasWindowHandle, scale: f64) -> Task<EditorSize, Error> {
-        let thread = std::thread::current().id();
+        task::mark_window_thread();
         let reply = self.ask_editor(|editor| editor.open_in(window, scale));
-        let previous = reply.is_ok().then(|| {
-            let mut state = self.record.state.lock();
-            state.window.replace(thread)
-        });
-        let (reporter, task) = Task::new(ended_window);
-        match reply {
-            Ok(mut reply) => {
-                let record = Arc::clone(&self.record);
-                self.end_when(reporter, move |context| {
-                    let opened = Pin::new(&mut reply).poll(context);
-                    // A window that did not open leaves what was there before.
-                    if let (Poll::Ready(Err(_)), Some(previous)) = (&opened, previous) {
-                        let mut state = record.state.lock();
-                        if state.window == Some(thread) {
-                            state.window = previous;
-                        }
-                    }
-                    opened
-                });
-            }
-            Err(error) => reporter.finish(Err(error)),
-        }
-        task.guard_plugin_wait().not_to_be_waited_for_on(thread)
+        self.end_with(reply).guard_window_wait()
     }
 
     /// Opens the plugin's window on its own, with this title.
@@ -147,6 +128,8 @@ impl<F: SessionSample> Plugin<F> {
     /// window is open already, and with [`Refused`](crate::PluginErrorKind::Refused) if the
     /// plugin could not open it.
     ///
+    /// On a thread that has called [`open_in`](Self::open_in), [`wait`](Task::wait) panics.
+    ///
     /// # Examples
     ///
     /// ```no_run
@@ -157,15 +140,13 @@ impl<F: SessionSample> Plugin<F> {
     /// ```
     pub fn open_window(&self, title: &str) -> Task<(), Error> {
         let reply = self.ask_editor(|editor| editor.open_window(title));
-        self.end_with(reply)
+        self.end_with(reply).guard_window_wait()
     }
 
     /// Closes the plugin's window, wherever it is. It does nothing if none is open.
     ///
-    /// A window of the app that the plugin's was inside may go once the task has ended. As for
-    /// [`open_in`](Self::open_in), the thread that runs that window must not block until then:
-    /// [`wait`](Task::wait) panics on the thread that called `open_in`, if the plugin's window
-    /// is inside one of the app's.
+    /// A window of the app that the plugin's was inside may go once the task has ended. On a
+    /// thread that has called [`open_in`](Self::open_in), [`wait`](Task::wait) panics.
     ///
     /// # Errors
     ///
@@ -194,21 +175,7 @@ impl<F: SessionSample> Plugin<F> {
         } else {
             self.end_with(reply)
         };
-        match self.record.state.lock().window.take() {
-            Some(thread) => task.not_to_be_waited_for_on(thread),
-            None => task,
-        }
-    }
-
-    /// Returns the thread of the window that the app has the plugin's open inside, if it does.
-    pub(super) fn open_window_thread(&self) -> Option<ThreadId> {
-        let mut state = self.record.state.lock();
-        let thread = state.window?;
-        let controller = state.slot.instance_mut();
-        let editor = controller.and_then(|controller| controller.editor());
-        editor
-            .is_some_and(|mut editor| editor.is_open())
-            .then_some(thread)
+        task.guard_window_wait()
     }
 
     /// Gives the plugin's window the nearest size to `size` that the plugin takes, and returns it:
@@ -216,9 +183,8 @@ impl<F: SessionSample> Plugin<F> {
     /// keeps its size, which is returned.
     ///
     /// It is for a window inside one of the app, after the user resized that one. Sizes are in
-    /// physical pixels, and on macOS in points. As for [`open_in`](Self::open_in), the thread
-    /// that runs the window must not block until the task ends: [`wait`](Task::wait) panics on
-    /// the thread that called `open_in`.
+    /// physical pixels, and on macOS in points. On a thread that has called
+    /// [`open_in`](Self::open_in), [`wait`](Task::wait) panics.
     ///
     /// # Errors
     ///
@@ -239,11 +205,7 @@ impl<F: SessionSample> Plugin<F> {
     /// ```
     pub fn resize_window(&self, size: EditorSize) -> Task<EditorSize, Error> {
         let reply = self.ask_editor(|editor| editor.resize(size));
-        let task = self.end_with(reply);
-        match self.record.state.lock().window {
-            Some(thread) => task.not_to_be_waited_for_on(thread),
-            None => task,
-        }
+        self.end_with(reply).guard_window_wait()
     }
 
     /// Calls `ask` with the editor of the plugin in the slot, which only asks: it does not wait.
