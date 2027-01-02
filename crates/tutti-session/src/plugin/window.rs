@@ -65,9 +65,10 @@ impl<F: SessionSample> Plugin<F> {
     ///
     /// On Windows the plugin's window sends messages to the thread that runs `window`, and waits
     /// for them, so that thread must not block: await the task there, or look at it from the
-    /// event loop with [`try_wait`](Task::try_wait). An async runtime's `block_on` there hangs
-    /// just so, which nothing can see. Nor does `wait` panic on the thread that runs `window`,
-    /// where that is another one than calls `open_in`.
+    /// event loop with [`try_wait`](Task::try_wait). Other ways to block there hang just so, and
+    /// do not panic: an async runtime's `block_on`, a wait for a save, for
+    /// [`ready`](Self::ready) or for an export, and any wait with a limit, which runs out. Nor
+    /// does `wait` panic on the thread that runs `window`, if another thread calls `open_in`.
     ///
     /// # Errors
     ///
@@ -119,6 +120,8 @@ impl<F: SessionSample> Plugin<F> {
     /// plugin's window inside a window of the app, on Windows and X11, use
     /// [`open_in`](Self::open_in).
     ///
+    /// On a thread that has called [`open_in`](Self::open_in), [`wait`](Task::wait) panics.
+    ///
     /// # Errors
     ///
     /// The task fails with [`Busy`](crate::PluginErrorKind::Busy) and
@@ -127,8 +130,6 @@ impl<F: SessionSample> Plugin<F> {
     /// there is no display, with [`InvalidInput`](crate::PluginErrorKind::InvalidInput) if the
     /// window is open already, and with [`Refused`](crate::PluginErrorKind::Refused) if the
     /// plugin could not open it.
-    ///
-    /// On a thread that has called [`open_in`](Self::open_in), [`wait`](Task::wait) panics.
     ///
     /// # Examples
     ///
