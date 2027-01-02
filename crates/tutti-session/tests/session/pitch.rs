@@ -210,7 +210,7 @@ fn another_pitch_or_speed_is_heard_in_the_song_that_plays() {
 }
 
 #[test]
-fn what_cannot_be_read_is_counted() {
+fn what_cannot_be_read_is_told_by_the_fault_and_not_counted() {
     let (session, mut offline) = session_builder().offline().unwrap();
     let open_count = AtomicUsize::new(0);
     let audio = tone();
@@ -229,7 +229,7 @@ fn what_cannot_be_read_is_counted() {
     assert_eq!(render(&mut offline, 1_000), [0.0; 1_000]);
     let clip = session.controls(CLIP).unwrap();
     assert!(clip.now().fault().is_some());
-    assert_ne!(clip.now().losses(), ClipLosses::default());
+    assert_eq!(clip.now().losses(), ClipLosses::default());
 }
 
 #[test]

@@ -701,7 +701,8 @@ fn assert_fails(behavior: Behavior, is_expected: &dyn Fn(&WorkError) -> bool) ->
     assert!(is_expected(&error), "{error:?}");
     let fault = controls.now().fault().expect("it has failed");
     assert!(is_same_error(&fault, &error));
-    assert_ne!(controls.now().losses(), ClipLosses::default());
+    // It failed before its first sound: the fault tells of the silence, and nothing is counted.
+    assert_eq!(controls.now().losses(), ClipLosses::default());
     // It is said once.
     render(&mut offline, 1_000);
     assert!(events.try_next().is_none());
@@ -726,6 +727,8 @@ fn assert_recovers(mut failed: FailedClip, is_expected: &dyn Fn(&WorkError) -> b
     failed.controls.now().retry();
     let heard = render(&mut failed.offline, 1_000);
     assert_eq!(heard[999], ramp_value(3_999));
+    assert!(failed.controls.now().fault().is_none());
+    assert_eq!(failed.controls.now().losses(), ClipLosses::default());
     // Once to look at it. What cannot be read is closed, and opened again.
     assert_eq!(failed.file.open_count(), 4);
     assert!(is_playable(&failed.controls));
@@ -804,19 +807,18 @@ fn a_clip_that_fails_can_be_tried_again() {
     }
 }
 
-/// Its node is not called any more, so the frames that stay silent are not counted one by one.
+/// The frames that stay silent are the fault's to tell, and are not counted.
 #[test]
-fn a_clip_that_failed_before_it_loaded_anything_counts_no_further_losses() {
+fn a_clip_that_failed_before_it_loaded_anything_counts_no_losses() {
     for behavior in [
         Behavior::CannotOpen,
         Behavior::CannotRead,
         Behavior::EndsEarly,
     ] {
         let mut failed = assert_fails(behavior, &|_| true);
-        let lost = failed.controls.now().losses();
-        assert_eq!(lost.not_loaded, Samples::new(1_000));
         assert_eq!(render(&mut failed.offline, 4_000), [0.0; 4_000]);
-        assert_eq!(failed.controls.now().losses(), lost);
+        assert_eq!(failed.controls.now().losses().not_loaded, Samples::new(0));
+        assert!(failed.controls.now().fault().is_some());
     }
 }
 
