@@ -252,7 +252,7 @@ impl<F: SessionSample> Plugin<F> {
     ///
     /// Do not wait for it in the function that builds a [`node`](crate::node()), which a patch
     /// runs while the node that this waits for cannot be made, nor in a waker that runs on the
-    /// thread of the plugins. Neither returns.
+    /// thread of the plugins: [`wait`](Task::wait) panics in both.
     ///
     /// # Examples
     ///
@@ -275,12 +275,16 @@ impl<F: SessionSample> Plugin<F> {
     /// as a plugin that crashes while it loads would do so for ever. What the plugin changed by
     /// itself since it was last saved is gone, and its window closes.
     ///
-    /// The task ends when the plugin can play. Dropping the task stops the load.
+    /// The task ends when the plugin can play. Dropping the task stops the load, unless the new
+    /// plugin plays by then, and closing the session stops it too. With a window of the app's
+    /// that has the plugin's inside, which a reload closes, [`wait`](Task::wait) panics on the
+    /// thread that opened the plugin's: await the task there.
     ///
     /// # Errors
     ///
-    /// As [`Session::load_plugin`], and [`Busy`](crate::PluginErrorKind::Busy) while the plugin
-    /// loads.
+    /// As [`Session::load_plugin`], [`Busy`](crate::PluginErrorKind::Busy) while the plugin
+    /// loads, and [`Gone`](crate::PluginErrorKind::Gone) if the session is closed. A plugin
+    /// that plays goes on if its reload fails.
     ///
     /// # Examples
     ///
@@ -291,7 +295,14 @@ impl<F: SessionSample> Plugin<F> {
     /// # }
     /// ```
     pub fn reload(&self) -> Task<(), Error> {
-        self.request("reload", Request::Reload)
+        // A window of the app's with the plugin's inside is closed by a reload, which needs its
+        // thread for that.
+        let window = self.open_window_thread();
+        let task = self.request("reload", Request::Reload);
+        match window {
+            Some(window) => task.not_to_be_waited_for_on(window),
+            None => task,
+        }
     }
 
     /// Bypasses the plugin, or plays it again. A bypassed effect passes its input on, and a
@@ -318,6 +329,7 @@ impl<F: SessionSample> Plugin<F> {
         to_request: fn(Plugin<F>, TaskReporter<(), Error>) -> Request<F>,
     ) -> Task<(), Error> {
         let (reporter, task) = Task::new(ended_thread);
+        let task = task.guard_plugin_wait();
         // Only a session that loads plugins has threads for them.
         if self.record.threads.is_none() {
             let message = format!("{call}: the session loads no plugins");
@@ -435,6 +447,7 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     /// ```
     pub fn load_plugin(&self, source: impl Into<PluginSource>) -> Task<Plugin<F>, Error> {
         let (reporter, task) = Task::new(ended_thread);
+        let task = task.guard_plugin_wait();
         let plugins = self.state().plugins();
         let Some(options) = &plugins.options else {
             reporter.finish(Err(Error::new(

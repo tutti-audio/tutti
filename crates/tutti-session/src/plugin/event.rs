@@ -55,7 +55,7 @@ pub enum PluginEvent {
 
 impl PluginEvent {
     /// Whether the app has something to do about it.
-    pub(super) fn asks_something(&self) -> bool {
+    pub(super) fn is_kept_until_patched(&self) -> bool {
         matches!(self, Self::Ended(_) | Self::Failed(_) | Self::NotRemade(_))
     }
 }

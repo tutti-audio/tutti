@@ -43,7 +43,7 @@ pub struct SavedPlugin {
     pub slot: SavedSlot,
 }
 
-/// A plugin that did not give its state: it ended, hung or refused.
+/// A plugin that did not give its state: it ended, hung or refused while it was asked.
 ///
 /// It still has what is known of the plugin, which [`into_saved`](Self::into_saved) gives: the
 /// knobs as they are, over the last state that the plugin did give. That is older than what the
@@ -135,11 +135,15 @@ impl<F: SessionSample> Plugin<F> {
     ///
     /// # Errors
     ///
-    /// The task fails with a [`SavePluginError`] when the plugin ended, hung or refused. The error
-    /// still has what is known, so the app chooses whether to keep it.
+    /// The task fails with a [`SavePluginError`] when the plugin ends, hangs or refuses while it
+    /// is asked. The error still has what is known, so the app chooses whether to keep it.
     ///
-    /// Waiting for the task in a waker that runs on the thread of the plugins, which is where the
-    /// task of a plugin wakes, never returns.
+    /// A plugin that had ended before this call is not asked: the task ends well, with what is
+    /// known of it, which is older than what the plugin had changed by itself. An app learns of
+    /// the end from [`PluginEvent::Ended`](crate::PluginEvent::Ended) or [`ready`](Self::ready).
+    ///
+    /// [`wait`](Task::wait) panics on the thread of the plugins, which is where the task of a
+    /// plugin wakes.
     ///
     /// # Examples
     ///
@@ -173,6 +177,7 @@ impl<F: SessionSample> Plugin<F> {
     /// ```
     pub fn save(&self) -> Task<SavedPlugin, SavePluginError> {
         let (reporter, task) = Task::new(ended_save);
+        let task = task.guard_plugin_wait();
         let (call, at_call) = {
             let mut state = self.record.state.lock();
             let slot = state.slot.to_saved();

@@ -2,17 +2,15 @@
 
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, OnceLock, Weak};
-#[cfg(feature = "export")]
 use std::task::Poll;
+use std::thread::ThreadId;
 
 use tutti_graph::RenderConfig;
 use tutti_graph::RenderMode;
-#[cfg(feature = "export")]
-use tutti_plugin::ErrorKind;
-use tutti_plugin::{Error, PluginSource};
-use tutti_plugin_client::{Plugin as ClientPlugin, Reports, Server};
-use tutti_plugin_slot::PluginSlot;
+use tutti_plugin::{Error, ErrorKind, PluginSource};
+use tutti_plugin_client::{Plugin as ClientPlugin, Reports};
 use tutti_plugin_slot::tutti_plugin_types::{Layout, ProcessMode, Setup};
+use tutti_plugin_slot::{Epoch, PluginSlot, Status};
 use tutti_rt_lock::Mutex;
 use tutti_rt_notify::Notifiers;
 
@@ -48,16 +46,37 @@ pub(crate) struct PluginRecord<F: SessionSample> {
 
 pub(super) struct PluginSlotState<F: SessionSample> {
     pub(super) slot: PluginSlot<(ClientPlugin, Reports), F>,
-    /// The server of the instance that is in the slot, or on its way into it.
-    pub(super) server: Option<Server>,
-    /// Whether the plugin's work has a load under way.
-    pub(super) is_loading: bool,
+    /// Whether the plugin's work is still to ask the slot for the first load.
+    pub(super) has_load_to_start: bool,
+    /// The node epoch for which the session's node could not be made again.
+    pub(super) unmade: Option<Epoch>,
+    /// The thread that last asked to have the plugin's window opened inside one of the app's.
+    pub(super) window: Option<ThreadId>,
     /// Whether an export has started the restart that was kept for later. A session is gone after
     /// its one export.
     #[cfg(feature = "export")]
     pub(super) has_restarted_for_export: bool,
-    /// Why there is no plugin in the slot, or why its node could not be made again.
-    pub(super) failure: Option<Error>,
+}
+
+impl<F: SessionSample> PluginSlotState<F> {
+    /// Returns whether the plugin plays, with a node that fits it: `Pending` while it loads, and
+    /// why it does not if it does not.
+    pub(super) fn poll_playing(&mut self) -> Poll<Result<(), Error>> {
+        if self.has_load_to_start {
+            return Poll::Pending;
+        }
+        let gone = || Error::new(ErrorKind::Gone, "no plugin is loaded");
+        Poll::Ready(match self.slot.status() {
+            Status::Loading => return Poll::Pending,
+            Status::Playing if self.unmade == Some(self.slot.node_epoch()) => {
+                let message = "the plugin's node could not be made again";
+                Err(Error::new(ErrorKind::Refused, message))
+            }
+            Status::Playing => Ok(()),
+            Status::Failed(error) | Status::Ended(error) => Err(error),
+            _ => Err(gone()),
+        })
+    }
 }
 
 impl<F: SessionSample> PluginRecord<F> {
@@ -104,9 +123,9 @@ impl<F: SessionSample> PluginRecord<F> {
             source,
             state: Mutex::new(PluginSlotState {
                 slot,
-                server: None,
-                is_loading: false,
-                failure: None,
+                has_load_to_start: false,
+                unmade: None,
+                window: None,
                 #[cfg(feature = "export")]
                 has_restarted_for_export: false,
             }),
@@ -124,23 +143,23 @@ impl<F: SessionSample> PluginRecord<F> {
     /// would else fall anywhere in the file.
     pub(super) fn poll_for_export(&self) -> Poll<Result<(), Error>> {
         let mut state = self.state.lock();
-        if state.is_loading || state.slot.is_moving() {
+        if state.has_load_to_start || state.slot.is_moving() {
             return Poll::Pending;
         }
-        if !state.has_restarted_for_export && state.failure.is_none() {
+        if !state.has_restarted_for_export && matches!(state.poll_playing(), Poll::Ready(Ok(()))) {
             state.has_restarted_for_export = true;
             // It wakes the plugin's work if it says anything, also where it returns `false`.
             if state.slot.start_kept_restart() {
                 return Poll::Pending;
             }
         }
-        Poll::Ready(match &state.failure {
-            Some(error) => Err(error.clone()),
-            None if state.slot.is_empty() => {
-                Err(Error::new(ErrorKind::Gone, "no plugin is loaded"))
-            }
-            None => Ok(()),
-        })
+        state.poll_playing()
+    }
+
+    /// Wakes the plugin's work.
+    #[cfg(feature = "export")]
+    pub(crate) fn raise(&self) {
+        self.signal.raise();
     }
 
     /// Hands `request` to the plugin's work. With no work, it is dropped, which ends its task.
@@ -164,7 +183,7 @@ impl<F: SessionSample> PluginRecord<F> {
             return;
         };
         let signal = Arc::clone(&self.signal);
-        self.state.lock().is_loading = true;
+        self.state.lock().has_load_to_start = true;
         let (sender, requests) = mpsc::channel();
         // The one work of the record.
         drop(self.requests.set(sender));

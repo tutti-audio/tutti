@@ -1348,8 +1348,33 @@ impl<Id, F: SessionSample> SessionState<Id, F> {
         self.graph_state.lock().graph.reclaim();
     }
 
+    /// Gives the nodes of plugins back to the plugins' thread, and wakes each patched plugin's
+    /// work, which left what it had to do for an export.
+    #[cfg(all(feature = "plugin", feature = "export", not(target_family = "wasm")))]
+    fn end_export_for_plugins(&self) {
+        let records: Vec<_> = {
+            let mut nodes = self.nodes.lock();
+            nodes.is_exporting = false;
+            let plugins = nodes.played_plugins();
+            plugins.map(|(_, record)| Arc::clone(record)).collect()
+        };
+        // With nothing locked: the last handle of a plugin can be one of these.
+        for record in records {
+            record.raise();
+        }
+    }
+
+    /// Returns whether the renderer is gone, which ends every change.
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    pub(crate) fn is_closed(&self) -> bool {
+        self.graph_state.lock().is_closed
+    }
+
     /// Ends every change: the renderer is about to go.
     pub(crate) fn close(&self) {
+        // Before it is closed, so that the plugins' work goes on from here.
+        #[cfg(all(feature = "plugin", feature = "export", not(target_family = "wasm")))]
+        self.end_export_for_plugins();
         let mut graph_state = self.graph_state.lock();
         graph_state.is_closed = true;
         let changes = std::mem::take(&mut graph_state.sent_changes);

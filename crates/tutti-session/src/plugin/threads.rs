@@ -28,7 +28,10 @@ impl PluginThreads {
         let served = queue.clone();
         let worker = thread::Builder::new().name("tutti-plugins".to_owned());
         // A work that fails says so itself, as an event of its plugin.
-        worker.spawn(move || served.run(drop))?;
+        worker.spawn(move || {
+            crate::task::mark_plugin_thread();
+            served.run(drop);
+        })?;
         Ok(Self { queue, notifiers })
     }
 }

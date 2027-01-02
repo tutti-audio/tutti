@@ -3,6 +3,7 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll};
+use std::thread::ThreadId;
 
 use tutti_plugin::{Error, ErrorKind};
 use tutti_plugin_client::raw_window_handle::HasWindowHandle;
@@ -62,6 +63,7 @@ impl<F: SessionSample> Plugin<F> {
     /// for them. That thread must not block until the task ends: await the task there, or ask it
     /// with [`try_wait`](Task::try_wait). [`wait`](Task::wait) panics on the thread that made this
     /// call. An async runtime's `block_on` on that thread hangs just so, which nothing can see.
+    /// Nor does `wait` panic on the thread that runs `window`, where that is another one.
     ///
     /// # Errors
     ///
@@ -101,8 +103,12 @@ impl<F: SessionSample> Plugin<F> {
     /// # }
     /// ```
     pub fn open_in(&self, window: &impl HasWindowHandle, scale: f64) -> Task<EditorSize, Error> {
+        let thread = std::thread::current().id();
         let reply = self.ask_editor(|editor| editor.open_in(window, scale));
-        self.end_with(reply).not_to_be_waited_for_here()
+        if reply.is_ok() {
+            self.record.state.lock().window = Some(thread);
+        }
+        self.end_with(reply).not_to_be_waited_for_on(thread)
     }
 
     /// Opens the plugin's window on its own, with this title.
@@ -167,7 +173,26 @@ impl<F: SessionSample> Plugin<F> {
         } else {
             self.end_with(reply)
         };
-        task.not_to_be_waited_for_here()
+        let thread = self.take_window_thread();
+        task.not_to_be_waited_for_on(thread)
+    }
+
+    /// Returns the thread of the window that the app has the plugin's open inside, if it does.
+    pub(super) fn open_window_thread(&self) -> Option<ThreadId> {
+        let mut state = self.record.state.lock();
+        let thread = state.window?;
+        let controller = state.slot.instance_mut();
+        let editor = controller.and_then(|controller| controller.editor());
+        editor
+            .is_some_and(|mut editor| editor.is_open())
+            .then_some(thread)
+    }
+
+    /// The thread of the window that the plugin's was opened inside, or else this one, which
+    /// asks for the window's sake.
+    fn take_window_thread(&self) -> ThreadId {
+        let recorded = self.record.state.lock().window.take();
+        recorded.unwrap_or_else(|| std::thread::current().id())
     }
 
     /// Gives the plugin's window the nearest size to `size` that the plugin takes, and returns it:
@@ -197,25 +222,16 @@ impl<F: SessionSample> Plugin<F> {
     /// # }
     /// ```
     pub fn resize_window(&self, size: EditorSize) -> Task<EditorSize, Error> {
-        let (reporter, task) = Task::new(ended_window);
-        match self.ask_editor(|editor| editor.can_resize()) {
-            Ok(reply) => {
-                let mut resize = Resize {
-                    plugin: self.clone(),
-                    size,
-                    stage: ResizeStage::Asking(reply),
-                };
-                self.end_when(reporter, move |cx| resize.go_on(cx));
-            }
-            Err(error) => reporter.finish(Err(error)),
-        }
-        task.not_to_be_waited_for_here()
+        let reply = self.ask_editor(|editor| editor.resize(size));
+        let thread = self.record.state.lock().window;
+        let thread = thread.unwrap_or_else(|| std::thread::current().id());
+        self.end_with(reply).not_to_be_waited_for_on(thread)
     }
 
     /// Calls `ask` with the editor of the plugin in the slot, which only asks: it does not wait.
     fn ask_editor<R>(&self, ask: impl FnOnce(&mut Editor<'_>) -> R) -> Result<R, Error> {
         let mut state = self.record.state.lock();
-        if state.is_loading {
+        if matches!(state.poll_playing(), Poll::Pending) {
             return Err(Error::new(ErrorKind::Busy, "the plugin is loading"));
         }
         if state.slot.is_moving() {
@@ -236,8 +252,11 @@ impl<F: SessionSample> Plugin<F> {
     /// Returns a task that ends with what `reply` returns, on the plugin's thread.
     fn end_with<T: Send + 'static>(&self, reply: Result<Reply<T>, Error>) -> Task<T, Error> {
         let (reporter, task) = Task::new(ended_window);
+        let task = task.guard_plugin_wait();
         match reply {
-            Ok(mut reply) => self.end_when(reporter, move |cx| Pin::new(&mut reply).poll(cx)),
+            Ok(mut reply) => {
+                self.end_when(reporter, move |context| Pin::new(&mut reply).poll(context))
+            }
             Err(error) => reporter.finish(Err(error)),
         }
         task
@@ -253,8 +272,8 @@ impl<F: SessionSample> Plugin<F> {
         let mut reporter = Some(reporter);
         // The plugin stays until the task has its answer.
         let plugin = self.clone();
-        self.record.ask(Request::Window(Box::new(move |cx| {
-            let Poll::Ready(result) = poll(cx) else {
+        self.record.ask(Request::Window(Box::new(move |context| {
+            let Poll::Ready(result) = poll(context) else {
                 return false;
             };
             if let Some(reporter) = reporter.take() {
@@ -269,57 +288,4 @@ impl<F: SessionSample> Plugin<F> {
 /// What a task of a window says that nobody ended.
 fn ended_window() -> Error {
     Error::new(ErrorKind::Gone, "the thread of the plugins ended")
-}
-
-/// A resize, which takes an answer from the plugin before each of its steps.
-struct Resize<F: SessionSample> {
-    plugin: Plugin<F>,
-    size: EditorSize,
-    stage: ResizeStage,
-}
-
-enum ResizeStage {
-    /// Whether the window can be resized.
-    Asking(Reply<bool>),
-    /// Which size the plugin takes.
-    Adjusting(Reply<EditorSize>),
-    /// The window is given that size.
-    Setting(Reply<()>, EditorSize),
-    /// The window is not resized: which size it has.
-    Measuring(Reply<EditorSize>),
-}
-
-impl<F: SessionSample> Resize<F> {
-    fn go_on(&mut self, cx: &mut Context<'_>) -> Poll<Result<EditorSize, Error>> {
-        loop {
-            let next = match &mut self.stage {
-                ResizeStage::Asking(reply) => {
-                    let Poll::Ready(can_resize) = Pin::new(reply).poll(cx) else {
-                        return Poll::Pending;
-                    };
-                    let size = self.size;
-                    if can_resize? {
-                        let reply = self.plugin.ask_editor(|editor| editor.adjust_size(size))?;
-                        ResizeStage::Adjusting(reply)
-                    } else {
-                        ResizeStage::Measuring(self.plugin.ask_editor(|editor| editor.size())?)
-                    }
-                }
-                ResizeStage::Adjusting(reply) => {
-                    let Poll::Ready(size) = Pin::new(reply).poll(cx) else {
-                        return Poll::Pending;
-                    };
-                    let size = size?;
-                    let reply = self.plugin.ask_editor(|editor| editor.set_size(size))?;
-                    ResizeStage::Setting(reply, size)
-                }
-                ResizeStage::Setting(reply, size) => {
-                    let size = *size;
-                    return Pin::new(reply).poll(cx).map(|set| set.map(|()| size));
-                }
-                ResizeStage::Measuring(reply) => return Pin::new(reply).poll(cx),
-            };
-            self.stage = next;
-        }
-    }
 }

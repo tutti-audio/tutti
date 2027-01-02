@@ -37,6 +37,7 @@ mod cases {
         RawWindowHandle, XlibWindowHandle,
     };
     use tutti_session::tutti_plugin_slot::Epoch;
+    use tutti_session::tutti_plugin_slot::tutti_plugin_types::Activation;
     use tutti_session::tutti_timeline::At;
     use tutti_session::tutti_timeline::tutti_units::Beat;
     use tutti_session::tutti_ump::Message;
@@ -157,6 +158,18 @@ mod cases {
                 .status()
                 .expect("kill runs");
             assert!(stopped.success());
+        }
+    }
+
+    /// Lets the processes that [`stop_children`] stopped go on.
+    #[cfg(target_os = "linux")]
+    fn continue_children() {
+        for id in list_running_children() {
+            let continued = std::process::Command::new("kill")
+                .args(["-CONT", &id])
+                .status()
+                .expect("kill runs");
+            assert!(continued.success());
         }
     }
 
@@ -940,6 +953,456 @@ mod cases {
         ready(&synth).expect("it is ready after the export");
     }
 
+    /// A gate of the test plugin, at which every activation of its copy waits.
+    struct Gate {
+        shut: PathBuf,
+        waiting: PathBuf,
+    }
+
+    impl Gate {
+        fn shut(test: &TestPlugin) -> Gate {
+            let beside = |suffix: &str| {
+                let mut path = test.file.clone().into_os_string();
+                path.push(suffix);
+                PathBuf::from(path)
+            };
+            let gate = Gate {
+                shut: beside(".activate-gate"),
+                waiting: beside(".activate-waiting"),
+            };
+            // Left by an activation that waited here before.
+            let _ = std::fs::remove_file(&gate.waiting);
+            std::fs::write(&gate.shut, []).expect("a gate");
+            gate
+        }
+
+        #[cfg(target_os = "linux")]
+        fn await_the_plugin(&self) {
+            wait_until("the plugin comes to the gate", || self.waiting.exists());
+        }
+
+        fn open(&self) {
+            std::fs::remove_file(&self.shut).expect("the gate");
+        }
+    }
+
+    impl Drop for Gate {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.shut);
+        }
+    }
+
+    /// A reload that fails leaves the plugin that plays as it was, which is ready and can be
+    /// exported.
+    fn plays_on_after_a_reload_that_fails(test: &TestPlugin) {
+        let file = test.file.with_file_name("removed.clap");
+        std::fs::copy(&test.file, &file).expect("a copy");
+        let (session, mut offline) = test.session();
+        let mut loading = session.load_plugin(file.as_path());
+        let synth = loading.wait_timeout(DEADLINE).expect("it loads");
+        session.patch(sound(&synth)).expect("it patches");
+        assert!(render(&mut offline) > 0.0);
+        // Moved, which Windows allows of a library that is loaded, where it does not remove one.
+        let moved = file.with_file_name("moved.clap");
+        std::fs::rename(&file, moved).expect("the file is moved away");
+        let mut reloading = synth.reload();
+        let error = reloading
+            .wait_timeout(DEADLINE)
+            .expect_err("no file at the path");
+        assert!(matches!(error, WaitTimeoutError::Failed(_)), "{error:?}");
+        assert_eq!(ready(&synth), Ok(()));
+        assert!(render(&mut offline) > 0.0);
+        #[cfg(feature = "export")]
+        assert!(export(offline).expect("it exports")[0] > 0.0);
+    }
+
+    /// A node that the session could not make again is made by the app's next patch, and the
+    /// plugin is ready then.
+    fn is_ready_again_once_a_patch_makes_the_node(test: &TestPlugin) {
+        // The project says that the plugin has a second note input, which it does not.
+        let mut project = save_with_gain(test, 0.5);
+        let had = project.slot.activation.take().expect("it was activated");
+        let mut ports = had.ports().clone();
+        ports.event_inputs.push(ports.event_inputs[0].clone());
+        let claimed = Activation::new(had.latency(), had.tail(), ports, had.layout().clone());
+        project.slot.activation = Some(claimed.expect("the audio ports are as they were"));
+        let (session, offline) = test.session();
+        let mut events = session.events();
+        // The node is made from what was saved, before the plugin says what it is.
+        let gate = Gate::shut(test);
+        let synth = session.load_saved_plugin(&project);
+        let patch = (sound(&synth), notes(KEYS));
+        session
+            .patch((patch, wire(KEYS, SYNTH.event_input(1))))
+            .expect("the saved ports take it");
+        gate.open();
+        next_plugin_event(&mut events, |event| {
+            matches!(event, PluginEvent::NotRemade(_))
+        });
+        assert_eq!(ready(&synth), Err(PluginErrorKind::Refused));
+        session.patch(sound(&synth)).expect("it patches");
+        assert_eq!(ready(&synth), Ok(()));
+        #[cfg(feature = "export")]
+        assert!(export(offline).expect("it exports")[0] > 0.0);
+        #[cfg(not(feature = "export"))]
+        drop(offline);
+    }
+
+    /// What a node lost before its plugin was loaded is counted on by the node made for it.
+    fn counts_on_over_a_node_made_again(test: &TestPlugin) {
+        let project = save_late(test);
+        let (session, mut offline) = test.session();
+        let gate = Gate::shut(test);
+        let synth = session.load_saved_plugin(&project);
+        let patch = (sound(&synth), notes(KEYS), wire(KEYS, SYNTH));
+        session.patch(patch).expect("it patches");
+        let first = made_for(&session, SYNTH);
+        let key = NoteNumber::new(60).expect("a key");
+        let on = ChannelVoice::note_on(key, Velocity::MAX);
+        let keys = session.controls(KEYS).expect("the notes are patched");
+        keys.now()
+            .send(Message::midi2(MidiChannel::MIN, on))
+            .expect("the note is sent");
+        offline.render(Samples::new(512), |_| {});
+        let lost = || {
+            let controls = session.controls(SYNTH).expect("the plugin is patched");
+            controls.now().losses.input.get().lost
+        };
+        assert_eq!(lost(), 1, "the note had no plugin to go to");
+        gate.open();
+        assert_eq!(ready(&synth), Ok(()));
+        assert_ne!(made_for(&session, SYNTH), first);
+        assert_eq!(lost(), 1);
+    }
+
+    /// A dropped reload stops where the new plugin is about to be activated: what is there stays,
+    /// be it a plugin that plays or one that has ended.
+    #[cfg(target_os = "linux")]
+    fn stops_a_reload_whose_task_is_dropped(test: &TestPlugin) {
+        wait_until("the cases before are gone", || {
+            count_running_children() == 0
+        });
+        let (session, mut offline) = test.session();
+        let mut events = session.events();
+        let synth = test.load(&session);
+        session.patch(sound(&synth)).expect("it patches");
+        render(&mut offline);
+        save(&synth);
+        let drop_at_the_gate = || {
+            let gate = Gate::shut(test);
+            let reloading = synth.reload();
+            gate.await_the_plugin();
+            drop(reloading);
+            // What stops it is done while the new plugin waits.
+            thread::sleep(Duration::from_millis(500));
+            gate.open();
+        };
+
+        let first = list_running_children();
+        while events.try_next().is_some() {}
+        drop_at_the_gate();
+        wait_until("the new process ends", || list_running_children() == first);
+        assert_eq!(ready(&synth), Ok(()));
+        assert!(render(&mut offline) > 0.0);
+
+        for id in first {
+            let killed = std::process::Command::new("kill")
+                .args(["-KILL", &id])
+                .status()
+                .expect("kill runs");
+            assert!(killed.success());
+        }
+        next_plugin_event(&mut events, |event| {
+            assert!(!matches!(event, PluginEvent::Loaded), "it was dropped");
+            matches!(event, PluginEvent::Ended(_))
+        });
+        drop_at_the_gate();
+        wait_until("the new process ends", || count_running_children() == 0);
+        assert!(ready(&synth).is_err());
+        while let Some(event) = events.try_next() {
+            assert!(
+                !matches!(
+                    event,
+                    Event::Plugin {
+                        event: PluginEvent::Loaded,
+                        ..
+                    }
+                ),
+                "it was dropped"
+            );
+        }
+        // And one asked right after a dropped one is not refused.
+        drop(synth.reload());
+        let mut reloading = synth.reload();
+        reloading.wait_timeout(DEADLINE).expect("it loads again");
+        assert_eq!(ready(&synth), Ok(()));
+    }
+
+    /// Closing the session stops a load that is under way.
+    #[cfg(all(feature = "export", target_os = "linux"))]
+    fn stops_a_reload_of_a_closed_session(test: &TestPlugin) {
+        wait_until("the cases before are gone", || {
+            count_running_children() == 0
+        });
+        let (session, offline) = test.session();
+        let synth = test.load(&session);
+        let gate = Gate::shut(test);
+        let mut reloading = synth.reload();
+        gate.await_the_plugin();
+        drop(offline);
+        let error = reloading.wait_timeout(DEADLINE).expect_err("closed");
+        assert!(
+            matches!(error, WaitTimeoutError::Failed(ref error)
+                if error.kind() == PluginErrorKind::Gone),
+            "{error:?}"
+        );
+        gate.open();
+        wait_until("the new process ends", || count_running_children() == 1);
+    }
+
+    /// An export that takes the place of the session's thread in making nodes again leaves
+    /// `ready` to end once it is over.
+    #[cfg(feature = "export")]
+    fn is_ready_after_an_export_that_made_the_node_again(test: &TestPlugin) {
+        let project = save_late(test);
+        let (session, offline) = test.session();
+        let synth = session.load_saved_plugin(&project);
+        session.patch(sound(&synth)).expect("it patches");
+        let mut readying = synth.ready();
+        export(offline).expect("it exports");
+        readying
+            .wait_timeout(Duration::from_secs(15))
+            .expect("it is ready");
+    }
+
+    /// A file that says how long it is after every write, on the thread of the export.
+    #[cfg(feature = "export")]
+    struct Watched {
+        file: Cursor<Vec<u8>>,
+        watch: Box<dyn FnMut(usize) + Send>,
+    }
+
+    #[cfg(feature = "export")]
+    impl std::io::Write for Watched {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            let written = self.file.write(bytes)?;
+            (self.watch)(self.file.get_ref().len());
+            Ok(written)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.file.flush()
+        }
+    }
+
+    #[cfg(feature = "export")]
+    impl std::io::Seek for Watched {
+        fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+            self.file.seek(to)
+        }
+    }
+
+    /// Exports a tenth of a second, and has `watch` see the file grow.
+    #[cfg(feature = "export")]
+    fn export_watched(
+        offline: Offline<u32>,
+        watch: impl FnMut(usize) + Send + 'static,
+    ) -> Result<(), ExportError<u32>> {
+        let options = ExportOptions::new(WavOptions::new(WavSampleFormat::F32));
+        let config = ExportConfig::new(options, Beat::ZERO..Beat::new(0.2));
+        let file = Watched {
+            file: Cursor::new(Vec::new()),
+            watch: Box::new(watch),
+        };
+        match offline.export(config, file).wait_timeout(DEADLINE) {
+            Ok(_) => Ok(()),
+            Err(WaitTimeoutError::Failed(error)) => Err(error),
+            Err(error) => panic!("the export does not end: {error}"),
+        }
+    }
+
+    /// A plugin that ends as the last block of an export is written fails it: `Ok` would say of a
+    /// file that the plugin played all of it.
+    #[cfg(all(feature = "export", target_os = "linux"))]
+    fn refuses_the_file_of_a_plugin_that_ended_at_its_end(test: &TestPlugin) {
+        /// The bytes of the samples: 4800 frames of two channels of 32 bits.
+        const SAMPLES: usize = 4_800 * 2 * 4;
+        wait_until("the cases before are gone", || {
+            count_running_children() == 0
+        });
+        let (session, offline) = test.session();
+        let mut events = session.events();
+        let synth = test.load(&session);
+        session.patch(sound(&synth)).expect("it patches");
+        let mut is_done = false;
+        let refused = export_watched(offline, move |written| {
+            if is_done || written < SAMPLES {
+                return;
+            }
+            is_done = true;
+            for id in list_running_children() {
+                let killed = std::process::Command::new("kill")
+                    .args(["-KILL", &id])
+                    .status()
+                    .expect("kill runs");
+                assert!(killed.success());
+            }
+            next_plugin_event(&mut events, |event| matches!(event, PluginEvent::Ended(_)));
+        });
+        assert!(
+            matches!(refused, Err(ExportError::Node { id: Some(1), .. })),
+            "{refused:?}"
+        );
+    }
+
+    /// While an export runs it alone makes nodes again: the session's thread leaves them, so that
+    /// a node changes between two blocks of the file that the export knows of.
+    #[cfg(feature = "export")]
+    fn leaves_the_nodes_to_an_export(test: &TestPlugin) {
+        let project = save_with_latency_knob(test);
+        let (session, offline) = test.session();
+        let synth = session.load_saved_plugin(&project);
+        ready(&synth).expect("it loads");
+        session.patch(sound(&synth)).expect("it patches");
+        let (sent, is_kept) = mpsc::channel();
+        let watched = (session.clone(), synth.clone());
+        let mut first = None;
+        let mut is_done = false;
+        export_watched(offline, move |written| {
+            let (session, synth) = &watched;
+            if is_done || written < 4_096 {
+                return;
+            }
+            let Some(first) = first else {
+                // The next block gives the plugin a knob for which it asks to be restarted.
+                first = Some(made_for(session, SYNTH));
+                let tone = synth.parameter_named("Tone").expect("it has a tone");
+                let controls = session.controls(SYNTH).expect("the plugin is patched");
+                let knob = controls.now().params.param(tone).expect("a knob");
+                knob.store(Normalized::new(1.0).expect("in range"));
+                return;
+            };
+            // The export stands here, after that block, while the plugin is restarted.
+            is_done = true;
+            thread::sleep(Duration::from_secs(1));
+            let _ = sent.send(made_for(session, SYNTH) == first);
+        })
+        .expect("it exports");
+        assert_eq!(
+            is_kept.try_recv(),
+            Ok(true),
+            "no node changes between blocks"
+        );
+    }
+
+    /// Whether `wait` panics, for a task that cannot have ended.
+    #[cfg(target_os = "linux")]
+    fn is_refused_a_wait(program: &Path, file: &Path) -> impl Fn() -> bool + Send + 'static {
+        let plugins = Plugins::new(silent_program(program)).with_timeouts(silent_timeouts());
+        let (silent, offline) = Session::builder()
+            .plugins(plugins)
+            .offline::<u32>()
+            .expect("a session");
+        let file = file.to_owned();
+        move || {
+            let _open = &offline;
+            let loading = silent.load_plugin(file.as_path());
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(loading.wait()))).is_err()
+        }
+    }
+
+    /// What a node is built from that waits for a plugin while it is built.
+    #[cfg(target_os = "linux")]
+    struct BuildWaits {
+        wait: tutti_rt_lock::Mutex<Box<dyn Fn() -> bool + Send>>,
+        sent: mpsc::Sender<bool>,
+    }
+
+    #[cfg(target_os = "linux")]
+    impl PartialEq for BuildWaits {
+        fn eq(&self, _: &Self) -> bool {
+            true
+        }
+    }
+
+    /// `wait` panics where it would never return: in the function that builds a node, and in a
+    /// waker that runs on the thread of the plugins.
+    #[cfg(target_os = "linux")]
+    fn panics_rather_than_wait_where_it_would_hang(test: &TestPlugin) {
+        struct Waits<W> {
+            wait: W,
+            sent: mpsc::Sender<bool>,
+        }
+
+        impl<W: Fn() -> bool + Send + Sync> Wake for Waits<W> {
+            fn wake(self: Arc<Self>) {
+                let _ = self.sent.send((self.wait)());
+            }
+        }
+
+        let (session, _offline) = test.session();
+        let synth = test.load(&session);
+
+        let (sent, is_refused) = mpsc::channel();
+        let build = BuildWaits {
+            wait: tutti_rt_lock::Mutex::new(Box::new(is_refused_a_wait(&test.file, &test.file))),
+            sent,
+        };
+        let patching = session.clone();
+        thread::spawn(move || {
+            let building = node(TONE, build, |build| {
+                let wait = build.wait.lock();
+                let _ = build.sent.send(wait());
+                make_tone()
+            });
+            patching.patch(building).expect("it patches");
+        });
+        assert_eq!(is_refused.recv_timeout(DEADLINE), Ok(true), "in a node");
+
+        let (sent, is_refused) = mpsc::channel();
+        let wait = tutti_rt_lock::Mutex::new(is_refused_a_wait(&test.file, &test.file));
+        let waits = Waits {
+            wait: move || (wait.lock())(),
+            sent,
+        };
+        let waker = Waker::from(Arc::new(waits));
+        let mut context = Context::from_waker(&waker);
+        stop_children();
+        let mut saving = synth.save();
+        assert!(Pin::new(&mut saving).poll(&mut context).is_pending());
+        continue_children();
+        assert_eq!(is_refused.recv_timeout(DEADLINE), Ok(true), "in a waker");
+    }
+
+    /// A save that is not answered when the plugins' thread gives the plugin up ends with what
+    /// was known of it.
+    #[cfg(target_os = "linux")]
+    fn ends_a_save_that_nobody_answers_with_what_is_known(test: &TestPlugin) {
+        struct Panics;
+
+        impl Wake for Panics {
+            fn wake(self: Arc<Self>) {
+                panic!("a waker of the app's that panics, as this case has it do");
+            }
+        }
+
+        let (session, _offline) = test.session();
+        let synth = test.load(&session);
+        let waker = Waker::from(Arc::new(Panics));
+        let mut context = Context::from_waker(&waker);
+        stop_children();
+        let mut first = synth.save();
+        let mut second = synth.save();
+        assert!(Pin::new(&mut first).poll(&mut context).is_pending());
+        continue_children();
+        let known = match second.wait_timeout(DEADLINE) {
+            Ok(saved) => saved,
+            Err(WaitTimeoutError::Failed(error)) => error.into_saved(),
+            Err(error) => panic!("the save does not end: {error:?}"),
+        };
+        assert_eq!(known.source, *synth.source());
+    }
+
     type Case = (&'static str, fn(&TestPlugin));
 
     /// Runs the window's messages until `task` ends, as the thread of a window has to.
@@ -1081,6 +1544,9 @@ mod cases {
         assert_eq!(window.inside(), None, "the window is closed");
 
         pumped(&window, synth.open_in(&window.handle(), 1.0)).expect("it opens again");
+        let here = synth.reload();
+        let waits = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(here.wait())));
+        assert!(waits.is_err(), "the window needs this thread");
         while events.try_next().is_some() {}
         pumped(&window, synth.reload()).expect("it loads again");
         assert_eq!(window.inside(), None, "a reload closes the window");
@@ -1191,6 +1657,53 @@ mod cases {
         (
             "opens_the_plugins_window_inside_the_apps",
             opens_the_plugins_window_inside_the_apps,
+        ),
+        (
+            "plays_on_after_a_reload_that_fails",
+            plays_on_after_a_reload_that_fails,
+        ),
+        (
+            "is_ready_again_once_a_patch_makes_the_node",
+            is_ready_again_once_a_patch_makes_the_node,
+        ),
+        (
+            "counts_on_over_a_node_made_again",
+            counts_on_over_a_node_made_again,
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "stops_a_reload_whose_task_is_dropped",
+            stops_a_reload_whose_task_is_dropped,
+        ),
+        #[cfg(all(feature = "export", target_os = "linux"))]
+        (
+            "stops_a_reload_of_a_closed_session",
+            stops_a_reload_of_a_closed_session,
+        ),
+        #[cfg(feature = "export")]
+        (
+            "is_ready_after_an_export_that_made_the_node_again",
+            is_ready_after_an_export_that_made_the_node_again,
+        ),
+        #[cfg(all(feature = "export", target_os = "linux"))]
+        (
+            "refuses_the_file_of_a_plugin_that_ended_at_its_end",
+            refuses_the_file_of_a_plugin_that_ended_at_its_end,
+        ),
+        #[cfg(feature = "export")]
+        (
+            "leaves_the_nodes_to_an_export",
+            leaves_the_nodes_to_an_export,
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "panics_rather_than_wait_where_it_would_hang",
+            panics_rather_than_wait_where_it_would_hang,
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "ends_a_save_that_nobody_answers_with_what_is_known",
+            ends_a_save_that_nobody_answers_with_what_is_known,
         ),
         ("loads_a_plugin", loads_a_plugin),
         #[cfg(feature = "export")]

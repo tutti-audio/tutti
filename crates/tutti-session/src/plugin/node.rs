@@ -129,9 +129,12 @@ pub(crate) fn build_node<F: SessionSample>(
     )?;
     // Settings are built from once.
     let _ = settings.made_for.set(controls.node_epoch());
-    let signal = Arc::clone(&settings.record.signal);
+    let record = Arc::clone(&settings.record);
     // The plugin's work tells what it kept for a patch, and looks whether the node still fits.
-    Ok(BuiltNode::new(node, controls).when_accepted(move || signal.raise()))
+    Ok(BuiltNode::new(node, controls).when_accepted(move || {
+        record.state.lock().unmade = None;
+        record.signal.raise();
+    }))
 }
 
 /// Returns how long a block waits for a plugin: the length of the longest block when it is played,

@@ -610,7 +610,7 @@ impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
                 settings: &*old.settings,
                 controls: &*old.controls,
             });
-            let planned = plan_node(new_settings, running, context);
+            let planned = crate::task::while_building(|| plan_node(new_settings, running, context));
             let planned = planned.map_err(|error| {
                 let id = id.clone();
                 match error {

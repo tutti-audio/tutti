@@ -156,7 +156,8 @@ impl<Id: NodeId + Send + Sync, F: SessionSample> Offline<Id, F> {
     /// going to be from the first frame. It starts the restarts that were kept for later too. A
     /// plugin that asks for a restart with each activation has the next one kept again, and the
     /// export goes on with the plugin as it is. It fails with [`ExportError::Node`] for a plugin
-    /// that is missing, failed to load or ended.
+    /// that is missing, failed to load or ended. It asks once more after the last block, so that
+    /// a plugin that ends within the export does not leave its silence in a file that is `Ok`.
     ///
     /// A CLAP plugin asks for a restart only once a block has given it a knob, as after a knob
     /// turned right before an export. The export gives the plugins their knobs before the song,
@@ -308,7 +309,7 @@ impl<Id: NodeId, F: SessionSample, W: Write + Seek> Export<Id, F, W> {
     fn step(&mut self) -> Result<Step<W>, ExportError<Id>> {
         let mut running = match std::mem::replace(self, Self::Ended) {
             Self::New(new) => {
-                if are_plugins_loading(&new.0)? {
+                if is_waiting_for_plugins(&new.0)? {
                     *self = Self::New(new);
                     return Ok(Step::Played(0.0));
                 }
@@ -320,8 +321,8 @@ impl<Id: NodeId, F: SessionSample, W: Write + Seek> Export<Id, F, W> {
         };
         let end = Instant::now() + TIME_PER_STEP;
         let mut is_finished = Ok(false);
-        while matches!(is_finished, Ok(false)) && Instant::now() < end {
-            match are_plugins_loading(&running.offline) {
+        while !running.is_rendered && matches!(is_finished, Ok(false)) && Instant::now() < end {
+            match is_waiting_for_plugins(&running.offline) {
                 Ok(false) => is_finished = running.render_block(),
                 Ok(true) => break,
                 Err(error) => is_finished = Err(error),
@@ -329,9 +330,11 @@ impl<Id: NodeId, F: SessionSample, W: Write + Seek> Export<Id, F, W> {
         }
         // Also after an error, so that a clip that failed in the same block is told of.
         let failure = running.offline.finish_blocks();
-        let is_finished = is_finished?;
+        running.is_rendered |= is_finished?;
         running.check_nodes(failure)?;
-        if is_finished {
+        // Asked once more after the last block: a plugin can have ended within it, and the file
+        // would have its silence.
+        if running.is_rendered && !is_waiting_for_plugins(&running.offline)? {
             return Ok(Step::Done(running.file.exporter.finish()?));
         }
         let progress = running.progress();
@@ -343,7 +346,7 @@ impl<Id: NodeId, F: SessionSample, W: Write + Seek> Export<Id, F, W> {
 /// Returns whether the export has to wait for a plugin, after a short while of waiting, and an
 /// error for one that does not play.
 #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
-fn are_plugins_loading<Id: NodeId, F: SessionSample>(
+fn is_waiting_for_plugins<Id: NodeId, F: SessionSample>(
     offline: &Offline<Id, F>,
 ) -> Result<bool, ExportError<Id>> {
     match offline.session_state.poll_plugins_for_export() {
@@ -367,7 +370,7 @@ impl<Id: NodeId, F: SessionSample> SessionState<Id, F> {
 }
 
 #[cfg(not(all(feature = "plugin", not(target_family = "wasm"))))]
-fn are_plugins_loading<Id: NodeId, F: SessionSample>(
+fn is_waiting_for_plugins<Id: NodeId, F: SessionSample>(
     _: &Offline<Id, F>,
 ) -> Result<bool, ExportError<Id>> {
     Ok(false)
@@ -379,6 +382,8 @@ struct RunningExport<Id, F: SessionSample, W> {
     tracker: BeatRangeTracker,
     stage: Stage,
     file: SongFile<W, F>,
+    /// Whether the last block of the file is rendered.
+    is_rendered: bool,
 }
 
 /// How far an export is.
@@ -441,6 +446,7 @@ impl<Id: NodeId, F: SessionSample, W: Write + Seek> RunningExport<Id, F, W> {
             beats,
             tracker,
             stage: Stage::Seeking(seek),
+            is_rendered: false,
             file: SongFile {
                 exporter: options.create(writer, spec)?,
                 tail: TailTrimmer::new(spec, tail),
