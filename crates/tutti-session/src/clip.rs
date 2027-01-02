@@ -27,8 +27,9 @@ use crate::sample::SessionSample;
 ///
 /// Frames of a streamed sound that are not read in time are silent, and
 /// [`losses`](ClipControls::losses) counts them. A clip whose sound cannot be read says why in
-/// [`fault`](ClipControls::fault) and in [`Event::NodeFailed`](crate::Event::NodeFailed). One that
-/// failed before it had loaded anything counts no further frames while it stays silent.
+/// [`fault`](ClipControls::fault) and in [`Event::NodeFailed`](crate::Event::NodeFailed). The
+/// losses are not what tells of its silence: it counts the fade out of what it had, and nothing
+/// after it.
 ///
 /// # Saving a clip
 ///
