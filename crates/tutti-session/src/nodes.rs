@@ -22,10 +22,14 @@ use crate::event_recording::{ActiveEventRecording, BeatBounds, EventCapture, new
 use crate::input::{InputControls, find_input_controls};
 use crate::key::NodeId;
 use crate::node_key::{find_node_key, second_part_key};
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+use crate::patch::BuiltNode;
 use crate::patch::{
     AddToGraph, AnySettings, ChangeNode, NodeContext, NodeToAdd, Patch, PatchNode, PlanError,
     PlannedNode, PortChoice, RunningNode, Source, TargetKind,
 };
+#[cfg(all(feature = "plugin", feature = "export", not(target_family = "wasm")))]
+use crate::plugin::PluginRecord;
 use crate::recording::{ActiveRecording, FollowedRecording, RecordError};
 use crate::sample::SessionSample;
 use crate::speakers::{FIRST_NODE_KEY, SpeakerInputs};
@@ -163,6 +167,30 @@ pub enum PatchError<Id: fmt::Debug> {
         from: Id,
         /// The node where the wire ends.
         to: Id,
+    },
+    /// A node plays a plugin that another session loaded.
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    #[error("{0:?} plays a plugin that another session loaded")]
+    PluginElsewhere(Id),
+    /// Two nodes play one [`Plugin`](crate::Plugin). Load it twice to have two.
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    #[error("{first:?} and {second:?} play one plugin")]
+    DuplicatePlugin {
+        /// The first node that plays it.
+        first: Id,
+        /// The other.
+        second: Id,
+    },
+    /// No node can be made of the plugin, such as of a saved one that was never loaded, whose
+    /// ports are not known.
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    #[error("no node can be made of the plugin of {id:?}")]
+    Plugin {
+        /// The node.
+        id: Id,
+        /// Why.
+        #[source]
+        error: tutti_nodes_plugin::PluginNodeError,
     },
 }
 
@@ -330,11 +358,13 @@ struct KeptNode<Id> {
     change: ChangeNode,
 }
 
+#[derive(Clone)]
 struct PlannedWire<Id> {
     from: Source<Id>,
     to: PlannedTarget<Id>,
 }
 
+#[derive(Clone)]
 enum PlannedTarget<Id> {
     Speakers,
     Input(Id, PortChoice),
@@ -439,6 +469,8 @@ pub(crate) struct NodeChanges<Id> {
 pub(crate) struct Nodes<Id, F: SessionSample> {
     nodes: BTreeMap<Id, GraphNode>,
     wires: BTreeSet<Wire>,
+    /// The wires of the last patch as it named them, for a node that is made again between patches.
+    planned_wires: Vec<PlannedWire<Id>>,
     speaker_inputs: SpeakerInputs,
     recorded_outputs: Vec<RecordedOutput<Id, F>>,
     recorded_events: Vec<RecordedEvents<Id>>,
@@ -446,6 +478,9 @@ pub(crate) struct Nodes<Id, F: SessionSample> {
     keys: BTreeMap<NodeKey, Id>,
     /// The number of the next tap.
     next_tap_key: u64,
+    /// Whether an export runs, which makes the nodes of plugins itself.
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    pub(crate) is_exporting: bool,
 }
 
 /// An output of a node with a tap at it, which belongs to no patch.
@@ -467,8 +502,11 @@ struct RecordedEvents<Id> {
 impl<Id, F: SessionSample> Nodes<Id, F> {
     pub(crate) const fn new(speaker_inputs: SpeakerInputs) -> Self {
         Self {
+            #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+            is_exporting: false,
             nodes: BTreeMap::new(),
             wires: BTreeSet::new(),
+            planned_wires: Vec::new(),
             speaker_inputs,
             recorded_outputs: Vec::new(),
             recorded_events: Vec::new(),
@@ -537,6 +575,8 @@ impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
                 return Err(PatchError::UnknownNode(missing.clone()));
             }
         }
+        #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+        check_one_node_of_each_plugin(patch)?;
         plan.values = std::mem::take(&mut patch.values);
         // Before any code of the app runs, so that what it and the user set from here on stays.
         let params = self.nodes.values().flat_map(|node| &node.params);
@@ -570,13 +610,17 @@ impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
                 settings: &*old.settings,
                 controls: &*old.controls,
             });
-            let planned = plan_node(new_settings, running, context);
+            let planned = crate::task::while_building(|| plan_node(new_settings, running, context));
             let planned = planned.map_err(|error| {
                 let id = id.clone();
                 match error {
                     PlanError::Clip(error) => PatchError::Clip { id, error },
                     PlanError::MidiClip(error) => PatchError::MidiClip { id, error },
                     PlanError::Feedback(error) => PatchError::Feedback { id, error },
+                    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+                    PlanError::PluginElsewhere => PatchError::PluginElsewhere(id),
+                    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+                    PlanError::Plugin(error) => PatchError::Plugin { id, error },
                 }
             })?;
             let built = match planned {
@@ -695,6 +739,8 @@ impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
             Ok::<_, PatchError<Id>>(wires)
         })?;
         self.wires = wires.into_keys().collect();
+        // The old ones are dropped with the plan.
+        std::mem::swap(&mut self.planned_wires, &mut plan.wires);
         let removed: BTreeMap<_, _> = self
             .nodes
             .extract_if(.., |id, _| removed_ids.contains(id))
@@ -732,8 +778,8 @@ impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
     /// One that cannot, being in a bank or followed or following already, gets a copy of what the
     /// old one has now. A value of the patch for it stays instead if the old one has not moved.
     ///
-    /// Nodes that shared a value and are built again with the same first values share it still, also
-    /// those with parameters of their own.
+    /// Nodes that shared a value and are built again with the same first values share it still,
+    /// also those with parameters of their own.
     ///
     /// Call it once the patch is accepted, and before the controls are replaced: what is set on a
     /// handle to a new node must not be thrown away by the sharing. For a parameter that gets a
@@ -1029,6 +1075,107 @@ impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
 }
 
 /// Adds `tap` to `graph`, and returns its input.
+/// Whether these are the controls of a plugin, whose knobs are saved with the plugin and are not
+/// among the session's values.
+pub(crate) fn is_plugin_node(controls: &dyn AnyControls) -> bool {
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    {
+        let controls: &dyn Any = controls;
+        controls.is::<tutti_nodes_plugin::PluginNodeControls>()
+    }
+    #[cfg(not(all(feature = "plugin", not(target_family = "wasm"))))]
+    {
+        let _ = controls;
+        false
+    }
+}
+
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+fn check_one_node_of_each_plugin<Id: NodeId, F: SessionSample>(
+    patch: &Patch<Id, F>,
+) -> Result<(), PatchError<Id>> {
+    let mut plugins: Vec<(*const (), &Id)> = Vec::new();
+    for node in &patch.nodes {
+        let settings = node.settings.as_deref();
+        let Some(plugin) = settings.and_then(crate::plugin::find_plugin::<F>) else {
+            continue;
+        };
+        if let Some(&(_, first)) = plugins.iter().find(|(other, _)| *other == plugin) {
+            return Err(PatchError::DuplicatePlugin {
+                first: first.clone(),
+                second: node.id.clone(),
+            });
+        }
+        plugins.push((plugin, &node.id));
+    }
+    Ok(())
+}
+
+#[cfg(all(feature = "plugin", feature = "export", not(target_family = "wasm")))]
+impl<Id, F: SessionSample> Nodes<Id, F> {
+    /// Returns the plugins that the nodes play, each with the key of its node.
+    pub(crate) fn played_plugins(&self) -> impl Iterator<Item = (&Id, &Arc<PluginRecord<F>>)> {
+        self.nodes.iter().filter_map(|(id, node)| {
+            let record = crate::plugin::played_plugin(&*node.settings)?;
+            Some((id, record))
+        })
+    }
+}
+
+/// What a node that was made again replaced, and the plan it was done with.
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+pub(crate) type ReplacedNode<Id, F> = (NodeChanges<Id>, PatchPlan<Id, F>);
+
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
+    /// Returns the node whose settings `is_sought`, with its settings and controls.
+    pub(crate) fn find_node_by_settings<S: Any>(
+        &self,
+        is_sought: impl Fn(&S) -> bool,
+    ) -> Option<(&Id, &S, &dyn AnyControls)> {
+        self.nodes.iter().find_map(|(id, node)| {
+            let settings: &dyn Any = &*node.settings;
+            let settings = settings
+                .downcast_ref::<S>()
+                .filter(|&found| is_sought(found))?;
+            Some((id, settings, &*node.controls))
+        })
+    }
+
+    /// Puts `built` in the place of the node `id`, which is there, as a patch that changes that
+    /// node alone would: the other nodes, the wires and the recordings are those of the last one.
+    ///
+    /// Returns what was replaced, and the plan, both to be dropped with nothing locked. On an
+    /// error nothing is changed.
+    pub(crate) fn replace_node(
+        &mut self,
+        graph: &mut Graph<F>,
+        id: &Id,
+        settings: Box<dyn AnySettings>,
+        built: BuiltNode<F>,
+        transport: &SessionTransport,
+    ) -> Result<ReplacedNode<Id, F>, PatchError<Id>> {
+        let mut plan = PatchPlan::new();
+        plan.ids = self.nodes.keys().cloned().collect();
+        plan.keys = self.keys.clone();
+        plan.wires.clone_from(&self.planned_wires);
+        // The number it was added under, which the keys already name.
+        let key = self.nodes[id].input_part.key;
+        let params = built.controls.named_params();
+        let node = GraphNode {
+            input_part: GraphPart::new(key),
+            output_part: None,
+            settings,
+            controls: built.controls,
+            params: params.into_iter().map(with_first_value).collect(),
+        };
+        plan.new_nodes.insert(id.clone(), node);
+        plan.nodes_to_add.push((id.clone(), built.add));
+        let changes = self.apply(graph, &mut plan, transport)?;
+        Ok((changes, plan))
+    }
+}
+
 fn add_event_tap<F: SessionSample>(
     graph: &mut Graph<F>,
     tap_key: NodeKey,
@@ -1081,7 +1228,10 @@ fn kept_params<'a>(
     new_node: &'a GraphNode,
     running_params: &'a BTreeSet<PortLabel>,
 ) -> impl Iterator<Item = (&'a NamedParam, &'a NamedParam)> {
-    let is_same_kind = old_node.controls_type() == new_node.controls_type();
+    // A plugin's knobs are the plugin's own: none goes from one to another, and a node made again
+    // has the same ones.
+    let is_same_kind = old_node.controls_type() == new_node.controls_type()
+        && !is_plugin_node(&*new_node.controls);
     let new_params = new_node
         .params
         .iter()

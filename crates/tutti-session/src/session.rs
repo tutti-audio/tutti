@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use tutti_audio_device::{ConnectionConfig, ConnectionState, ListedDevice};
 use tutti_buffers::SignalSpec;
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+use tutti_graph::RenderConfig;
 use tutti_graph::{
     CommitError, Frame, Generation, Graph, NodeKey, SampleRate, SendError, WorkFailure, WorkQueue,
 };
@@ -30,9 +32,13 @@ use crate::input::{InputControls, find_input_controls};
 use crate::instrument::{InstrumentLoader, instrument_job};
 use crate::key::{Key, NodeId};
 use crate::node_key::is_patch_node;
-use crate::nodes::{Nodes, PatchError, PatchPlan};
+use crate::nodes::{Nodes, PatchError, PatchPlan, is_plugin_node};
 use crate::output::SessionOutput;
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+use crate::patch::BuiltNode;
 use crate::patch::{IntoPatch, NodeContext, Source};
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+use crate::plugin::{PluginNodeSettings, PluginRecord, Plugins, SessionPlugins, remake_node};
 use crate::recording::{ActiveRecording, RecordError, Recording};
 use crate::sample::SessionSample;
 use crate::sound::{LoadError, StreamError, load_job, stream_job};
@@ -69,14 +75,19 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
         Self(state)
     }
 
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    pub(crate) const fn state(&self) -> &Arc<SessionState<Id, F>> {
+        &self.0
+    }
+
     /// Changes what sounds into what `patch` describes.
     ///
     /// The patch is the whole description, not an addition to the last one. For each id:
     ///
     /// - A new one: the node is built.
     /// - One with the same settings as before: the running node is kept.
-    /// - One with other settings: the node is built again. Which of its parameters keep their values
-    ///   is said below.
+    /// - One with other settings: the node is built again. Which of its parameters keep their
+    ///   values is said below.
     /// - A [`clip`](crate::clip()) with other settings: the running node is kept and changes,
     ///   unless its documentation says otherwise.
     /// - One that is not in the patch any more: the node is removed.
@@ -90,8 +101,8 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     /// A parameter of a node that is built again, with the same first value as last time, is the
     /// same parameter: it keeps its value, and handles from before the patch still set it. One with
     /// another first value is a new parameter: it starts at that value, and handles from before do
-    /// not set it ([`controls`](Self::controls) gives the new ones). That is so whether the settings
-    /// changed the first value or a [`Param`](tutti_param::Param) of the app's own did.
+    /// not set it ([`controls`](Self::controls) gives the new ones). That is so whether the
+    /// settings changed the first value or a [`Param`](tutti_param::Param) of the app's own did.
     ///
     /// [`Values`] in the patch set parameters when this returns. Those that do not fit are in
     /// [`Patched::skipped`]. A value that the user or the app sets on a running parameter while the
@@ -100,9 +111,9 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     /// The exceptions:
     ///
     /// - A parameter in a bank of a node's own, and one that others follow or that follows another
-    ///   ([`Param::share_with`](tutti_param::Param::share_with)), cannot be shared. The new node gets
-    ///   a copy of the old value, and the old handle does not set it after the patch. What is set
-    ///   there at the very moment of the patch can be lost.
+    ///   ([`Param::share_with`](tutti_param::Param::share_with)), cannot be shared. The new node
+    ///   gets a copy of the old value, and the old handle does not set it after the patch. What is
+    ///   set there at the very moment of the patch can be lost.
     /// - A `Param` that a node had already is neither shared nor copied: its own value counts. The
     ///   old handle of a node sets it only if it is that `Param`.
     /// - Where several nodes that are built again are given one `Param`, the value and the old
@@ -113,14 +124,14 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     ///
     /// A value set while this call still waits for a patch of another thread, or one that ends as
     /// it began (2, then 9, then 2), counts as not set. On a parameter that no node had before, the
-    /// patch's value wins over one that a function of the patch sets. A refused patch moves nothing.
-    /// If a function of the patch panics, a `Param` of the app's keeps what your functions wrote to
-    /// it.
+    /// patch's value wins over one that a function of the patch sets. A refused patch moves
+    /// nothing. If a function of the patch panics, a `Param` of the app's keeps what your functions
+    /// wrote to it.
     ///
     /// A node that is new in the patch has the patch's values from its first sound on. A parameter
-    /// that runs already, or shares with one that does, is set right after the new graph is sent: for
-    /// up to one block it can be heard with the new value before the rest of the change, or with the
-    /// old one after it.
+    /// that runs already, or shares with one that does, is set right after the new graph is sent:
+    /// for up to one block it can be heard with the new value before the rest of the change, or
+    /// with the old one after it.
     ///
     /// # Threads
     ///
@@ -292,6 +303,8 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
         let controls = self.0.controls.lock().current_controls().clone();
         let controls = controls.into_iter();
         controls
+            // A plugin's knobs are saved with the plugin.
+            .filter(|(_, controls)| !is_plugin_node(&**controls))
             .map(|(id, controls)| (id, NodeValues::from_params(&controls.named_params())))
             .filter(|(_, values)| !values.is_empty())
             .collect()
@@ -425,9 +438,10 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     /// seek for now, with [`At::NextBlock`](crate::tutti_timeline::At::NextBlock), that was given
     /// before never ends it, also while it still waits. One for later, such as at a beat, does not
     /// hold the recording back, and ends it when it comes, as any stop or seek does once the song
-    /// has reached the start beat. Before that, none ends it: the recording waits. It
-    /// begins with what is heard then, or where the last stop or seek for now that still waits
-    /// takes effect; with a start beat, when the song next reaches it. A change of tempo does not move where it begins.
+    /// has reached the start beat. Before that, none ends it: the recording waits. It begins with
+    /// what is heard then, or where the last stop or seek for now that still waits takes effect;
+    /// with a start beat, when the song next reaches it. A change of tempo does not move where it
+    /// begins.
     ///
     /// [`EventRecording`] says what is recorded, and when it ends. To hear the take, add
     /// [`midi_clip`](crate::midi_clip()) with it to your patch, wired to the instrument, and keep
@@ -959,6 +973,10 @@ impl<Id, F: SessionSample> fmt::Debug for Session<Id, F> {
 #[error("the session has no node {0:?}")]
 pub struct UnknownNode<Id: fmt::Debug>(pub Id);
 
+/// The plugins that the patched nodes play, each with the key of its node.
+#[cfg(all(feature = "plugin", feature = "export", not(target_family = "wasm")))]
+pub(crate) type PatchedPlugins<Id, F> = Vec<(Id, Arc<PluginRecord<F>>)>;
+
 /// What a session is made of. Its handles use it, and so does the driver or the renderer of it.
 ///
 /// Where several locks are held, they are taken in the order of the fields.
@@ -974,6 +992,8 @@ pub(crate) struct SessionState<Id, F: SessionSample> {
     pub(crate) worker: Worker,
     pub(crate) output: SessionOutput<Id>,
     work_queue: WorkQueue,
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    plugins: SessionPlugins,
 }
 
 struct GraphState<F: SessionSample> {
@@ -1041,12 +1061,30 @@ impl<Id: NodeId, F: SessionSample> SessionState<Id, F> {
             worker: Worker::new(),
             output,
             work_queue,
+            #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+            plugins: SessionPlugins::new(None),
         }
+    }
+
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    pub(crate) fn with_plugins(mut self, plugins: Option<Plugins>) -> Self {
+        self.plugins = SessionPlugins::new(plugins);
+        self
     }
 }
 
 impl<Id, F: SessionSample> SessionState<Id, F> {
     /// Returns the sample rate of the session.
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    pub(crate) const fn render_config(&self) -> RenderConfig {
+        self.node_context.config
+    }
+
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    pub(crate) const fn plugins(&self) -> &SessionPlugins {
+        &self.plugins
+    }
+
     pub(crate) const fn sample_rate(&self) -> SampleRate {
         self.node_context.config.sample_rate()
     }
@@ -1136,6 +1174,101 @@ impl<Id, F: SessionSample> SessionState<Id, F> {
         Some(failure)
     }
 
+    /// Makes the node that plays `record`'s plugin again, if the plugin is another by now than the
+    /// node was made for: other ports, parameters or latency.
+    ///
+    /// On an error nothing is changed, and the node plays on as it was made.
+    ///
+    /// The caller has nothing locked.
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    pub(crate) fn remake_plugin_node(
+        &self,
+        record: &Arc<PluginRecord<F>>,
+        is_for_export: bool,
+    ) -> Result<bool, PatchError<Id>>
+    where
+        Id: NodeId,
+    {
+        let mut nodes = self.nodes.lock();
+        if self.graph_state.lock().is_closed {
+            return Ok(true);
+        }
+        if nodes.is_exporting && !is_for_export {
+            return Ok(false);
+        }
+        let Some((id, _, controls)) =
+            nodes.find_node_by_settings(|settings: &PluginNodeSettings<F>| settings.is_of(record))
+        else {
+            return Ok(true);
+        };
+        let id = id.clone();
+        let made = remake_node(record, controls, &self.node_context);
+        let made = made.map_err(|error| PatchError::Plugin {
+            id: id.clone(),
+            error,
+        })?;
+        let Some((settings, built)) = made else {
+            return Ok(true);
+        };
+        let when_accepted = built.when_accepted;
+        let built = BuiltNode {
+            when_accepted: None,
+            ..built
+        };
+        let mut graph_state = self.graph_state.lock();
+        let graph = &mut graph_state.graph;
+        let (changes, plan) = nodes.replace_node(graph, &id, settings, built, &self.transport)?;
+        let mut controls = self.controls.lock();
+        let old_controls = controls.replace(changes.removed.keys(), changes.added);
+        drop(controls);
+        // No change waits for this one, so there is none to end.
+        graph_state.send(None, &self.transport, || {});
+        drop(graph_state);
+        drop(nodes);
+        // Dropped with nothing locked: a drop of what the app gave can call the session.
+        drop((changes.removed, old_controls, plan));
+        if let Some(start) = when_accepted {
+            start();
+        }
+        self.output.wake_driver();
+        Ok(true)
+    }
+
+    #[cfg(feature = "export")]
+    /// Has the nodes of plugins left to the export from now on, and returns the patched plugins.
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    pub(crate) fn start_export(&self) -> PatchedPlugins<Id, F>
+    where
+        Id: NodeId,
+    {
+        let mut nodes = self.nodes.lock();
+        nodes.is_exporting = true;
+        let plugins = nodes.played_plugins();
+        let plugins = plugins.map(|(id, record)| (id.clone(), Arc::clone(record)));
+        plugins.collect()
+    }
+
+    /// Returns the key that the last patch has the plugin of `record` under.
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    pub(crate) fn plugin_key(&self, record: &Arc<PluginRecord<F>>) -> Option<Id>
+    where
+        Id: NodeId,
+    {
+        let nodes = self.nodes.lock();
+        nodes
+            .find_node_by_settings(|settings: &PluginNodeSettings<F>| settings.is_of(record))
+            .map(|(id, ..)| id.clone())
+    }
+
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    pub(crate) fn send_plugin_event(&self, id: Id, event: crate::PluginEvent)
+    where
+        Id: NodeId,
+    {
+        let event = Event::Plugin { id, event };
+        self.output.event_sender.send(&event);
+    }
+
     pub(crate) fn shared_transport(&self) -> Arc<SessionTransport> {
         Arc::clone(&self.transport)
     }
@@ -1215,8 +1348,33 @@ impl<Id, F: SessionSample> SessionState<Id, F> {
         self.graph_state.lock().graph.reclaim();
     }
 
+    /// Gives the nodes of plugins back to the plugins' thread, and wakes each patched plugin's
+    /// work, which left what it had to do for an export.
+    #[cfg(all(feature = "plugin", feature = "export", not(target_family = "wasm")))]
+    fn end_export_for_plugins(&self) {
+        let records: Vec<_> = {
+            let mut nodes = self.nodes.lock();
+            nodes.is_exporting = false;
+            let plugins = nodes.played_plugins();
+            plugins.map(|(_, record)| Arc::clone(record)).collect()
+        };
+        // With nothing locked: the last handle of a plugin can be one of these.
+        for record in records {
+            record.raise();
+        }
+    }
+
+    /// Returns whether the renderer is gone, which ends every change.
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    pub(crate) fn is_closed(&self) -> bool {
+        self.graph_state.lock().is_closed
+    }
+
     /// Ends every change: the renderer is about to go.
     pub(crate) fn close(&self) {
+        // Before it is closed, so that the plugins' work goes on from here.
+        #[cfg(all(feature = "plugin", feature = "export", not(target_family = "wasm")))]
+        self.end_export_for_plugins();
         let mut graph_state = self.graph_state.lock();
         graph_state.is_closed = true;
         let changes = std::mem::take(&mut graph_state.sent_changes);

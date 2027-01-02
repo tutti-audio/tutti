@@ -4,6 +4,8 @@ use std::fmt;
 use std::io::{Seek, Write};
 use std::ops::{Bound, ControlFlow, Range};
 use std::sync::Arc;
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+use std::task::Poll;
 use std::time::Duration;
 
 use tutti_audio_device::web_time::Instant;
@@ -20,11 +22,17 @@ use crate::key::NodeId;
 use crate::offline::Offline;
 use crate::sample::SessionSample;
 use crate::session::NodeFailure;
+#[cfg(not(all(feature = "plugin", not(target_family = "wasm"))))]
+use crate::session::SessionState;
 use crate::task::{Task, TaskReporter};
 use crate::worker::{Job, Worker};
 
 /// How long a step of the work takes at most, so that a web page stays responsive.
 const TIME_PER_STEP: Duration = Duration::from_millis(8);
+
+/// How long an export waits before it looks again at a plugin that loads or moves.
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+const PLUGIN_WAIT: Duration = Duration::from_millis(1);
 
 /// How long the song waits for clips to get ready before it plays.
 const MAX_PREPARATION: Seconds = Seconds::new(2.0);
@@ -140,6 +148,24 @@ impl<Id: NodeId + Send + Sync, F: SessionSample> Offline<Id, F> {
     /// nothing. A change that waits for a later beat or bar is not in them. While the other
     /// follows a device, its tempo is that of the device, and the app's own is in
     /// `FollowedDevice::app_transport`, with the feature `midi`.
+    ///
+    /// # Plugins
+    ///
+    /// With the feature `plugin`, the export plays the plugins that its own session loaded. It
+    /// renders nothing while one of them loads or restarts, so the file has every plugin as it is
+    /// going to be from the first frame. It starts the restarts that were kept for later too. A
+    /// plugin that asks for a restart with each activation has the next one kept again, and the
+    /// export goes on with the plugin as it is. It fails with [`ExportError::Node`] for a plugin
+    /// that is missing, failed to load or ended. It asks once more after the last block, so that
+    /// a plugin that ends within the export does not leave its silence in a file that is `Ok`.
+    ///
+    /// A CLAP plugin asks for a restart only once a block has given it a knob, as after a knob
+    /// turned right before an export. The export gives the plugins their knobs before the song,
+    /// and has the restarts asked for by then done there. A plugin runs in a process of its own,
+    /// though: where its request is still on its way when the song begins, the restart is done
+    /// within the export. The export waits for it and goes on with the new latency. Which block
+    /// that is depends on timing, and the file has a break there: the plugin's sound stops for
+    /// the restart, and the notes it has down end.
     ///
     /// # Samples that are too loud
     ///
@@ -283,6 +309,10 @@ impl<Id: NodeId, F: SessionSample, W: Write + Seek> Export<Id, F, W> {
     fn step(&mut self) -> Result<Step<W>, ExportError<Id>> {
         let mut running = match std::mem::replace(self, Self::Ended) {
             Self::New(new) => {
+                if is_waiting_for_plugins(&new.0)? {
+                    *self = Self::New(new);
+                    return Ok(Step::Played(0.0));
+                }
                 let (offline, config, writer) = *new;
                 Box::new(RunningExport::start(offline, config, writer)?)
             }
@@ -291,14 +321,20 @@ impl<Id: NodeId, F: SessionSample, W: Write + Seek> Export<Id, F, W> {
         };
         let end = Instant::now() + TIME_PER_STEP;
         let mut is_finished = Ok(false);
-        while matches!(is_finished, Ok(false)) && Instant::now() < end {
-            is_finished = running.render_block();
+        while !running.is_rendered && matches!(is_finished, Ok(false)) && Instant::now() < end {
+            match is_waiting_for_plugins(&running.offline) {
+                Ok(false) => is_finished = running.render_block(),
+                Ok(true) => break,
+                Err(error) => is_finished = Err(error),
+            }
         }
         // Also after an error, so that a clip that failed in the same block is told of.
         let failure = running.offline.finish_blocks();
-        let is_finished = is_finished?;
+        running.is_rendered |= is_finished?;
         running.check_nodes(failure)?;
-        if is_finished {
+        // Asked once more after the last block: a plugin can have ended within it, and the file
+        // would have its silence.
+        if running.is_rendered && !is_waiting_for_plugins(&running.offline)? {
             return Ok(Step::Done(running.file.exporter.finish()?));
         }
         let progress = running.progress();
@@ -307,12 +343,47 @@ impl<Id: NodeId, F: SessionSample, W: Write + Seek> Export<Id, F, W> {
     }
 }
 
+/// Returns whether the export has to wait for a plugin, after a short while of waiting, and an
+/// error for one that does not play.
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+fn is_waiting_for_plugins<Id: NodeId, F: SessionSample>(
+    offline: &Offline<Id, F>,
+) -> Result<bool, ExportError<Id>> {
+    match offline.session_state.poll_plugins_for_export() {
+        Poll::Pending => {
+            std::thread::sleep(PLUGIN_WAIT);
+            Ok(true)
+        }
+        Poll::Ready(Ok(())) => Ok(false),
+        Poll::Ready(Err((id, error))) => Err(ExportError::Node { id, error }),
+    }
+}
+
+#[cfg(not(all(feature = "plugin", not(target_family = "wasm"))))]
+impl<Id: NodeId, F: SessionSample> SessionState<Id, F> {
+    /// There are no plugins to restart.
+    #[expect(
+        clippy::unused_self,
+        reason = "the method of a build with plugins uses it"
+    )]
+    fn restart_plugins_for_export_again(&self) {}
+}
+
+#[cfg(not(all(feature = "plugin", not(target_family = "wasm"))))]
+fn is_waiting_for_plugins<Id: NodeId, F: SessionSample>(
+    _: &Offline<Id, F>,
+) -> Result<bool, ExportError<Id>> {
+    Ok(false)
+}
+
 struct RunningExport<Id, F: SessionSample, W> {
     offline: Offline<Id, F>,
     beats: Range<Beat>,
     tracker: BeatRangeTracker,
     stage: Stage,
     file: SongFile<W, F>,
+    /// Whether the last block of the file is rendered.
+    is_rendered: bool,
 }
 
 /// How far an export is.
@@ -321,6 +392,8 @@ enum Stage {
     Seeking(Applied),
     /// The song stands on the first beat until the clips are ready, or for this many frames.
     Preparing(Samples),
+    /// The plugins are restarting, those that asked for it while the song was prepared.
+    Restarting,
     /// The song has been told to play.
     Starting(Applied),
     /// The song plays, and has jumped this often before.
@@ -373,6 +446,7 @@ impl<Id: NodeId, F: SessionSample, W: Write + Seek> RunningExport<Id, F, W> {
             beats,
             tracker,
             stage: Stage::Seeking(seek),
+            is_rendered: false,
             file: SongFile {
                 exporter: options.create(writer, spec)?,
                 tail: TailTrimmer::new(spec, tail),
@@ -405,9 +479,15 @@ impl<Id: NodeId, F: SessionSample, W: Write + Seek> RunningExport<Id, F, W> {
             Stage::Preparing(frames_left) => {
                 *frames_left = frames_left.saturating_sub(max_block);
                 if frames_left.is_zero() || self.offline.session_state.is_ready() {
-                    self.stage = Stage::Starting(self.play()?);
+                    // The blocks so far gave each plugin its knobs, which it can ask to be
+                    // restarted for. The next block waits for those restarts.
+                    self.offline
+                        .session_state
+                        .restart_plugins_for_export_again();
+                    self.stage = Stage::Restarting;
                 }
             }
+            Stage::Restarting => self.stage = Stage::Starting(self.play()?),
             _ => {}
         }
         Ok(matches!(self.stage, Stage::Ringing) && self.file.tail.is_finished())
@@ -418,10 +498,10 @@ impl<Id: NodeId, F: SessionSample, W: Write + Seek> RunningExport<Id, F, W> {
         let transport = self.offline.session_state.transport();
         match &self.stage {
             Stage::Seeking(_) => return Ok(None),
-            Stage::Preparing(_) if transport.plays_in(frames.clone()) => {
+            Stage::Preparing(_) | Stage::Restarting if transport.plays_in(frames.clone()) => {
                 return Err(ExportError::Interrupted);
             }
-            Stage::Preparing(_) => return Ok(None),
+            Stage::Preparing(_) | Stage::Restarting => return Ok(None),
             // Another command took the place of `play` if it has ended by now.
             Stage::Starting(play) if !transport.plays_in(frames.clone()) => {
                 return if play.is_finished() {
@@ -496,7 +576,7 @@ impl<Id: NodeId, F: SessionSample, W: Write + Seek> RunningExport<Id, F, W> {
     fn progress(&self) -> f32 {
         let transport = self.offline.session_state.transport();
         match self.stage {
-            Stage::Seeking(_) | Stage::Preparing(_) | Stage::Starting(_) => 0.0,
+            Stage::Seeking(_) | Stage::Preparing(_) | Stage::Restarting | Stage::Starting(_) => 0.0,
             Stage::Playing => {
                 let (start, end) = (self.beats.start.get(), self.beats.end.get());
                 let beat = transport.position_at(transport.rendered()).beat.get();

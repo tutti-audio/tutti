@@ -23,14 +23,22 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup show
       # The headers of all sound systems, for cpal.
-      - run: sudo apt-get update && sudo apt-get install --yes libasound2-dev libpipewire-0.3-dev libclang-dev
+      # xvfb: a display, for the tests that open a plugin's window.
+      - run: sudo apt-get update && sudo apt-get install --yes libasound2-dev libpipewire-0.3-dev libclang-dev xvfb
       - run: cargo fmt --all --check
       - run: ci/check-revisions.sh Cargo.lock
       - run: ci/check-revisions-test.sh
       - run: python3 -I ci/check-serde-reach.py
       - run: cargo clippy --workspace --all-targets --all-features --locked
       - run: cargo clippy --workspace --all-targets --no-default-features --locked
-      - run: cargo test --workspace --all-features --locked
+      # The library that the plugin tests of the session load.
+      - run: cargo build -p tutti-session-test-plugin --locked
+      - run: xvfb-run -a cargo test --workspace --all-features --locked
+      # And what a plugin's window does where there is no display. The second line fails if that
+      # case did not run, as after a change of its name.
+      - run: |
+          cargo test -p tutti-session --all-features --locked --test plugin -- without_a_display > no-display.log
+          grep '^opens_no_window_without_a_display: ok' no-display.log
       - run: cargo doc --workspace --no-deps --all-features --locked
         env:
           RUSTDOCFLAGS: -D warnings
@@ -44,6 +52,25 @@ jobs:
       - run: cargo clippy -p tutti-session --lib --features cpal,wasm-bindgen --target wasm32-unknown-unknown --locked
       # The tests in a browser, with MIDI. The other tests do not build for wasm32.
       - run: cargo clippy -p tutti-session --lib --test web --features cpal,midi,serde,wasm-bindgen --target wasm32-unknown-unknown --locked
+
+  # Plugins in a session on Windows, with their windows inside one of the app's.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show
+      - run: cargo build -p tutti-session-test-plugin --locked
+      - run: cargo test -p tutti-session --features plugin,serde,export --test plugin --locked
+
+  # Plugins in a session on macOS. The cases put no window inside one of the app's, which the
+  # session cannot do there, and render without a sound device.
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show
+      - run: cargo build -p tutti-session-test-plugin --locked
+      - run: cargo test -p tutti-session --features plugin,serde,export --test plugin --locked
 
   # The session in a browser.
   web:
@@ -97,7 +124,7 @@ jobs:
   result:
     name: CI result
     if: always()
-    needs: [check, web, egui, deny, book]
+    needs: [check, windows, macos, web, egui, deny, book]
     runs-on: ubuntu-latest
     steps:
-      - run: test "${{ needs.check.result }} ${{ needs.web.result }} ${{ needs.egui.result }} ${{ needs.deny.result }} ${{ needs.book.result }}" = "success success success success success"
+      - run: test "${{ needs.check.result }} ${{ needs.windows.result }} ${{ needs.macos.result }} ${{ needs.web.result }} ${{ needs.egui.result }} ${{ needs.deny.result }} ${{ needs.book.result }}" = "success success success success success success success"

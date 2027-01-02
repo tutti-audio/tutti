@@ -65,6 +65,10 @@ pub(crate) enum PlanError {
     Clip(ClipError),
     MidiClip(MidiClipError),
     Feedback(DelayTooLong),
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    PluginElsewhere,
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    Plugin(tutti_nodes_plugin::PluginNodeError),
 }
 
 impl From<ClipError> for PlanError {
@@ -157,7 +161,7 @@ impl<F: SessionSample> BuiltNode<F> {
     }
 
     /// Calls `start` once the session has accepted the patch, outside its locks.
-    #[cfg(feature = "midi")]
+    #[cfg(any(feature = "midi", all(feature = "plugin", not(target_family = "wasm"))))]
     pub(crate) fn when_accepted(mut self, start: impl FnOnce() + 'static) -> Self {
         self.when_accepted = Some(Box::new(start));
         self

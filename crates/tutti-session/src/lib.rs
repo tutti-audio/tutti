@@ -114,6 +114,9 @@
 //!   another device, with the feature `midi`.
 //! * `MidiPorts::publish` makes a port that other programs see, which the two MIDI nodes use as any
 //!   port, with the feature `midi`: see `midi_input`.
+//! * `plugin()` is a node that plays a CLAP, VST 3 or Audio Unit plugin, with the feature `plugin`.
+//!   `Session::load_plugin` loads one in a process of its own, and a `Plugin` saves it and opens
+//!   its window.
 //! * [`Uncompared`] is for a setting that cannot be compared.
 //!
 //! To change and save it:
@@ -242,6 +245,8 @@ mod output;
 mod patch;
 #[cfg(test)]
 mod patch_order_tests;
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+mod plugin;
 mod recording;
 mod sample;
 mod session;
@@ -289,6 +294,10 @@ pub use nodes::PatchError;
 pub use notes::{NotesControls, notes};
 pub use offline::Offline;
 pub use patch::{IntoPatch, NoControls, Patch, Source, Speakers, Target, Uncompared, node, wire};
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+pub use plugin::{
+    Plugin, PluginEvent, Plugins, SavePluginError, SavedPlugin, ServerProgram, plugin,
+};
 pub use recording::{RecordError, Recording};
 pub use sample::SessionSample;
 pub use session::{Session, UnknownNode};
@@ -332,11 +341,36 @@ pub use tutti_nodes_midi::MidiClipLosses;
 pub use tutti_nodes_midi::tutti_midi_effects::{
     ClipTimeline, ClipTimelineError, MidiClipConfig, MidiClipError,
 };
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+pub use tutti_nodes_plugin;
+/// The controls of a [`plugin()`] node: the plugin's knobs, and what the node counts.
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+pub use tutti_nodes_plugin::PluginNodeControls as PluginControls;
 #[cfg(feature = "sfz")]
 pub use tutti_nodes_sfz;
 #[cfg(feature = "soundfont")]
 pub use tutti_nodes_soundfont;
 pub use tutti_param;
+/// Your own app, used as the program that a plugin's process runs.
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+pub use tutti_plugin::ChildProgram;
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+pub use tutti_plugin::{
+    self, Error as PluginError, ErrorKind as PluginErrorKind, Host, PluginSource,
+};
+/// For [`Timeouts`](tutti_plugin_client::Timeouts), which [`Plugins::with_timeouts`] takes.
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+pub use tutti_plugin_client;
+/// What a plugin's slot is made of: [`PluginControls::node_epoch`] and what is saved of a plugin.
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+pub use tutti_plugin_slot;
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+pub use tutti_plugin_slot::Setting as PluginSetting;
+/// The size of a plugin's window: in physical pixels, and on macOS in points.
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+pub use tutti_plugin_slot::tutti_plugin_types::EditorSize;
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+pub use tutti_plugin_slot::tutti_plugin_types::Notice as PluginNotice;
 pub use tutti_stream;
 #[cfg(feature = "midi")]
 pub use tutti_sync_midi::{self, tutti_sync};

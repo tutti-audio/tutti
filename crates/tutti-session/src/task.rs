@@ -11,7 +11,54 @@ use tutti_audio_device::web_time::Instant;
 use tutti_rt_metrics::{Gauge, GaugeWriter, gauge};
 
 use crate::completion::Completion;
+
 use crate::waiting::{TryWaitError, WaitTimeoutError};
+
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+thread_local! {
+    static IS_PLUGIN_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static IS_BUILDING_NODE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static HAS_WINDOWS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Says that this is the thread that does the work of the plugins.
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+pub(crate) fn mark_plugin_thread() {
+    IS_PLUGIN_THREAD.set(true);
+}
+
+/// Says that this thread runs windows of the app's, which it stays.
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+pub(crate) fn mark_window_thread() {
+    HAS_WINDOWS.set(true);
+}
+
+/// Runs `build`, the build of a node of a patch, which no plugin's task is to be waited for in.
+pub(crate) fn while_building<R>(build: impl FnOnce() -> R) -> R {
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    {
+        /// Puts back what was there, also past a panic.
+        struct Reset(bool);
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                IS_BUILDING_NODE.set(self.0);
+            }
+        }
+        let _reset = Reset(IS_BUILDING_NODE.replace(true));
+        build()
+    }
+    #[cfg(not(all(feature = "plugin", not(target_family = "wasm"))))]
+    build()
+}
+
+/// Where a wait for a task would hang.
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+#[derive(Clone, Copy, Default)]
+struct WaitHazard {
+    is_of_plugin: bool,
+    /// A task of a plugin's window or of its reload, which may need a thread that runs windows.
+    is_of_window: bool,
+}
 
 /// Work that the session does beside the sound, such as [loading](crate::Session::load) a file. It
 /// ends with a `T`, or with an `E` that says why not.
@@ -51,6 +98,9 @@ use crate::waiting::{TryWaitError, WaitTimeoutError};
 pub struct Task<T, E> {
     completion: Arc<Completion<Result<T, E>>>,
     progress: Gauge<f32>,
+    /// Where [`wait`](Self::wait) is not to block, as the work could not go on.
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    hazard: WaitHazard,
 }
 
 impl<T, E> Task<T, E> {
@@ -67,8 +117,25 @@ impl<T, E> Task<T, E> {
         let task = Self {
             completion,
             progress,
+            #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+            hazard: WaitHazard::default(),
         };
         (reporter, task)
+    }
+
+    /// Has [`wait`](Self::wait) panic where the work of a plugin could not go on while it
+    /// blocks: on the plugins' thread and in a node's build function.
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    pub(crate) fn guard_plugin_wait(mut self) -> Self {
+        self.hazard.is_of_plugin = true;
+        self
+    }
+
+    /// Has [`wait`](Self::wait) panic on a thread that runs windows of the app's.
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    pub(crate) fn guard_window_wait(mut self) -> Self {
+        self.hazard.is_of_window = true;
+        self
     }
 
     /// Returns whether the work has ended. It takes nothing, and stays `true` once the result is
@@ -96,10 +163,34 @@ impl<T, E> Task<T, E> {
     ///
     /// If the work has not ended, and this is called in a web page, which cannot wait. Use the
     /// future there. Or if this is called in the function that
-    /// [finds the devices](crate::SessionBuilder::output_devices). Or if the result was given
-    /// before, by a `try_wait`, a wait with a limit or a poll of the future; polling it then
-    /// panics too.
+    /// [finds the devices](crate::SessionBuilder::output_devices). Or if this is a task of a
+    /// plugin's window or of its reload, on a thread that has called `Plugin::open_in`, which says
+    /// why: such a task panics there also once it has ended. Or if the work of a plugin has not
+    /// ended and this is called where that work could not go on: on the thread of the plugins, as
+    /// in a waker that runs there, or in the function that builds a [`node`](crate::node()). Or if
+    /// the result was given before, by a `try_wait`, a wait with a limit or a poll of the future;
+    /// polling it then panics too.
     pub fn wait(self) -> Result<T, E> {
+        #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+        {
+            assert!(
+                !(self.hazard.is_of_window && HAS_WINDOWS.get()),
+                "waiting here, on a thread that has called `open_in` and so runs windows, can \
+                 hang: await the task, or look at it from the event loop with `try_wait`"
+            );
+            if self.hazard.is_of_plugin && !self.completion.is_complete() {
+                assert!(
+                    !IS_PLUGIN_THREAD.get(),
+                    "waiting for a plugin's task on the plugins' thread, which does it, never \
+                     returns: await the task, or wait on another thread"
+                );
+                assert!(
+                    !IS_BUILDING_NODE.get(),
+                    "waiting for a plugin's task in a node's build function can hang: the plugins' \
+                     thread waits for the patch"
+                );
+            }
+        }
         self.completion.wait()
     }
 

@@ -76,6 +76,9 @@ that their types fit. The feature `cpal` brings the sound cards. On Linux it nee
   plays a MIDI file through a General MIDI SoundFont: with another, a program that it lacks is
   silent. A drum set that it lacks is played by the standard one, and is silent only if that is
   missing too. A compressed SoundFont (SF3) needs the feature `vorbis` too.
+* `cargo run -p tutti-session --features cpal,plugin,serde --example plugin_save -- Synth.clap`
+  plays a CLAP or VST 3 plugin in a process of its own, shows its window, and saves it.
+  `--example plugin_open` plays it again as it was.
 * Needs Rust 1.100 or newer.
 
 ## License
