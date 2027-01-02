@@ -7,6 +7,7 @@ mod node;
 mod record;
 mod save;
 mod threads;
+mod window;
 mod work;
 
 use std::fmt;

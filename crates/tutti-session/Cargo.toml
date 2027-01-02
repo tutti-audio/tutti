@@ -206,6 +206,17 @@ harness = false
 required-features = ["plugin", "serde"]
 
 # A plugin runs only where there are processes.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# A window of the app's, for a plugin's window to go inside.
+x11rb = { workspace = true }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 # Reads what the test plugin recorded, and writes what tells it what to do.
 tutti-shared-plugin = { workspace = true }

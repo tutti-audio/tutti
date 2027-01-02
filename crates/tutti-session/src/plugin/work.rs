@@ -11,7 +11,7 @@ use std::time::Duration;
 use tutti_graph::tutti_graph_node::{BackgroundWork, Due, WorkContext, WorkError};
 use tutti_plugin::{Error, ErrorKind};
 use tutti_plugin_client::{Loaded, Server, load};
-use tutti_plugin_slot::tutti_plugin_types::{Layout, TryWaitError};
+use tutti_plugin_slot::tutti_plugin_types::{Layout, Notice, TryWaitError};
 use tutti_plugin_slot::{Call, Epoch, SlotEvent};
 use tutti_rt_notify::Notifier;
 use tutti_timeline::tutti_units::Seconds;
@@ -22,6 +22,7 @@ use crate::session::SessionState;
 use crate::task::TaskReporter;
 
 use super::record::PluginRecord;
+use super::window::PendingWindow;
 use super::{PendingSave, Plugin, PluginEvent, Plugins};
 
 /// How often a load looks whether its task was dropped, which nothing tells it.
@@ -69,6 +70,8 @@ pub(super) enum Request<F: SessionSample> {
     Ready(Plugin<F>, TaskReporter<(), Error>),
     /// Load the plugin again, in a new process.
     Reload(Plugin<F>, TaskReporter<(), Error>),
+    /// End a task of the plugin's window once the plugin has answered.
+    Window(PendingWindow),
 }
 
 pub(super) struct PluginWork<Id, F: SessionSample> {
@@ -85,6 +88,7 @@ pub(super) struct PluginWork<Id, F: SessionSample> {
     /// The saves that the slot has not answered.
     saves: Vec<PendingSave<F>>,
     readies: Vec<(Plugin<F>, TaskReporter<(), Error>)>,
+    windows: Vec<PendingWindow>,
     /// What is to be told, with the key that the plugin is patched under.
     untold: Vec<PluginEvent>,
 }
@@ -95,6 +99,8 @@ struct PluginLoad<F: SessionSample> {
     record: Arc<PluginRecord<F>>,
     end: LoadEnd<F>,
     stage: LoadStage,
+    /// Whether the instance that this load takes the place of had its window open.
+    closes_window: bool,
 }
 
 /// Who waits for a load.
@@ -134,10 +140,12 @@ impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
                 record,
                 end: reporter.map_or(LoadEnd::Saved, LoadEnd::Handle),
                 stage: LoadStage::ToStart,
+                closes_window: false,
             }),
             requests,
             saves: Vec::new(),
             readies: Vec::new(),
+            windows: Vec::new(),
             untold: Vec::new(),
         }
     }
@@ -148,6 +156,7 @@ impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
                 Request::Save(save) => self.saves.push(*save),
                 Request::Ready(plugin, reporter) => self.readies.push((plugin, reporter)),
                 Request::Reload(plugin, reporter) => self.reload(plugin, reporter),
+                Request::Window(window) => self.windows.push(window),
             }
         }
     }
@@ -164,6 +173,7 @@ impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
             record: plugin.record,
             end: LoadEnd::Reload(reporter),
             stage: LoadStage::ToStart,
+            closes_window: false,
         });
     }
 
@@ -192,14 +202,25 @@ impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
             self.loading = Some(loading);
             return;
         };
-        let PluginLoad { record, end, .. } = loading;
+        let PluginLoad {
+            record,
+            end,
+            closes_window,
+            ..
+        } = loading;
         {
             let mut state = record.state.lock();
             state.is_loading = false;
             state.failure = loaded.as_ref().err().cloned();
         }
         match &loaded {
-            Ok(()) => self.untold.push(PluginEvent::Loaded),
+            Ok(()) => {
+                if closes_window {
+                    let closed = Notice::EditorClosed;
+                    self.untold.push(PluginEvent::Notice(closed));
+                }
+                self.untold.push(PluginEvent::Loaded);
+            }
             Err(error) => {
                 // A task says it itself.
                 if matches!(end, LoadEnd::Saved) {
@@ -348,7 +369,9 @@ impl<F: SessionSample> PluginLoad<F> {
                     let Poll::Ready(loaded) = Pin::new(reply).poll(cx) else {
                         return Poll::Pending;
                     };
-                    let (call, server) = self.install(loaded?)?;
+                    let loaded = loaded?;
+                    self.closes_window = self.has_open_window();
+                    let (call, server) = self.install(loaded)?;
                     self.stage = LoadStage::Installing(call, Some(server));
                 }
                 LoadStage::Installing(call, server) => {
@@ -366,6 +389,14 @@ impl<F: SessionSample> PluginLoad<F> {
                 }
             }
         }
+    }
+
+    /// Returns whether the window of the instance that is in the slot is open.
+    fn has_open_window(&self) -> bool {
+        let mut state = self.record.state.lock();
+        let controller = state.slot.instance_mut();
+        let editor = controller.and_then(|controller| controller.editor());
+        editor.is_some_and(|mut editor| editor.is_open())
     }
 
     /// Puts what was loaded in the slot.
@@ -418,6 +449,8 @@ impl<Id: NodeId, F: SessionSample> BackgroundWork for PluginWork<Id, F> {
         if self.loading.is_some() {
             self.go_on_loading(&mut cx);
         }
+        // With nothing locked: each ends its task, which can run code of the app.
+        self.windows.retain_mut(|window| !window(&mut cx));
         if let Some(record) = self.record.upgrade() {
             // Looked at during a reload too: the plugin that is there plays on, and may end.
             self.take_forward(&record, &mut cx);

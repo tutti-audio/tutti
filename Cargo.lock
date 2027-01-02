@@ -4129,6 +4129,8 @@ dependencies = [
  "tutti-units",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
+ "windows-sys 0.61.2",
+ "x11rb",
 ]
 
 [[package]]

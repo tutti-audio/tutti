@@ -51,6 +51,9 @@ use crate::waiting::{TryWaitError, WaitTimeoutError};
 pub struct Task<T, E> {
     completion: Arc<Completion<Result<T, E>>>,
     progress: Gauge<f32>,
+    /// A thread that [`wait`](Self::wait) is not to block, as the work needs it to go on.
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    window_thread: Option<std::thread::ThreadId>,
 }
 
 impl<T, E> Task<T, E> {
@@ -67,8 +70,17 @@ impl<T, E> Task<T, E> {
         let task = Self {
             completion,
             progress,
+            #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+            window_thread: None,
         };
         (reporter, task)
+    }
+
+    /// Has [`wait`](Self::wait) panic on this thread, which the work needs to go on.
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    pub(crate) fn not_to_be_waited_for_here(mut self) -> Self {
+        self.window_thread = Some(std::thread::current().id());
+        self
     }
 
     /// Returns whether the work has ended. It takes nothing, and stays `true` once the result is
@@ -96,10 +108,17 @@ impl<T, E> Task<T, E> {
     ///
     /// If the work has not ended, and this is called in a web page, which cannot wait. Use the
     /// future there. Or if this is called in the function that
-    /// [finds the devices](crate::SessionBuilder::output_devices). Or if the result was given
-    /// before, by a `try_wait`, a wait with a limit or a poll of the future; polling it then
-    /// panics too.
+    /// [finds the devices](crate::SessionBuilder::output_devices). Or if this task needs the
+    /// thread that calls this to go on, as some tasks of a plugin's window do, which their
+    /// methods say. Or if the result was given before, by a `try_wait`, a wait with a limit or a
+    /// poll of the future; polling it then panics too.
     pub fn wait(self) -> Result<T, E> {
+        #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+        assert!(
+            self.window_thread != Some(std::thread::current().id()),
+            "waiting here, on the thread that runs the window, can hang: await the task, or ask it \
+             with `try_wait`"
+        );
         self.completion.wait()
     }
 

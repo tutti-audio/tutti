@@ -23,7 +23,8 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup show
       # The headers of all sound systems, for cpal.
-      - run: sudo apt-get update && sudo apt-get install --yes libasound2-dev libpipewire-0.3-dev libclang-dev
+      # xvfb: a display, for the tests that open a plugin's window.
+      - run: sudo apt-get update && sudo apt-get install --yes libasound2-dev libpipewire-0.3-dev libclang-dev xvfb
       - run: cargo fmt --all --check
       - run: ci/check-revisions.sh Cargo.lock
       - run: ci/check-revisions-test.sh
@@ -32,7 +33,9 @@ jobs:
       - run: cargo clippy --workspace --all-targets --no-default-features --locked
       # The library that the plugin tests of the session load.
       - run: cargo build -p tutti-session-test-plugin --locked
-      - run: cargo test --workspace --all-features --locked
+      - run: xvfb-run -a cargo test --workspace --all-features --locked
+      # And what a plugin's window does where there is no display.
+      - run: cargo test -p tutti-session --all-features --locked --test plugin -- without_a_display
       - run: cargo doc --workspace --no-deps --all-features --locked
         env:
           RUSTDOCFLAGS: -D warnings
@@ -46,6 +49,15 @@ jobs:
       - run: cargo clippy -p tutti-session --lib --features cpal,wasm-bindgen --target wasm32-unknown-unknown --locked
       # The tests in a browser, with MIDI. The other tests do not build for wasm32.
       - run: cargo clippy -p tutti-session --lib --test web --features cpal,midi,serde,wasm-bindgen --target wasm32-unknown-unknown --locked
+
+  # Plugins in a session on Windows, with their windows inside one of the app's.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show
+      - run: cargo build -p tutti-session-test-plugin --locked
+      - run: cargo test -p tutti-session --features plugin,serde,export --test plugin --locked
 
   # The session in a browser.
   web:
@@ -99,7 +111,7 @@ jobs:
   result:
     name: CI result
     if: always()
-    needs: [check, web, egui, deny, book]
+    needs: [check, windows, web, egui, deny, book]
     runs-on: ubuntu-latest
     steps:
-      - run: test "${{ needs.check.result }} ${{ needs.web.result }} ${{ needs.egui.result }} ${{ needs.deny.result }} ${{ needs.book.result }}" = "success success success success success"
+      - run: test "${{ needs.check.result }} ${{ needs.windows.result }} ${{ needs.web.result }} ${{ needs.egui.result }} ${{ needs.deny.result }} ${{ needs.book.result }}" = "success success success success success success"

@@ -26,6 +26,9 @@ missing_errors_doc = "warn"
 missing_panics_doc = "warn"
 
 [workspace.dependencies]
+# The windows of an app, which the tests of plugins' windows make.
+x11rb = "0.13"
+windows-sys = "0.61"
 tutti-session = { path = "crates/tutti-session", version = "0.0.1" }
 # Pinned by full revision until they are on crates.io. Every tutti-audio repository is taken at one
 # revision, the one its other users here take, or the types do not unify (`ci/check-revisions.sh`).

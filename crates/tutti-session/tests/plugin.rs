@@ -6,6 +6,10 @@
 //! `cargo build -p tutti-session-test-plugin`. Name a part of a case to run that one alone.
 
 #[cfg(not(target_family = "wasm"))]
+#[path = "plugin_support/app_window.rs"]
+mod app_window;
+
+#[cfg(not(target_family = "wasm"))]
 mod cases {
     use std::future::Future;
     use std::path::{Path, PathBuf};
@@ -18,6 +22,8 @@ mod cases {
     #[cfg(feature = "export")]
     use std::io::Cursor;
     use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
+    #[cfg(target_os = "linux")]
+    use tutti_session::ServerProgram;
     #[cfg(feature = "export")]
     use tutti_session::tutti_buffers::AudioBuf;
     #[cfg(feature = "export")]
@@ -25,18 +31,25 @@ mod cases {
     #[cfg(feature = "export")]
     use tutti_session::tutti_graph::SampleRate;
     use tutti_session::tutti_graph::Samples;
+    #[cfg(target_os = "linux")]
     use tutti_session::tutti_plugin_client::Timeouts;
+    use tutti_session::tutti_plugin_client::raw_window_handle::{
+        RawWindowHandle, XlibWindowHandle,
+    };
     use tutti_session::tutti_plugin_slot::Epoch;
     use tutti_session::tutti_timeline::At;
     use tutti_session::tutti_timeline::tutti_units::Beat;
     use tutti_session::{
         ChildProgram, Event, Events, IntoPatch, Key, Offline, PatchError, Plugin, PluginControls,
-        PluginErrorKind, PluginEvent, PluginSource, Plugins, SavedPlugin, ServerProgram, Session,
-        Speakers, WaitTimeoutError, node, plugin, wire,
+        PluginErrorKind, PluginEvent, PluginSource, Plugins, SavedPlugin, Session, Speakers,
+        WaitTimeoutError, node, plugin, wire,
     };
     #[cfg(feature = "export")]
     use tutti_session::{ClipConfig, ClipControls, ClipSound, ExportConfig, ExportError, clip};
+    use tutti_session::{EditorSize, PluginNotice, Task, TryWaitError};
     use tutti_shared_plugin::transcript::{self, Saved};
+
+    use super::app_window::{AppWindow, Handle};
     use tutti_units::{Amplitude, Hz, Normalized};
 
     /// The test plugin's script that passes its input on late.
@@ -924,7 +937,173 @@ mod cases {
 
     type Case = (&'static str, fn(&TestPlugin));
 
+    /// Runs the window's messages until `task` ends, as the thread of a window has to.
+    fn pumped<T>(
+        window: &AppWindow,
+        mut task: Task<T, tutti_session::PluginError>,
+    ) -> Result<T, tutti_session::PluginError> {
+        let since = Instant::now();
+        loop {
+            window.pump();
+            match task.try_wait() {
+                Ok(value) => return Ok(value),
+                Err(TryWaitError::Failed(error)) => return Err(error),
+                Err(TryWaitError::Pending) => {}
+                Err(error) => panic!("the task has no result: {error}"),
+            }
+            assert!(since.elapsed() < DEADLINE, "the task does not end");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Whether a `wait` on this thread panics, and on another returns.
+    fn is_not_to_be_waited_for_here<T: Send + 'static>(
+        task: impl Fn() -> Task<T, tutti_session::PluginError>,
+    ) -> bool {
+        let here = task();
+        let panics = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            drop(here.wait());
+        }));
+        let there = task();
+        thread::spawn(move || drop(there.wait()))
+            .join()
+            .expect("another thread waits");
+        panics.is_err()
+    }
+
+    /// What windows are asked for where none can be opened: of a plugin that is loading and of one
+    /// that is there, and with a window of the app that is not there yet.
+    fn asks_for_windows_of_a_plugin_that_is_there(test: &TestPlugin) {
+        // A window of X11 by its number, which is not opened into here.
+        let of_x11 = Handle(Some(RawWindowHandle::Xlib(XlibWindowHandle::new(1))));
+        let not_there = Handle(None);
+
+        let project = save_with_gain(test, 0.5);
+        let (session, _offline) = test.session();
+        // A saved plugin has its handle while it loads.
+        let synth = session.load_saved_plugin(&project);
+        assert!(!synth.can_open_in(&of_x11), "it is loading");
+        let error = synth
+            .open_window("Synth")
+            .wait()
+            .expect_err("it is loading");
+        assert_eq!(error.kind(), PluginErrorKind::Busy, "{error}");
+        ready(&synth).expect("it is ready");
+        assert_eq!(synth.can_open_in(&of_x11), cfg!(target_os = "linux"));
+        assert!(!synth.can_open_in(&not_there), "no window");
+
+        assert!(
+            is_not_to_be_waited_for_here(|| synth.open_in(&not_there, 1.0)),
+            "open_in"
+        );
+        let size = EditorSize::new(400, 300);
+        assert!(
+            is_not_to_be_waited_for_here(|| synth.resize_window(size)),
+            "resize_window"
+        );
+        assert!(
+            is_not_to_be_waited_for_here(|| synth.close_window()),
+            "close_window"
+        );
+        let error = pumped_without_a_window(synth.open_in(&not_there, 1.0));
+        assert!(error.is_err(), "no window to open into");
+        pumped_without_a_window(synth.close_window()).expect("none is open, which is closed");
+        let resized = pumped_without_a_window(synth.resize_window(size));
+        assert!(resized.is_err(), "none is open to resize");
+    }
+
+    fn pumped_without_a_window<T>(
+        mut task: Task<T, tutti_session::PluginError>,
+    ) -> Result<T, tutti_session::PluginError> {
+        match task.wait_timeout(DEADLINE) {
+            Ok(value) => Ok(value),
+            Err(WaitTimeoutError::Failed(error)) => Err(error),
+            Err(error) => panic!("the task does not end: {error}"),
+        }
+    }
+
+    /// Where there is no display, as on a server, a window does not open.
+    fn opens_no_window_without_a_display(test: &TestPlugin) {
+        if !cfg!(target_os = "linux") || std::env::var_os("DISPLAY").is_some() {
+            println!("left out: there is a display");
+            return;
+        }
+        let (session, _offline) = test.session();
+        let synth = test.load(&session);
+        let error = synth.open_window("Synth").wait().expect_err("no display");
+        assert_eq!(error.kind(), PluginErrorKind::Unsupported, "{error}");
+    }
+
+    /// The plugin's window goes inside one of the app, is resized there, and is closed by
+    /// `close_window` and by `reload`, which says so. It needs a display.
+    fn opens_the_plugins_window_inside_the_apps(test: &TestPlugin) {
+        let Some(window) = AppWindow::new() else {
+            assert!(
+                std::env::var_os("CI").is_none() || !cfg!(any(target_os = "linux", windows)),
+                "CI is to give these cases a display"
+            );
+            println!("left out: no window can be made here");
+            return;
+        };
+        let (session, _offline) = test.session();
+        let mut events = session.events();
+        let synth = test.load(&session);
+        session.patch(sound(&synth)).expect("it patches");
+        assert!(synth.can_open_in(&window.handle()), "a window to open into");
+        assert_eq!(window.inside(), None);
+
+        let opening = synth.open_in(&window.handle(), 1.0);
+        let size = pumped(&window, opening).expect("it opens");
+        assert_eq!(
+            window.inside(),
+            Some((size.width, size.height)),
+            "the plugin's window is inside"
+        );
+        let again = synth.open_in(&window.handle(), 1.0);
+        let error = pumped(&window, again).expect_err("it is open");
+        assert_eq!(error.kind(), PluginErrorKind::InvalidInput, "{error}");
+
+        let asked = EditorSize::new(size.width + 40, size.height + 30);
+        let resized = pumped(&window, synth.resize_window(asked)).expect("it resizes");
+        assert_eq!(
+            window.inside(),
+            Some((resized.width, resized.height)),
+            "it has the size that it is said to"
+        );
+        assert_ne!(resized, size, "the test plugin's window can be resized");
+
+        pumped(&window, synth.close_window()).expect("it closes");
+        assert_eq!(window.inside(), None, "the window is closed");
+
+        pumped(&window, synth.open_in(&window.handle(), 1.0)).expect("it opens again");
+        while events.try_next().is_some() {}
+        pumped(&window, synth.reload()).expect("it loads again");
+        assert_eq!(window.inside(), None, "a reload closes the window");
+        let mut closed = 0;
+        next_plugin_event(&mut events, |event| {
+            window.pump();
+            closed += usize::from(matches!(
+                event,
+                PluginEvent::Notice(PluginNotice::EditorClosed)
+            ));
+            matches!(event, PluginEvent::Loaded)
+        });
+        assert_eq!(closed, 1, "it says that the window closed");
+    }
+
     pub(crate) const CASES: &[Case] = &[
+        (
+            "asks_for_windows_of_a_plugin_that_is_there",
+            asks_for_windows_of_a_plugin_that_is_there,
+        ),
+        (
+            "opens_no_window_without_a_display",
+            opens_no_window_without_a_display,
+        ),
+        (
+            "opens_the_plugins_window_inside_the_apps",
+            opens_the_plugins_window_inside_the_apps,
+        ),
         ("loads_a_plugin", loads_a_plugin),
         #[cfg(feature = "export")]
         (
