@@ -338,7 +338,7 @@ version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
 dependencies = [
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -795,7 +795,7 @@ dependencies = [
  "jni-sys 0.4.1",
  "log",
  "simd_cesu8",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "windows-link 0.100.0",
 ]
 
@@ -1856,11 +1856,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.24"
+version = "2.0.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c21300cb2a837045128c2d4c73955e9e85128ad08d789c1b41c24ee1b116d8d6"
+checksum = "9e8694ddce8283bcba300341399ee0ec1700ca7765170f9b03f85e5ec829a35c"
 dependencies = [
- "thiserror-impl 2.0.24",
+ "thiserror-impl 2.0.32",
 ]
 
 [[package]]
@@ -1876,13 +1876,14 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.24"
+version = "2.0.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a34eeede7ab47a68da2c8682932c532f95f05d48040854615b1abea0beb3f2a1"
+checksum = "dfb610aeb9fc84e5366be6490386efb0ea1525a3a194ddb143c6b2bfe6478a79"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+ "unicode-ident",
 ]
 
 [[package]]
@@ -2069,7 +2070,7 @@ name = "tutti-aiff"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=bfd8aed1d3e53606dde7025ba6cf068b2dfe328f#bfd8aed1d3e53606dde7025ba6cf068b2dfe328f"
 dependencies = [
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-audio-file",
  "tutti-buffers",
  "tutti-units",
@@ -2082,7 +2083,7 @@ source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=43dc52ef5fe
 dependencies = [
  "libc",
  "pkg-config",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-midi1",
  "tutti-ump",
  "tutti-units",
@@ -2156,7 +2157,7 @@ dependencies = [
  "bytemuck",
  "rubato",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-graph",
  "tutti-nodes-inlet",
@@ -2175,7 +2176,7 @@ name = "tutti-audio-file"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=bfd8aed1d3e53606dde7025ba6cf068b2dfe328f#bfd8aed1d3e53606dde7025ba6cf068b2dfe328f"
 dependencies = [
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
 ]
 
@@ -2185,7 +2186,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-stream?rev=f711ecdb32e29476fe094e46528510ddc60b1585#f711ecdb32e29476fe094e46528510ddc60b1585"
 dependencies = [
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-dsp-sample",
  "tutti-units",
@@ -2200,7 +2201,7 @@ dependencies = [
  "bytemuck",
  "libm",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-units",
 ]
 
@@ -2217,7 +2218,7 @@ dependencies = [
  "raw-window-handle",
  "rgb",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-events",
  "tutti-midi1",
@@ -2246,7 +2247,7 @@ dependencies = [
  "objc2",
  "objc2-core-midi",
  "objc2-foundation",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-midi1",
  "tutti-rt-lock",
  "tutti-rt-main-thread",
@@ -2289,7 +2290,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=c51d05079b155c9f97b08b589c8810ee3d8c1323#c51d05079b155c9f97b08b589c8810ee3d8c1323"
 dependencies = [
  "realfft",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-dsp-window",
  "tutti-spectrum",
  "tutti-units",
@@ -2311,7 +2312,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=c51d05079b155c9f97b08b589c8810ee3d8c1323#c51d05079b155c9f97b08b589c8810ee3d8c1323"
 dependencies = [
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-dsp-interpolation",
  "tutti-dsp-processor",
@@ -2327,7 +2328,7 @@ source = "git+https://github.com/tutti-audio/tutti-dsp?rev=c51d05079b155c9f97b08
 dependencies = [
  "num-complex",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-dsp-delay-line",
  "tutti-dsp-fir",
@@ -2347,7 +2348,7 @@ dependencies = [
  "num-complex",
  "realfft",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-dsp-analysis",
  "tutti-dsp-lti",
@@ -2363,7 +2364,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=c51d05079b155c9f97b08b589c8810ee3d8c1323#c51d05079b155c9f97b08b589c8810ee3d8c1323"
 dependencies = [
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-dsp-processor",
  "tutti-dsp-window",
@@ -2376,7 +2377,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=c51d05079b155c9f97b08b589c8810ee3d8c1323#c51d05079b155c9f97b08b589c8810ee3d8c1323"
 dependencies = [
  "num-complex",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-units",
 ]
@@ -2448,7 +2449,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=c51d05079b155c9f97b08b589c8810ee3d8c1323#c51d05079b155c9f97b08b589c8810ee3d8c1323"
 dependencies = [
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-dsp-noise",
  "tutti-dsp-processor",
@@ -2463,7 +2464,7 @@ dependencies = [
  "libm",
  "num-complex",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-dsp-interpolation",
  "tutti-dsp-lti",
@@ -2480,7 +2481,7 @@ dependencies = [
  "rand_core",
  "rand_xoshiro",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-dsp-delay-line",
  "tutti-dsp-interpolation",
@@ -2498,7 +2499,7 @@ source = "git+https://github.com/tutti-audio/tutti-dsp?rev=c51d05079b155c9f97b08
 dependencies = [
  "bytemuck",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-dsp-interpolation",
  "tutti-units",
@@ -2511,7 +2512,7 @@ source = "git+https://github.com/tutti-audio/tutti-dsp?rev=c51d05079b155c9f97b08
 dependencies = [
  "num-complex",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-dsp-interpolation",
  "tutti-dsp-processor",
@@ -2526,7 +2527,7 @@ dependencies = [
  "num-complex",
  "realfft",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-dsp-delay-line",
  "tutti-dsp-fir",
@@ -2547,7 +2548,7 @@ source = "git+https://github.com/tutti-audio/tutti-dsp?rev=c51d05079b155c9f97b08
 dependencies = [
  "realfft",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-dsp-analysis",
  "tutti-dsp-processor",
@@ -2574,7 +2575,7 @@ dependencies = [
  "libm",
  "realfft",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-dsp-interpolation",
  "tutti-dsp-processor",
@@ -2591,7 +2592,7 @@ dependencies = [
  "num-complex",
  "realfft",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-dsp-fir",
  "tutti-dsp-interpolation",
@@ -2609,7 +2610,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=c51d05079b155c9f97b08b589c8810ee3d8c1323#c51d05079b155c9f97b08b589c8810ee3d8c1323"
 dependencies = [
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-dsp-delay-line",
  "tutti-dsp-interpolation",
@@ -2635,7 +2636,7 @@ source = "git+https://github.com/tutti-audio/tutti-buffers?rev=b28fc9a5ffcd74b81
 dependencies = [
  "bytemuck",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-units",
 ]
 
@@ -2646,7 +2647,7 @@ source = "git+https://github.com/tutti-audio/tutti-export?rev=df05791cc7dcbed6d1
 dependencies = [
  "rubato",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-aiff",
  "tutti-buffers",
  "tutti-dsp-dynamics",
@@ -2667,7 +2668,7 @@ source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=bfd8aed1d3e
 dependencies = [
  "md-5",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-audio-file",
  "tutti-buffers",
  "tutti-units",
@@ -2695,7 +2696,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-graph?rev=0e9f2ef5e1da08c09cb8df512241a353c3b526db#0e9f2ef5e1da08c09cb8df512241a353c3b526db"
 dependencies = [
  "arc-lend",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "thread-priority",
  "tutti-buffers",
  "tutti-events",
@@ -2721,7 +2722,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-graph?rev=0e9f2ef5e1da08c09cb8df512241a353c3b526db#0e9f2ef5e1da08c09cb8df512241a353c3b526db"
 dependencies = [
  "arc-lend",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-dsp-interpolation",
  "tutti-graph-node",
@@ -2749,7 +2750,7 @@ dependencies = [
  "bytemuck",
  "loom",
  "offset-allocator",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
 ]
 
 [[package]]
@@ -2760,7 +2761,7 @@ dependencies = [
  "arc-lend",
  "arrayvec",
  "bytemuck",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-events",
  "tutti-rt-notify",
@@ -2774,7 +2775,7 @@ name = "tutti-graph-plan"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-graph?rev=0e9f2ef5e1da08c09cb8df512241a353c3b526db#0e9f2ef5e1da08c09cb8df512241a353c3b526db"
 dependencies = [
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-graph-node",
  "tutti-graph-spec",
@@ -2787,7 +2788,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-graph?rev=0e9f2ef5e1da08c09cb8df512241a353c3b526db#0e9f2ef5e1da08c09cb8df512241a353c3b526db"
 dependencies = [
  "loom",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "web-time",
 ]
 
@@ -2800,7 +2801,7 @@ dependencies = [
  "atomic_refcell",
  "bytemuck",
  "flush-denormals",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-events",
  "tutti-graph-memory",
@@ -2824,7 +2825,7 @@ name = "tutti-graph-spec"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-graph?rev=0e9f2ef5e1da08c09cb8df512241a353c3b526db#0e9f2ef5e1da08c09cb8df512241a353c3b526db"
 dependencies = [
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-graph-node",
  "tutti-rt-seqlock",
@@ -2837,7 +2838,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-graph?rev=0e9f2ef5e1da08c09cb8df512241a353c3b526db#0e9f2ef5e1da08c09cb8df512241a353c3b526db"
 dependencies = [
  "arc-lend",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-graph-controls",
  "tutti-graph-node",
  "tutti-param",
@@ -2854,7 +2855,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-ipc?rev=a6bb4ebac983d1b18d20702ed82bb0fdb4b5162a#a6bb4ebac983d1b18d20702ed82bb0fdb4b5162a"
 dependencies = [
  "rustix",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-ipc-shm",
  "windows-sys 0.61.2",
 ]
@@ -2865,7 +2866,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-ipc?rev=a6bb4ebac983d1b18d20702ed82bb0fdb4b5162a#a6bb4ebac983d1b18d20702ed82bb0fdb4b5162a"
 dependencies = [
  "loom",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-ipc-notify",
  "tutti-ipc-shm",
 ]
@@ -2878,7 +2879,7 @@ dependencies = [
  "libc",
  "loom",
  "rustix",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-ipc-shm",
  "windows-sys 0.61.2",
 ]
@@ -2889,7 +2890,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-ipc?rev=a6bb4ebac983d1b18d20702ed82bb0fdb4b5162a#a6bb4ebac983d1b18d20702ed82bb0fdb4b5162a"
 dependencies = [
  "rustix",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "windows-sys 0.61.2",
 ]
 
@@ -2908,7 +2909,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=d1d2de29123a97fcc5b6215332ddc2a8ec88b24d#d1d2de29123a97fcc5b6215332ddc2a8ec88b24d"
 dependencies = [
  "arrayvec",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-midi1",
  "tutti-ump",
  "tutti-universal-sysex",
@@ -2920,7 +2921,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=d1d2de29123a97fcc5b6215332ddc2a8ec88b24d#d1d2de29123a97fcc5b6215332ddc2a8ec88b24d"
 dependencies = [
  "bitflags",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-midi-derive",
  "tutti-midi-set",
  "tutti-midi1",
@@ -2933,7 +2934,7 @@ name = "tutti-midi-ci-profiles"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=d1d2de29123a97fcc5b6215332ddc2a8ec88b24d#d1d2de29123a97fcc5b6215332ddc2a8ec88b24d"
 dependencies = [
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-general-midi",
  "tutti-midi-ci",
  "tutti-midi-derive",
@@ -2994,7 +2995,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=d1d2de29123a97fcc5b6215332ddc2a8ec88b24d#d1d2de29123a97fcc5b6215332ddc2a8ec88b24d"
 dependencies = [
  "encoding_rs",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-midi-ci",
  "tutti-midi-derive",
  "tutti-midi1",
@@ -3039,7 +3040,7 @@ source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=d1d2de29123a97f
 dependencies = [
  "libm",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-midi-set",
  "tutti-midi1",
  "tutti-ump",
@@ -3051,7 +3052,7 @@ name = "tutti-midi-services"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-platform?rev=43dc52ef5feb7eccd7d5df3bfe95fe578bfd441a#43dc52ef5feb7eccd7d5df3bfe95fe578bfd441a"
 dependencies = [
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-rt-lock",
  "tutti-rt-metrics",
  "tutti-rt-panic",
@@ -3087,7 +3088,7 @@ dependencies = [
  "bytemuck",
  "libm",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-midi-set",
  "tutti-music",
  "tutti-units",
@@ -3100,7 +3101,7 @@ source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=bfd8aed1d3e
 dependencies = [
  "libm",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-audio-file",
  "tutti-buffers",
  "tutti-units",
@@ -3112,7 +3113,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=d1d2de29123a97fcc5b6215332ddc2a8ec88b24d#d1d2de29123a97fcc5b6215332ddc2a8ec88b24d"
 dependencies = [
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-midi-receiver",
  "tutti-midi-set",
  "tutti-midi1",
@@ -3127,7 +3128,7 @@ source = "git+https://github.com/tutti-audio/tutti-units?rev=24ba525b9a434a57e5b
 dependencies = [
  "libm",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-units",
 ]
 
@@ -3138,7 +3139,7 @@ source = "git+https://github.com/tutti-audio/tutti-nodes?rev=2523059dbed038b1e50
 dependencies = [
  "arc-lend",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-dsp-interpolation",
  "tutti-dsp-sample",
@@ -3168,7 +3169,7 @@ dependencies = [
  "arc-lend",
  "loom",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-dsp-fir",
  "tutti-graph-controls",
@@ -3444,7 +3445,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-nodes?rev=2523059dbed038b1e50b3bdfb07b86c1ba92474e#2523059dbed038b1e50b3bdfb07b86c1ba92474e"
 dependencies = [
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-dsp-chaos",
  "tutti-dsp-fir",
@@ -3465,7 +3466,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-nodes?rev=2523059dbed038b1e50b3bdfb07b86c1ba92474e#2523059dbed038b1e50b3bdfb07b86c1ba92474e"
 dependencies = [
  "arrayvec",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-dsp-delay-line",
  "tutti-events",
@@ -3533,7 +3534,7 @@ dependencies = [
  "atomic_refcell",
  "bytemuck",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-dsp-interpolation",
  "tutti-dsp-sample",
@@ -3569,7 +3570,7 @@ source = "git+https://github.com/tutti-audio/tutti-nodes?rev=2523059dbed038b1e50
 dependencies = [
  "bytemuck",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-general-midi",
  "tutti-graph-controls",
@@ -3612,7 +3613,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-nodes?rev=2523059dbed038b1e50b3bdfb07b86c1ba92474e#2523059dbed038b1e50b3bdfb07b86c1ba92474e"
 dependencies = [
  "arc-lend",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-dsp-delay-line",
  "tutti-dsp-interpolation",
@@ -3643,7 +3644,7 @@ name = "tutti-nodes-synthesis"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-nodes?rev=2523059dbed038b1e50b3bdfb07b86c1ba92474e#2523059dbed038b1e50b3bdfb07b86c1ba92474e"
 dependencies = [
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-dsp-fir",
  "tutti-dsp-interpolation",
@@ -3681,7 +3682,7 @@ dependencies = [
  "loom",
  "once_cell",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-units",
  "tutti-units-derive",
 ]
@@ -4032,7 +4033,7 @@ dependencies = [
  "postcard",
  "serde",
  "serde_json",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-audio-device",
  "tutti-buffers",
  "tutti-cpal",
@@ -4089,7 +4090,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-sfz?rev=4837c2ce2e38255bc3e6f472c248ec060945c583#4837c2ce2e38255bc3e6f472c248ec060945c583"
 dependencies = [
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-aiff",
  "tutti-audio-file",
  "tutti-audio-paging",
@@ -4120,7 +4121,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-sfz?rev=4837c2ce2e38255bc3e6f472c248ec060945c583#4837c2ce2e38255bc3e6f472c248ec060945c583"
 dependencies = [
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-midi1",
  "tutti-units",
 ]
@@ -4152,7 +4153,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=6e9cec6839946b0bc15be0ca7c32e2fde6501ada#6e9cec6839946b0bc15be0ca7c32e2fde6501ada"
 dependencies = [
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-audio-paging",
  "tutti-buffers",
  "tutti-dsp-interpolation",
@@ -4174,7 +4175,7 @@ name = "tutti-soundfont-file"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-soundfont?rev=6e9cec6839946b0bc15be0ca7c32e2fde6501ada#6e9cec6839946b0bc15be0ca7c32e2fde6501ada"
 dependencies = [
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-midi1",
  "tutti-units",
@@ -4189,7 +4190,7 @@ dependencies = [
  "num-complex",
  "rustfft",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-units",
 ]
 
@@ -4201,7 +4202,7 @@ dependencies = [
  "bytemuck",
  "rtrb",
  "rubato",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-aiff",
  "tutti-audio-paging",
  "tutti-buffers",
@@ -4247,7 +4248,7 @@ source = "git+https://github.com/tutti-audio/tutti-units?rev=24ba525b9a434a57e5b
 dependencies = [
  "libm",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-units",
 ]
 
@@ -4260,7 +4261,7 @@ dependencies = [
  "bytemuck",
  "libm",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-music",
  "tutti-tempo",
  "tutti-units",
@@ -4274,7 +4275,7 @@ dependencies = [
  "bytemuck",
  "libm",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-midi-set",
  "tutti-midi1",
  "tutti-music",
@@ -4290,7 +4291,7 @@ dependencies = [
  "bytemuck",
  "libm",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-rt-metrics",
  "tutti-units-derive",
 ]
@@ -4312,7 +4313,7 @@ source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=d1d2de29123a97f
 dependencies = [
  "bytemuck",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-midi-derive",
  "tutti-midi-receiver",
  "tutti-midi-set",
@@ -4345,7 +4346,7 @@ source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=bfd8aed1d3e
 dependencies = [
  "libm",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-audio-file",
  "tutti-buffers",
  "tutti-units",
@@ -4365,7 +4366,7 @@ dependencies = [
  "raw-window-handle",
  "rgb",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-buffers",
  "tutti-events",
  "tutti-midi1",
@@ -4390,7 +4391,7 @@ name = "tutti-wav"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=bfd8aed1d3e53606dde7025ba6cf068b2dfe328f#bfd8aed1d3e53606dde7025ba6cf068b2dfe328f"
 dependencies = [
- "thiserror 2.0.24",
+ "thiserror 2.0.32",
  "tutti-audio-file",
  "tutti-buffers",
  "tutti-units",
