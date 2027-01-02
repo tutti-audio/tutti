@@ -16,6 +16,8 @@ use crate::key::NodeId;
 use crate::nodes::Nodes;
 use crate::offline::Offline;
 use crate::output::{OutputDevices, SessionOutput};
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+use crate::plugin::Plugins;
 use crate::sample::SessionSample;
 use crate::session::{Session, SessionState};
 use crate::speakers::add_speakers;
@@ -40,6 +42,8 @@ pub struct SessionBuilder<F: SessionSample = f32> {
     output: ConnectionConfig,
     output_devices: OutputDevices,
     input_devices: InputDevices,
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    plugins: Option<Plugins>,
 }
 
 /// What a session is made of.
@@ -61,6 +65,8 @@ impl SessionBuilder {
             output: ConnectionConfig::new(),
             output_devices: OutputDevices::System,
             input_devices: InputDevices::System,
+            #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+            plugins: None,
         }
     }
 }
@@ -164,6 +170,8 @@ impl<F: SessionSample> SessionBuilder<F> {
             output: self.output,
             output_devices: self.output_devices,
             input_devices: self.input_devices,
+            #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+            plugins: self.plugins,
         }
     }
 
@@ -197,6 +205,16 @@ impl<F: SessionSample> SessionBuilder<F> {
     /// ```
     pub fn speakers(mut self, channels: ChannelMap) -> Self {
         self.speakers = channels;
+        self
+    }
+
+    /// Lets the session load audio plugins, as `plugins` says.
+    ///
+    /// Without it, [`Session::load_plugin`] ends with an error. [`Session::load_plugin`] has an
+    /// example.
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    pub fn plugins(mut self, plugins: Plugins) -> Self {
+        self.plugins = Some(plugins);
         self
     }
 
@@ -252,6 +270,8 @@ impl<F: SessionSample> SessionBuilder<F> {
             output,
             graph_parts.work_queue.clone(),
         );
+        #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+        let session_state = session_state.with_plugins(self.plugins.clone());
         Ok(SessionParts {
             session_state: Arc::new(session_state),
             renderer: graph_parts.renderer,

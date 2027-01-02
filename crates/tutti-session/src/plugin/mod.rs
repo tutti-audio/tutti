@@ -1,0 +1,282 @@
+//! Audio plugins, each in a process of its own.
+
+mod record;
+mod threads;
+mod work;
+
+use std::fmt;
+use std::path::PathBuf;
+use std::sync::{Arc, Weak};
+
+use tutti_plugin::{ChildProgram, Error, ErrorKind, Host, PluginSource};
+use tutti_plugin_client::Timeouts;
+use tutti_plugin_slot::tutti_plugin_types::ParamId;
+use tutti_rt_lock::Mutex;
+
+use crate::key::NodeId;
+use crate::sample::SessionSample;
+use crate::session::Session;
+use crate::task::Task;
+
+use record::PluginRecord;
+use threads::PluginThreads;
+
+/// What a session loads plugins with, for
+/// [`SessionBuilder::plugins`](crate::SessionBuilder::plugins).
+///
+/// A plugin runs in a process of its own, so that one that crashes does not take the app with it.
+/// That process needs a program, which is what `new` asks for: usually the app itself, as
+/// [`ChildProgram::init`] makes it.
+///
+/// # Examples
+///
+/// ```no_run
+/// use tutti_session::{ChildProgram, Plugins, Session};
+///
+/// fn main() -> Result<(), Box<dyn std::error::Error>> {
+///     // First, before the app does anything else: a plugin's process is this program again.
+///     let program = ChildProgram::init()?;
+///     let (session, _offline) = Session::builder()
+///         .plugins(Plugins::new(&program))
+///         .offline::<u32>()?;
+///     # let _ = session;
+///     Ok(())
+/// }
+/// ```
+#[derive(Clone, Debug)]
+pub struct Plugins {
+    program: ServerProgram,
+    host: Host,
+    timeouts: Timeouts,
+}
+
+impl Plugins {
+    /// Creates a value that loads each plugin in a process that runs `program`.
+    #[must_use]
+    pub fn new(program: impl Into<ServerProgram>) -> Self {
+        Self {
+            program: program.into(),
+            host: Host::new("tutti", env!("CARGO_PKG_VERSION")),
+            timeouts: Timeouts::new(),
+        }
+    }
+
+    /// Sets the name and version that plugins are told the app has. By default, those of this
+    /// library.
+    #[must_use]
+    pub fn with_host(mut self, host: Host) -> Self {
+        self.host = host;
+        self
+    }
+
+    /// Sets how long a plugin may take before it counts as hung.
+    ///
+    /// By default its process has 30 s to start, the plugin 300 s to load and every other call
+    /// 30 s.
+    #[must_use]
+    pub fn with_timeouts(mut self, timeouts: Timeouts) -> Self {
+        self.timeouts = timeouts;
+        self
+    }
+}
+
+/// A program that plugins run in.
+///
+/// It is the app itself, made of a [`ChildProgram`], or a helper program that does nothing but
+/// call `ChildProgram::init`.
+///
+/// # Examples
+///
+/// A helper program that is shipped beside the app:
+///
+/// ```
+/// use tutti_session::{Plugins, ServerProgram};
+///
+/// let plugins = Plugins::new(ServerProgram::at("/opt/synth/plugin-server"));
+/// ```
+#[derive(Clone, Debug)]
+pub struct ServerProgram(PathBuf);
+
+impl ServerProgram {
+    /// Creates a value for the program in the file at `path`.
+    #[must_use]
+    pub fn at(path: impl Into<PathBuf>) -> Self {
+        Self(path.into())
+    }
+}
+
+impl From<&ChildProgram> for ServerProgram {
+    fn from(program: &ChildProgram) -> Self {
+        Self(program.as_ref().to_owned())
+    }
+}
+
+impl From<ChildProgram> for ServerProgram {
+    fn from(program: ChildProgram) -> Self {
+        Self::from(&program)
+    }
+}
+
+/// An audio plugin that a session loaded.
+///
+/// It is a handle: a clone is the same plugin. The plugin and its process stay until the last
+/// clone is dropped and no patch plays it. It belongs to the session that made it.
+///
+/// Dropping the session does not drop the plugin.
+///
+/// [`Session::load_plugin`] has an example.
+pub struct Plugin<F: SessionSample = f32> {
+    record: Arc<PluginRecord<F>>,
+}
+
+impl<F: SessionSample> Plugin<F> {
+    /// Returns where the plugin was loaded from.
+    #[must_use]
+    pub fn source(&self) -> &PluginSource {
+        &self.record.source
+    }
+
+    /// Returns what the plugin calls the parameter `id`, or `None` if it has no such parameter.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(synth: tutti_session::Plugin) -> Option<()> {
+    /// let cutoff = synth.parameter_named("Filter Cutoff")?;
+    /// assert_eq!(synth.parameter_name(cutoff)?, "Filter Cutoff");
+    /// # Some(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn parameter_name(&self, id: ParamId) -> Option<String> {
+        self.record
+            .state
+            .lock()
+            .slot
+            .param_name(id)
+            .map(str::to_owned)
+    }
+
+    /// Returns the parameter that the plugin calls `name`, or `None` if it has none.
+    ///
+    /// Two parameters may have one name. This is then the first of them.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(synth: tutti_session::Plugin) {
+    /// assert!(synth.parameter_named("Filter Cutoff").is_some());
+    /// assert!(synth.parameter_named("No Such Knob").is_none());
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn parameter_named(&self, name: &str) -> Option<ParamId> {
+        self.record.state.lock().slot.param_named(name)
+    }
+}
+
+impl<F: SessionSample> Clone for Plugin<F> {
+    fn clone(&self) -> Self {
+        Self {
+            record: Arc::clone(&self.record),
+        }
+    }
+}
+
+impl<F: SessionSample> fmt::Debug for Plugin<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Plugin")
+            .field("source", self.source())
+            .finish_non_exhaustive()
+    }
+}
+
+/// What one session has for its plugins.
+pub(crate) struct SessionPlugins {
+    options: Option<Plugins>,
+    /// The threads, while a plugin is alive. Only the plugins keep them.
+    threads: Mutex<Weak<PluginThreads>>,
+}
+
+impl SessionPlugins {
+    pub(crate) fn new(options: Option<Plugins>) -> Self {
+        Self {
+            options,
+            threads: Mutex::new(Weak::new()),
+        }
+    }
+
+    /// Returns the threads of the session's plugins, which the first plugin starts.
+    fn start_threads(&self) -> std::io::Result<Arc<PluginThreads>> {
+        let mut running = self.threads.lock();
+        if let Some(threads) = running.upgrade() {
+            return Ok(threads);
+        }
+        let threads = Arc::new(PluginThreads::start()?);
+        *running = Arc::downgrade(&threads);
+        Ok(threads)
+    }
+}
+
+impl<Id: NodeId, F: SessionSample> Session<Id, F> {
+    /// Loads a plugin in a process of its own.
+    ///
+    /// `source` is usually the path of a `.clap` or `.vst3` file. Some files hold several
+    /// plugins: [`PluginSource::with_id`] says which one. An Audio Unit is loaded by its id, and a
+    /// plugin found by a scan (`tutti_plugin::scan`) can be passed as it is.
+    ///
+    /// The task ends when the plugin can play. Dropping the task stops the load.
+    ///
+    /// # Errors
+    ///
+    /// The task ends with an error:
+    ///
+    /// * of the kind [`Unsupported`](crate::PluginErrorKind::Unsupported) if the session was built
+    ///   without [`SessionBuilder::plugins`](crate::SessionBuilder::plugins);
+    /// * if the plugin's process does not start, the file holds no such plugin, or the plugin
+    ///   fails or hangs while it loads.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_session::{ChildProgram, Plugins, Session};
+    ///
+    /// fn main() -> Result<(), Box<dyn std::error::Error>> {
+    ///     let program = ChildProgram::init()?;
+    ///     let (session, _offline) = Session::builder()
+    ///         .plugins(Plugins::new(&program))
+    ///         .offline::<u32>()?;
+    ///     let synth = session.load_plugin("/path/to/Synth.clap").wait()?;
+    ///     println!("{:?}", synth.parameter_named("Filter Cutoff"));
+    ///     Ok(())
+    /// }
+    /// ```
+    pub fn load_plugin(&self, source: impl Into<PluginSource>) -> Task<Plugin<F>, Error> {
+        let (reporter, task) = Task::new(ended_thread);
+        let plugins = self.state().plugins();
+        let Some(options) = &plugins.options else {
+            reporter.finish(Err(Error::new(
+                ErrorKind::Unsupported,
+                "load_plugin: the session was built without `SessionBuilder::plugins`",
+            )));
+            return task;
+        };
+        let threads = match plugins.start_threads() {
+            Ok(threads) => threads,
+            Err(error) => {
+                let message = format!("load_plugin: the plugins' threads did not start: {error}");
+                reporter.finish(Err(Error::new(ErrorKind::Io, message).with_source(error)));
+                return task;
+            }
+        };
+        let config = self.state().render_config();
+        let record = PluginRecord::new(source.into(), &config, threads);
+        record.load(options.clone(), reporter);
+        task
+    }
+}
+
+/// What a task of a plugin ends with when the thread that was to end it is gone.
+fn ended_thread() -> Error {
+    Error::new(ErrorKind::Gone, "the thread of the plugins ended")
+}

@@ -26,6 +26,16 @@ midi = [
     "dep:tutti-rt-notify",
     "dep:tutti-sync-midi",
 ]
+# Audio plugins: CLAP, VST 3 and Audio Units, each in a process of its own: `Session::load_plugin`.
+plugin = [
+    "dep:tutti-nodes-plugin",
+    "dep:tutti-plugin",
+    "dep:tutti-plugin-client",
+    "dep:tutti-plugin-slot",
+    "dep:tutti-rt-notify",
+]
+# Audio Units, on macOS, with `plugin`. It does nothing on other systems.
+au = ["tutti-plugin?/au"]
 # The sound systems of Linux desktops, which come before ALSA where they run. PipeWire needs its
 # headers and libclang to build, beside those of ALSA (`libpipewire-0.3-dev`, `libclang-dev`).
 pipewire = ["cpal", "tutti-cpal/pipewire"]
@@ -42,6 +52,8 @@ serde = [
     "tutti-nodes-clip/serde",
     "tutti-nodes-inlet/serde",
     "tutti-nodes-midi/serde",
+    "tutti-plugin?/serde",
+    "tutti-plugin-slot?/serde",
     "tutti-nodes-sfz?/serde",
     "tutti-nodes-soundfont?/serde",
     "tutti-nodes-spatial/serde",
@@ -118,10 +130,21 @@ tutti-ump = { workspace = true }
 thiserror = { workspace = true }
 # The MIDI ports of the computer, which stay connected while a device is unplugged.
 tutti-midi-connection = { workspace = true, optional = true }
-# Wakes the thread that sends to MIDI devices, from the audio thread.
+# Wakes the thread that sends to MIDI devices, or that of the plugins, from the audio thread.
 tutti-rt-notify = { workspace = true, optional = true }
 # Reads the MIDI Clock and Time Code of a device that the transport follows.
 tutti-sync-midi = { workspace = true, optional = true }
+
+# Plugins run in processes, which a web page has none of.
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+# `PluginNode`, the node that a plugin plays as.
+tutti-nodes-plugin = { workspace = true, optional = true }
+# `ChildProgram`, which makes the app the program that plugins run in.
+tutti-plugin = { workspace = true, optional = true, features = ["clap", "vst3", "rtkit"] }
+# The server that a plugin is in.
+tutti-plugin-client = { workspace = true, optional = true }
+# `PluginSlot`, which keeps a plugin's knobs and state, with a plugin in it or without.
+tutti-plugin-slot = { workspace = true, optional = true, features = ["server"] }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 # The timer of a web page.
@@ -174,3 +197,15 @@ required-features = ["midi", "cpal"]
 [[bench]]
 name = "orders"
 harness = false
+
+# A plugin's server is this program, started from its main thread, so the cases run on `main()`.
+[[test]]
+name = "plugin"
+path = "tests/plugin.rs"
+harness = false
+required-features = ["plugin", "serde"]
+
+# A plugin runs only where there are processes.
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+# Reads what the test plugin recorded, and writes what tells it what to do.
+tutti-shared-plugin = { workspace = true }

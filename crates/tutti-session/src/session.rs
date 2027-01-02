@@ -8,6 +8,8 @@ use std::time::Duration;
 
 use tutti_audio_device::{ConnectionConfig, ConnectionState, ListedDevice};
 use tutti_buffers::SignalSpec;
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+use tutti_graph::RenderConfig;
 use tutti_graph::{
     CommitError, Frame, Generation, Graph, NodeKey, SampleRate, SendError, WorkFailure, WorkQueue,
 };
@@ -33,6 +35,8 @@ use crate::node_key::is_patch_node;
 use crate::nodes::{Nodes, PatchError, PatchPlan};
 use crate::output::SessionOutput;
 use crate::patch::{IntoPatch, NodeContext, Source};
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+use crate::plugin::{Plugins, SessionPlugins};
 use crate::recording::{ActiveRecording, RecordError, Recording};
 use crate::sample::SessionSample;
 use crate::sound::{LoadError, StreamError, load_job, stream_job};
@@ -67,6 +71,11 @@ impl Session<()> {
 impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     pub(crate) const fn new(state: Arc<SessionState<Id, F>>) -> Self {
         Self(state)
+    }
+
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    pub(crate) fn state(&self) -> &SessionState<Id, F> {
+        &self.0
     }
 
     /// Changes what sounds into what `patch` describes.
@@ -974,6 +983,8 @@ pub(crate) struct SessionState<Id, F: SessionSample> {
     pub(crate) worker: Worker,
     pub(crate) output: SessionOutput<Id>,
     work_queue: WorkQueue,
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    plugins: SessionPlugins,
 }
 
 struct GraphState<F: SessionSample> {
@@ -1041,12 +1052,30 @@ impl<Id: NodeId, F: SessionSample> SessionState<Id, F> {
             worker: Worker::new(),
             output,
             work_queue,
+            #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+            plugins: SessionPlugins::new(None),
         }
+    }
+
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    pub(crate) fn with_plugins(mut self, plugins: Option<Plugins>) -> Self {
+        self.plugins = SessionPlugins::new(plugins);
+        self
     }
 }
 
 impl<Id, F: SessionSample> SessionState<Id, F> {
     /// Returns the sample rate of the session.
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    pub(crate) const fn render_config(&self) -> RenderConfig {
+        self.node_context.config
+    }
+
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    pub(crate) const fn plugins(&self) -> &SessionPlugins {
+        &self.plugins
+    }
+
     pub(crate) const fn sample_rate(&self) -> SampleRate {
         self.node_context.config.sample_rate()
     }

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "testing/*"]
 
 [workspace.package]
 version = "0.0.1"
@@ -48,6 +48,12 @@ tutti-nodes-instrument = { git = "https://github.com/tutti-audio/tutti-nodes", r
 tutti-midi-connection = { git = "https://github.com/tutti-audio/tutti-midi", rev = "e9731e5d47162885c406cf18d59ac0a13f8c9602", version = "0.1.0" }
 tutti-midi-os = { git = "https://github.com/tutti-audio/tutti-midi", rev = "e9731e5d47162885c406cf18d59ac0a13f8c9602", version = "0.1.0" }
 tutti-nodes-midi = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "4110f72e5085f98a38a20a16cb64bb9f2344bf99", version = "0.1.0" }
+tutti-nodes-plugin = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "4110f72e5085f98a38a20a16cb64bb9f2344bf99", version = "0.1.0" }
+tutti-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd", version = "0.1.0", default-features = false }
+tutti-plugin-client = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd", version = "0.1.0" }
+tutti-plugin-slot = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd", version = "0.1.0" }
+# The test plugin of `tutti-plugin`, for the plugin tests of the session.
+tutti-shared-plugin = { git = "https://github.com/tutti-audio/tutti-plugin", rev = "0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd" }
 tutti-nodes-sfz = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "4110f72e5085f98a38a20a16cb64bb9f2344bf99", version = "0.1.0" }
 tutti-nodes-soundfont = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "4110f72e5085f98a38a20a16cb64bb9f2344bf99", version = "0.1.0" }
 tutti-nodes-metronome = { git = "https://github.com/tutti-audio/tutti-nodes", rev = "4110f72e5085f98a38a20a16cb64bb9f2344bf99", version = "0.1.0" }

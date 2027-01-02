@@ -242,6 +242,8 @@ mod output;
 mod patch;
 #[cfg(test)]
 mod patch_order_tests;
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+mod plugin;
 mod recording;
 mod sample;
 mod session;
@@ -289,6 +291,8 @@ pub use nodes::PatchError;
 pub use notes::{NotesControls, notes};
 pub use offline::Offline;
 pub use patch::{IntoPatch, NoControls, Patch, Source, Speakers, Target, Uncompared, node, wire};
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+pub use plugin::{Plugin, Plugins, ServerProgram};
 pub use recording::{RecordError, Recording};
 pub use sample::SessionSample;
 pub use session::{Session, UnknownNode};
@@ -332,11 +336,23 @@ pub use tutti_nodes_midi::MidiClipLosses;
 pub use tutti_nodes_midi::tutti_midi_effects::{
     ClipTimeline, ClipTimelineError, MidiClipConfig, MidiClipError,
 };
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+pub use tutti_nodes_plugin;
 #[cfg(feature = "sfz")]
 pub use tutti_nodes_sfz;
 #[cfg(feature = "soundfont")]
 pub use tutti_nodes_soundfont;
 pub use tutti_param;
+/// Your own app, used as the program that a plugin's process runs.
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+pub use tutti_plugin::ChildProgram;
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+pub use tutti_plugin::{
+    self, Error as PluginError, ErrorKind as PluginErrorKind, Host, PluginSource,
+};
+/// For [`Timeouts`](tutti_plugin_client::Timeouts), which [`Plugins::with_timeouts`] takes.
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+pub use tutti_plugin_client;
 pub use tutti_stream;
 #[cfg(feature = "midi")]
 pub use tutti_sync_midi::{self, tutti_sync};

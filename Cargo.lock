@@ -74,6 +74,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47a64a0fd06e123e9e3cf3ad01432af17dcab8185e8023edcf184fe696f9675d"
 
 [[package]]
+name = "async-trait"
+version = "0.1.96"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6491e096401d419d2abba99a285e935e36e791093ff7cb9ce1fc2f45ee595ae6"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "atomic"
 version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -110,7 +121,7 @@ dependencies = [
  "libc",
  "log",
  "mach2 0.4.3",
- "windows-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -147,6 +158,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
+name = "base64"
+version = "0.23.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
+
+[[package]]
 name = "bindgen"
 version = "0.72.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -170,6 +187,9 @@ name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
+dependencies = [
+ "serde_core",
+]
 
 [[package]]
 name = "block-buffer"
@@ -263,6 +283,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "cfg_aliases"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f079e83a288787bcd14a6aea84cee5c87a67c5a3e660c30f557a3d24761b3527"
+
+[[package]]
 name = "ciborium"
 version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -299,6 +325,12 @@ dependencies = [
  "libc",
  "libloading",
 ]
+
+[[package]]
+name = "clap-sys"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8506185e2773e968286c74ba5460a278e4c4604a224aef4d2a595383efd7d7c5"
 
 [[package]]
 name = "cobs"
@@ -396,7 +428,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
- "windows",
+ "windows 0.62.2",
  "windows-core 0.62.2",
 ]
 
@@ -458,6 +490,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dpi"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "either"
 version = "1.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -490,6 +531,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "endi"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
+
+[[package]]
 name = "enum-primitive-derive"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -513,7 +560,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -656,6 +703,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "gethostname"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1bd49230192a3797a9a4d6abe9b3eed6f7fa4c8a8a4947977c6f80025f92cbd8"
+dependencies = [
+ "rustix",
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "getrandom"
+version = "0.4.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5f75376cdd048a779756122d303fbc591883b726d51683b0d6f681990d188f3f"
+dependencies = [
+ "cfg-if",
+ "libc",
+ "r-efi",
+]
+
+[[package]]
 name = "glob"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -683,6 +751,12 @@ name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
+
+[[package]]
+name = "hex"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "indexmap"
@@ -776,6 +850,25 @@ dependencies = [
  "futures-util",
  "tokio",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "keyboard-types"
+version = "0.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0fbe853b403ae61a04233030ae8a79d94975281ed9770a1f9e246732b534b28d"
+dependencies = [
+ "bitflags",
+ "serde",
+]
+
+[[package]]
+name = "known-folders"
+version = "1.4.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a1886916523694cd6ea3d175f03a1e5010699a2a4cc13696d83d7bea1d80638"
+dependencies = [
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -905,6 +998,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
+name = "memoffset"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
+dependencies = [
+ "autocfg",
+]
+
+[[package]]
 name = "minicov"
 version = "0.3.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -929,7 +1031,7 @@ dependencies = [
  "libc",
  "log",
  "wasi",
- "windows-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -968,6 +1070,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "nix"
+version = "0.32.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
+dependencies = [
+ "bitflags",
+ "cfg-if",
+ "cfg_aliases",
+ "libc",
+]
+
+[[package]]
 name = "nom"
 version = "7.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -998,7 +1112,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1073,17 +1187,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "objc2-app-kit"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d49e936b501e5c5bf01fda3a9452ff86dc3ea98ad5f283e1455153142d97518c"
+dependencies = [
+ "bitflags",
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-foundation",
+]
+
+[[package]]
 name = "objc2-audio-toolbox"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6948501a91121d6399b79abaa33a8aa4ea7857fe019f341b8c23ad6e81b79b08"
 dependencies = [
  "bitflags",
+ "block2",
  "libc",
  "objc2",
  "objc2-core-audio",
  "objc2-core-audio-types",
  "objc2-core-foundation",
+ "objc2-core-midi",
  "objc2-foundation",
 ]
 
@@ -1095,6 +1223,7 @@ checksum = "13a380031deed8e99db00065c45937da434ca987c034e13b87e4441f9e4090be"
 dependencies = [
  "bitflags",
  "objc2",
+ "objc2-core-audio-types",
  "objc2-foundation",
 ]
 
@@ -1107,6 +1236,20 @@ dependencies = [
  "dispatch2",
  "objc2",
  "objc2-core-audio-types",
+ "objc2-core-foundation",
+ "objc2-foundation",
+]
+
+[[package]]
+name = "objc2-core-audio-kit"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2cb1ed90bfaa2ecfa46b66e17d0b343fb10a8d95148437c083ce309a676957ea"
+dependencies = [
+ "block2",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-audio-toolbox",
  "objc2-core-foundation",
  "objc2-foundation",
 ]
@@ -1198,6 +1341,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6790f58c7ff633d8771f42965289203411a5e5c68388703c06e14f24770b41e"
 
 [[package]]
+name = "ordered-stream"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e27344bab6bd370563c941d3bc338c1af8c6b93245abbe4a9a75f7c03a8c41f"
+dependencies = [
+ "futures-core",
+ "pin-project-lite",
+]
+
+[[package]]
 name = "parking"
 version = "2.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1286,6 +1439,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "process-wrap"
+version = "11.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a09c5e166b18572c1a5a18ba88b6626bb6c869fb63f1f20da7246b173e9e140"
+dependencies = [
+ "indexmap",
+ "nix",
+ "windows 0.101.0",
+]
+
+[[package]]
 name = "pulseaudio"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1302,6 +1466,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "quick-xml"
+version = "0.43.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2163a4eb88ec81db00536d33b0a98bc395555c95c6df9da1e5e12b9733b40d7"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1309,6 +1482,12 @@ checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
 dependencies = [
  "proc-macro2",
 ]
+
+[[package]]
+name = "r-efi"
+version = "7.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rand_core"
@@ -1324,6 +1503,12 @@ checksum = "905ba3ffb2d41441ed3382287a8c9d7cde1bdf49c33db808956e9f01ebb13436"
 dependencies = [
  "rand_core",
 ]
+
+[[package]]
+name = "raw-window-handle"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "20675572f6f24e9e76ef639bc5552774ed45f1c30e2951e1e99c59888861c539"
 
 [[package]]
 name = "realfft"
@@ -1362,6 +1547,15 @@ name = "regex-syntax"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
+
+[[package]]
+name = "rgb"
+version = "0.8.53"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "47b34b781b31e5d73e9fbc8689c70551fd1ade9a19e3e28cfec8580a79290cc4"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "rtrb"
@@ -1423,7 +1617,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1470,6 +1664,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_bytes"
+version = "0.11.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5d440709e79d88e51ac01c4b72fc6cb7314017bb7da9eeff678aa94c10e3ea8"
+dependencies = [
+ "serde",
+ "serde_core",
+]
+
+[[package]]
 name = "serde_core"
 version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1503,6 +1707,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "serde_repr"
+version = "0.1.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d3b1629de253c70a0508c3899572da79ca359fdab27c7920ff00406df418906"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "serde_spanned"
 version = "1.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1518,6 +1733,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f40ca3c46823713e0d4209592e8d6e826aa57e928f09752619fc696c499637f6"
 dependencies = [
  "lazy_static",
+]
+
+[[package]]
+name = "shared_child"
+version = "1.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "607549934f6cc26b89cfecfdc46fa90f1e5d1536a68349b0c3a4f9d1c0d37959"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1607,6 +1832,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
 
 [[package]]
+name = "tempfile"
+version = "3.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
+dependencies = [
+ "fastrand",
+ "getrandom",
+ "once_cell",
+ "rustix",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "thiserror"
 version = "1.0.69"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1657,7 +1895,7 @@ dependencies = [
  "libc",
  "log",
  "rustversion",
- "windows",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -1850,6 +2088,66 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-ara"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=3906eb1402df2d27ea1a585ca571404dc37c4808#3906eb1402df2d27ea1a585ca571404dc37c4808"
+dependencies = [
+ "bitflags",
+ "libc",
+ "loom",
+ "rgb",
+ "serde",
+ "tutti-ara-sys",
+ "tutti-au",
+ "tutti-buffers",
+ "tutti-clap",
+ "tutti-music",
+ "tutti-rt-lock",
+ "tutti-rt-main-thread",
+ "tutti-rt-metrics",
+ "tutti-rt-panic",
+ "tutti-rt-scope",
+ "tutti-units",
+ "tutti-vst3",
+]
+
+[[package]]
+name = "tutti-ara-sys"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-ara-sys?rev=35c620589ae9fa5c6d2be7e0dca3ec842bc85765#35c620589ae9fa5c6d2be7e0dca3ec842bc85765"
+
+[[package]]
+name = "tutti-au"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=3906eb1402df2d27ea1a585ca571404dc37c4808#3906eb1402df2d27ea1a585ca571404dc37c4808"
+dependencies = [
+ "bitflags",
+ "block2",
+ "dispatch2",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-audio-toolbox",
+ "objc2-avf-audio",
+ "objc2-core-audio-kit",
+ "objc2-core-audio-types",
+ "objc2-core-foundation",
+ "objc2-core-midi",
+ "objc2-foundation",
+ "raw-window-handle",
+ "serde",
+ "tutti-buffers",
+ "tutti-events",
+ "tutti-music",
+ "tutti-rt-lock",
+ "tutti-rt-main-thread",
+ "tutti-rt-metrics",
+ "tutti-rt-panic",
+ "tutti-rt-scope",
+ "tutti-ump",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-audio-device"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-audio-device?rev=fa536d4597665e5a8902d93486dcaca74ac39506#fa536d4597665e5a8902d93486dcaca74ac39506"
@@ -1903,6 +2201,36 @@ dependencies = [
  "serde",
  "thiserror 2.0.24",
  "tutti-units",
+]
+
+[[package]]
+name = "tutti-clap"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=3906eb1402df2d27ea1a585ca571404dc37c4808#3906eb1402df2d27ea1a585ca571404dc37c4808"
+dependencies = [
+ "bitflags",
+ "clap-sys",
+ "known-folders",
+ "libloading",
+ "loom",
+ "raw-window-handle",
+ "rgb",
+ "serde",
+ "thiserror 2.0.24",
+ "tutti-buffers",
+ "tutti-events",
+ "tutti-midi1",
+ "tutti-param",
+ "tutti-rt-lock",
+ "tutti-rt-log",
+ "tutti-rt-main-thread",
+ "tutti-rt-metrics",
+ "tutti-rt-panic",
+ "tutti-rt-request-flags",
+ "tutti-rt-scope",
+ "tutti-ump",
+ "tutti-units",
+ "web-time",
 ]
 
 [[package]]
@@ -2305,6 +2633,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-buffers?rev=b28fc9a5ffcd74b8111ba8ce1a87e74abc8cf7b2#b28fc9a5ffcd74b8111ba8ce1a87e74abc8cf7b2"
 dependencies = [
  "bytemuck",
+ "serde",
  "thiserror 2.0.24",
  "tutti-units",
 ]
@@ -2519,6 +2848,60 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-ipc-channel"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-ipc?rev=8ddccee65b52245a41f4e8bbb9985014a86b27d0#8ddccee65b52245a41f4e8bbb9985014a86b27d0"
+dependencies = [
+ "rustix",
+ "thiserror 2.0.24",
+ "tutti-ipc-shm",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tutti-ipc-exchange"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-ipc?rev=8ddccee65b52245a41f4e8bbb9985014a86b27d0#8ddccee65b52245a41f4e8bbb9985014a86b27d0"
+dependencies = [
+ "loom",
+ "thiserror 2.0.24",
+ "tutti-ipc-notify",
+ "tutti-ipc-shm",
+]
+
+[[package]]
+name = "tutti-ipc-notify"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-ipc?rev=8ddccee65b52245a41f4e8bbb9985014a86b27d0#8ddccee65b52245a41f4e8bbb9985014a86b27d0"
+dependencies = [
+ "libc",
+ "loom",
+ "rustix",
+ "thiserror 2.0.24",
+ "tutti-ipc-shm",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tutti-ipc-shm"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-ipc?rev=8ddccee65b52245a41f4e8bbb9985014a86b27d0#8ddccee65b52245a41f4e8bbb9985014a86b27d0"
+dependencies = [
+ "rustix",
+ "thiserror 2.0.24",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tutti-ipc-workgroup"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-ipc?rev=8ddccee65b52245a41f4e8bbb9985014a86b27d0#8ddccee65b52245a41f4e8bbb9985014a86b27d0"
+dependencies = [
+ "mach2 0.7.0",
+ "objc2-core-audio",
+]
+
+[[package]]
 name = "tutti-machine-control"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=d1d2de29123a97fcc5b6215332ddc2a8ec88b24d#d1d2de29123a97fcc5b6215332ddc2a8ec88b24d"
@@ -2542,6 +2925,24 @@ dependencies = [
  "tutti-midi1",
  "tutti-ump",
  "tutti-units",
+]
+
+[[package]]
+name = "tutti-midi-ci-profiles"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=d1d2de29123a97fcc5b6215332ddc2a8ec88b24d#d1d2de29123a97fcc5b6215332ddc2a8ec88b24d"
+dependencies = [
+ "thiserror 2.0.24",
+ "tutti-general-midi",
+ "tutti-midi-ci",
+ "tutti-midi-derive",
+ "tutti-midi-receiver",
+ "tutti-midi-set",
+ "tutti-midi1",
+ "tutti-mpe",
+ "tutti-ump",
+ "tutti-units",
+ "tutti-universal-sysex",
 ]
 
 [[package]]
@@ -2711,6 +3112,8 @@ source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=d1d2de29123a97f
 dependencies = [
  "serde",
  "thiserror 2.0.24",
+ "tutti-midi-receiver",
+ "tutti-midi-set",
  "tutti-midi1",
  "tutti-ump",
  "tutti-units",
@@ -3056,6 +3459,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-nodes-plugin"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-nodes?rev=4110f72e5085f98a38a20a16cb64bb9f2344bf99#4110f72e5085f98a38a20a16cb64bb9f2344bf99"
+dependencies = [
+ "arrayvec",
+ "thiserror 2.0.24",
+ "tutti-buffers",
+ "tutti-dsp-delay-line",
+ "tutti-events",
+ "tutti-graph-controls",
+ "tutti-graph-idle",
+ "tutti-graph-node",
+ "tutti-graph-transport",
+ "tutti-midi-receiver",
+ "tutti-midi1",
+ "tutti-param",
+ "tutti-plugin-slot",
+ "tutti-plugin-types",
+ "tutti-plugin-ump",
+ "tutti-rt-lock",
+ "tutti-rt-metrics",
+ "tutti-rt-slot",
+ "tutti-timeline",
+ "tutti-ump",
+ "tutti-units",
+ "tutti-voice-allocation",
+]
+
+[[package]]
 name = "tutti-nodes-resonator"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-nodes?rev=4110f72e5085f98a38a20a16cb64bb9f2344bf99#4110f72e5085f98a38a20a16cb64bb9f2344bf99"
@@ -3254,6 +3686,247 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-plugin"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd#0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd"
+dependencies = [
+ "tutti-ara",
+ "tutti-au",
+ "tutti-buffers",
+ "tutti-clap",
+ "tutti-events",
+ "tutti-midi1",
+ "tutti-music",
+ "tutti-plugin-client",
+ "tutti-plugin-db",
+ "tutti-plugin-host",
+ "tutti-plugin-scan",
+ "tutti-plugin-server",
+ "tutti-plugin-types",
+ "tutti-plugin-ump",
+ "tutti-rt-main-thread",
+ "tutti-ump",
+ "tutti-units",
+ "tutti-vst3",
+]
+
+[[package]]
+name = "tutti-plugin-child"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd#0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd"
+dependencies = [
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tutti-plugin-client"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd#0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd"
+dependencies = [
+ "bytemuck",
+ "futures-core",
+ "postcard",
+ "process-wrap",
+ "raw-window-handle",
+ "rustix",
+ "tutti-buffers",
+ "tutti-events",
+ "tutti-ipc-channel",
+ "tutti-ipc-exchange",
+ "tutti-ipc-workgroup",
+ "tutti-midi1",
+ "tutti-music",
+ "tutti-param",
+ "tutti-plugin-child",
+ "tutti-plugin-db",
+ "tutti-plugin-types",
+ "tutti-plugin-wire",
+ "tutti-rt-lock",
+ "tutti-rt-metrics",
+ "tutti-rt-notify",
+ "tutti-rt-seqlock",
+ "tutti-units",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "tutti-plugin-db"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd#0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "tutti-plugin-host"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd#0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd"
+dependencies = [
+ "arrayvec",
+ "bitflags",
+ "dpi",
+ "flush-denormals",
+ "keyboard-types",
+ "raw-window-handle",
+ "tracing",
+ "tutti-ara",
+ "tutti-au",
+ "tutti-buffers",
+ "tutti-clap",
+ "tutti-events",
+ "tutti-midi-receiver",
+ "tutti-midi1",
+ "tutti-music",
+ "tutti-param",
+ "tutti-plugin-db",
+ "tutti-plugin-types",
+ "tutti-plugin-ump",
+ "tutti-rt-main-thread",
+ "tutti-rt-metrics",
+ "tutti-rt-panic",
+ "tutti-rt-seqlock",
+ "tutti-ump",
+ "tutti-units",
+ "tutti-vst3",
+ "web-time",
+]
+
+[[package]]
+name = "tutti-plugin-scan"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd#0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd"
+dependencies = [
+ "futures-core",
+ "objc2-foundation",
+ "postcard",
+ "serde",
+ "shared_child",
+ "tracing",
+ "tutti-au",
+ "tutti-clap",
+ "tutti-plugin-child",
+ "tutti-plugin-db",
+ "tutti-plugin-types",
+ "tutti-rt-lock",
+ "tutti-rt-main-thread",
+ "tutti-vst3",
+ "walkdir",
+ "web-time",
+]
+
+[[package]]
+name = "tutti-plugin-server"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd#0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd"
+dependencies = [
+ "arrayvec",
+ "bytemuck",
+ "core-foundation-sys",
+ "libc",
+ "mach2 0.7.0",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "raw-window-handle",
+ "rustix",
+ "thread-priority",
+ "tutti-buffers",
+ "tutti-ipc-channel",
+ "tutti-ipc-exchange",
+ "tutti-ipc-workgroup",
+ "tutti-param",
+ "tutti-plugin-child",
+ "tutti-plugin-host",
+ "tutti-plugin-types",
+ "tutti-plugin-wire",
+ "tutti-rt-lock",
+ "tutti-rt-main-thread",
+ "tutti-rt-scope",
+ "tutti-units",
+ "windows-sys 0.61.2",
+ "x11rb",
+ "zbus",
+ "zruntime",
+]
+
+[[package]]
+name = "tutti-plugin-slot"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd#0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd"
+dependencies = [
+ "arrayvec",
+ "loom",
+ "serde",
+ "tutti-buffers",
+ "tutti-dsp-splice",
+ "tutti-events",
+ "tutti-midi1",
+ "tutti-param",
+ "tutti-plugin-client",
+ "tutti-plugin-db",
+ "tutti-plugin-types",
+ "tutti-rt-lock",
+ "tutti-rt-notify",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-plugin-types"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd#0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd"
+dependencies = [
+ "base64",
+ "bitflags",
+ "dpi",
+ "futures-channel",
+ "loom",
+ "rgb",
+ "serde",
+ "serde_bytes",
+ "tutti-buffers",
+ "tutti-events",
+ "tutti-midi1",
+ "tutti-music",
+ "tutti-param",
+ "tutti-plugin-db",
+ "tutti-rt-seqlock",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-plugin-ump"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd#0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd"
+dependencies = [
+ "tutti-midi-ci-profiles",
+ "tutti-midi-receiver",
+ "tutti-midi1",
+ "tutti-plugin-types",
+ "tutti-ump",
+ "tutti-units",
+]
+
+[[package]]
+name = "tutti-plugin-wire"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd#0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd"
+dependencies = [
+ "bytemuck",
+ "postcard",
+ "serde",
+ "serde_bytes",
+ "tutti-buffers",
+ "tutti-events",
+ "tutti-ipc-channel",
+ "tutti-ipc-shm",
+ "tutti-midi1",
+ "tutti-music",
+ "tutti-plugin-db",
+ "tutti-plugin-types",
+ "tutti-units",
+]
+
+[[package]]
 name = "tutti-rt-lock"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-rt?rev=18736bd31ae2ab1968f876f7a338f944712b69c8#18736bd31ae2ab1968f876f7a338f944712b69c8"
@@ -3279,7 +3952,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-rt?rev=18736bd31ae2ab1968f876f7a338f944712b69c8#18736bd31ae2ab1968f876f7a338f944712b69c8"
 dependencies = [
  "libc",
- "windows-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3311,6 +3984,14 @@ dependencies = [
  "tutti-rt-lock",
  "tutti-rt-metrics",
  "tutti-rt-scope",
+]
+
+[[package]]
+name = "tutti-rt-request-flags"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-rt?rev=18736bd31ae2ab1968f876f7a338f944712b69c8#18736bd31ae2ab1968f876f7a338f944712b69c8"
+dependencies = [
+ "loom",
 ]
 
 [[package]]
@@ -3369,15 +4050,20 @@ dependencies = [
  "tutti-nodes-metronome",
  "tutti-nodes-midi",
  "tutti-nodes-oscillator",
+ "tutti-nodes-plugin",
  "tutti-nodes-sfz",
  "tutti-nodes-soundfont",
  "tutti-nodes-spatial",
  "tutti-nodes-tap",
  "tutti-param",
+ "tutti-plugin",
+ "tutti-plugin-client",
+ "tutti-plugin-slot",
  "tutti-rt-lock",
  "tutti-rt-metrics",
  "tutti-rt-notify",
  "tutti-rt-panic",
+ "tutti-shared-plugin",
  "tutti-stream",
  "tutti-sync-midi",
  "tutti-timeline",
@@ -3385,6 +4071,13 @@ dependencies = [
  "tutti-units",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
+]
+
+[[package]]
+name = "tutti-session-test-plugin"
+version = "0.0.1"
+dependencies = [
+ "tutti-shared-plugin",
 ]
 
 [[package]]
@@ -3427,6 +4120,27 @@ dependencies = [
  "thiserror 2.0.24",
  "tutti-midi1",
  "tutti-units",
+]
+
+[[package]]
+name = "tutti-shared-plugin"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-plugin?rev=0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd#0d42e44117d0e221ec6c9587b96b8bbf4d30f7dd"
+dependencies = [
+ "block2",
+ "clap-sys",
+ "core-foundation-sys",
+ "libc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-audio-toolbox",
+ "objc2-avf-audio",
+ "objc2-core-audio-types",
+ "objc2-core-midi",
+ "objc2-foundation",
+ "raw-window-handle",
+ "tutti-vst3-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3635,6 +4349,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-vst3"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-plugin-formats?rev=3906eb1402df2d27ea1a585ca571404dc37c4808#3906eb1402df2d27ea1a585ca571404dc37c4808"
+dependencies = [
+ "bitflags",
+ "keyboard-types",
+ "known-folders",
+ "libloading",
+ "loom",
+ "quick-xml",
+ "raw-window-handle",
+ "rgb",
+ "serde",
+ "thiserror 2.0.24",
+ "tutti-buffers",
+ "tutti-events",
+ "tutti-midi1",
+ "tutti-param",
+ "tutti-rt-lock",
+ "tutti-rt-main-thread",
+ "tutti-rt-metrics",
+ "tutti-rt-panic",
+ "tutti-rt-scope",
+ "tutti-units",
+ "tutti-vst3-sys",
+ "web-time",
+]
+
+[[package]]
+name = "tutti-vst3-sys"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-vst3-sys?rev=e7f49de79888feddba53200c67462029ba5e6eda#e7f49de79888feddba53200c67462029ba5e6eda"
+
+[[package]]
 name = "tutti-wav"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=bfd8aed1d3e53606dde7025ba6cf068b2dfe328f#bfd8aed1d3e53606dde7025ba6cf068b2dfe328f"
@@ -3650,6 +4398,17 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "uds_windows"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
+dependencies = [
+ "memoffset",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "unicode-ident"
@@ -3671,6 +4430,17 @@ name = "unicode-width"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
+
+[[package]]
+name = "uuid"
+version = "1.30.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d565c3f46bc4b62bdbff868a5e8625e36af4ec6e6f1d95e4a0a224166335fdb7"
+dependencies = [
+ "js-sys",
+ "serde_core",
+ "wasm-bindgen",
+]
 
 [[package]]
 name = "valuable"
@@ -3824,7 +4594,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3844,8 +4614,22 @@ checksum = "527fadee13e0c05939a6a05d5bd6eec6cd2e3dbd648b9f8e447c6518133d8580"
 dependencies = [
  "windows-collections 0.3.2",
  "windows-core 0.62.2",
- "windows-future",
- "windows-numerics",
+ "windows-future 0.3.2",
+ "windows-numerics 0.3.1",
+]
+
+[[package]]
+name = "windows"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fa86febe1d5f623619e56067e9c6f84c368cf94f9f36df738875a0dc5affd752"
+dependencies = [
+ "windows-collections 0.101.0",
+ "windows-core 0.101.0",
+ "windows-future 0.101.0",
+ "windows-numerics 0.101.0",
+ "windows-reference",
+ "windows-time",
 ]
 
 [[package]]
@@ -3900,7 +4684,18 @@ checksum = "e1d6f90251fe18a279739e78025bd6ddc52a7e22f921070ccdc67dde84c605cb"
 dependencies = [
  "windows-core 0.62.2",
  "windows-link 0.2.1",
- "windows-threading",
+ "windows-threading 0.2.1",
+]
+
+[[package]]
+name = "windows-future"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c1de418ec955682054a08c9a2925719c76af9408397fd89fc7c2418bd3b2551"
+dependencies = [
+ "windows-core 0.101.0",
+ "windows-link 0.101.0",
+ "windows-threading 0.101.0",
 ]
 
 [[package]]
@@ -3976,6 +4771,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "windows-numerics"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5d54e417b9761be91da0ab663a5e393e9e54820e55fa9a1d902b978bda3a71ba"
+dependencies = [
+ "windows-core 0.101.0",
+]
+
+[[package]]
+name = "windows-reference"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f0a017bb8eab108f37103deaa4eaad24ce324c30c6f72628a59250be24c87466"
+dependencies = [
+ "windows-core 0.101.0",
+ "windows-time",
+]
+
+[[package]]
 name = "windows-result"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4021,12 +4835,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "windows-sys"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "eed2df9f5f458664c87437f6758f0d93085b06433bf66b2b84c23c19f3d2012c"
+dependencies = [
+ "windows-link 0.101.0",
+]
+
+[[package]]
 name = "windows-threading"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3949bd5b99cafdf1c7ca86b43ca564028dfe27d66958f2470940f73d86d75b37"
 dependencies = [
  "windows-link 0.2.1",
+]
+
+[[package]]
+name = "windows-threading"
+version = "0.101.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4e1e41d72a0564ebe2cbb9487ed918acfc71d541683b84816a424dc3c7939592"
+dependencies = [
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -4045,6 +4877,83 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "x11rb"
+version = "0.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9993aa5be5a26815fe2c3eacfc1fde061fc1a1f094bf1ad2a18bf9c495dd7414"
+dependencies = [
+ "gethostname",
+ "rustix",
+ "x11rb-protocol",
+]
+
+[[package]]
+name = "x11rb-protocol"
+version = "0.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
+
+[[package]]
+name = "zbus"
+version = "6.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd203c4e2f4b1ab4d0f23aa334d6efccbddb6d2b749602c57cf8a851a8fdc28f"
+dependencies = [
+ "async-trait",
+ "bitflags",
+ "endi",
+ "futures-core",
+ "hex",
+ "libc",
+ "ordered-stream",
+ "serde",
+ "serde_repr",
+ "uds_windows",
+ "uuid",
+ "windows-sys 0.101.0",
+ "winnow",
+ "zbus_macros",
+ "zbus_utils",
+ "zcheapstr",
+ "zocket",
+ "zruntime",
+]
+
+[[package]]
+name = "zbus_macros"
+version = "6.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bb4adef236520c0d218d9fa3bb383b48298a1b7e4985adca4c1645abf30065c5"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+ "zbus_utils",
+]
+
+[[package]]
+name = "zbus_utils"
+version = "6.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3cdf7a966acbc1cdf6692f6c11bab4d3a014a0048f5c7bdd35cfe31a2be7c7b4"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde",
+ "syn 3.0.10",
+ "winnow",
+]
+
+[[package]]
+name = "zcheapstr"
+version = "1.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2da34e7164b75d803c3197b86e6cf61b874106fbd472c5082575a8bc5fbd0907"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -4072,3 +4981,26 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zocket"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be8eafa6d56f6eb4297814ce6df32f8a08a4f48a045e6afcc64704ef7c5cb291"
+dependencies = [
+ "libc",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "zruntime"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e2cd8a3fd6e3ebdf7f59450972a15f22d86fb97c6e6b07b574f9c7391ec20e4f"
+dependencies = [
+ "futures-core",
+ "futures-io",
+ "libc",
+ "windows-sys 0.101.0",
+ "zocket",
+]

@@ -1,0 +1,22 @@
+[package]
+name = "tutti-session-test-plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "The test plugin of tutti-plugin as a library the tests of this repository can load"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+# Nothing to document or to test.
+doc = false
+test = false
+doctest = false
+
+[lints]
+workspace = true
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+tutti-shared-plugin = { workspace = true }
