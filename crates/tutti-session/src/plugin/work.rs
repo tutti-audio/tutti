@@ -3,6 +3,7 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, OnceLock, Weak};
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
@@ -19,7 +20,7 @@ use crate::sample::SessionSample;
 use crate::task::TaskReporter;
 
 use super::record::PluginRecord;
-use super::{Plugin, Plugins};
+use super::{PendingSave, Plugin, Plugins};
 
 /// How often a load looks whether its task was dropped, which nothing tells it.
 const DROPPED_TASK_CHECK: Duration = Duration::from_millis(100);
@@ -63,12 +64,17 @@ pub(super) struct PluginWork<F: SessionSample> {
     record: Weak<PluginRecord<F>>,
     signal: Arc<WorkSignal>,
     loading: Option<PluginLoad<F>>,
+    new_saves: Receiver<PendingSave<F>>,
+    /// The saves that the slot has not answered.
+    saves: Vec<PendingSave<F>>,
 }
 
-/// A first load under way. It keeps the plugin, as its task has no handle of it yet.
+/// A first load under way.
 struct PluginLoad<F: SessionSample> {
+    /// The load keeps the plugin, as a load's task has no handle of it yet.
     record: Arc<PluginRecord<F>>,
-    reporter: TaskReporter<Plugin<F>, Error>,
+    /// The task that gets the handle. A saved plugin has its handle already, and none.
+    reporter: Option<TaskReporter<Plugin<F>, Error>>,
     stage: LoadStage,
 }
 
@@ -85,7 +91,8 @@ impl<F: SessionSample> PluginWork<F> {
     pub(super) fn new(
         record: Arc<PluginRecord<F>>,
         options: Plugins,
-        reporter: TaskReporter<Plugin<F>, Error>,
+        reporter: Option<TaskReporter<Plugin<F>, Error>>,
+        new_saves: Receiver<PendingSave<F>>,
     ) -> Self {
         Self {
             record: Arc::downgrade(&record),
@@ -95,7 +102,21 @@ impl<F: SessionSample> PluginWork<F> {
                 reporter,
                 stage: LoadStage::ToStart(Box::new(options)),
             }),
+            new_saves,
+            saves: Vec::new(),
         }
+    }
+
+    /// Ends the tasks of the saves that the slot has answered.
+    fn end_saves(&mut self) {
+        self.saves.retain_mut(|save| match save.take_answer() {
+            // Nothing is locked here: ending a task can run code of the app.
+            Some(end) => {
+                end();
+                false
+            }
+            None => true,
+        });
     }
 
     /// Takes the load as far as it goes now, and ends its task when it is over.
@@ -103,7 +124,7 @@ impl<F: SessionSample> PluginWork<F> {
         let Some(mut loading) = self.loading.take() else {
             return;
         };
-        if loading.reporter.is_task_dropped() {
+        if loading.is_unwanted() {
             return;
         }
         match loading.go_on(cx) {
@@ -114,13 +135,24 @@ impl<F: SessionSample> PluginWork<F> {
                 } = loading;
                 // The handle goes to the task. Nothing is locked here: ending a task can run code
                 // of the app.
-                reporter.finish(loaded.map(|()| Plugin { record }));
+                if let Some(reporter) = reporter {
+                    reporter.finish(loaded.map(|()| Plugin { record }));
+                }
             }
         }
     }
 }
 
 impl<F: SessionSample> PluginLoad<F> {
+    /// Returns whether nobody can have what is loaded: the task was dropped, or the handle of a
+    /// saved plugin was, with every node that played it.
+    fn is_unwanted(&self) -> bool {
+        match &self.reporter {
+            Some(reporter) => reporter.is_task_dropped(),
+            None => Arc::strong_count(&self.record) == 1,
+        }
+    }
+
     fn go_on(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Error>> {
         loop {
             match &mut self.stage {
@@ -153,7 +185,7 @@ impl<F: SessionSample> PluginLoad<F> {
         }
     }
 
-    /// Puts what was loaded in the slot, with the layout that its ports ask for.
+    /// Puts what was loaded in the slot.
     fn install(&self, loaded: Loaded) -> Result<Call<()>, Error> {
         let Loaded {
             server,
@@ -163,10 +195,13 @@ impl<F: SessionSample> PluginLoad<F> {
         } = loaded;
         let mut state = self.record.state.lock();
         state.server = Some(server);
-        let mut setup = state.slot.setup().clone();
-        setup.layout = Layout::default_for(&ports);
-        // Answered at once by a slot with no plugin, so there is nothing to wait for.
-        drop(state.slot.configure(setup)?);
+        // A saved plugin keeps the layout it was saved with.
+        if state.slot.activation().is_none() {
+            let mut setup = state.slot.setup().clone();
+            setup.layout = Layout::default_for(&ports);
+            // Answered at once by a slot with no plugin, so there is nothing to wait for.
+            drop(state.slot.configure(setup)?);
+        }
         let installed = state.slot.install((plugin, reports));
         installed.map_err(|error| Error::new(error.kind(), error.to_string()))
     }
@@ -196,11 +231,18 @@ impl<F: SessionSample> BackgroundWork for PluginWork<F> {
     fn step(&mut self, _: &mut WorkContext<'_>) -> Result<(), WorkError> {
         let waker = Waker::from(Arc::clone(&self.signal));
         let mut cx = Context::from_waker(&waker);
+        self.saves.extend(self.new_saves.try_iter());
         if self.loading.is_some() {
             self.go_on_loading(&mut cx);
-        } else if let Some(record) = self.record.upgrade() {
-            let mut state = record.state.lock();
-            while state.slot.poll_next_event(&mut cx).is_ready() {}
+        }
+        if self.loading.is_none()
+            && let Some(record) = self.record.upgrade()
+        {
+            {
+                let mut state = record.state.lock();
+                while state.slot.poll_next_event(&mut cx).is_ready() {}
+            }
+            self.end_saves();
         }
         Ok(())
     }

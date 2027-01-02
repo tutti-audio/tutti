@@ -292,7 +292,7 @@ pub use notes::{NotesControls, notes};
 pub use offline::Offline;
 pub use patch::{IntoPatch, NoControls, Patch, Source, Speakers, Target, Uncompared, node, wire};
 #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
-pub use plugin::{Plugin, Plugins, ServerProgram, plugin};
+pub use plugin::{Plugin, Plugins, SavePluginError, SavedPlugin, ServerProgram, plugin};
 pub use recording::{RecordError, Recording};
 pub use sample::SessionSample;
 pub use session::{Session, UnknownNode};

@@ -2,6 +2,7 @@
 
 mod node;
 mod record;
+mod save;
 mod threads;
 mod work;
 
@@ -19,9 +20,11 @@ use crate::sample::SessionSample;
 use crate::session::Session;
 use crate::task::Task;
 
-pub use node::plugin;
 pub(crate) use node::find_plugin;
+pub use node::plugin;
 pub(crate) use record::PluginRecord;
+use save::PendingSave;
+pub use save::{SavePluginError, SavedPlugin};
 use threads::PluginThreads;
 
 /// What a session loads plugins with, for
@@ -275,8 +278,43 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
         let config = self.state().render_config();
         let session = Arc::downgrade(&self.state().shared_transport());
         let record = PluginRecord::new(source.into(), &config, session, threads);
-        record.load(options.clone(), reporter);
+        record.load(options.clone(), Some(reporter));
         task
+    }
+
+    /// Loads a plugin as a project saved it, and gives its handle at once.
+    ///
+    /// The handle has the ports, the knobs and the state that were saved, so it can be patched,
+    /// turned and saved again before the plugin is loaded, and also when it cannot be: then its
+    /// node is silent, or passes its input on, and nothing of the project is lost. A note that is
+    /// sent before the plugin is loaded is dropped, and only counted.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use tutti_session::{Key, PluginControls, SavedPlugin, Session, Speakers, plugin, wire};
+    ///
+    /// const SYNTH: Key<PluginControls> = Key::new(1);
+    ///
+    /// # fn example(session: Session, saved: SavedPlugin) -> Result<(), Box<dyn std::error::Error>> {
+    /// let synth = session.load_saved_plugin(&saved);
+    /// session.patch((plugin(SYNTH, &synth), wire(SYNTH, Speakers)))?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn load_saved_plugin(&self, saved: &SavedPlugin) -> Plugin<F> {
+        let config = self.state().render_config();
+        let session = Arc::downgrade(&self.state().shared_transport());
+        let plugins = self.state().plugins();
+        // With no builder plugins, or no threads for them, the handle is all there is.
+        let threads = (plugins.options.as_ref())
+            .and_then(|options| Some((options, plugins.start_threads().ok()?)));
+        let running = threads.as_ref().map(|(_, threads)| threads);
+        let record = PluginRecord::from_saved(saved, &config, session, running);
+        if let Some((options, _)) = threads {
+            record.clone().load(options.clone(), None);
+        }
+        Plugin { record }
     }
 }
 
