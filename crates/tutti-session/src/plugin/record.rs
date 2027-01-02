@@ -48,8 +48,9 @@ pub(super) struct PluginSlotState<F: SessionSample> {
     pub(super) slot: PluginSlot<(ClientPlugin, Reports), F>,
     /// Whether the plugin's work is still to ask the slot for the first load.
     pub(super) has_load_to_start: bool,
-    /// The node epoch for which the session's node could not be made again.
-    pub(super) unmade: Option<Epoch>,
+    /// The plugin's node epoch for which the session's node could not be made again, while the
+    /// node that did not fit it is patched.
+    pub(super) epoch_not_remade: Option<Epoch>,
     /// The thread that last asked to have the plugin's window opened inside one of the app's.
     pub(super) window: Option<ThreadId>,
     /// Whether an export has started the restart that was kept for later. A session is gone after
@@ -68,7 +69,7 @@ impl<F: SessionSample> PluginSlotState<F> {
         let gone = || Error::new(ErrorKind::Gone, "no plugin is loaded");
         Poll::Ready(match self.slot.status() {
             Status::Loading => return Poll::Pending,
-            Status::Playing if self.unmade == Some(self.slot.node_epoch()) => {
+            Status::Playing if self.epoch_not_remade == Some(self.slot.node_epoch()) => {
                 let message = "the plugin's node could not be made again";
                 Err(Error::new(ErrorKind::Refused, message))
             }
@@ -124,7 +125,7 @@ impl<F: SessionSample> PluginRecord<F> {
             state: Mutex::new(PluginSlotState {
                 slot,
                 has_load_to_start: false,
-                unmade: None,
+                epoch_not_remade: None,
                 window: None,
                 #[cfg(feature = "export")]
                 has_restarted_for_export: false,

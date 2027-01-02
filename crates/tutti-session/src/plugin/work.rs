@@ -78,17 +78,18 @@ pub(super) struct PluginWork<Id, F: SessionSample> {
     /// told what happens to the plugin.
     session: Weak<SessionState<Id, F>>,
     options: Plugins,
-    /// The plugin's node epoch when the session's node was last looked at.
-    looked_at: Option<Epoch>,
+    /// The plugin's node epoch that the session's node was last made for, or could not be.
+    checked_epoch: Option<Epoch>,
     signal: Arc<WorkSignal>,
     loading: Option<PluginLoad<F>>,
     requests: Receiver<Request<F>>,
     /// The saves that the slot has not answered.
     saves: Vec<PendingSave<F>>,
-    readies: Vec<(Plugin<F>, TaskReporter<(), Error>)>,
+    /// The tasks of `ready` that have not ended, each with the plugin that it keeps.
+    ready_tasks: Vec<(Plugin<F>, TaskReporter<(), Error>)>,
     windows: Vec<PendingWindow>,
-    /// What is to be told, with the key that the plugin is patched under.
-    untold: Vec<PluginEvent>,
+    /// The events that are still to be sent, with the key that the plugin is patched under.
+    events_to_send: Vec<PluginEvent>,
 }
 
 /// A load under way: the first one, or a reload.
@@ -122,7 +123,7 @@ impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
             record: Arc::downgrade(&record),
             session,
             options,
-            looked_at: None,
+            checked_epoch: None,
             signal: Arc::clone(&record.signal),
             loading: Some(PluginLoad {
                 record,
@@ -131,9 +132,9 @@ impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
             }),
             requests,
             saves: Vec::new(),
-            readies: Vec::new(),
+            ready_tasks: Vec::new(),
             windows: Vec::new(),
-            untold: Vec::new(),
+            events_to_send: Vec::new(),
         }
     }
 
@@ -141,7 +142,7 @@ impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
         while let Ok(request) = self.requests.try_recv() {
             match request {
                 Request::Save(save) => self.saves.push(*save),
-                Request::Ready(plugin, reporter) => self.readies.push((plugin, reporter)),
+                Request::Ready(plugin, reporter) => self.ready_tasks.push((plugin, reporter)),
                 Request::Reload(plugin, reporter) => self.reload(plugin, reporter),
                 Request::Window(window) => self.windows.push(window),
             }
@@ -259,10 +260,10 @@ impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
     fn end_load(&mut self, loading: PluginLoad<F>, loaded: Result<(), Error>) {
         let PluginLoad { record, end, .. } = loading;
         match &loaded {
-            Ok(()) => self.untold.push(PluginEvent::Loaded),
+            Ok(()) => self.events_to_send.push(PluginEvent::Loaded),
             // A task says it itself.
             Err(error) if matches!(end, LoadEnd::Saved) => {
-                self.untold.push(PluginEvent::Failed(error.clone()));
+                self.events_to_send.push(PluginEvent::Failed(error.clone()));
             }
             Err(_) => {}
         }
@@ -290,18 +291,19 @@ impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
         for event in said {
             self.note(record, event);
         }
-        if self.looked_at != Some(epoch)
+        if self.checked_epoch != Some(epoch)
             && let Some(session) = self.session.upgrade()
         {
             // A node that cannot be made stays as it was, silent, for the next patch.
             match session.remake_plugin_node(record, false) {
                 // Left for later: an export makes the nodes of its plugins itself.
                 Ok(false) => {}
-                Ok(true) => self.looked_at = Some(epoch),
+                Ok(true) => self.checked_epoch = Some(epoch),
                 Err(error) => {
-                    self.looked_at = Some(epoch);
-                    record.state.lock().unmade = Some(epoch);
-                    self.untold.push(PluginEvent::NotRemade(Arc::new(error)));
+                    self.checked_epoch = Some(epoch);
+                    record.state.lock().epoch_not_remade = Some(epoch);
+                    self.events_to_send
+                        .push(PluginEvent::NotRemade(Arc::new(error)));
                 }
             }
         }
@@ -324,34 +326,44 @@ impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
             // The rest is the session's to act on, which the node epoch says.
             _ => return,
         };
-        self.untold.push(told);
+        self.events_to_send.push(told);
     }
 
     /// Sends what there is to tell, if a patch has the plugin under a key. Until one has, only
     /// what asks something of the app is kept.
     fn tell(&mut self, record: &Arc<PluginRecord<F>>) {
-        if self.untold.is_empty() {
+        if self.events_to_send.is_empty() {
             return;
         }
         let Some(session) = self.session.upgrade() else {
-            self.untold.clear();
+            self.events_to_send.clear();
             return;
         };
         match session.plugin_key(record) {
             Some(id) => {
                 // Nothing is locked while an event is sent, which can run code of the app.
-                for event in self.untold.drain(..) {
+                for event in self.events_to_send.drain(..) {
                     session.send_plugin_event(id.clone(), event);
                 }
             }
-            None => self.untold.retain(PluginEvent::is_kept_until_patched),
+            None => self
+                .events_to_send
+                .retain(PluginEvent::is_kept_until_patched),
         }
     }
 
     /// Ends the tasks of `ready` once no load and no move runs, and the node is made.
-    fn end_readies(&mut self, record: &Arc<PluginRecord<F>>) {
-        if self.readies.is_empty() || self.loading.is_some() {
+    fn end_ready_tasks(&mut self, record: &Arc<PluginRecord<F>>) {
+        if self.ready_tasks.is_empty() || self.loading.is_some() {
             return;
+        }
+        // A node that could not be made again is no fault once no patch plays it. The key is
+        // looked for with the plugin's state unlocked, as the nodes are locked before it.
+        let is_failed = record.state.lock().epoch_not_remade.is_some();
+        if is_failed
+            && (self.session.upgrade()).is_none_or(|session| session.plugin_key(record).is_none())
+        {
+            record.state.lock().epoch_not_remade = None;
         }
         let (playing, epoch) = {
             let mut state = record.state.lock();
@@ -360,14 +372,14 @@ impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
             }
             (state.poll_playing(), state.slot.node_epoch())
         };
-        let is_made = self.session.strong_count() == 0 || self.looked_at == Some(epoch);
+        let is_made = self.session.strong_count() == 0 || self.checked_epoch == Some(epoch);
         let Poll::Ready(result) = playing else {
             return;
         };
         if !is_made {
             return;
         }
-        for (_, reporter) in self.readies.drain(..) {
+        for (_, reporter) in self.ready_tasks.drain(..) {
             reporter.finish(result.clone());
         }
     }
@@ -429,7 +441,7 @@ impl<Id: NodeId, F: SessionSample> BackgroundWork for PluginWork<Id, F> {
         if let Some(record) = self.record.upgrade() {
             self.end_saves();
             self.tell(&record);
-            self.end_readies(&record);
+            self.end_ready_tasks(&record);
         }
         Ok(())
     }

@@ -132,7 +132,7 @@ pub(crate) fn build_node<F: SessionSample>(
     let record = Arc::clone(&settings.record);
     // The plugin's work tells what it kept for a patch, and looks whether the node still fits.
     Ok(BuiltNode::new(node, controls).when_accepted(move || {
-        record.state.lock().unmade = None;
+        record.state.lock().epoch_not_remade = None;
         record.signal.raise();
     }))
 }

@@ -176,13 +176,20 @@ mod cases {
     /// A server that never answers, so that a load over it stays under way.
     #[cfg(target_os = "linux")]
     fn silent_program(beside: &Path) -> ServerProgram {
-        use std::os::unix::fs::PermissionsExt;
-
-        let program = beside.with_file_name("silent-server");
+        static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        // A file of its own, as one that runs cannot be written.
+        let number = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let program = beside.with_file_name(format!("silent-server-{number}"));
+        // Written by another process: a file that this one has open to write is in every process
+        // that another thread starts meanwhile, and cannot be run until those are gone.
         let script = "#!/bin/sh\nexec sleep 600 >/dev/null 2>&1\n";
-        std::fs::write(&program, script).expect("a program");
-        let permissions = std::fs::Permissions::from_mode(0o755);
-        std::fs::set_permissions(&program, permissions).expect("a program to run");
+        let made = std::process::Command::new("sh")
+            .args(["-c", "printf '%s' \"$1\" > \"$0\" && chmod 755 \"$0\""])
+            .arg(&program)
+            .arg(script)
+            .status()
+            .expect("sh runs");
+        assert!(made.success());
         ServerProgram::at(program)
     }
 
@@ -777,8 +784,13 @@ mod cases {
     #[cfg(feature = "export")]
     /// A tenth of a second of the song in samples of 32 bits, and what the export said.
     fn export(offline: Offline<u32>) -> Result<Vec<f32>, ExportError<u32>> {
+        export_beats(offline, 0.2)
+    }
+
+    #[cfg(feature = "export")]
+    fn export_beats(offline: Offline<u32>, beats: f64) -> Result<Vec<f32>, ExportError<u32>> {
         let options = ExportOptions::new(WavOptions::new(WavSampleFormat::F32));
-        let config = ExportConfig::new(options, Beat::ZERO..Beat::new(0.2));
+        let config = ExportConfig::new(options, Beat::ZERO..Beat::new(beats));
         let mut exporting = offline.export(config, Cursor::new(Vec::new()));
         let (file, _) = match exporting.wait_timeout(DEADLINE) {
             Ok(written) => written,
@@ -1040,6 +1052,9 @@ mod cases {
             matches!(event, PluginEvent::NotRemade(_))
         });
         assert_eq!(ready(&synth), Err(PluginErrorKind::Refused));
+        // With the plugin in no patch, there is no node to be wrong.
+        session.patch(notes(KEYS)).expect("it patches");
+        assert_eq!(ready(&synth), Ok(()));
         session.patch(sound(&synth)).expect("it patches");
         assert_eq!(ready(&synth), Ok(()));
         #[cfg(feature = "export")]
@@ -1169,7 +1184,9 @@ mod cases {
         let synth = session.load_saved_plugin(&project);
         session.patch(sound(&synth)).expect("it patches");
         let mut readying = synth.ready();
-        export(offline).expect("it exports");
+        // Long enough for all that the plugin has to report to arrive while the export has the
+        // nodes: nothing of the plugin's wakes its work after that.
+        export_beats(offline, 16.0).expect("it exports");
         readying
             .wait_timeout(Duration::from_secs(15))
             .expect("it is ready");
@@ -1314,8 +1331,7 @@ mod cases {
     /// What a node is built from that waits for a plugin while it is built.
     #[cfg(target_os = "linux")]
     struct BuildWaits {
-        wait: tutti_rt_lock::Mutex<Box<dyn Fn() -> bool + Send>>,
-        sent: mpsc::Sender<bool>,
+        wait: tutti_rt_lock::Mutex<Box<dyn Fn() + Send>>,
     }
 
     #[cfg(target_os = "linux")]
@@ -1325,53 +1341,93 @@ mod cases {
         }
     }
 
+    /// Ends the process unless the call `what` is next to say that its `wait` panicked: one that
+    /// does not panic hangs, with locks held that a trial that failed would wait for.
+    #[cfg(target_os = "linux")]
+    fn is_to_be_refused(said: &mpsc::Receiver<(&'static str, bool)>, what: &'static str) {
+        let next = said.recv_timeout(DEADLINE);
+        if next != Ok((what, true)) {
+            eprintln!("the `wait` of `{what}` is to panic, and did not: {next:?}");
+            std::process::exit(1);
+        }
+    }
+
     /// `wait` panics where it would never return: in the function that builds a node, and in a
-    /// waker that runs on the thread of the plugins.
+    /// waker that runs on the thread of the plugins, for each task of a plugin.
     #[cfg(target_os = "linux")]
     fn panics_rather_than_wait_where_it_would_hang(test: &TestPlugin) {
-        struct Waits<W> {
-            wait: W,
-            sent: mpsc::Sender<bool>,
-        }
+        struct Waits<W>(W);
 
-        impl<W: Fn() -> bool + Send + Sync> Wake for Waits<W> {
+        impl<W: Fn() + Send + Sync> Wake for Waits<W> {
             fn wake(self: Arc<Self>) {
-                let _ = self.sent.send((self.wait)());
+                (self.0)();
             }
         }
 
         let (session, _offline) = test.session();
         let synth = test.load(&session);
 
-        let (sent, is_refused) = mpsc::channel();
+        let (sent, said) = mpsc::channel();
+        let wait = is_refused_a_wait(&test.file, &test.file);
         let build = BuildWaits {
-            wait: tutti_rt_lock::Mutex::new(Box::new(is_refused_a_wait(&test.file, &test.file))),
-            sent,
+            wait: tutti_rt_lock::Mutex::new(Box::new(move || {
+                let _ = sent.send(("load_plugin in a node", wait()));
+            })),
         };
         let patching = session.clone();
         thread::spawn(move || {
             let building = node(TONE, build, |build| {
-                let wait = build.wait.lock();
-                let _ = build.sent.send(wait());
+                (build.wait.lock())();
                 make_tone()
             });
             patching.patch(building).expect("it patches");
         });
-        assert_eq!(is_refused.recv_timeout(DEADLINE), Ok(true), "in a node");
+        is_to_be_refused(&said, "load_plugin in a node");
 
-        let (sent, is_refused) = mpsc::channel();
+        let (sent, said) = mpsc::channel();
         let wait = tutti_rt_lock::Mutex::new(is_refused_a_wait(&test.file, &test.file));
-        let waits = Waits {
-            wait: move || (wait.lock())(),
-            sent,
-        };
+        let waiting = synth.clone();
+        let (go, is_continued) = mpsc::channel();
+        let is_continued = tutti_rt_lock::Mutex::new(is_continued);
+        let waits = Waits(move || {
+            // Not before the processes all run again, which a stop below would else undo.
+            let _ = is_continued.lock().recv_timeout(DEADLINE);
+            let say = |call, waits: &dyn Fn()| {
+                let waits = std::panic::AssertUnwindSafe(waits);
+                let _ = sent.send((call, std::panic::catch_unwind(waits).is_err()));
+            };
+            let _ = sent.send(("load_plugin", (wait.lock())()));
+            say("ready", &|| drop(waiting.ready().wait()));
+            // Stopped, so that the server cannot have answered by the time of the wait. One of
+            // the children can be gone by now, which is no matter.
+            for id in list_running_children() {
+                let _ = std::process::Command::new("kill")
+                    .args(["-STOP", &id])
+                    .output();
+            }
+            say("save", &|| drop(waiting.save().wait()));
+            continue_children();
+            say("open_window", &|| drop(waiting.open_window("Synth").wait()));
+            say("close_window", &|| drop(waiting.close_window().wait()));
+            say("reload", &|| drop(waiting.reload().wait()));
+        });
         let waker = Waker::from(Arc::new(waits));
         let mut context = Context::from_waker(&waker);
         stop_children();
         let mut saving = synth.save();
         assert!(Pin::new(&mut saving).poll(&mut context).is_pending());
         continue_children();
-        assert_eq!(is_refused.recv_timeout(DEADLINE), Ok(true), "in a waker");
+        let _ = go.send(());
+        for call in [
+            "load_plugin",
+            "ready",
+            "save",
+            "open_window",
+            "close_window",
+            "reload",
+        ] {
+            is_to_be_refused(&said, call);
+        }
     }
 
     /// A save that is not answered when the plugins' thread gives the plugin up ends with what
@@ -1460,24 +1516,21 @@ mod cases {
         assert_eq!(synth.can_open_in(&of_x11), cfg!(target_os = "linux"));
         assert!(!synth.can_open_in(&not_there), "no window");
 
+        let size = EditorSize::new(400, 300);
+        // With no window inside one of the app's, there is no thread that a wait would stop.
+        let resized = synth.resize_window(size).wait();
+        assert!(resized.is_err(), "none is open to resize");
+        synth.close_window().wait().expect("none is open");
         assert!(
             is_not_to_be_waited_for_here(|| synth.open_in(&not_there, 1.0)),
             "open_in"
         );
-        let size = EditorSize::new(400, 300);
-        assert!(
-            is_not_to_be_waited_for_here(|| synth.resize_window(size)),
-            "resize_window"
-        );
-        assert!(
-            is_not_to_be_waited_for_here(|| synth.close_window()),
-            "close_window"
-        );
         let error = pumped_without_a_window(synth.open_in(&not_there, 1.0));
         assert!(error.is_err(), "no window to open into");
-        pumped_without_a_window(synth.close_window()).expect("none is open, which is closed");
-        let resized = pumped_without_a_window(synth.resize_window(size));
+        // One that did not open has no thread to keep from waiting.
+        let resized = synth.resize_window(size).wait();
         assert!(resized.is_err(), "none is open to resize");
+        synth.close_window().wait().expect("none is open");
     }
 
     fn pumped_without_a_window<T>(
@@ -1520,6 +1573,13 @@ mod cases {
         assert!(synth.can_open_in(&window.handle()), "a window to open into");
         assert_eq!(window.inside(), None);
 
+        // A window of the plugin's own needs no thread of the app's.
+        synth.open_window("Synth").wait().expect("it opens");
+        let resized = synth.resize_window(EditorSize::new(400, 300)).wait();
+        let error = resized.expect_err("the user resizes it");
+        assert_eq!(error.kind(), PluginErrorKind::InvalidInput, "{error}");
+        synth.close_window().wait().expect("it closes");
+
         let opening = synth.open_in(&window.handle(), 1.0);
         let size = pumped(&window, opening).expect("it opens");
         assert_eq!(
@@ -1544,6 +1604,17 @@ mod cases {
         assert_eq!(window.inside(), None, "the window is closed");
 
         pumped(&window, synth.open_in(&window.handle(), 1.0)).expect("it opens again");
+        let here = synth.resize_window(asked);
+        let waits = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(here.wait())));
+        assert!(
+            waits.is_err(),
+            "resize_window: the window needs this thread"
+        );
+        let here = synth.close_window();
+        let waits = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(here.wait())));
+        assert!(waits.is_err(), "close_window: the window needs this thread");
+        pumped(&window, synth.close_window()).expect("it closes");
+        pumped(&window, synth.open_in(&window.handle(), 1.0)).expect("and opens");
         let here = synth.reload();
         let waits = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(here.wait())));
         assert!(waits.is_err(), "the window needs this thread");

@@ -366,7 +366,7 @@ pub use tutti_plugin_client;
 pub use tutti_plugin_slot;
 #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
 pub use tutti_plugin_slot::Setting as PluginSetting;
-/// The size of a plugin's window, in physical pixels.
+/// The size of a plugin's window: in physical pixels, and on macOS in points.
 #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
 pub use tutti_plugin_slot::tutti_plugin_types::EditorSize;
 #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
