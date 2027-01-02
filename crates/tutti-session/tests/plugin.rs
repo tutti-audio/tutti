@@ -678,10 +678,10 @@ mod cases {
     fn makes_the_node_again_when_the_plugin_changes(test: &TestPlugin) {
         let project = save_late(test);
         let (session, mut offline) = test.session();
-        let synth = session.load_saved_plugin(&project);
         // A level through the plugin, which passes it on once it is loaded, so that both wires
-        // are looked at.
+        // are looked at. Loaded first: nothing is to pass between the next load and the patch.
         let source = test.load(&session);
+        let synth = session.load_saved_plugin(&project);
         let into = (plugin(OTHER, &source), wire(OTHER, SYNTH));
         let heard = (sound(&synth), into);
         session.patch(heard).expect("it patches");
