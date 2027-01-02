@@ -186,7 +186,7 @@ impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
         let Some(mut loading) = self.loading.take() else {
             return;
         };
-        if loading.is_unwanted() {
+        if loading.is_given_up() {
             return;
         }
         let Poll::Ready(loaded) = loading.go_on(&self.options, cx) else {
@@ -313,7 +313,7 @@ impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
 impl<F: SessionSample> PluginLoad<F> {
     /// Returns whether nobody can have what is loaded: the task was dropped, or the handle of a
     /// saved plugin was, with every node that played it.
-    fn is_unwanted(&self) -> bool {
+    fn is_given_up(&self) -> bool {
         match &self.end {
             LoadEnd::Handle(reporter) => reporter.is_task_dropped(),
             LoadEnd::Reload(reporter) => reporter.is_task_dropped(),

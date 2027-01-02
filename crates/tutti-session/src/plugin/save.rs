@@ -114,6 +114,13 @@ impl<F: SessionSample> Plugin<F> {
     /// was never found: then it is what the slot was given. The task keeps the plugin until the
     /// save is answered, and the save goes on if the task is dropped.
     ///
+    /// A plugin can take long over its state. The limit of a long call ends that, which is 300
+    /// seconds unless [`Plugins::with_timeouts`](crate::Plugins::with_timeouts) says otherwise with
+    /// `Timeouts::with_load`: the plugin's process is killed, the task fails and the plugin has
+    /// ended. An app that would rather not wait so long gives up with [`Task::wait_timeout`]. That
+    /// stops nothing: the save is still under way, the task can be waited for again, and a later
+    /// save waits behind this one.
+    ///
     /// # Errors
     ///
     /// The task fails with a [`SavePluginError`] when the plugin ended, hung or refused. The error
@@ -128,6 +135,27 @@ impl<F: SessionSample> Plugin<F> {
     /// # fn example(synth: tutti_session::Plugin) -> Result<(), Box<dyn std::error::Error>> {
     /// let saved = synth.save().wait()?;
     /// assert_eq!(saved.source, *synth.source());
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// Telling the user of a plugin that is slow, and waiting on:
+    ///
+    /// ```no_run
+    /// use std::time::Duration;
+    /// use tutti_session::WaitTimeoutError;
+    ///
+    /// # fn example(synth: tutti_session::Plugin) -> Result<(), Box<dyn std::error::Error>> {
+    /// let mut saving = synth.save();
+    /// let saved = match saving.wait_timeout(Duration::from_secs(5)) {
+    ///     Ok(saved) => saved,
+    ///     Err(WaitTimeoutError::Timeout) => {
+    ///         eprintln!("the plugin is still saving");
+    ///         saving.wait()?
+    ///     }
+    ///     Err(error) => return Err(error.into()),
+    /// };
+    /// # let _ = saved;
     /// # Ok(())
     /// # }
     /// ```
