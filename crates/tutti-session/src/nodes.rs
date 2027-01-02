@@ -164,6 +164,30 @@ pub enum PatchError<Id: fmt::Debug> {
         /// The node where the wire ends.
         to: Id,
     },
+    /// A node plays a plugin that another session loaded.
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    #[error("{0:?} plays a plugin that another session loaded")]
+    PluginElsewhere(Id),
+    /// Two nodes play one [`Plugin`](crate::Plugin). Load it twice to have two.
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    #[error("{first:?} and {second:?} play one plugin")]
+    DuplicatePlugin {
+        /// The first node that plays it.
+        first: Id,
+        /// The other.
+        second: Id,
+    },
+    /// No node can be made of the plugin, such as of a saved one that was never loaded, whose
+    /// ports are not known.
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    #[error("no node can be made of the plugin of {id:?}")]
+    Plugin {
+        /// The node.
+        id: Id,
+        /// Why.
+        #[source]
+        error: tutti_nodes_plugin::PluginNodeError,
+    },
 }
 
 fn kinds_message<Id: fmt::Debug>(from: &Id, to: Option<&Id>) -> String {
@@ -537,6 +561,8 @@ impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
                 return Err(PatchError::UnknownNode(missing.clone()));
             }
         }
+        #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+        check_one_node_of_each_plugin(patch)?;
         plan.values = std::mem::take(&mut patch.values);
         // Before any code of the app runs, so that what it and the user set from here on stays.
         let params = self.nodes.values().flat_map(|node| &node.params);
@@ -577,6 +603,10 @@ impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
                     PlanError::Clip(error) => PatchError::Clip { id, error },
                     PlanError::MidiClip(error) => PatchError::MidiClip { id, error },
                     PlanError::Feedback(error) => PatchError::Feedback { id, error },
+                    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+                    PlanError::PluginElsewhere => PatchError::PluginElsewhere(id),
+                    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+                    PlanError::Plugin(error) => PatchError::Plugin { id, error },
                 }
             })?;
             let built = match planned {
@@ -1029,6 +1059,42 @@ impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
 }
 
 /// Adds `tap` to `graph`, and returns its input.
+/// Whether these are the controls of a plugin, whose knobs are saved with the plugin and are not
+/// among the session's values.
+pub(crate) fn is_plugin_node(controls: &dyn AnyControls) -> bool {
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    {
+        let controls: &dyn Any = controls;
+        controls.is::<tutti_nodes_plugin::PluginNodeControls>()
+    }
+    #[cfg(not(all(feature = "plugin", not(target_family = "wasm"))))]
+    {
+        let _ = controls;
+        false
+    }
+}
+
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+fn check_one_node_of_each_plugin<Id: NodeId, F: SessionSample>(
+    patch: &Patch<Id, F>,
+) -> Result<(), PatchError<Id>> {
+    let mut plugins: Vec<(*const (), &Id)> = Vec::new();
+    for node in &patch.nodes {
+        let settings = node.settings.as_deref();
+        let Some(plugin) = settings.and_then(crate::plugin::find_plugin::<F>) else {
+            continue;
+        };
+        if let Some(&(_, first)) = plugins.iter().find(|(other, _)| *other == plugin) {
+            return Err(PatchError::DuplicatePlugin {
+                first: first.clone(),
+                second: node.id.clone(),
+            });
+        }
+        plugins.push((plugin, &node.id));
+    }
+    Ok(())
+}
+
 fn add_event_tap<F: SessionSample>(
     graph: &mut Graph<F>,
     tap_key: NodeKey,
@@ -1081,7 +1147,10 @@ fn kept_params<'a>(
     new_node: &'a GraphNode,
     running_params: &'a BTreeSet<PortLabel>,
 ) -> impl Iterator<Item = (&'a NamedParam, &'a NamedParam)> {
-    let is_same_kind = old_node.controls_type() == new_node.controls_type();
+    // A plugin's knobs are the plugin's own: none goes from one to another, and a node made again
+    // has the same ones.
+    let is_same_kind = old_node.controls_type() == new_node.controls_type()
+        && !is_plugin_node(&*new_node.controls);
     let new_params = new_node
         .params
         .iter()

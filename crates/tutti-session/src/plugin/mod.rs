@@ -1,5 +1,6 @@
 //! Audio plugins, each in a process of its own.
 
+mod node;
 mod record;
 mod threads;
 mod work;
@@ -18,7 +19,9 @@ use crate::sample::SessionSample;
 use crate::session::Session;
 use crate::task::Task;
 
-use record::PluginRecord;
+pub use node::plugin;
+pub(crate) use node::find_plugin;
+pub(crate) use record::PluginRecord;
 use threads::PluginThreads;
 
 /// What a session loads plugins with, for
@@ -270,7 +273,8 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
             }
         };
         let config = self.state().render_config();
-        let record = PluginRecord::new(source.into(), &config, threads);
+        let session = Arc::downgrade(&self.state().shared_transport());
+        let record = PluginRecord::new(source.into(), &config, session, threads);
         record.load(options.clone(), reporter);
         task
     }

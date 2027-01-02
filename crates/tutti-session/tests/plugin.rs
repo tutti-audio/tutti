@@ -11,10 +11,16 @@ mod cases {
     use std::thread;
     use std::time::{Duration, Instant};
 
+    use tutti_session::tutti_graph::Samples;
     use tutti_session::tutti_plugin_client::Timeouts;
     use tutti_session::{
-        ChildProgram, Offline, Plugin, PluginErrorKind, Plugins, ServerProgram, Session,
+        ChildProgram, IntoPatch, Key, Offline, PatchError, Plugin, PluginControls, PluginErrorKind,
+        Plugins, ServerProgram, Session, Speakers, plugin, wire,
     };
+    use tutti_units::Normalized;
+
+    const SYNTH: Key<PluginControls> = Key::new(1);
+    const OTHER: Key<PluginControls> = Key::new(2);
 
     const DEADLINE: Duration = Duration::from_secs(60);
 
@@ -57,6 +63,40 @@ mod cases {
             let mut loading = session.load_plugin(self.file.as_path());
             loading.wait_timeout(DEADLINE).expect("the plugin loads")
         }
+    }
+
+    /// The plugin at `SYNTH`, heard. It puts out a level whatever it is given.
+    fn sound(synth: &Plugin) -> impl IntoPatch<u32> + use<> {
+        (plugin(SYNTH, synth), wire(SYNTH, Speakers))
+    }
+
+    fn render(offline: &mut Offline<u32>) -> f32 {
+        let mut peak = 0.0_f32;
+        offline.render(Samples::new(4_096), |block| {
+            peak = block
+                .plane(0)
+                .iter()
+                .fold(peak, |peak, value| peak.max(value.abs()));
+        });
+        peak
+    }
+
+    fn gain(session: &Session, synth: &Plugin, key: Key<PluginControls>) -> f64 {
+        let controls = session.controls(key).expect("the plugin is patched");
+        let gain = synth.parameter_named("Gain").expect("it has a gain");
+        let gain = controls.now().params.param(gain).expect("and a knob of it");
+        gain.load().get()
+    }
+
+    fn set_gain(session: &Session, synth: &Plugin, key: Key<PluginControls>, value: f64) {
+        let controls = session.controls(key).expect("the plugin is patched");
+        let gain = synth.parameter_named("Gain").expect("it has a gain");
+        let gain = controls.now().params.param(gain).expect("and a knob of it");
+        gain.store(Normalized::new(value).expect("in range"));
+    }
+
+    fn assert_near(value: f64, expected: f64) {
+        assert!((value - expected).abs() < 1e-6, "{value}, not {expected}");
     }
 
     /// Waits until `is_so` is true, which something of another thread or process makes it.
@@ -177,10 +217,109 @@ mod cases {
         wait_until("it ends", || count_running_children() == 0);
     }
 
+    fn plays_a_plugin_in_a_patch(test: &TestPlugin) {
+        let (session, mut offline) = test.session();
+        let synth = test.load(&session);
+        session.patch(sound(&synth)).expect("it patches");
+        assert!(render(&mut offline) > 0.0);
+        set_gain(&session, &synth, SYNTH, 0.75);
+        assert_near(gain(&session, &synth, SYNTH), 0.75);
+        // The knobs are saved with the plugin, not with the session.
+        assert!(session.values().get(SYNTH.id()).is_none());
+        // Under another key it is the same plugin, with its knobs.
+        session
+            .patch((plugin(OTHER, &synth), wire(OTHER, Speakers)))
+            .expect("it moves");
+        assert!(render(&mut offline) > 0.0);
+        assert_near(gain(&session, &synth, OTHER), 0.75);
+    }
+
+    fn refuses_one_plugin_under_two_keys(test: &TestPlugin) {
+        let (session, mut offline) = test.session();
+        let synth = test.load(&session);
+        session.patch(sound(&synth)).expect("it patches");
+        let refused = session.patch((sound(&synth), plugin(OTHER, &synth)));
+        assert!(
+            matches!(
+                refused,
+                Err(PatchError::DuplicatePlugin {
+                    first: 1,
+                    second: 2
+                })
+            ),
+            "{refused:?}"
+        );
+        assert!(render(&mut offline) > 0.0);
+
+        // The same file loaded again is another plugin.
+        let twin = test.load(&session);
+        session
+            .patch((sound(&synth), plugin(OTHER, &twin)))
+            .expect("they are two plugins");
+    }
+
+    fn refuses_the_plugin_of_another_session(test: &TestPlugin) {
+        let (session, _offline) = test.session();
+        let (other, _other_offline) = test.session();
+        let synth = test.load(&session);
+        let refused = other.patch(sound(&synth));
+        assert!(
+            matches!(refused, Err(PatchError::PluginElsewhere(1))),
+            "{refused:?}"
+        );
+    }
+
+    fn leaves_the_plugin_where_it_plays_when_a_patch_is_refused(test: &TestPlugin) {
+        let (session, mut offline) = test.session();
+        let synth = test.load(&session);
+        session.patch(sound(&synth)).expect("it patches");
+        assert!(render(&mut offline) > 0.0);
+        // Under another key it would get a new node, which is made before the graph sees the
+        // circle that its wire closes.
+        let refused = session.patch((plugin(OTHER, &synth), wire(OTHER, OTHER)));
+        assert!(
+            matches!(refused, Err(PatchError::Circle { .. })),
+            "{refused:?}"
+        );
+        assert!(render(&mut offline) > 0.0);
+        session.patch(sound(&synth)).expect("it patches");
+        assert!(render(&mut offline) > 0.0);
+    }
+
+    fn gives_another_plugin_no_value_of_the_one_before(test: &TestPlugin) {
+        let (session, mut offline) = test.session();
+        let first = test.load(&session);
+        let second = test.load(&session);
+        session.patch(sound(&second)).expect("it patches");
+        let own = gain(&session, &second, SYNTH);
+        session.patch(sound(&first)).expect("it patches");
+        set_gain(&session, &first, SYNTH, 0.9);
+        render(&mut offline);
+        session.patch(sound(&second)).expect("it patches");
+        assert_near(gain(&session, &second, SYNTH), own);
+    }
+
     type Case = (&'static str, fn(&TestPlugin));
 
     pub(crate) const CASES: &[Case] = &[
         ("loads_a_plugin", loads_a_plugin),
+        ("plays_a_plugin_in_a_patch", plays_a_plugin_in_a_patch),
+        (
+            "refuses_one_plugin_under_two_keys",
+            refuses_one_plugin_under_two_keys,
+        ),
+        (
+            "refuses_the_plugin_of_another_session",
+            refuses_the_plugin_of_another_session,
+        ),
+        (
+            "leaves_the_plugin_where_it_plays_when_a_patch_is_refused",
+            leaves_the_plugin_where_it_plays_when_a_patch_is_refused,
+        ),
+        (
+            "gives_another_plugin_no_value_of_the_one_before",
+            gives_another_plugin_no_value_of_the_one_before,
+        ),
         ("says_that_it_loads_no_plugin", says_that_it_loads_no_plugin),
         (
             "says_why_a_file_that_is_not_there_does_not_load",

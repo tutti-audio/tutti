@@ -32,7 +32,7 @@ use crate::input::{InputControls, find_input_controls};
 use crate::instrument::{InstrumentLoader, instrument_job};
 use crate::key::{Key, NodeId};
 use crate::node_key::is_patch_node;
-use crate::nodes::{Nodes, PatchError, PatchPlan};
+use crate::nodes::{Nodes, PatchError, PatchPlan, is_plugin_node};
 use crate::output::SessionOutput;
 use crate::patch::{IntoPatch, NodeContext, Source};
 #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
@@ -301,6 +301,8 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
         let controls = self.0.controls.lock().current_controls().clone();
         let controls = controls.into_iter();
         controls
+            // A plugin's knobs are saved with the plugin.
+            .filter(|(_, controls)| !is_plugin_node(&**controls))
             .map(|(id, controls)| (id, NodeValues::from_params(&controls.named_params())))
             .filter(|(_, values)| !values.is_empty())
             .collect()

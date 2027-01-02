@@ -292,7 +292,7 @@ pub use notes::{NotesControls, notes};
 pub use offline::Offline;
 pub use patch::{IntoPatch, NoControls, Patch, Source, Speakers, Target, Uncompared, node, wire};
 #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
-pub use plugin::{Plugin, Plugins, ServerProgram};
+pub use plugin::{Plugin, Plugins, ServerProgram, plugin};
 pub use recording::{RecordError, Recording};
 pub use sample::SessionSample;
 pub use session::{Session, UnknownNode};
@@ -338,6 +338,9 @@ pub use tutti_nodes_midi::tutti_midi_effects::{
 };
 #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
 pub use tutti_nodes_plugin;
+/// The controls of a [`plugin()`] node: the plugin's knobs, and what the node counts.
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+pub use tutti_nodes_plugin::PluginNodeControls as PluginControls;
 #[cfg(feature = "sfz")]
 pub use tutti_nodes_sfz;
 #[cfg(feature = "soundfont")]
@@ -353,6 +356,9 @@ pub use tutti_plugin::{
 /// For [`Timeouts`](tutti_plugin_client::Timeouts), which [`Plugins::with_timeouts`] takes.
 #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
 pub use tutti_plugin_client;
+/// What a plugin's slot is made of: [`PluginControls::node_epoch`] and what is saved of a plugin.
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+pub use tutti_plugin_slot;
 pub use tutti_stream;
 #[cfg(feature = "midi")]
 pub use tutti_sync_midi::{self, tutti_sync};

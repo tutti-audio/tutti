@@ -1,6 +1,6 @@
 //! What the handles of one plugin have in common.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use tutti_graph::RenderConfig;
 use tutti_graph::RenderMode;
@@ -12,6 +12,7 @@ use tutti_rt_lock::Mutex;
 
 use crate::sample::SessionSample;
 use crate::task::TaskReporter;
+use crate::transport::SessionTransport;
 
 use super::threads::PluginThreads;
 use super::work::{PluginWork, WorkSignal};
@@ -21,7 +22,9 @@ use super::{Plugin, Plugins};
 ///
 /// The plugin's work keeps no strong handle of it, so that dropping the last [`Plugin`] and the
 /// last patched node closes the slot and the server.
-pub(super) struct PluginRecord<F: SessionSample> {
+pub(crate) struct PluginRecord<F: SessionSample> {
+    /// The transport of the session that loaded the plugin, which tells that session from others.
+    pub(super) session: Weak<SessionTransport>,
     pub(super) source: PluginSource,
     /// Locked for moments, alone or with the session's nodes locked before it, and never on the
     /// audio thread.
@@ -42,12 +45,14 @@ impl<F: SessionSample> PluginRecord<F> {
     pub(super) fn new(
         source: PluginSource,
         config: &RenderConfig,
+        session: Weak<SessionTransport>,
         threads: Arc<PluginThreads>,
     ) -> Arc<Self> {
         // The layout is the plugin's to say, once it is loaded.
         let setup = make_setup(config, Layout::default());
         let slot = PluginSlot::new(setup, &threads.notifiers);
         Arc::new(Self {
+            session,
             source,
             state: Mutex::new(PluginSlotState { slot, server: None }),
             signal: Arc::default(),
