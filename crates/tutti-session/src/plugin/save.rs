@@ -11,6 +11,7 @@ use crate::sample::SessionSample;
 use crate::task::{Task, TaskReporter};
 
 use super::Plugin;
+use super::work::Request;
 
 /// What a project keeps of one plugin: where it is loaded from, its state and its knobs.
 ///
@@ -145,7 +146,7 @@ impl<F: SessionSample> Plugin<F> {
         // A slot with no plugin has answered already. Nothing is locked here.
         match pending.take_answer() {
             Some(end) => end(),
-            None => self.record.await_answer(pending),
+            None => self.record.ask(Request::Save(Box::new(pending))),
         }
         task
     }

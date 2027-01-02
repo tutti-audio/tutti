@@ -1,5 +1,6 @@
 //! Audio plugins, each in a process of its own.
 
+mod event;
 mod node;
 mod record;
 mod save;
@@ -18,14 +19,16 @@ use tutti_rt_lock::Mutex;
 use crate::key::NodeId;
 use crate::sample::SessionSample;
 use crate::session::Session;
-use crate::task::Task;
+use crate::task::{Task, TaskReporter};
 
+pub use event::PluginEvent;
 pub use node::plugin;
 pub(crate) use node::{PluginNodeSettings, find_plugin, remake_node};
 pub(crate) use record::PluginRecord;
 use save::PendingSave;
 pub use save::{SavePluginError, SavedPlugin};
 use threads::PluginThreads;
+use work::Request;
 
 /// What a session loads plugins with, for
 /// [`SessionBuilder::plugins`](crate::SessionBuilder::plugins).
@@ -178,6 +181,100 @@ impl<F: SessionSample> Plugin<F> {
     #[must_use]
     pub fn parameter_named(&self, name: &str) -> Option<ParamId> {
         self.record.state.lock().slot.param_named(name)
+    }
+}
+
+impl<F: SessionSample> Plugin<F> {
+    /// Waits for the plugin to play as it is going to: loaded, restored, and its node made for
+    /// what it has by then.
+    ///
+    /// A [patch](crate::Session::patch) can come before or after. Offline, call this before
+    /// [`render`](crate::Offline::render): the node is made on a thread of the session's
+    /// own, at a time of its own.
+    ///
+    /// # Errors
+    ///
+    /// The task fails when the plugin did not load, has ended, or its node could not be made
+    /// again, with why. [`reload`](Self::reload) loads it again. It is
+    /// [`Unsupported`](crate::PluginErrorKind::Unsupported) in a session built without
+    /// [`SessionBuilder::plugins`](crate::SessionBuilder::plugins).
+    ///
+    /// Do not wait for it in the function that builds a [`node`](crate::node()), which a patch
+    /// runs while the node that this waits for cannot be made, nor in a waker that runs on the
+    /// thread of the plugins. Neither returns.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(session: tutti_session::Session, saved: tutti_session::SavedPlugin)
+    /// # -> Result<(), Box<dyn std::error::Error>> {
+    /// let synth = session.load_saved_plugin(&saved);
+    /// synth.ready().wait()?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn ready(&self) -> Task<(), Error> {
+        self.request("ready", Request::Ready)
+    }
+
+    /// Loads the plugin again, in a new process, with what is known of it: its knobs and the last
+    /// state that it gave.
+    ///
+    /// It is for a plugin whose process ended, or that was not found. Nothing does it by itself,
+    /// as a plugin that crashes while it loads would do so for ever. What the plugin changed by
+    /// itself since it was last saved is gone, and its window closes.
+    ///
+    /// The task ends when the plugin can play. Dropping the task stops the load.
+    ///
+    /// # Errors
+    ///
+    /// As [`Session::load_plugin`], and [`Busy`](crate::PluginErrorKind::Busy) while the plugin
+    /// loads.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(synth: tutti_session::Plugin) -> Result<(), Box<dyn std::error::Error>> {
+    /// synth.reload().wait()?;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn reload(&self) -> Task<(), Error> {
+        self.request("reload", Request::Reload)
+    }
+
+    /// Bypasses the plugin, or plays it again. A bypassed effect passes its input on, and a
+    /// bypassed instrument is silent. It is saved with the plugin.
+    ///
+    /// A plugin that refuses says so with [`PluginEvent::Refused`].
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// # fn example(reverb: tutti_session::Plugin) {
+    /// reverb.set_bypass(true);
+    /// # }
+    /// ```
+    pub fn set_bypass(&self, is_bypassed: bool) {
+        self.record.state.lock().slot.set_bypass(is_bypassed);
+        self.record.signal.raise();
+    }
+
+    /// Returns the task that the plugin's work ends for the request `to_request` makes.
+    fn request(
+        &self,
+        call: &str,
+        to_request: fn(Plugin<F>, TaskReporter<(), Error>) -> Request<F>,
+    ) -> Task<(), Error> {
+        let (reporter, task) = Task::new(ended_thread);
+        // Only a session that loads plugins has threads for them.
+        if self.record.threads.is_none() {
+            let message = format!("{call}: the session loads no plugins");
+            reporter.finish(Err(Error::new(ErrorKind::Unsupported, message)));
+            return task;
+        }
+        self.record.ask(to_request(self.clone(), reporter));
+        task
     }
 }
 

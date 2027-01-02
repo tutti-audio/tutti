@@ -1225,6 +1225,27 @@ impl<Id, F: SessionSample> SessionState<Id, F> {
         Ok(())
     }
 
+    /// Returns the key that the last patch has the plugin of `record` under.
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    pub(crate) fn plugin_key(&self, record: &Arc<PluginRecord<F>>) -> Option<Id>
+    where
+        Id: NodeId,
+    {
+        let nodes = self.nodes.lock();
+        nodes
+            .find_node_by_settings(|settings: &PluginNodeSettings<F>| settings.is_of(record))
+            .map(|(id, ..)| id.clone())
+    }
+
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    pub(crate) fn send_plugin_event(&self, id: Id, event: crate::PluginEvent)
+    where
+        Id: NodeId,
+    {
+        let event = Event::Plugin { id, event };
+        self.output.event_sender.send(&event);
+    }
+
     pub(crate) fn shared_transport(&self) -> Arc<SessionTransport> {
         Arc::clone(&self.transport)
     }

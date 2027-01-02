@@ -19,8 +19,8 @@ use crate::task::TaskReporter;
 use crate::transport::SessionTransport;
 
 use super::threads::PluginThreads;
-use super::work::{PluginWork, WorkSignal};
-use super::{PendingSave, Plugin, Plugins, SavedPlugin};
+use super::work::{PluginWork, Request, WorkSignal};
+use super::{Plugin, Plugins, SavedPlugin};
 
 /// One plugin: its slot, and the server that the plugin in the slot runs in.
 ///
@@ -35,8 +35,8 @@ pub(crate) struct PluginRecord<F: SessionSample> {
     pub(super) state: Mutex<PluginSlotState<F>>,
     /// Wakes the plugin's work.
     pub(super) signal: Arc<WorkSignal>,
-    /// Takes a save that has no answer yet to the plugin's work.
-    saves: OnceLock<Sender<PendingSave<F>>>,
+    /// Takes what the handles ask to the plugin's work.
+    requests: OnceLock<Sender<Request<F>>>,
     /// After `state`, so that the slot is dropped while its notifiers still run. `None` where the
     /// session runs no threads for plugins: the slot stays empty then.
     pub(super) threads: Option<Arc<PluginThreads>>,
@@ -92,17 +92,16 @@ impl<F: SessionSample> PluginRecord<F> {
             source,
             state: Mutex::new(PluginSlotState { slot, server: None }),
             signal: Arc::default(),
-            saves: OnceLock::new(),
+            requests: OnceLock::new(),
             threads,
         })
     }
 
-    /// Has the plugin's work end the task of `save` once the slot answers. With no work, the save
-    /// is dropped, which ends its task with what the slot had.
-    pub(super) fn await_answer(&self, save: PendingSave<F>) {
-        if let Some(saves) = self.saves.get() {
-            // A work that is gone drops the save, which ends its task.
-            drop(saves.send(save));
+    /// Hands `request` to the plugin's work. With no work, it is dropped, which ends its task.
+    pub(super) fn ask(&self, request: Request<F>) {
+        if let Some(requests) = self.requests.get() {
+            // A work that is gone drops the request.
+            drop(requests.send(request));
             self.signal.raise();
         }
     }
@@ -119,10 +118,10 @@ impl<F: SessionSample> PluginRecord<F> {
             return;
         };
         let signal = Arc::clone(&self.signal);
-        let (sender, saves) = mpsc::channel();
+        let (sender, requests) = mpsc::channel();
         // The one work of the record.
-        drop(self.saves.set(sender));
-        let work = PluginWork::new(self, options, session, reporter, saves);
+        drop(self.requests.set(sender));
+        let work = PluginWork::new(self, options, session, reporter, requests);
         let handle = queue.add(Box::new(work));
         signal.start(handle.notifier().clone());
     }

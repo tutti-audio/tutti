@@ -22,9 +22,9 @@ mod cases {
     use tutti_session::tutti_timeline::At;
     use tutti_session::tutti_timeline::tutti_units::Beat;
     use tutti_session::{
-        ChildProgram, IntoPatch, Key, Offline, PatchError, Plugin, PluginControls, PluginErrorKind,
-        PluginSource, Plugins, SavedPlugin, ServerProgram, Session, Speakers, WaitTimeoutError,
-        node, plugin, wire,
+        ChildProgram, Event, Events, IntoPatch, Key, Offline, PatchError, Plugin, PluginControls,
+        PluginErrorKind, PluginEvent, PluginSource, Plugins, SavedPlugin, ServerProgram, Session,
+        Speakers, WaitTimeoutError, node, plugin, wire,
     };
     use tutti_shared_plugin::transcript::{self, Saved};
     use tutti_units::{Amplitude, Hz, Normalized};
@@ -194,6 +194,160 @@ mod cases {
             assert!(start.elapsed() < DEADLINE, "never: {what}");
             thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// Waits for `ready` of the plugin, which ends within [`DEADLINE`].
+    fn ready(synth: &Plugin) -> Result<(), PluginErrorKind> {
+        let mut readying = synth.ready();
+        match readying.wait_timeout(DEADLINE) {
+            Ok(()) => Ok(()),
+            Err(WaitTimeoutError::Failed(error)) => Err(error.kind()),
+            Err(error) => panic!("never ready: {error:?}"),
+        }
+    }
+
+    /// The next event of a plugin that `is_it` takes, with its key.
+    fn next_plugin_event(
+        events: &mut Events<Event<u32>>,
+        mut is_it: impl FnMut(&PluginEvent) -> bool,
+    ) -> u32 {
+        let start = Instant::now();
+        loop {
+            assert!(start.elapsed() < DEADLINE, "the event was not sent");
+            let soon = Duration::from_millis(100);
+            if let Ok(Event::Plugin { id, event, .. }) = events.wait_next_timeout(soon)
+                && is_it(&event)
+            {
+                return id;
+            }
+        }
+    }
+
+    fn is_ready_once_the_node_is_made_for_the_plugin(test: &TestPlugin) {
+        let project = save_late(test);
+        let (session, _offline) = test.session();
+        let mut events = session.events();
+        let synth = session.load_saved_plugin(&project);
+        session.patch(sound(&synth)).expect("it patches");
+        let first = made_for(&session, SYNTH);
+        assert_eq!(ready(&synth), Ok(()));
+        // The node was made again by then, and the event says under which key the plugin is.
+        assert_ne!(made_for(&session, SYNTH), first);
+        let id = next_plugin_event(&mut events, |event| matches!(event, PluginEvent::Loaded));
+        assert_eq!(&id, SYNTH.id());
+    }
+
+    fn keeps_what_failed_until_a_patch_has_the_plugin(test: &TestPlugin) {
+        let mut project = save_with_gain(test, 0.5);
+        project.source = PluginSource::new(test.file.with_file_name("gone.clap"));
+        let (session, _offline) = test.session();
+        let mut events = session.events();
+        let synth = session.load_saved_plugin(&project);
+        let error = ready(&synth).expect_err("there is no such file");
+        assert!(
+            events.try_next().is_none(),
+            "there is no key to say it with"
+        );
+        session.patch(sound(&synth)).expect("it patches");
+        let id = next_plugin_event(
+            &mut events,
+            |event| matches!(event, PluginEvent::Failed(failed) if failed.kind() == error),
+        );
+        assert_eq!(&id, SYNTH.id());
+    }
+
+    #[cfg(target_os = "linux")]
+    fn tells_a_plugin_that_ended_and_loads_it_again(test: &TestPlugin) {
+        let (session, mut offline) = test.session();
+        let mut events = session.events();
+        let synth = test.load(&session);
+        session.patch(sound(&synth)).expect("it patches");
+        set_gain(&session, &synth, SYNTH, 0.25);
+        assert!(render(&mut offline) > 0.0);
+        save(&synth);
+        for id in list_running_children() {
+            let killed = std::process::Command::new("kill")
+                .args(["-KILL", &id])
+                .status()
+                .expect("kill runs");
+            assert!(killed.success());
+        }
+        let id = next_plugin_event(&mut events, |event| matches!(event, PluginEvent::Ended(_)));
+        assert_eq!(&id, SYNTH.id());
+        assert!(ready(&synth).is_err());
+        // The knobs turn with no plugin there, and a save has them.
+        set_gain(&session, &synth, SYNTH, 0.75);
+        assert_near(saved_gain(&save(&synth)), 0.75);
+        assert_eq!(count_running_children(), 0);
+
+        let mut reloading = synth.reload();
+        reloading.wait_timeout(DEADLINE).expect("it loads again");
+        assert_eq!(ready(&synth), Ok(()));
+        assert_near(gain(&session, &synth, SYNTH), 0.75);
+        render(&mut offline);
+        assert!(render(&mut offline) > 0.0);
+        assert_eq!(count_running_children(), 1);
+        next_plugin_event(&mut events, |event| matches!(event, PluginEvent::Loaded));
+    }
+
+    /// A reload of a plugin that plays: the new process takes the old one's place.
+    fn reloads_a_plugin_that_plays(test: &TestPlugin) {
+        let (session, mut offline) = test.session();
+        let synth = test.load(&session);
+        session.patch(sound(&synth)).expect("it patches");
+        set_gain(&session, &synth, SYNTH, 0.25);
+        render(&mut offline);
+        #[cfg(target_os = "linux")]
+        let first = list_running_children();
+        let mut reloading = synth.reload();
+        let mut again = synth.reload();
+        reloading.wait_timeout(DEADLINE).expect("it loads again");
+        let busy = match again.wait_timeout(DEADLINE) {
+            Err(WaitTimeoutError::Failed(error)) => error.kind(),
+            other => panic!("one load at a time: {other:?}"),
+        };
+        assert_eq!(busy, PluginErrorKind::Busy);
+        assert_eq!(ready(&synth), Ok(()));
+        assert_near(gain(&session, &synth, SYNTH), 0.25);
+        render(&mut offline);
+        assert!(render(&mut offline) > 0.0);
+        #[cfg(target_os = "linux")]
+        {
+            wait_until("the old process ends", || count_running_children() == 1);
+            assert_ne!(list_running_children(), first);
+        }
+    }
+
+    fn says_that_a_session_with_no_plugins_has_none_ready(test: &TestPlugin) {
+        let project = save_with_gain(test, 0.5);
+        let (session, _offline) = Session::builder().offline::<u32>().expect("a session");
+        let synth = session.load_saved_plugin(&project);
+        assert_eq!(ready(&synth), Err(PluginErrorKind::Unsupported));
+        let mut reloading = synth.reload();
+        let error = reloading.wait_timeout(DEADLINE).expect_err("nothing loads");
+        assert!(
+            matches!(error, WaitTimeoutError::Failed(ref error)
+                if error.kind() == PluginErrorKind::Unsupported),
+            "{error:?}"
+        );
+    }
+
+    fn saves_that_a_plugin_is_bypassed(test: &TestPlugin) {
+        // A bypass is the plugin's own knob where it has one, and else a setting of the slot.
+        let is_bypassed = |saved: &SavedPlugin| {
+            let slot = &saved.slot;
+            let mut knobs = slot.params.iter();
+            slot.bypass == Some(true)
+                || knobs.any(|knob| Some(knob.id) == slot.bypass_param && knob.value.get() >= 0.5)
+        };
+        let (session, mut offline) = test.session();
+        let synth = test.load(&session);
+        session.patch(sound(&synth)).expect("it patches");
+        render(&mut offline);
+        assert!(!is_bypassed(&save(&synth)));
+        synth.set_bypass(true);
+        render(&mut offline);
+        assert!(is_bypassed(&save(&synth)));
     }
 
     /// The processes that this one started and that still run.
@@ -540,7 +694,9 @@ mod cases {
             made_for(&session, SYNTH) != first
         });
         session.transport().play(At::NextBlock).expect("it plays");
-        offline.render(Samples::new(96_000), |_| {});
+        // More than the range: the recording is set back by the plugin's latency, so the last
+        // of it comes that much later.
+        offline.render(Samples::new(100_000), |_| {});
         let mut frames = 0;
         let mut peak = 0.0_f32;
         while let Some(block) = recording.wait_next() {
@@ -622,6 +778,28 @@ mod cases {
             gives_another_plugin_no_value_of_the_one_before,
         ),
         ("says_that_it_loads_no_plugin", says_that_it_loads_no_plugin),
+        (
+            "is_ready_once_the_node_is_made_for_the_plugin",
+            is_ready_once_the_node_is_made_for_the_plugin,
+        ),
+        (
+            "keeps_what_failed_until_a_patch_has_the_plugin",
+            keeps_what_failed_until_a_patch_has_the_plugin,
+        ),
+        #[cfg(target_os = "linux")]
+        (
+            "tells_a_plugin_that_ended_and_loads_it_again",
+            tells_a_plugin_that_ended_and_loads_it_again,
+        ),
+        ("reloads_a_plugin_that_plays", reloads_a_plugin_that_plays),
+        (
+            "says_that_a_session_with_no_plugins_has_none_ready",
+            says_that_a_session_with_no_plugins_has_none_ready,
+        ),
+        (
+            "saves_that_a_plugin_is_bypassed",
+            saves_that_a_plugin_is_bypassed,
+        ),
         (
             "says_why_a_file_that_is_not_there_does_not_load",
             says_why_a_file_that_is_not_there_does_not_load,

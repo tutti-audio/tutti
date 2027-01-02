@@ -9,10 +9,10 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::time::Duration;
 
 use tutti_graph::tutti_graph_node::{BackgroundWork, Due, WorkContext, WorkError};
-use tutti_plugin::Error;
-use tutti_plugin_client::{Loaded, load};
+use tutti_plugin::{Error, ErrorKind};
+use tutti_plugin_client::{Loaded, Server, load};
 use tutti_plugin_slot::tutti_plugin_types::{Layout, TryWaitError};
-use tutti_plugin_slot::{Call, Epoch};
+use tutti_plugin_slot::{Call, Epoch, SlotEvent};
 use tutti_rt_notify::Notifier;
 use tutti_timeline::tutti_units::Seconds;
 
@@ -22,7 +22,7 @@ use crate::session::SessionState;
 use crate::task::TaskReporter;
 
 use super::record::PluginRecord;
-use super::{PendingSave, Plugin, Plugins};
+use super::{PendingSave, Plugin, PluginEvent, Plugins};
 
 /// How often a load looks whether its task was dropped, which nothing tells it.
 const DROPPED_TASK_CHECK: Duration = Duration::from_millis(100);
@@ -62,35 +62,60 @@ impl Wake for WorkSignal {
     }
 }
 
+/// What the handles of a plugin ask of its work.
+pub(super) enum Request<F: SessionSample> {
+    Save(Box<PendingSave<F>>),
+    /// End the task once the plugin plays as it is going to.
+    Ready(Plugin<F>, TaskReporter<(), Error>),
+    /// Load the plugin again, in a new process.
+    Reload(Plugin<F>, TaskReporter<(), Error>),
+}
+
 pub(super) struct PluginWork<Id, F: SessionSample> {
     record: Weak<PluginRecord<F>>,
-    /// The session whose node of the plugin is made again when the plugin changes.
+    /// The session whose node of the plugin is made again when the plugin changes, and that is
+    /// told what happens to the plugin.
     session: Weak<SessionState<Id, F>>,
+    options: Plugins,
     /// The plugin's node epoch when the session's node was last looked at.
     looked_at: Option<Epoch>,
     signal: Arc<WorkSignal>,
     loading: Option<PluginLoad<F>>,
-    new_saves: Receiver<PendingSave<F>>,
+    requests: Receiver<Request<F>>,
     /// The saves that the slot has not answered.
     saves: Vec<PendingSave<F>>,
+    readies: Vec<(Plugin<F>, TaskReporter<(), Error>)>,
+    /// Why there is no plugin in the slot, or why its node could not be made again.
+    failure: Option<Error>,
+    /// What is to be told, with the key that the plugin is patched under.
+    untold: Vec<PluginEvent>,
 }
 
-/// A first load under way.
+/// A load under way: the first one, or a reload.
 struct PluginLoad<F: SessionSample> {
     /// The load keeps the plugin, as a load's task has no handle of it yet.
     record: Arc<PluginRecord<F>>,
-    /// The task that gets the handle. A saved plugin has its handle already, and none.
-    reporter: Option<TaskReporter<Plugin<F>, Error>>,
+    end: LoadEnd<F>,
     stage: LoadStage,
+}
+
+/// Who waits for a load.
+enum LoadEnd<F: SessionSample> {
+    /// The task of a load, which gets the handle.
+    Handle(TaskReporter<Plugin<F>, Error>),
+    /// Nobody: a saved plugin has its handle already.
+    Saved,
+    /// The task of a reload.
+    Reload(TaskReporter<(), Error>),
 }
 
 enum LoadStage {
     /// Nothing is started yet.
-    ToStart(Box<Plugins>),
+    ToStart,
     /// The server starts and loads the plugin.
     Loading(tutti_plugin_client::Reply<Loaded>),
-    /// The slot activates it.
-    Installing(Call<()>),
+    /// The slot activates it. The server is the record's once it has.
+    Installing(Call<()>, Option<Server>),
 }
 
 impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
@@ -99,21 +124,49 @@ impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
         options: Plugins,
         session: Weak<SessionState<Id, F>>,
         reporter: Option<TaskReporter<Plugin<F>, Error>>,
-        new_saves: Receiver<PendingSave<F>>,
+        requests: Receiver<Request<F>>,
     ) -> Self {
         Self {
             record: Arc::downgrade(&record),
             session,
+            options,
             looked_at: None,
             signal: Arc::clone(&record.signal),
             loading: Some(PluginLoad {
                 record,
-                reporter,
-                stage: LoadStage::ToStart(Box::new(options)),
+                end: reporter.map_or(LoadEnd::Saved, LoadEnd::Handle),
+                stage: LoadStage::ToStart,
             }),
-            new_saves,
+            requests,
             saves: Vec::new(),
+            readies: Vec::new(),
+            failure: None,
+            untold: Vec::new(),
         }
+    }
+
+    fn take_requests(&mut self) {
+        while let Ok(request) = self.requests.try_recv() {
+            match request {
+                Request::Save(save) => self.saves.push(*save),
+                Request::Ready(plugin, reporter) => self.readies.push((plugin, reporter)),
+                Request::Reload(plugin, reporter) => self.reload(plugin, reporter),
+            }
+        }
+    }
+
+    fn reload(&mut self, plugin: Plugin<F>, reporter: TaskReporter<(), Error>) {
+        if self.loading.is_some() {
+            // Nothing is locked here: ending a task can run code of the app.
+            let busy = Error::new(ErrorKind::Busy, "reload: the plugin is loading");
+            reporter.finish(Err(busy));
+            return;
+        }
+        self.loading = Some(PluginLoad {
+            record: plugin.record,
+            end: LoadEnd::Reload(reporter),
+            stage: LoadStage::ToStart,
+        });
     }
 
     /// Ends the tasks of the saves that the slot has answered.
@@ -136,18 +189,123 @@ impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
         if loading.is_unwanted() {
             return;
         }
-        match loading.go_on(cx) {
-            Poll::Pending => self.loading = Some(loading),
-            Poll::Ready(loaded) => {
-                let PluginLoad {
-                    record, reporter, ..
-                } = loading;
-                // The handle goes to the task. Nothing is locked here: ending a task can run code
-                // of the app.
-                if let Some(reporter) = reporter {
-                    reporter.finish(loaded.map(|()| Plugin { record }));
+        let Poll::Ready(loaded) = loading.go_on(&self.options, cx) else {
+            self.loading = Some(loading);
+            return;
+        };
+        let PluginLoad { record, end, .. } = loading;
+        match &loaded {
+            Ok(()) => {
+                self.failure = None;
+                self.untold.push(PluginEvent::Loaded);
+            }
+            Err(error) => {
+                self.failure = Some(error.clone());
+                // A task says it itself.
+                if matches!(end, LoadEnd::Saved) {
+                    self.untold.push(PluginEvent::Failed(error.clone()));
                 }
             }
+        }
+        // Nothing is locked here: ending a task can run code of the app.
+        match end {
+            // The handle goes to the task.
+            LoadEnd::Handle(reporter) => reporter.finish(loaded.map(|()| Plugin { record })),
+            LoadEnd::Reload(reporter) => reporter.finish(loaded),
+            LoadEnd::Saved => {}
+        }
+    }
+
+    /// Takes the slot forward, and has the session make its node again if the plugin is another
+    /// by now than the node was made for.
+    fn take_forward(&mut self, record: &Arc<PluginRecord<F>>, cx: &mut Context<'_>) {
+        let (said, epoch) = {
+            let mut state = record.state.lock();
+            let mut said = Vec::new();
+            while let Poll::Ready(event) = state.slot.poll_next_event(cx) {
+                said.push(event);
+            }
+            (said, state.slot.node_epoch())
+        };
+        for event in said {
+            self.note(event);
+        }
+        if self.looked_at != Some(epoch)
+            && let Some(session) = self.session.upgrade()
+        {
+            self.looked_at = Some(epoch);
+            // A node that cannot be made stays as it was, silent, for the next patch.
+            if let Err(error) = session.remake_plugin_node(record) {
+                let message = "the plugin's node could not be made again";
+                self.failure = Some(Error::new(ErrorKind::Refused, message));
+                self.untold.push(PluginEvent::NotRemade(Arc::new(error)));
+            }
+        }
+    }
+
+    /// Keeps what the app is to be told of what the slot says.
+    fn note(&mut self, event: SlotEvent) {
+        let told = match event {
+            SlotEvent::Ended(error) => {
+                self.failure = Some(error.clone());
+                PluginEvent::Ended(error)
+            }
+            SlotEvent::Failed(error) => {
+                self.failure = Some(error.clone());
+                PluginEvent::Failed(error)
+            }
+            SlotEvent::Refused(setting, error) => PluginEvent::Refused(setting, error),
+            SlotEvent::Notice(notice) => PluginEvent::Notice(notice),
+            SlotEvent::ValuesRead => PluginEvent::ValuesRead,
+            SlotEvent::Lost(losses) => PluginEvent::Lost(losses),
+            // The rest is the session's to act on, which the node epoch says.
+            _ => return,
+        };
+        self.untold.push(told);
+    }
+
+    /// Sends what there is to tell, if a patch has the plugin under a key. Until one has, only
+    /// what asks something of the app is kept.
+    fn tell(&mut self, record: &Arc<PluginRecord<F>>) {
+        if self.untold.is_empty() {
+            return;
+        }
+        let Some(session) = self.session.upgrade() else {
+            self.untold.clear();
+            return;
+        };
+        match session.plugin_key(record) {
+            Some(id) => {
+                // Nothing is locked while an event is sent, which can run code of the app.
+                for event in self.untold.drain(..) {
+                    session.send_plugin_event(id.clone(), event);
+                }
+            }
+            None => self.untold.retain(PluginEvent::asks_something),
+        }
+    }
+
+    /// Ends the tasks of `ready` once no load and no move runs, and the node is made.
+    fn end_readies(&mut self, record: &Arc<PluginRecord<F>>) {
+        if self.readies.is_empty() || self.loading.is_some() {
+            return;
+        }
+        let (is_moving, is_empty, epoch) = {
+            let state = record.state.lock();
+            let slot = &state.slot;
+            (slot.is_moving(), slot.is_empty(), slot.node_epoch())
+        };
+        let is_made = self.session.strong_count() == 0 || self.looked_at == Some(epoch);
+        if is_moving || !is_made {
+            return;
+        }
+        let result = match &self.failure {
+            Some(error) => Err(error.clone()),
+            None if is_empty => Err(Error::new(ErrorKind::Gone, "ready: no plugin is loaded")),
+            None => Ok(()),
+        };
+        for (_, reporter) in self.readies.drain(..) {
+            reporter.finish(result.clone());
         }
     }
 }
@@ -156,16 +314,17 @@ impl<F: SessionSample> PluginLoad<F> {
     /// Returns whether nobody can have what is loaded: the task was dropped, or the handle of a
     /// saved plugin was, with every node that played it.
     fn is_unwanted(&self) -> bool {
-        match &self.reporter {
-            Some(reporter) => reporter.is_task_dropped(),
-            None => Arc::strong_count(&self.record) == 1,
+        match &self.end {
+            LoadEnd::Handle(reporter) => reporter.is_task_dropped(),
+            LoadEnd::Reload(reporter) => reporter.is_task_dropped(),
+            LoadEnd::Saved => Arc::strong_count(&self.record) == 1,
         }
     }
 
-    fn go_on(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Error>> {
+    fn go_on(&mut self, options: &Plugins, cx: &mut Context<'_>) -> Poll<Result<(), Error>> {
         loop {
             match &mut self.stage {
-                LoadStage::ToStart(options) => {
+                LoadStage::ToStart => {
                     let reply = load(
                         &options.program.0,
                         self.record.source.clone(),
@@ -178,24 +337,28 @@ impl<F: SessionSample> PluginLoad<F> {
                     let Poll::Ready(loaded) = Pin::new(reply).poll(cx) else {
                         return Poll::Pending;
                     };
-                    let call = self.install(loaded?)?;
-                    self.stage = LoadStage::Installing(call);
+                    let (call, server) = self.install(loaded?)?;
+                    self.stage = LoadStage::Installing(call, Some(server));
                 }
-                LoadStage::Installing(call) => {
+                LoadStage::Installing(call, server) => {
                     let mut state = self.record.state.lock();
-                    while state.slot.poll_next_event(cx).is_ready() {}
-                    return match state.slot.try_wait(call) {
-                        Ok(()) => Poll::Ready(Ok(())),
-                        Err(TryWaitError::Failed(error)) => Poll::Ready(Err(error)),
-                        Err(_) => Poll::Pending,
+                    // The slot's events are left for `take_forward`, so the answer is asked for.
+                    let (result, old) = match state.slot.try_wait(call) {
+                        Ok(()) => (Ok(()), std::mem::replace(&mut state.server, server.take())),
+                        Err(TryWaitError::Failed(error)) => (Err(error), server.take()),
+                        Err(_) => return Poll::Pending,
                     };
+                    drop(state);
+                    // Closing a server waits for its process, so nothing is locked here.
+                    drop(old);
+                    return Poll::Ready(result);
                 }
             }
         }
     }
 
     /// Puts what was loaded in the slot.
-    fn install(&self, loaded: Loaded) -> Result<Call<()>, Error> {
+    fn install(&self, loaded: Loaded) -> Result<(Call<()>, Server), Error> {
         let Loaded {
             server,
             plugin,
@@ -203,8 +366,7 @@ impl<F: SessionSample> PluginLoad<F> {
             ports,
         } = loaded;
         let mut state = self.record.state.lock();
-        state.server = Some(server);
-        // A saved plugin keeps the layout it was saved with.
+        // A saved plugin keeps the layout it was saved with, and a reloaded one the one it had.
         if state.slot.activation().is_none() {
             let mut setup = state.slot.setup().clone();
             setup.layout = Layout::default_for(&ports);
@@ -212,26 +374,8 @@ impl<F: SessionSample> PluginLoad<F> {
             drop(state.slot.configure(setup)?);
         }
         let installed = state.slot.install((plugin, reports));
-        installed.map_err(|error| Error::new(error.kind(), error.to_string()))
-    }
-}
-
-impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
-    /// Takes the slot forward, and has the session make its node again if the plugin is another
-    /// by now than the node was made for.
-    fn take_forward(&mut self, record: &Arc<PluginRecord<F>>, cx: &mut Context<'_>) {
-        let epoch = {
-            let mut state = record.state.lock();
-            while state.slot.poll_next_event(cx).is_ready() {}
-            state.slot.node_epoch()
-        };
-        if self.looked_at != Some(epoch)
-            && let Some(session) = self.session.upgrade()
-        {
-            self.looked_at = Some(epoch);
-            // A node that cannot be made stays as it was, silent, for the next patch.
-            let _ = session.remake_plugin_node(record);
-        }
+        let call = installed.map_err(|error| Error::new(error.kind(), error.to_string()))?;
+        Ok((call, server))
     }
 }
 
@@ -259,15 +403,16 @@ impl<Id: NodeId, F: SessionSample> BackgroundWork for PluginWork<Id, F> {
     fn step(&mut self, _: &mut WorkContext<'_>) -> Result<(), WorkError> {
         let waker = Waker::from(Arc::clone(&self.signal));
         let mut cx = Context::from_waker(&waker);
-        self.saves.extend(self.new_saves.try_iter());
+        self.take_requests();
         if self.loading.is_some() {
             self.go_on_loading(&mut cx);
         }
-        if self.loading.is_none()
-            && let Some(record) = self.record.upgrade()
-        {
+        if let Some(record) = self.record.upgrade() {
+            // Looked at during a reload too: the plugin that is there plays on, and may end.
             self.take_forward(&record, &mut cx);
             self.end_saves();
+            self.tell(&record);
+            self.end_readies(&record);
         }
         Ok(())
     }

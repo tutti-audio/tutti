@@ -84,6 +84,15 @@ pub enum Event<Id = u32> {
     /// A tempo map or a loop of the app, which a `follow` took, could not be given back when the
     /// following ended. The error has the command, so the app can give it again.
     RestoreRefused(tutti_timeline::CommandError),
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    /// What happened to a [plugin](crate::plugin) that a patch has.
+    #[non_exhaustive]
+    Plugin {
+        /// The node.
+        id: Id,
+        /// What happened.
+        event: crate::PluginEvent,
+    },
     /// The background work of a node failed, such as reading the file of a
     /// [`clip`](crate::clip()), or a node reported an error while it played.
     ///
