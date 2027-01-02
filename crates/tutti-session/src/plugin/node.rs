@@ -9,6 +9,7 @@ use tutti_nodes_plugin::{PluginNode, PluginNodeConfig, PluginNodeControls, Plugi
 use tutti_plugin_client::{Plugin as ClientPlugin, Reports};
 use tutti_plugin_slot::Epoch;
 
+use crate::controls::AnyControls;
 use crate::key::{Key, NodeId};
 use crate::patch::{
     AnySettings, BuiltNode, NodeContext, Patch, PlanError, PlannedNode, RunningNode,
@@ -53,9 +54,13 @@ impl<F: SessionSample> PartialEq for PluginNodeSettings<F> {
 /// Makes a patch of one node, which plays `plugin`: an instrument or an effect.
 ///
 /// The node is silent while the plugin has none to play, and an effect passes its input on, late
-/// by the plugin's latency.
+/// by the plugin's latency. When the plugin changes its ports, latency or parameters, the session
+/// makes the node again by itself, with the same wires. [`Session::controls`] then gives the new
+/// knobs, and the ones that were taken before do nothing.
 ///
 /// One plugin plays under one key: load it twice to have two.
+///
+/// [`Session::controls`]: crate::Session::controls
 ///
 /// # Examples
 ///
@@ -124,7 +129,7 @@ pub(crate) fn build_node<F: SessionSample>(
     // Settings are built from once.
     let _ = settings.made_for.set(controls.node_epoch());
     let signal = Arc::clone(&settings.record.signal);
-    // The plugin's work looks at the slot again once the node is in the graph.
+    // The plugin's work tells what it kept for a patch, and looks whether the node still fits.
     Ok(BuiltNode::new(node, controls).when_accepted(move || signal.raise()))
 }
 
@@ -143,4 +148,26 @@ pub(crate) fn find_plugin<F: SessionSample>(settings: &dyn AnySettings) -> Optio
     let settings: &dyn Any = settings;
     let settings = settings.downcast_ref::<PluginNodeSettings<F>>()?;
     Some(Arc::as_ptr(&settings.record).cast())
+}
+
+/// A node to put in the place of one that no longer fits its plugin.
+pub(crate) type NewPluginNode<F> = (Box<dyn AnySettings>, BuiltNode<F>);
+
+/// Makes the node of `record` anew, if the one with these controls was made for a plugin that is
+/// another by now.
+pub(crate) fn remake_node<F: SessionSample>(
+    record: &Arc<PluginRecord<F>>,
+    controls: &dyn AnyControls,
+    context: &NodeContext,
+) -> Result<Option<NewPluginNode<F>>, PluginNodeError> {
+    let controls: &dyn Any = controls;
+    let running = controls
+        .downcast_ref::<PluginNodeControls>()
+        .expect("the node of a plugin has the controls of one");
+    if running.node_epoch() == record.state.lock().slot.node_epoch() {
+        return Ok(None);
+    }
+    let settings = PluginNodeSettings::new(Arc::clone(record));
+    let built = build_node(&settings, Some(running), context)?;
+    Ok(Some((Box::new(settings), built)))
 }

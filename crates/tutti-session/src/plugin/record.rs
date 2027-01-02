@@ -12,7 +12,9 @@ use tutti_plugin_slot::tutti_plugin_types::{Layout, ProcessMode, Setup};
 use tutti_rt_lock::Mutex;
 use tutti_rt_notify::Notifiers;
 
+use crate::key::NodeId;
 use crate::sample::SessionSample;
+use crate::session::SessionState;
 use crate::task::TaskReporter;
 use crate::transport::SessionTransport;
 
@@ -107,9 +109,10 @@ impl<F: SessionSample> PluginRecord<F> {
 
     /// Starts the plugin's work, which loads the plugin and ends the task of `reporter`, if there
     /// is one.
-    pub(super) fn load(
+    pub(super) fn load<Id: NodeId>(
         self: Arc<Self>,
         options: Plugins,
+        session: Weak<SessionState<Id, F>>,
         reporter: Option<TaskReporter<Plugin<F>, Error>>,
     ) {
         let Some(queue) = self.threads.as_ref().map(|threads| threads.queue.clone()) else {
@@ -119,7 +122,7 @@ impl<F: SessionSample> PluginRecord<F> {
         let (sender, saves) = mpsc::channel();
         // The one work of the record.
         drop(self.saves.set(sender));
-        let work = PluginWork::new(self, options, reporter, saves);
+        let work = PluginWork::new(self, options, session, reporter, saves);
         let handle = queue.add(Box::new(work));
         signal.start(handle.notifier().clone());
     }

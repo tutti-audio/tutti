@@ -22,6 +22,8 @@ use crate::event_recording::{ActiveEventRecording, BeatBounds, EventCapture, new
 use crate::input::{InputControls, find_input_controls};
 use crate::key::NodeId;
 use crate::node_key::{find_node_key, second_part_key};
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+use crate::patch::BuiltNode;
 use crate::patch::{
     AddToGraph, AnySettings, ChangeNode, NodeContext, NodeToAdd, Patch, PatchNode, PlanError,
     PlannedNode, PortChoice, RunningNode, Source, TargetKind,
@@ -354,11 +356,13 @@ struct KeptNode<Id> {
     change: ChangeNode,
 }
 
+#[derive(Clone)]
 struct PlannedWire<Id> {
     from: Source<Id>,
     to: PlannedTarget<Id>,
 }
 
+#[derive(Clone)]
 enum PlannedTarget<Id> {
     Speakers,
     Input(Id, PortChoice),
@@ -463,6 +467,8 @@ pub(crate) struct NodeChanges<Id> {
 pub(crate) struct Nodes<Id, F: SessionSample> {
     nodes: BTreeMap<Id, GraphNode>,
     wires: BTreeSet<Wire>,
+    /// The wires of the last patch as it named them, for a node that is made again between patches.
+    planned_wires: Vec<PlannedWire<Id>>,
     speaker_inputs: SpeakerInputs,
     recorded_outputs: Vec<RecordedOutput<Id, F>>,
     recorded_events: Vec<RecordedEvents<Id>>,
@@ -493,6 +499,7 @@ impl<Id, F: SessionSample> Nodes<Id, F> {
         Self {
             nodes: BTreeMap::new(),
             wires: BTreeSet::new(),
+            planned_wires: Vec::new(),
             speaker_inputs,
             recorded_outputs: Vec::new(),
             recorded_events: Vec::new(),
@@ -725,6 +732,8 @@ impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
             Ok::<_, PatchError<Id>>(wires)
         })?;
         self.wires = wires.into_keys().collect();
+        // The old ones are dropped with the plan.
+        std::mem::swap(&mut self.planned_wires, &mut plan.wires);
         let removed: BTreeMap<_, _> = self
             .nodes
             .extract_if(.., |id, _| removed_ids.contains(id))
@@ -1093,6 +1102,60 @@ fn check_one_node_of_each_plugin<Id: NodeId, F: SessionSample>(
         plugins.push((plugin, &node.id));
     }
     Ok(())
+}
+
+/// What a node that was made again replaced, and the plan it was done with.
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+pub(crate) type ReplacedNode<Id, F> = (NodeChanges<Id>, PatchPlan<Id, F>);
+
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+impl<Id: NodeId, F: SessionSample> Nodes<Id, F> {
+    /// Returns the node whose settings `is_sought`, with its settings and controls.
+    pub(crate) fn find_node_by_settings<S: Any>(
+        &self,
+        is_sought: impl Fn(&S) -> bool,
+    ) -> Option<(&Id, &S, &dyn AnyControls)> {
+        self.nodes.iter().find_map(|(id, node)| {
+            let settings: &dyn Any = &*node.settings;
+            let settings = settings
+                .downcast_ref::<S>()
+                .filter(|&found| is_sought(found))?;
+            Some((id, settings, &*node.controls))
+        })
+    }
+
+    /// Puts `built` in the place of the node `id`, which is there, as a patch that changes that
+    /// node alone would: the other nodes, the wires and the recordings are those of the last one.
+    ///
+    /// Returns what was replaced, and the plan, both to be dropped with nothing locked. On an
+    /// error nothing is changed.
+    pub(crate) fn replace_node(
+        &mut self,
+        graph: &mut Graph<F>,
+        id: &Id,
+        settings: Box<dyn AnySettings>,
+        built: BuiltNode<F>,
+        transport: &SessionTransport,
+    ) -> Result<ReplacedNode<Id, F>, PatchError<Id>> {
+        let mut plan = PatchPlan::new();
+        plan.ids = self.nodes.keys().cloned().collect();
+        plan.keys = self.keys.clone();
+        plan.wires.clone_from(&self.planned_wires);
+        // The number it was added under, which the keys already name.
+        let key = self.nodes[id].input_part.key;
+        let params = built.controls.named_params();
+        let node = GraphNode {
+            input_part: GraphPart::new(key),
+            output_part: None,
+            settings,
+            controls: built.controls,
+            params: params.into_iter().map(with_first_value).collect(),
+        };
+        plan.new_nodes.insert(id.clone(), node);
+        plan.nodes_to_add.push((id.clone(), built.add));
+        let changes = self.apply(graph, &mut plan, transport)?;
+        Ok((changes, plan))
+    }
 }
 
 fn add_event_tap<F: SessionSample>(

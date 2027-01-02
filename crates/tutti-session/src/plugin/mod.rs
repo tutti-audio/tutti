@@ -20,8 +20,8 @@ use crate::sample::SessionSample;
 use crate::session::Session;
 use crate::task::Task;
 
-pub(crate) use node::find_plugin;
 pub use node::plugin;
+pub(crate) use node::{PluginNodeSettings, find_plugin, remake_node};
 pub(crate) use record::PluginRecord;
 use save::PendingSave;
 pub use save::{SavePluginError, SavedPlugin};
@@ -278,7 +278,8 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
         let config = self.state().render_config();
         let session = Arc::downgrade(&self.state().shared_transport());
         let record = PluginRecord::new(source.into(), &config, session, threads);
-        record.load(options.clone(), Some(reporter));
+        let session = Arc::downgrade(self.state());
+        record.load(options.clone(), session, Some(reporter));
         task
     }
 
@@ -312,7 +313,8 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
         let running = threads.as_ref().map(|(_, threads)| threads);
         let record = PluginRecord::from_saved(saved, &config, session, running);
         if let Some((options, _)) = threads {
-            record.clone().load(options.clone(), None);
+            let session = Arc::downgrade(self.state());
+            record.clone().load(options.clone(), session, None);
         }
         Plugin { record }
     }

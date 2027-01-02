@@ -34,9 +34,11 @@ use crate::key::{Key, NodeId};
 use crate::node_key::is_patch_node;
 use crate::nodes::{Nodes, PatchError, PatchPlan, is_plugin_node};
 use crate::output::SessionOutput;
+#[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+use crate::patch::BuiltNode;
 use crate::patch::{IntoPatch, NodeContext, Source};
 #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
-use crate::plugin::{Plugins, SessionPlugins};
+use crate::plugin::{PluginNodeSettings, PluginRecord, Plugins, SessionPlugins, remake_node};
 use crate::recording::{ActiveRecording, RecordError, Recording};
 use crate::sample::SessionSample;
 use crate::sound::{LoadError, StreamError, load_job, stream_job};
@@ -74,7 +76,7 @@ impl<Id: NodeId, F: SessionSample> Session<Id, F> {
     }
 
     #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
-    pub(crate) fn state(&self) -> &SessionState<Id, F> {
+    pub(crate) const fn state(&self) -> &Arc<SessionState<Id, F>> {
         &self.0
     }
 
@@ -1165,6 +1167,62 @@ impl<Id, F: SessionSample> SessionState<Id, F> {
         let event = Event::NodeFailed { id, error };
         self.output.event_sender.send(&event);
         Some(failure)
+    }
+
+    /// Makes the node that plays `record`'s plugin again, if the plugin is another by now than the
+    /// node was made for: other ports, parameters or latency.
+    ///
+    /// On an error nothing is changed, and the node plays on as it was made.
+    ///
+    /// The caller has nothing locked.
+    #[cfg(all(feature = "plugin", not(target_family = "wasm")))]
+    pub(crate) fn remake_plugin_node(
+        &self,
+        record: &Arc<PluginRecord<F>>,
+    ) -> Result<(), PatchError<Id>>
+    where
+        Id: NodeId,
+    {
+        let mut nodes = self.nodes.lock();
+        if self.graph_state.lock().is_closed {
+            return Ok(());
+        }
+        let Some((id, _, controls)) =
+            nodes.find_node_by_settings(|settings: &PluginNodeSettings<F>| settings.is_of(record))
+        else {
+            return Ok(());
+        };
+        let id = id.clone();
+        let made = remake_node(record, controls, &self.node_context);
+        let made = made.map_err(|error| PatchError::Plugin {
+            id: id.clone(),
+            error,
+        })?;
+        let Some((settings, built)) = made else {
+            return Ok(());
+        };
+        let when_accepted = built.when_accepted;
+        let built = BuiltNode {
+            when_accepted: None,
+            ..built
+        };
+        let mut graph_state = self.graph_state.lock();
+        let graph = &mut graph_state.graph;
+        let (changes, plan) = nodes.replace_node(graph, &id, settings, built, &self.transport)?;
+        let mut controls = self.controls.lock();
+        let old_controls = controls.replace(changes.removed.keys(), changes.added);
+        drop(controls);
+        // No change waits for this one, so there is none to end.
+        graph_state.send(None, &self.transport, || {});
+        drop(graph_state);
+        drop(nodes);
+        // Dropped with nothing locked: a drop of what the app gave can call the session.
+        drop((changes.removed, old_controls, plan));
+        if let Some(start) = when_accepted {
+            start();
+        }
+        self.output.wake_driver();
+        Ok(())
     }
 
     pub(crate) fn shared_transport(&self) -> Arc<SessionTransport> {

@@ -11,12 +11,14 @@ use std::time::Duration;
 use tutti_graph::tutti_graph_node::{BackgroundWork, Due, WorkContext, WorkError};
 use tutti_plugin::Error;
 use tutti_plugin_client::{Loaded, load};
-use tutti_plugin_slot::Call;
 use tutti_plugin_slot::tutti_plugin_types::{Layout, TryWaitError};
+use tutti_plugin_slot::{Call, Epoch};
 use tutti_rt_notify::Notifier;
 use tutti_timeline::tutti_units::Seconds;
 
+use crate::key::NodeId;
 use crate::sample::SessionSample;
+use crate::session::SessionState;
 use crate::task::TaskReporter;
 
 use super::record::PluginRecord;
@@ -60,8 +62,12 @@ impl Wake for WorkSignal {
     }
 }
 
-pub(super) struct PluginWork<F: SessionSample> {
+pub(super) struct PluginWork<Id, F: SessionSample> {
     record: Weak<PluginRecord<F>>,
+    /// The session whose node of the plugin is made again when the plugin changes.
+    session: Weak<SessionState<Id, F>>,
+    /// The plugin's node epoch when the session's node was last looked at.
+    looked_at: Option<Epoch>,
     signal: Arc<WorkSignal>,
     loading: Option<PluginLoad<F>>,
     new_saves: Receiver<PendingSave<F>>,
@@ -87,15 +93,18 @@ enum LoadStage {
     Installing(Call<()>),
 }
 
-impl<F: SessionSample> PluginWork<F> {
+impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
     pub(super) fn new(
         record: Arc<PluginRecord<F>>,
         options: Plugins,
+        session: Weak<SessionState<Id, F>>,
         reporter: Option<TaskReporter<Plugin<F>, Error>>,
         new_saves: Receiver<PendingSave<F>>,
     ) -> Self {
         Self {
             record: Arc::downgrade(&record),
+            session,
+            looked_at: None,
             signal: Arc::clone(&record.signal),
             loading: Some(PluginLoad {
                 record,
@@ -207,7 +216,26 @@ impl<F: SessionSample> PluginLoad<F> {
     }
 }
 
-impl<F: SessionSample> BackgroundWork for PluginWork<F> {
+impl<Id: NodeId, F: SessionSample> PluginWork<Id, F> {
+    /// Takes the slot forward, and has the session make its node again if the plugin is another
+    /// by now than the node was made for.
+    fn take_forward(&mut self, record: &Arc<PluginRecord<F>>, cx: &mut Context<'_>) {
+        let epoch = {
+            let mut state = record.state.lock();
+            while state.slot.poll_next_event(cx).is_ready() {}
+            state.slot.node_epoch()
+        };
+        if self.looked_at != Some(epoch)
+            && let Some(session) = self.session.upgrade()
+        {
+            self.looked_at = Some(epoch);
+            // A node that cannot be made stays as it was, silent, for the next patch.
+            let _ = session.remake_plugin_node(record);
+        }
+    }
+}
+
+impl<Id: NodeId, F: SessionSample> BackgroundWork for PluginWork<Id, F> {
     fn due(&mut self, _: &mut WorkContext<'_>) -> Due {
         if self.loading.is_none() && self.record.strong_count() == 0 {
             return Due::Done;
@@ -238,10 +266,7 @@ impl<F: SessionSample> BackgroundWork for PluginWork<F> {
         if self.loading.is_none()
             && let Some(record) = self.record.upgrade()
         {
-            {
-                let mut state = record.state.lock();
-                while state.slot.poll_next_event(&mut cx).is_ready() {}
-            }
+            self.take_forward(&record, &mut cx);
             self.end_saves();
         }
         Ok(())

@@ -15,15 +15,24 @@ mod cases {
     use std::thread;
     use std::time::{Duration, Instant};
 
+    use tutti_nodes_oscillator::{Oscillator, OscillatorControls, OscillatorWave};
     use tutti_session::tutti_graph::Samples;
     use tutti_session::tutti_plugin_client::Timeouts;
+    use tutti_session::tutti_plugin_slot::Epoch;
+    use tutti_session::tutti_timeline::At;
+    use tutti_session::tutti_timeline::tutti_units::Beat;
     use tutti_session::{
         ChildProgram, IntoPatch, Key, Offline, PatchError, Plugin, PluginControls, PluginErrorKind,
         PluginSource, Plugins, SavedPlugin, ServerProgram, Session, Speakers, WaitTimeoutError,
-        plugin, wire,
+        node, plugin, wire,
     };
-    use tutti_units::Normalized;
+    use tutti_shared_plugin::transcript::{self, Saved};
+    use tutti_units::{Amplitude, Hz, Normalized};
 
+    /// The test plugin's script that passes its input on late.
+    const PASSES_ITS_INPUT_LATE: u32 = 1;
+
+    const TONE: Key<OscillatorControls> = Key::new(3);
     const SYNTH: Key<PluginControls> = Key::new(1);
     const OTHER: Key<PluginControls> = Key::new(2);
 
@@ -68,6 +77,11 @@ mod cases {
             let mut loading = session.load_plugin(self.file.as_path());
             loading.wait_timeout(DEADLINE).expect("the plugin loads")
         }
+    }
+
+    fn make_tone() -> (Oscillator<f32>, OscillatorControls) {
+        let level = Amplitude::new(0.1).expect("in range");
+        Oscillator::new(OscillatorWave::Sine, Hz::new(440.0), level)
     }
 
     /// The plugin at `SYNTH`, heard. It puts out a level whatever it is given.
@@ -151,6 +165,26 @@ mod cases {
     fn saved_gain(saved: &SavedPlugin) -> f64 {
         let gain = saved.slot.params.iter().find(|param| param.name == "Gain");
         gain.expect("the gain is saved").value.get()
+    }
+
+    /// The epoch of the plugin that the node at `key` was made for.
+    fn made_for(session: &Session, key: Key<PluginControls>) -> Epoch {
+        let controls = session.controls(key).expect("the plugin is patched");
+        controls.now().node_epoch()
+    }
+
+    /// A project whose plugin passes its input on [`LATE`] samples late, which the ports that are
+    /// saved with it do not say: a node made before it is loaded does not fit it.
+    fn save_late(test: &TestPlugin) -> SavedPlugin {
+        let mut saved = save_with_gain(test, 0.5);
+        let state = saved.slot.state.as_mut().expect("a state");
+        let had = transcript::parse(&state.component).expect("the test plugin's state");
+        state.component = transcript::encode(&Saved {
+            word: PASSES_ITS_INPUT_LATE,
+            values: had.values,
+            ..Saved::default()
+        });
+        saved
     }
 
     /// Waits until `is_so` is true, which something of another thread or process makes it.
@@ -487,6 +521,60 @@ mod cases {
         wait_until("it ends", || count_running_children() == 0);
     }
 
+    fn makes_the_node_again_when_the_plugin_changes(test: &TestPlugin) {
+        let project = save_late(test);
+        let (session, mut offline) = test.session();
+        let synth = session.load_saved_plugin(&project);
+        // A level through the plugin, which passes it on once it is loaded, so that both wires
+        // are looked at.
+        let source = test.load(&session);
+        let into = (plugin(OTHER, &source), wire(OTHER, SYNTH));
+        let heard = (sound(&synth), into);
+        session.patch(heard).expect("it patches");
+        let first = made_for(&session, SYNTH);
+        let mut recording = session
+            .record(SYNTH, Beat::ZERO..Beat::new(4.0))
+            .expect("it records");
+        // No patch and no render: the session does it by itself once the plugin is loaded.
+        wait_until("the node is made again", || {
+            made_for(&session, SYNTH) != first
+        });
+        session.transport().play(At::NextBlock).expect("it plays");
+        offline.render(Samples::new(96_000), |_| {});
+        let mut frames = 0;
+        let mut peak = 0.0_f32;
+        while let Some(block) = recording.wait_next() {
+            frames += block.frames().get();
+            let samples = block.as_interleaved().samples();
+            peak = samples
+                .iter()
+                .fold(peak, |peak, value| value.abs().max(peak));
+        }
+        assert_eq!(frames, 96_000, "the recording went on over the new node");
+        assert!(peak > 0.0, "and hears it");
+    }
+
+    fn makes_the_node_again_where_a_patch_has_moved_it(test: &TestPlugin) {
+        let project = save_late(test);
+        let (session, _offline) = test.session();
+        let synth = session.load_saved_plugin(&project);
+        session.patch(sound(&synth)).expect("it patches");
+        let first = made_for(&session, SYNTH);
+        // A node that takes its time to be made, after the plugin's, so that the plugin changes
+        // while the patch runs and the session finds it under its new key.
+        let slow = node(TONE, (), |()| {
+            std::thread::sleep(Duration::from_secs(2));
+            make_tone()
+        });
+        session
+            .patch((plugin(OTHER, &synth), slow, wire(OTHER, Speakers)))
+            .expect("it moves");
+        wait_until("the node is made again", || {
+            made_for(&session, OTHER) != first
+        });
+        assert!(session.controls(SYNTH).is_err());
+    }
+
     type Case = (&'static str, fn(&TestPlugin));
 
     pub(crate) const CASES: &[Case] = &[
@@ -521,6 +609,14 @@ mod cases {
             ends_a_save_after_everything_else_is_dropped,
         ),
         ("lets_what_a_save_wakes_patch", lets_what_a_save_wakes_patch),
+        (
+            "makes_the_node_again_when_the_plugin_changes",
+            makes_the_node_again_when_the_plugin_changes,
+        ),
+        (
+            "makes_the_node_again_where_a_patch_has_moved_it",
+            makes_the_node_again_where_a_patch_has_moved_it,
+        ),
         (
             "gives_another_plugin_no_value_of_the_one_before",
             gives_another_plugin_no_value_of_the_one_before,
